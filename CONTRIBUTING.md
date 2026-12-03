@@ -25,7 +25,7 @@ keeping private detail out of a public repository as much as about code.
 
 | Check | What it blocks |
 |---|---|
-| `secret-scan` | API keys, tokens, private keys and other credentials, across the whole history ([gitleaks](https://github.com/gitleaks/gitleaks)) |
+| `secret-scan` | API keys, tokens, private keys and other credentials, across the full history of the change ([gitleaks](https://github.com/gitleaks/gitleaks)) |
 | `privacy-scan` | private-range IP literals (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, IPv6 `fc00::/7`) and hostnames outside the example domains, in the files, in every added line and commit message of the pull request, and in its title and description |
 
 Both report the file and line but never echo the matched value (a file name that itself contains one is redacted
