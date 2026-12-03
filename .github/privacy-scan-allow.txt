@@ -5,3 +5,6 @@
 github.com
 .github.com
 .githubusercontent.com
+# The co-author trailer on commits made with an AI coding assistant names this vendor's no-reply address.
+anthropic.com
+claude.com

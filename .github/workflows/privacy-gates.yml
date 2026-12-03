@@ -34,8 +34,14 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/$tarball" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tarball"
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
-      - name: Scan the whole history (values redacted in the log)
-        run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose .'
+      - name: Self-test (gitleaks output never reaches the log raw)
+        env:
+          GITLEAKS_BIN: ${{ runner.temp }}/gitleaks
+        run: python3 -m unittest discover -v -s .github/scripts -p 'test_secret_scan.py'
+      - name: Scan the history of this commit (findings printed redacted)
+        # Only the checked-out commit's history: other branches (a closed test PR, say) are not this change.
+        # gitleaks' own output can print a finding's path and line; secret_scan.py keeps it out of the log.
+        run: python3 .github/scripts/secret_scan.py --gitleaks "$RUNNER_TEMP/gitleaks"
 
   privacy-scan:
     runs-on: ubuntu-24.04
@@ -51,12 +57,11 @@ jobs:
         run: python3 .github/scripts/privacy_scan.py --files
       - name: Pull request commits, title and description
         if: github.event_name == 'pull_request'
+        # The title and body are read from the event file: a step's env is printed verbatim in the log.
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 .github/scripts/privacy_scan.py --range "$BASE_SHA..$HEAD_SHA" --text-env PR_TITLE --text-env PR_BODY
+        run: python3 .github/scripts/privacy_scan.py --range "$BASE_SHA..$HEAD_SHA" --pr-event
       - name: Pushed commits
         if: github.event_name == 'push'
         env:
