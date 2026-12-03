@@ -12,6 +12,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # The self-tests make throwaway repositories, so they must not inherit the GIT_DIR, GIT_INDEX_FILE and other
 # GIT_* variables git sets for hooks (they would act on this repository instead).
 run_selftests() (
+  # The hook's own tests run this hook; they set DEN_DASH_HOOK_SELFTESTS=0 so it does not run them again.
+  [ "${DEN_DASH_HOOK_SELFTESTS:-1}" = 0 ] && exit 0
   for v in $(compgen -e); do
     case "$v" in GIT_*) unset "$v" ;; esac
   done

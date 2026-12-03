@@ -7,7 +7,7 @@ report, its console output goes to a file that is never printed, and this script
 finding: the rule, the commit, the line number and the path with any private-looking part redacted
 (the same redaction as privacy_scan.py). Exit status is gitleaks' own (1 = leaks found).
 
-Usage: secret_scan.py --gitleaks PATH [--repo DIR]
+Usage: secret_scan.py --gitleaks PATH [--repo DIR] [--log-opts "REV-RANGE"]   (default: HEAD)
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from privacy_scan import annotation, safe_path  # noqa: E402
 
 
-def run(gitleaks: str, repo: str) -> int:
+def run(gitleaks: str, repo: str, log_opts: str = "HEAD") -> int:
     in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp, "report.json")
@@ -37,7 +37,7 @@ def run(gitleaks: str, repo: str) -> int:
                     "--redact",
                     "--no-banner",
                     "--no-color",
-                    "--log-opts=HEAD",
+                    "--log-opts=" + log_opts,
                     "--report-format",
                     "json",
                     "--report-path",
@@ -89,8 +89,13 @@ def main() -> int:
     ap.add_argument(
         "--repo", default=".", help="repository to scan (default: current directory)"
     )
+    ap.add_argument(
+        "--log-opts",
+        default="HEAD",
+        help='git log options naming the commits to scan, e.g. "A..B" (default: HEAD, its whole history)',
+    )
     args = ap.parse_args()
-    return run(args.gitleaks, args.repo)
+    return run(args.gitleaks, args.repo, args.log_opts)
 
 
 if __name__ == "__main__":
