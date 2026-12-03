@@ -1,0 +1,535 @@
+//! Fixture format v0 (`den-dash/fixture@0`): an installation described as data.
+//!
+//! The sample household and sample lab ship in this format (`fixtures/`), and the setup page or
+//! `--fixture` loads one into a fresh database. The rules `validate` checks are the ones
+//! `fixtures/README.md` documents, so a fixture the core accepts is one the fixture tests accept.
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+pub const FORMAT_V0: &str = "den-dash/fixture@0";
+
+/// The card kinds format v0 knows. Packs bring more in a later format.
+pub const CARD_KINDS: &[&str] = &["clock", "list"];
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fixture {
+    pub format: String,
+    pub kind: InstallKind,
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub places: Vec<Place>,
+    #[serde(default)]
+    pub people: Vec<Person>,
+    #[serde(default)]
+    pub displays: Vec<Display>,
+    #[serde(default)]
+    pub lists: Vec<List>,
+    #[serde(default)]
+    pub machines: Vec<Machine>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InstallKind {
+    Household,
+    Lab,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    pub id: String,
+    pub name: String,
+}
+
+/// An actor (D17): a person, or a service actor such as an agent or a robot.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    pub role: Role,
+    /// Only for `role = "service"`: what kind of service actor it is.
+    #[serde(default)]
+    pub kind: Option<ServiceKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Adult,
+    Child,
+    Guest,
+    Service,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Adult => "adult",
+            Role::Child => "child",
+            Role::Guest => "guest",
+            Role::Service => "service",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServiceKind {
+    Agent,
+    Robot,
+}
+
+impl ServiceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ServiceKind::Agent => "agent",
+            ServiceKind::Robot => "robot",
+        }
+    }
+}
+
+/// A display (D32): a named screen with a place, a profile, an audience and its scenes.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Display {
+    pub id: String,
+    pub name: String,
+    pub place: String,
+    pub purpose: String,
+    pub home_scene: String,
+    pub safe_mode: bool,
+    pub profile: Profile,
+    pub audience: Audience,
+    pub scenes: Vec<Scene>,
+}
+
+/// A screen profile (D12).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub width: u32,
+    pub height: u32,
+    pub orientation: Orientation,
+    pub input: Input,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Orientation {
+    Landscape,
+    Portrait,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Input {
+    Touch,
+    Remote,
+    None,
+    EPaper,
+}
+
+/// Which roles may see a display and act on it (D32, D37).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Audience {
+    #[serde(default)]
+    pub see: Vec<Role>,
+    #[serde(default)]
+    pub act: Vec<Role>,
+}
+
+/// A scene (D33): one full-screen layout, a grid with cards placed on it (D12).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scene {
+    pub id: String,
+    pub name: String,
+    pub grid: Grid,
+    #[serde(default)]
+    pub cards: Vec<Card>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grid {
+    pub columns: u32,
+    pub rows: u32,
+}
+
+/// A card on a scene's grid. `x`/`y` is the top-left cell (0-based), `w`/`h` the size in cells.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Card {
+    pub id: String,
+    pub kind: String,
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    #[serde(default = "empty_settings")]
+    pub settings: serde_json::Value,
+}
+
+fn empty_settings() -> serde_json::Value {
+    serde_json::Value::Object(Default::default())
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct List {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub items: Vec<ListItem>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListItem {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Machine {
+    pub id: String,
+    pub hostname: String,
+    pub address: String,
+    pub role: String,
+}
+
+/// Parse a fixture and check it with [`Fixture::validate`].
+pub fn parse(text: &str) -> Result<Fixture, String> {
+    let fixture: Fixture = toml::from_str(text).map_err(|e| format!("not a valid fixture: {e}"))?;
+    fixture.validate()?;
+    Ok(fixture)
+}
+
+impl Fixture {
+    /// Check the rules `fixtures/README.md` documents. Returns every problem found, joined.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut errs: Vec<String> = Vec::new();
+        if self.format != FORMAT_V0 {
+            errs.push(format!("format must be \"{FORMAT_V0}\""));
+        }
+
+        let place_ids = unique_ids("place", self.places.iter().map(|p| &p.id), &mut errs);
+        let person_ids = unique_ids("person", self.people.iter().map(|p| &p.id), &mut errs);
+        let list_ids = unique_ids("list", self.lists.iter().map(|l| &l.id), &mut errs);
+        let machine_ids = unique_ids("machine", self.machines.iter().map(|m| &m.id), &mut errs);
+        unique_ids("display", self.displays.iter().map(|d| &d.id), &mut errs);
+
+        for p in &self.people {
+            match (p.role, p.kind) {
+                (Role::Service, None) => errs.push(format!(
+                    "person {}: a service actor needs kind = \"agent\" or \"robot\"",
+                    p.id
+                )),
+                (r, Some(_)) if r != Role::Service => {
+                    errs.push(format!("person {}: only service actors have a kind", p.id))
+                }
+                _ => {}
+            }
+        }
+
+        for d in &self.displays {
+            if !place_ids.contains(d.place.as_str()) {
+                errs.push(format!("display {}: unknown place {}", d.id, d.place));
+            }
+            if d.purpose.trim().is_empty() {
+                errs.push(format!("display {}: purpose is empty", d.id));
+            }
+            let p = &d.profile;
+            if p.width == 0 || p.height == 0 {
+                errs.push(format!(
+                    "display {}: width and height must be above 0",
+                    d.id
+                ));
+            } else if matches!(p.orientation, Orientation::Landscape) != (p.width >= p.height) {
+                errs.push(format!(
+                    "display {}: orientation does not match {}x{}",
+                    d.id, p.width, p.height
+                ));
+            }
+            // Acting on a display implies seeing it (D37).
+            if let Some(r) = d.audience.act.iter().find(|r| !d.audience.see.contains(r)) {
+                errs.push(format!(
+                    "display {}: role {} may act but not see",
+                    d.id,
+                    r.as_str()
+                ));
+            }
+            let scene_ids = unique_ids(
+                &format!("scene in display {}", d.id),
+                d.scenes.iter().map(|s| &s.id),
+                &mut errs,
+            );
+            if !scene_ids.contains(d.home_scene.as_str()) {
+                errs.push(format!(
+                    "display {}: unknown home scene {}",
+                    d.id, d.home_scene
+                ));
+            }
+            for s in &d.scenes {
+                let where_ = format!("display {} scene {}", d.id, s.id);
+                if s.grid.columns == 0 || s.grid.rows == 0 {
+                    errs.push(format!(
+                        "{where_}: the grid needs at least one column and one row"
+                    ));
+                }
+                if s.cards.is_empty() {
+                    errs.push(format!("{where_}: no cards"));
+                }
+                unique_ids(
+                    &format!("card in {where_}"),
+                    s.cards.iter().map(|c| &c.id),
+                    &mut errs,
+                );
+                for (i, c) in s.cards.iter().enumerate() {
+                    if !CARD_KINDS.contains(&c.kind.as_str()) {
+                        errs.push(format!(
+                            "{where_} card {}: kind must be one of {}",
+                            c.id,
+                            CARD_KINDS.join(", ")
+                        ));
+                    }
+                    if c.w == 0 || c.h == 0 {
+                        errs.push(format!("{where_} card {}: size must be at least 1x1", c.id));
+                    }
+                    // u64 so an absurd x + w can't overflow.
+                    if u64::from(c.x) + u64::from(c.w) > u64::from(s.grid.columns)
+                        || u64::from(c.y) + u64::from(c.h) > u64::from(s.grid.rows)
+                    {
+                        errs.push(format!("{where_} card {}: outside the grid", c.id));
+                    }
+                    for other in &s.cards[..i] {
+                        if overlaps(c, other) {
+                            errs.push(format!("{where_}: cards {} and {} overlap", other.id, c.id));
+                        }
+                    }
+                    // A list card must name an existing list.
+                    if c.kind == "list" {
+                        match c.settings.get("list").and_then(|v| v.as_str()) {
+                            None => errs.push(format!(
+                                "{where_} card {}: a list card needs settings.list",
+                                c.id
+                            )),
+                            Some(list) if !list_ids.contains(list) => {
+                                errs.push(format!("{where_} card {}: unknown list {list}", c.id))
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                }
+            }
+        }
+
+        for l in &self.lists {
+            for item in &l.items {
+                if item.text.trim().is_empty() {
+                    errs.push(format!("list {}: an item has no text", l.id));
+                }
+                if let Some(p) = &item.person
+                    && !person_ids.contains(p.as_str())
+                {
+                    errs.push(format!("list {}: unknown person {p}", l.id));
+                }
+                if let Some(m) = &item.machine
+                    && !machine_ids.contains(m.as_str())
+                {
+                    errs.push(format!("list {}: unknown machine {m}", l.id));
+                }
+            }
+        }
+
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs.join("; "))
+        }
+    }
+}
+
+fn unique_ids<'a>(
+    what: &str,
+    ids: impl Iterator<Item = &'a String>,
+    errs: &mut Vec<String>,
+) -> HashSet<&'a str> {
+    let mut seen = HashSet::new();
+    for id in ids {
+        if id.is_empty() {
+            errs.push(format!("{what}: empty id"));
+        } else if !seen.insert(id.as_str()) {
+            errs.push(format!("{what}: duplicate id {id}"));
+        }
+    }
+    seen
+}
+
+fn overlaps(a: &Card, b: &Card) -> bool {
+    let (ax2, ay2) = (
+        u64::from(a.x) + u64::from(a.w),
+        u64::from(a.y) + u64::from(a.h),
+    );
+    let (bx2, by2) = (
+        u64::from(b.x) + u64::from(b.w),
+        u64::from(b.y) + u64::from(b.h),
+    );
+    u64::from(a.x) < bx2 && u64::from(b.x) < ax2 && u64::from(a.y) < by2 && u64::from(b.y) < ay2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stub() -> Fixture {
+        parse(crate::samples::SAMPLE_HOUSEHOLD).expect("the sample household is valid")
+    }
+
+    #[test]
+    fn both_samples_are_valid_with_two_displays_of_two_scenes() {
+        for (id, _, text) in crate::samples::SAMPLES {
+            let f = parse(text).unwrap_or_else(|e| panic!("{id}: {e}"));
+            assert_eq!(&f.id, id);
+            assert!(f.displays.len() >= 2, "{id}");
+            assert!(f.displays.iter().all(|d| d.scenes.len() >= 2), "{id}");
+        }
+    }
+
+    #[test]
+    fn rejects_overlapping_cards_and_cards_outside_the_grid() {
+        let mut f = stub();
+        let scene = &mut f.displays[0].scenes[0];
+        let mut copy = scene.cards[0].clone();
+        copy.id = "copy".into();
+        scene.cards.push(copy);
+        let err = f.validate().unwrap_err();
+        assert!(err.contains("overlap"), "{err}");
+
+        let mut f = stub();
+        let scene = &mut f.displays[0].scenes[0];
+        scene.cards[0].x = scene.grid.columns;
+        assert!(f.validate().unwrap_err().contains("outside the grid"));
+    }
+
+    #[test]
+    fn rejects_dangling_references() {
+        let mut f = stub();
+        f.displays[0].home_scene = "nowhere".into();
+        f.displays[1].place = "nowhere".into();
+        let err = f.validate().unwrap_err();
+        assert!(err.contains("unknown home scene"), "{err}");
+        assert!(err.contains("unknown place"), "{err}");
+    }
+
+    #[test]
+    fn rejects_unknown_fields_and_wrong_format() {
+        let text = crate::samples::SAMPLE_HOUSEHOLD
+            .replace("locale = \"en\"", "locale = \"en\"\ncolour = \"red\"");
+        assert!(parse(&text).unwrap_err().contains("not a valid fixture"));
+        let text = crate::samples::SAMPLE_HOUSEHOLD.replace(FORMAT_V0, "den-dash/fixture@9");
+        assert!(parse(&text).unwrap_err().contains("format must be"));
+    }
+
+    #[test]
+    fn service_actors_need_a_kind_and_only_they_have_one() {
+        let mut f = stub();
+        let p = f
+            .people
+            .iter_mut()
+            .find(|p| p.role == Role::Service)
+            .unwrap();
+        p.kind = None;
+        assert!(
+            f.validate()
+                .unwrap_err()
+                .contains("service actor needs kind")
+        );
+    }
+
+    fn lab() -> Fixture {
+        parse(crate::samples::SAMPLE_LAB).expect("the sample lab is valid")
+    }
+
+    fn rejects(f: &Fixture, needle: &str) {
+        let err = f.validate().expect_err("the change must be rejected");
+        assert!(err.contains(needle), "expected {needle:?} in: {err}");
+    }
+
+    // The functional rules the fixture tests (.github/scripts/test_fixtures.py) enforce; each
+    // mutation here is one they reject too.
+
+    #[test]
+    fn rejects_a_role_that_may_act_but_not_see() {
+        let mut f = lab();
+        f.displays[0].audience.act = vec![Role::Guest];
+        f.displays[0].audience.see = vec![Role::Adult, Role::Service];
+        rejects(&f, "may act but not see");
+    }
+
+    #[test]
+    fn a_list_card_must_name_a_list() {
+        let mut f = lab();
+        let card = f.displays[0].scenes[0]
+            .cards
+            .iter_mut()
+            .find(|c| c.kind == "list")
+            .unwrap();
+        card.settings = serde_json::json!({});
+        rejects(&f, "a list card needs settings.list");
+    }
+
+    #[test]
+    fn rejects_zero_sizes_and_a_wrong_orientation() {
+        let mut f = lab();
+        f.displays[0].profile.width = 0;
+        rejects(&f, "width and height must be above 0");
+
+        let mut f = lab();
+        let p = &mut f.displays[0].profile;
+        std::mem::swap(&mut p.width, &mut p.height);
+        if p.width == p.height {
+            p.width -= 1;
+        }
+        rejects(&f, "orientation does not match");
+    }
+
+    #[test]
+    fn rejects_empty_scenes_unknown_card_kinds_empty_items_and_purpose() {
+        let mut f = stub();
+        f.displays[0].scenes[1].cards.clear();
+        rejects(&f, "no cards");
+
+        let mut f = stub();
+        f.displays[0].scenes[0].cards[0].kind = "weather".into();
+        rejects(&f, "kind must be one of");
+
+        let mut f = stub();
+        f.lists[0].items[0].text = " ".into();
+        rejects(&f, "has no text");
+
+        let mut f = stub();
+        f.displays[0].purpose = String::new();
+        rejects(&f, "purpose is empty");
+    }
+
+    #[test]
+    fn safe_mode_must_be_given() {
+        let text = crate::samples::SAMPLE_HOUSEHOLD.replacen("safe_mode = true", "", 1);
+        assert!(parse(&text).unwrap_err().contains("safe_mode"));
+    }
+}
