@@ -8,10 +8,71 @@
 use crate::fixture::{self, Fixture, Role};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 const SCHEMA_VERSION: i64 = 1;
+
+/// The database file's name inside the data directory.
+pub const DB_FILE: &str = "den-dash.db";
+
+/// Make the data directory and the database file private to this user, and return the database
+/// path. It holds everyone's details, so on Unix the directory must end up `0700` and the database
+/// (with SQLite's `-wal` and `-shm` files) `0600`, whether or not they existed before: an existing
+/// directory or file with group or other access is tightened, and if that isn't possible (say it
+/// belongs to another user) this refuses rather than start with readable data.
+pub fn prepare_data_dir(dir: &Path) -> std::io::Result<PathBuf> {
+    let db = dir.join(DB_FILE);
+    #[cfg(unix)]
+    {
+        use std::fs::{DirBuilder, OpenOptions, Permissions};
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+
+        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        restrict(dir, 0o700)?;
+        // Create the database owner-only, so SQLite never makes it with the process's umask.
+        // SQLite gives its -wal and -shm files the database file's mode.
+        if !db.exists() {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&db)?;
+        }
+        for path in [
+            db.clone(),
+            dir.join(format!("{DB_FILE}-wal")),
+            dir.join(format!("{DB_FILE}-shm")),
+        ] {
+            if path.exists() {
+                restrict(&path, 0o600)?;
+            }
+        }
+
+        fn restrict(path: &Path, mode: u32) -> std::io::Result<()> {
+            let current = std::fs::metadata(path)?.permissions().mode() & 0o777;
+            if current & 0o077 != 0 {
+                std::fs::set_permissions(path, Permissions::from_mode(mode)).map_err(|e| {
+                    std::io::Error::new(
+                        e.kind(),
+                        format!(
+                            "{} is readable by other users ({current:o}) and could not be made \
+                             private: {e}",
+                            path.display()
+                        ),
+                    )
+                })?;
+                tracing::warn!("made {} private ({current:o} -> {mode:o})", path.display());
+            }
+            Ok(())
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)?;
+    }
+    Ok(db)
+}
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE meta (
@@ -668,6 +729,49 @@ mod tests {
                 .is_err()
         );
         assert!(conn.execute("DELETE FROM events", []).is_err());
+    }
+
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_data_dir_and_its_database_are_private() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("nested").join("data");
+        let db = prepare_data_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&db), 0o600);
+
+        // SQLite's write-ahead log, created on the first write, takes the database's mode.
+        let s = Store::open(&db).unwrap();
+        s.install_fixture(&stub(), "setup").unwrap();
+        let wal = dir.join(format!("{DB_FILE}-wal"));
+        assert!(wal.exists());
+        assert_eq!(mode(&wal) & 0o077, 0, "the -wal file is owner-only");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_readable_data_dir_and_database_are_made_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("data");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for name in [DB_FILE.to_string(), format!("{DB_FILE}-wal")] {
+            let p = dir.join(name);
+            std::fs::write(&p, b"").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+
+        let db = prepare_data_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&db), 0o600);
+        assert_eq!(mode(&dir.join(format!("{DB_FILE}-wal"))), 0o600);
     }
 
     #[test]

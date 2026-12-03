@@ -9,6 +9,9 @@ use std::collections::HashSet;
 
 pub const FORMAT_V0: &str = "den-dash/fixture@0";
 
+/// The card kinds format v0 knows. Packs bring more in a later format.
+pub const CARD_KINDS: &[&str] = &["clock", "list"];
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fixture {
@@ -101,10 +104,8 @@ pub struct Display {
     pub id: String,
     pub name: String,
     pub place: String,
-    #[serde(default)]
     pub purpose: String,
     pub home_scene: String,
-    #[serde(default)]
     pub safe_mode: bool,
     pub profile: Profile,
     pub audience: Audience,
@@ -249,6 +250,29 @@ impl Fixture {
             if !place_ids.contains(d.place.as_str()) {
                 errs.push(format!("display {}: unknown place {}", d.id, d.place));
             }
+            if d.purpose.trim().is_empty() {
+                errs.push(format!("display {}: purpose is empty", d.id));
+            }
+            let p = &d.profile;
+            if p.width == 0 || p.height == 0 {
+                errs.push(format!(
+                    "display {}: width and height must be above 0",
+                    d.id
+                ));
+            } else if matches!(p.orientation, Orientation::Landscape) != (p.width >= p.height) {
+                errs.push(format!(
+                    "display {}: orientation does not match {}x{}",
+                    d.id, p.width, p.height
+                ));
+            }
+            // Acting on a display implies seeing it (D37).
+            if let Some(r) = d.audience.act.iter().find(|r| !d.audience.see.contains(r)) {
+                errs.push(format!(
+                    "display {}: role {} may act but not see",
+                    d.id,
+                    r.as_str()
+                ));
+            }
             let scene_ids = unique_ids(
                 &format!("scene in display {}", d.id),
                 d.scenes.iter().map(|s| &s.id),
@@ -267,12 +291,22 @@ impl Fixture {
                         "{where_}: the grid needs at least one column and one row"
                     ));
                 }
+                if s.cards.is_empty() {
+                    errs.push(format!("{where_}: no cards"));
+                }
                 unique_ids(
                     &format!("card in {where_}"),
                     s.cards.iter().map(|c| &c.id),
                     &mut errs,
                 );
                 for (i, c) in s.cards.iter().enumerate() {
+                    if !CARD_KINDS.contains(&c.kind.as_str()) {
+                        errs.push(format!(
+                            "{where_} card {}: kind must be one of {}",
+                            c.id,
+                            CARD_KINDS.join(", ")
+                        ));
+                    }
                     if c.w == 0 || c.h == 0 {
                         errs.push(format!("{where_} card {}: size must be at least 1x1", c.id));
                     }
@@ -287,10 +321,18 @@ impl Fixture {
                             errs.push(format!("{where_}: cards {} and {} overlap", other.id, c.id));
                         }
                     }
-                    if let Some(list) = c.settings.get("list").and_then(|v| v.as_str())
-                        && !list_ids.contains(list)
-                    {
-                        errs.push(format!("{where_} card {}: unknown list {list}", c.id));
+                    // A list card must name an existing list.
+                    if c.kind == "list" {
+                        match c.settings.get("list").and_then(|v| v.as_str()) {
+                            None => errs.push(format!(
+                                "{where_} card {}: a list card needs settings.list",
+                                c.id
+                            )),
+                            Some(list) if !list_ids.contains(list) => {
+                                errs.push(format!("{where_} card {}: unknown list {list}", c.id))
+                            }
+                            Some(_) => {}
+                        }
                     }
                 }
             }
@@ -298,6 +340,9 @@ impl Fixture {
 
         for l in &self.lists {
             for item in &l.items {
+                if item.text.trim().is_empty() {
+                    errs.push(format!("list {}: an item has no text", l.id));
+                }
                 if let Some(p) = &item.person
                     && !person_ids.contains(p.as_str())
                 {
@@ -414,5 +459,77 @@ mod tests {
                 .unwrap_err()
                 .contains("service actor needs kind")
         );
+    }
+
+    fn lab() -> Fixture {
+        parse(crate::samples::SAMPLE_LAB).expect("the sample lab is valid")
+    }
+
+    fn rejects(f: &Fixture, needle: &str) {
+        let err = f.validate().expect_err("the change must be rejected");
+        assert!(err.contains(needle), "expected {needle:?} in: {err}");
+    }
+
+    // The functional rules the fixture tests (.github/scripts/test_fixtures.py) enforce; each
+    // mutation here is one they reject too.
+
+    #[test]
+    fn rejects_a_role_that_may_act_but_not_see() {
+        let mut f = lab();
+        f.displays[0].audience.act = vec![Role::Guest];
+        f.displays[0].audience.see = vec![Role::Adult, Role::Service];
+        rejects(&f, "may act but not see");
+    }
+
+    #[test]
+    fn a_list_card_must_name_a_list() {
+        let mut f = lab();
+        let card = f.displays[0].scenes[0]
+            .cards
+            .iter_mut()
+            .find(|c| c.kind == "list")
+            .unwrap();
+        card.settings = serde_json::json!({});
+        rejects(&f, "a list card needs settings.list");
+    }
+
+    #[test]
+    fn rejects_zero_sizes_and_a_wrong_orientation() {
+        let mut f = lab();
+        f.displays[0].profile.width = 0;
+        rejects(&f, "width and height must be above 0");
+
+        let mut f = lab();
+        let p = &mut f.displays[0].profile;
+        std::mem::swap(&mut p.width, &mut p.height);
+        if p.width == p.height {
+            p.width -= 1;
+        }
+        rejects(&f, "orientation does not match");
+    }
+
+    #[test]
+    fn rejects_empty_scenes_unknown_card_kinds_empty_items_and_purpose() {
+        let mut f = stub();
+        f.displays[0].scenes[1].cards.clear();
+        rejects(&f, "no cards");
+
+        let mut f = stub();
+        f.displays[0].scenes[0].cards[0].kind = "weather".into();
+        rejects(&f, "kind must be one of");
+
+        let mut f = stub();
+        f.lists[0].items[0].text = " ".into();
+        rejects(&f, "has no text");
+
+        let mut f = stub();
+        f.displays[0].purpose = String::new();
+        rejects(&f, "purpose is empty");
+    }
+
+    #[test]
+    fn safe_mode_must_be_given() {
+        let text = crate::samples::SAMPLE_HOUSEHOLD.replacen("safe_mode = true", "", 1);
+        assert!(parse(&text).unwrap_err().contains("safe_mode"));
     }
 }

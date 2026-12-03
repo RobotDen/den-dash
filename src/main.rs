@@ -37,8 +37,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
     let args = Args::parse();
 
-    create_private_dir(&args.data_dir)?;
-    let db_path = args.data_dir.join("den-dash.db");
+    let db_path = den_dash::store::prepare_data_dir(&args.data_dir)
+        .map_err(|e| format!("preparing data directory {}: {e}", args.data_dir.display()))?;
     let store = Store::open(&db_path).map_err(|e| format!("opening {}: {e}", db_path.display()))?;
 
     let mut setup_code = None;
@@ -77,22 +77,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     tracing::info!("stopped");
     Ok(())
-}
-
-/// The data directory holds every person's details, so only its owner may read it.
-fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::create_dir_all(dir)
-    }
 }
 
 /// Stop on Ctrl-C, or on SIGTERM as sent by systemd and Kubernetes.
