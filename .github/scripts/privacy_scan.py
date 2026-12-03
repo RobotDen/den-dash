@@ -4,11 +4,12 @@
 Fails when it finds a private-range IP literal or a hostname outside the example domains in:
   --files            every tracked file at HEAD (contents and paths)
   --range A..B       every line added, every added path and every commit message in a git revision range
-  --text-env NAME    the text in an environment variable (CI passes the pull request title and body)
+  --pr-event         the title and body of the pull request in $GITHUB_EVENT_PATH (GitHub Actions)
 
 Findings name the place and the kind of problem but never print the matched value, so a finding
 cannot leak the value into a public CI log. A file path that itself contains a finding is printed
-with that part redacted too. Standard library only; Python 3.9+.
+with that part redacted too. Pull request text is read from the event file, never passed through a
+step's env (Actions prints step env verbatim in the log). Standard library only; Python 3.9+.
 
 Escape hatches, both visible in review:
   .github/privacy-scan-allow.txt     public hostnames the project needs (".domain" allows subdomains)
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import json
 import os
 import re
 import subprocess
@@ -243,6 +245,21 @@ def scan_range(rev_range: str) -> List[Finding]:
     return out
 
 
+def scan_pr_event(event_path: str) -> List[Finding]:
+    """Title and body of the pull request in a GitHub Actions event file."""
+    if not event_path or not Path(event_path).is_file():
+        raise SystemExit(
+            "privacy-scan: --pr-event needs GITHUB_EVENT_PATH to name the event file"
+        )
+    pr = (
+        json.loads(Path(event_path).read_text(encoding="utf-8")).get("pull_request")
+        or {}
+    )
+    out = scan_text("pull request title", pr.get("title") or "")
+    out += scan_text("pull request description", pr.get("body") or "")
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -258,23 +275,21 @@ def main() -> int:
         help="scan a git revision range",
     )
     ap.add_argument(
-        "--text-env",
-        dest="text_envs",
-        action="append",
-        default=[],
-        help="scan an environment variable",
+        "--pr-event",
+        action="store_true",
+        help="scan the pull request title and body from $GITHUB_EVENT_PATH",
     )
     args = ap.parse_args()
-    if not (args.files or args.ranges or args.text_envs):
-        ap.error("nothing to scan: give --files, --range or --text-env")
+    if not (args.files or args.ranges or args.pr_event):
+        ap.error("nothing to scan: give --files, --range or --pr-event")
 
     findings = []
     if args.files:
         findings += scan_files()
     for r in args.ranges:
         findings += scan_range(r)
-    for var in args.text_envs:
-        findings += scan_text("env " + var, os.environ.get(var, ""))
+    if args.pr_event:
+        findings += scan_pr_event(os.environ.get("GITHUB_EVENT_PATH", ""))
 
     in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
     for where, problem in findings:

@@ -3,6 +3,7 @@
 Private-looking values are assembled at run time, so this file passes the scan it tests.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -119,7 +120,19 @@ class EndToEnd(unittest.TestCase):
             Path(repo, PRIVATE_HOST + ".txt").write_text("clean\n")
             git("add", ".")
             git("commit", "-q", "-m", "add " + PUBLIC_HOST)
-            for args in (["--files"], ["--range", "HEAD~1..HEAD"]):
+            event = Path(repo, "event.json")
+            event.write_text(
+                json.dumps(
+                    {
+                        "pull_request": {
+                            "title": "t " + PUBLIC_HOST,
+                            "body": "b\n" + PRIVATE_IP,
+                        }
+                    }
+                )
+            )
+            os.environ["GITHUB_EVENT_PATH"] = str(event)
+            for args in (["--files"], ["--range", "HEAD~1..HEAD"], ["--pr-event"]):
                 r = self.run_scan(repo, *args)
                 out = r.stdout + r.stderr
                 self.assertEqual(r.returncode, 1, args)
