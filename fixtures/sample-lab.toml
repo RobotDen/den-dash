@@ -1,0 +1,217 @@
+# Den Dash sample lab. Everything here is invented: the people, the machines, their names and their addresses.
+# Hostnames use the reserved .example suffix and addresses come from the documentation ranges (192.0.2.0/24,
+# 198.51.100.0/24). Fixture format v0 (see fixtures/README.md).
+
+format = "den-dash/fixture@0"
+kind = "lab"
+id = "sample-lab"
+name = "The Sample Lab"
+timezone = "Etc/UTC"
+locale = "en"
+
+# --- places -------------------------------------------------------------------------------------------------------
+
+[[places]]
+id = "server-shelf"
+name = "Server shelf"
+
+[[places]]
+id = "workbench"
+name = "Workbench"
+
+# --- people and other actors (D17) -------------------------------------------------------------------------------
+
+[[people]]
+id = "sam"
+name = "Sam"
+role = "adult"
+
+[[people]]
+id = "noor"
+name = "Noor"
+role = "adult"
+
+[[people]]
+id = "visitor"
+name = "Visitor"
+role = "guest"
+
+[[people]]
+id = "build-agent"
+name = "Build agent"
+role = "service"
+kind = "agent"          # runs jobs and reports through the same grants and log as everyone else (D18)
+
+[[people]]
+id = "arm-01"
+name = "Bench arm"
+role = "service"
+kind = "robot"          # an embodied actor: a first-class actor with granted capabilities (D17, D22)
+
+# --- displays (D32 to D37) ---------------------------------------------------------------------------------------
+
+[[displays]]
+id = "shelf-screen"
+name = "Server shelf screen"
+place = "server-shelf"
+purpose = "What the machines are doing and what to do when one of them is not."
+home_scene = "overview"
+safe_mode = true
+
+[displays.profile]
+width = 1920
+height = 1080
+orientation = "landscape"
+input = "none"
+
+[displays.audience]
+see = ["adult", "service"]
+act = []
+
+[[displays.scenes]]
+id = "overview"
+name = "Overview"
+grid = { columns = 12, rows = 8 }
+cards = [
+  { id = "clock", kind = "clock", x = 0, y = 0, w = 3, h = 2, settings = { hour_cycle = "24h", show_date = true } },
+  { id = "machines", kind = "list", x = 3, y = 0, w = 9, h = 5, settings = { list = "machines" } },
+  { id = "jobs", kind = "list", x = 0, y = 2, w = 3, h = 6, settings = { list = "jobs" } },
+  { id = "runbook", kind = "list", x = 3, y = 5, w = 9, h = 3, settings = { list = "runbook" } },
+]
+
+[[displays.scenes]]
+id = "incident"
+name = "Incident"
+grid = { columns = 12, rows = 8 }
+cards = [
+  { id = "alerts", kind = "list", x = 0, y = 0, w = 8, h = 8, settings = { list = "alerts" } },
+  { id = "clock", kind = "clock", x = 8, y = 0, w = 4, h = 2, settings = { hour_cycle = "24h", show_date = false } },
+  { id = "runbook", kind = "list", x = 8, y = 2, w = 4, h = 6, settings = { list = "runbook" } },
+]
+
+[[displays]]
+id = "bench-tablet"
+name = "Workbench tablet"
+place = "workbench"
+purpose = "The bench at hand: today's experiment steps and the arm's checklist."
+home_scene = "bench"
+safe_mode = false
+
+[displays.profile]
+width = 800
+height = 1280
+orientation = "portrait"
+input = "touch"
+
+[displays.audience]
+see = ["adult", "guest", "service"]
+act = ["adult"]
+
+[[displays.scenes]]
+id = "bench"
+name = "Bench"
+grid = { columns = 4, rows = 8 }
+cards = [
+  { id = "clock", kind = "clock", x = 0, y = 0, w = 4, h = 1, settings = { hour_cycle = "24h", show_date = true } },
+  { id = "experiment", kind = "list", x = 0, y = 1, w = 4, h = 4, settings = { list = "experiment" } },
+  { id = "arm-checklist", kind = "list", x = 0, y = 5, w = 4, h = 3, settings = { list = "arm-checklist" } },
+]
+
+[[displays.scenes]]
+id = "visitor"
+name = "Visitor"
+grid = { columns = 4, rows = 8 }
+cards = [
+  { id = "clock", kind = "clock", x = 0, y = 0, w = 4, h = 3, settings = { hour_cycle = "24h", show_date = true } },
+  { id = "safety", kind = "list", x = 0, y = 3, w = 4, h = 5, settings = { list = "safety" } },
+]
+
+# --- machines (inventory for lab cards; invented names and documentation addresses only) ---------------------------
+
+[[machines]]
+id = "atlas"
+hostname = "atlas.sample-lab.example"
+address = "192.0.2.10"
+role = "GPU worker"
+
+[[machines]]
+id = "birch"
+hostname = "birch.sample-lab.example"
+address = "192.0.2.11"
+role = "GPU worker"
+
+[[machines]]
+id = "cedar"
+hostname = "cedar.sample-lab.example"
+address = "192.0.2.20"
+role = "storage"
+
+[[machines]]
+id = "dune"
+hostname = "dune.sample-lab.example"
+address = "198.51.100.5"
+role = "build runner"
+
+# --- lists (static content for the list card) ---------------------------------------------------------------------
+
+[[lists]]
+id = "machines"
+name = "Machines"
+items = [
+  { text = "atlas: GPU worker, training run 3 of 5", machine = "atlas" },
+  { text = "birch: GPU worker, idle", machine = "birch" },
+  { text = "cedar: storage, 71% used", machine = "cedar" },
+  { text = "dune: build runner, 2 jobs queued", machine = "dune" },
+]
+
+[[lists]]
+id = "jobs"
+name = "Jobs"
+items = [
+  { text = "Nightly image build", person = "build-agent" },
+  { text = "Dataset checksum sweep", person = "build-agent" },
+  { text = "Arm calibration replay", person = "arm-01" },
+]
+
+[[lists]]
+id = "alerts"
+name = "Open alerts"
+items = [
+  { text = "cedar: disk above 70%", machine = "cedar" },
+  { text = "atlas: fan speed high", machine = "atlas" },
+]
+
+[[lists]]
+id = "runbook"
+name = "Runbook"
+items = [
+  { text = "Disk filling: prune old checkpoints on cedar first" },
+  { text = "GPU worker unresponsive: drain it, then power-cycle" },
+  { text = "Build queue stuck: restart the runner on dune" },
+]
+
+[[lists]]
+id = "experiment"
+name = "Today's experiment"
+items = [
+  { text = "Warm up the arm (5 minutes)", person = "noor" },
+  { text = "Run grasp trial set B", person = "arm-01" },
+  { text = "Log the results", person = "sam" },
+]
+
+[[lists]]
+id = "arm-checklist"
+name = "Arm checklist"
+items = [
+  { text = "Workspace clear" },
+  { text = "Emergency stop within reach" },
+  { text = "Gripper pads checked" },
+]
+
+[[lists]]
+id = "safety"
+name = "For visitors"
+items = [
+  { text = "Stay behind the yellow line while the arm moves" },
+  { text = "Ask Sam or Noor before touching the bench" },
+]
