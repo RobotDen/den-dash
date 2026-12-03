@@ -1,0 +1,7 @@
+# Public hostnames the project may name. One per line; a leading "." allows every subdomain.
+# Example domains (example.com/.net/.org, *.example, *.test, *.invalid, *.localhost) are always allowed.
+# Adding a line here is a reviewed change: say in the pull request why the project needs the name.
+.apache.org
+github.com
+.github.com
+.githubusercontent.com
