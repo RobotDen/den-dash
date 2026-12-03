@@ -62,6 +62,65 @@ class SecretScanOutput(unittest.TestCase):
             for raw in (key, PRIVATE_HOST, PRIVATE_IP):
                 self.assertNotIn(raw, out)
 
+    def _repo_with(self, repo, files):
+        def git(*a):
+            subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
+
+        git("init", "-q", "-b", "main")
+        git("config", "user.email", "test@example.com")
+        git("config", "user.name", "test")
+        for name, text in files.items():
+            Path(repo, name).write_text(text)
+        git("add", ".")
+        git("commit", "-q", "-m", "fixture")
+
+    def _scan(self, repo):
+        env = dict(os.environ, GITHUB_ACTIONS="true")
+        r = subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "secret_scan.py"),
+                "--gitleaks",
+                GITLEAKS,
+                "--repo",
+                repo,
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        return r.returncode, r.stdout + r.stderr
+
+    def test_gitleaks_error_output_is_withheld(self):
+        # An invalid repository config makes gitleaks fail and quote it; that must not be printed.
+        cfg = '[[rules]]\nid = "x"\nregex = \'(' + PRIVATE_HOST + "'\n"
+        with tempfile.TemporaryDirectory() as repo:
+            self._repo_with(repo, {".gitleaks.toml": cfg, "README.md": "clean\n"})
+            code, out = self._scan(repo)
+            self.assertNotIn(code, (0, 1), out)
+            self.assertIn("withheld", out)
+            self.assertNotIn(PRIVATE_HOST, out)
+
+    def test_custom_rule_id_is_redacted(self):
+        # A repository can name its own rules; a private name in a rule id must not reach the log.
+        rule_id = "rule-" + PRIVATE_HOST
+        cfg = (
+            "[extend]\nuseDefault = true\n\n[[rules]]\n"
+            + 'id = "'
+            + rule_id
+            + '"\n'
+            + "regex = '''zz-planted-[0-9]{6}'''\n"
+        )
+        with tempfile.TemporaryDirectory() as repo:
+            self._repo_with(
+                repo,
+                {".gitleaks.toml": cfg, "notes.txt": "token zz-planted-" + "123456\n"},
+            )
+            code, out = self._scan(repo)
+            self.assertEqual(code, 1, out)
+            self.assertIn("::error title=secret-scan::", out)
+            self.assertNotIn(PRIVATE_HOST, out)
+
     def test_clean_repo_passes(self):
         with tempfile.TemporaryDirectory() as repo:
             subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
