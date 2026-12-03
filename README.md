@@ -5,6 +5,28 @@ board in the dining room, a console next to the rack, an e-paper glance by the d
 display, each with its own people, scenes and cards, and runs on a Raspberry Pi or in a Kubernetes cluster without
 a database or language runtime to install. Almost everything beyond a small core is a plugin: themes and layouts
 are data-only packs, cards and integrations with real logic run as sandboxed WebAssembly components, and agents
-and larger systems connect from outside through the same permissioned API. The project is at its very start; there
-is nothing to install yet. It is licensed under Apache-2.0, and contributions are welcome under the rules in
-[CONTRIBUTING.md](CONTRIBUTING.md).
+and larger systems connect from outside through the same permissioned API. The project is at its very start: what
+exists is the core skeleton below. It is licensed under Apache-2.0, and contributions are welcome under the rules
+in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Trying the skeleton
+
+The core is one Rust binary with an embedded SQLite database. With Rust 1.89 or newer:
+
+```sh
+cargo run --release
+```
+
+It listens on `127.0.0.1:8080` and prints a one-time setup code. Open `http://127.0.0.1:8080/setup`, enter the
+code, and start from the invented sample household, the sample lab, or an empty install. Each display then has its
+own page at `/d/<display>`, with its scenes one click apart.
+
+| Setting | Flag | Environment |
+|---|---|---|
+| Address to listen on; use `0.0.0.0:8080` to reach it from other screens | `--listen` | `DEN_DASH_LISTEN` |
+| Directory for the database | `--data-dir` | `DEN_DASH_DATA_DIR` |
+| Set up a fresh install without the setup page, from a fixture file or `sample-household` / `sample-lab` | `--fixture` | `DEN_DASH_FIXTURE` |
+
+`/healthz` and `/readyz` are the liveness and readiness probes. Nothing can be changed after setup yet, and the
+pages and the read-only API at `/api/v0/` have no sign-in: changes arrive together with pairing codes, PINs and
+tokens. Until then, keep the default address or put it on a network you trust.

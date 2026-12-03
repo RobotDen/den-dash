@@ -27,8 +27,11 @@ keeping private detail out of a public repository as much as about code.
 |---|---|
 | `secret-scan` | API keys, tokens, private keys and other credentials, across the full history of the change ([gitleaks](https://github.com/gitleaks/gitleaks)) |
 | `privacy-scan` | private-range IP literals (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, IPv6 `fc00::/7`) and hostnames outside the example domains, in the files, in every added line and commit message of the pull request, and in its title and description |
+| `fmt, clippy, test` | unformatted code, any compiler or Clippy warning, failing tests |
+| `MSRV (1.89)` | code or dependencies that need a newer Rust than the stated minimum |
+| `cargo deny`, `cargo audit` | dependencies with a RustSec advisory, a licence outside `deny.toml`'s list, or a source other than crates.io |
 
-Both report the file and line but never echo the matched value (a file name that itself contains one is redacted
+The two privacy checks report the file and line but never echo the matched value (a file name that itself contains one is redacted
 too), so a finding does not leak into the CI log. The hostname check is a heuristic: it knows common public
 suffixes and internal-only ones such as `.lan`, `.local` and `.internal`, so it catches the usual mistakes, not
 every possible name. Review still matters.
@@ -69,6 +72,15 @@ python3 .github/scripts/secret_scan.py --gitleaks "$(command -v gitleaks)"   # s
 
 The secret-scan self-tests run a real gitleaks and are skipped when `GITLEAKS_BIN` is unset and gitleaks is not on
 `PATH`.
+
+The core is Rust (1.89 or newer). CI runs these on every pull request; run them before you push:
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo deny check advisories bans licenses sources   # if cargo-deny is installed; CI always runs it
+```
 
 ## Reporting a security problem
 

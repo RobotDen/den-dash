@@ -1,0 +1,197 @@
+//! The HTTP surface, driven through the router as a browser or a probe would.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use den_dash::store::Store;
+use den_dash::web::{self, AppState};
+use http_body_util::BodyExt;
+use tower::ServiceExt;
+
+const CODE: &str = "ABCDE-FGH23";
+
+fn app() -> Router {
+    web::router(AppState::new(
+        Store::open_in_memory().unwrap(),
+        Some(CODE.into()),
+    ))
+}
+
+async fn get(app: &Router, uri: &str) -> (StatusCode, String, Option<String>) {
+    let res = app
+        .clone()
+        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let location = res
+        .headers()
+        .get(header::LOCATION)
+        .map(|v| v.to_str().unwrap().to_string());
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        String::from_utf8_lossy(&body).into_owned(),
+        location,
+    )
+}
+
+async fn post_setup(app: &Router, form: &str) -> (StatusCode, String) {
+    let res = app
+        .clone()
+        .oneshot(
+            Request::post("/setup")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(form.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8_lossy(&body).into_owned())
+}
+
+#[tokio::test]
+async fn health_endpoints_answer_before_setup() {
+    let app = app();
+    assert_eq!(get(&app, "/healthz").await.0, StatusCode::OK);
+    assert_eq!(get(&app, "/readyz").await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn first_run_redirects_to_the_setup_page() {
+    let app = app();
+    let (status, _, location) = get(&app, "/").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/setup"));
+    let (status, body, _) = get(&app, "/setup").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Setup code"));
+    assert!(body.contains("value=\"sample-household\""));
+    assert!(body.contains("value=\"sample-lab\""));
+}
+
+#[tokio::test]
+async fn setup_refuses_a_wrong_code_and_changes_nothing() {
+    let app = app();
+    let (status, body) = post_setup(&app, "code=WRONG-CODE1&start=sample-household").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(body.contains("setup code is not right"));
+    assert_eq!(
+        get(&app, "/").await.0,
+        StatusCode::SEE_OTHER,
+        "still not set up"
+    );
+}
+
+#[tokio::test]
+async fn setup_with_the_sample_household_then_both_displays_and_their_scenes_render() {
+    let app = app();
+    let (status, _) = post_setup(&app, "code=abcde+fgh23&start=sample-household").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+
+    let (status, body, _) = get(&app, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("The Sample Household"));
+    assert!(body.contains("/d/kitchen-panel") && body.contains("/d/hall-glance"));
+
+    // The home scene by default, then every other scene by name.
+    let (status, body, _) = get(&app, "/d/kitchen-panel").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("grid-template-columns: repeat(12, 1fr)"));
+    assert!(
+        body.contains("Feed the cat"),
+        "the chores list card renders its items"
+    );
+    assert!(body.contains("safe mode"));
+    let (status, body, _) = get(&app, "/d/kitchen-panel?scene=night").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("card-clock"));
+    let (status, body, _) = get(&app, "/d/hall-glance?scene=away").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Everyone away"));
+
+    assert_eq!(get(&app, "/d/nowhere").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        get(&app, "/d/kitchen-panel?scene=nowhere").await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn setup_happens_only_once() {
+    let app = app();
+    assert_eq!(
+        post_setup(&app, &format!("code={CODE}&start=sample-lab"))
+            .await
+            .0,
+        StatusCode::SEE_OTHER
+    );
+    // Even with the right code, a second setup is refused and the setup page goes away.
+    let (status, _) = post_setup(&app, &format!("code={CODE}&start=sample-household")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _, location) = get(&app, "/setup").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/"));
+}
+
+#[tokio::test]
+async fn the_api_serves_people_and_displays_as_json() {
+    let app = app();
+    post_setup(&app, &format!("code={CODE}&start=sample-lab")).await;
+
+    let (status, body, _) = get(&app, "/api/v0/people").await;
+    assert_eq!(status, StatusCode::OK);
+    let people: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        people
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["role"] == "service" && p["kind"] == "robot"),
+        "{body}"
+    );
+
+    let (_, body, _) = get(&app, "/api/v0/displays").await;
+    let displays: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(displays.as_array().unwrap().len(), 2);
+
+    let (status, body, _) = get(&app, "/api/v0/displays/shelf-screen").await;
+    assert_eq!(status, StatusCode::OK);
+    let d: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        d["scenes"][0]["layout"]["grid"]["columns"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(
+        get(&app, "/api/v0/displays/nowhere").await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn an_empty_setup_escapes_what_people_type() {
+    let app = app();
+    let (status, _) = post_setup(
+        &app,
+        &format!("code={CODE}&start=empty&install_name=%3Cb%3EHome%3C%2Fb%3E&first_adult=A%22lex"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, body, _) = get(&app, "/").await;
+    assert!(body.contains("&lt;b&gt;Home&lt;/b&gt;"));
+    assert!(!body.contains("<b>Home</b>"));
+    assert!(body.contains("A&quot;lex"));
+}
+
+#[tokio::test]
+async fn an_empty_setup_needs_both_names() {
+    let app = app();
+    let (status, body) =
+        post_setup(&app, &format!("code={CODE}&start=empty&install_name=Home")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("required"));
+}
