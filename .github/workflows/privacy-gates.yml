@@ -37,7 +37,7 @@ jobs:
       - name: Self-test (gitleaks output never reaches the log raw)
         env:
           GITLEAKS_BIN: ${{ runner.temp }}/gitleaks
-        run: python3 -m unittest -v .github/scripts/test_secret_scan.py
+        run: python3 -m unittest discover -v -s .github/scripts -p 'test_secret_scan.py'
       - name: Scan the history of this commit (findings printed redacted)
         # Only the checked-out commit's history: other branches (a closed test PR, say) are not this change.
         # gitleaks' own output can print a finding's path and line; secret_scan.py keeps it out of the log.
