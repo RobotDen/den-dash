@@ -45,6 +45,31 @@ A real public hostname that the project genuinely needs (a dependency's home pag
 private-range IP literal (for example, to prove that Den Dash refuses to fetch from one) marks that line with the
 comment `privacy-scan: allow-private-ip`. The marker exempts IP literals on that line only, never hostnames.
 
+## Working on the repository
+
+The checks are plain Python 3 (3.9 or newer, standard library only); nothing needs installing to run them. Two
+tools are optional locally and pinned in CI: [gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 for the secret
+scan, and ruff and actionlint for linting.
+
+Turn on the repository's git hooks once per clone. They run quick versions of both CI gates before each commit and
+push:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+Run the tests and gates by hand:
+
+```sh
+python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v      # scanner self-tests
+GITLEAKS_BIN=$(command -v gitleaks) python3 -m unittest discover -s .github/scripts -p 'test_secret_scan.py' -v
+python3 .github/scripts/secret_scan.py --gitleaks "$(command -v gitleaks)"   # secret scan, as CI runs it
+.githooks/pre-push </dev/null                                         # everything the push hook checks
+```
+
+The secret-scan self-tests run a real gitleaks and are skipped when `GITLEAKS_BIN` is unset and gitleaks is not on
+`PATH`.
+
 ## Reporting a security problem
 
 Please do not open a public issue. Use **Security → Report a vulnerability** on the repository page, which reaches

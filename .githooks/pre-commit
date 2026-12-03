@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Den Dash pre-commit: quick local versions of the CI gates, on what you are about to commit.
+# Enable once per clone:  git config core.hooksPath .githooks
+# Needs python3 (3.9+). Uses gitleaks, ruff and actionlint when they are installed; CI runs the gates either way.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 1
+export PYTHONDONTWRITEBYTECODE=1
+failed=0
+step() { printf '→ [pre-commit] %s\n' "$*" >&2; }
+fail() { printf '✗ [pre-commit] %s\n' "$*" >&2; failed=1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+# The self-tests make throwaway repositories, so they must not inherit the GIT_DIR, GIT_INDEX_FILE and other
+# GIT_* variables git sets for hooks (they would act on this repository instead).
+run_selftests() (
+  # The hook's own tests run this hook; they set DEN_DASH_HOOK_SELFTESTS=0 so it does not run them again.
+  [ "${DEN_DASH_HOOK_SELFTESTS:-1}" = 0 ] && exit 0
+  for v in $(compgen -e); do
+    case "$v" in GIT_*) unset "$v" ;; esac
+  done
+  GITLEAKS_BIN=$(command -v gitleaks || true) python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+)
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -n "$staged" ] || exit 0
+
+step "whitespace and conflict markers"
+git diff --cached --check >&2 || fail "fix the whitespace errors or conflict markers above"
+
+step "privacy scan (tracked files)"
+python3 .github/scripts/privacy_scan.py --files || fail "privacy scan: use invented examples (see CONTRIBUTING.md)"
+
+if have gitleaks; then
+  step "gitleaks (staged)"
+  gitleaks git --staged --redact --no-banner . >&2 || fail "gitleaks: a secret is staged; unstage it and rotate it if it was real"
+else
+  step "gitleaks not installed: skipped here (CI runs it)"
+fi
+
+if printf '%s\n' "$staged" | grep -qE '\.py$'; then
+  if have ruff; then
+    step "ruff"
+    ruff check .github/scripts >&2 || fail "ruff check"
+    ruff format --check .github/scripts >&2 || fail "ruff format (run: ruff format .github/scripts)"
+  fi
+  step "scanner self-tests"
+  run_selftests 2>&1 | tail -3 >&2
+  [ "${PIPESTATUS[0]}" -eq 0 ] || fail "self-tests failed (run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v)"
+fi
+
+if have actionlint && printf '%s\n' "$staged" | grep -qE '^\.github/workflows/'; then
+  step "actionlint"
+  actionlint >&2 || fail "actionlint"
+fi
+
+if [ "$failed" -ne 0 ]; then
+  echo "✗ [pre-commit] commit refused: fix the cause above and commit again." >&2
+  exit 1
+fi
+step "ok"

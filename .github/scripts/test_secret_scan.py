@@ -14,6 +14,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+
+# Git hooks export GIT_DIR, GIT_INDEX_FILE and friends. Left in place, the throwaway repositories these
+# tests create would act on the repository running the hook instead (its index, branch and config).
+for _var in [k for k in os.environ if k.startswith("GIT_")]:
+    del os.environ[_var]
+
 HERE = Path(__file__).resolve().parent
 GITLEAKS = os.environ.get("GITLEAKS_BIN") or shutil.which("gitleaks")
 
@@ -120,6 +126,40 @@ class SecretScanOutput(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertIn("::error title=secret-scan::", out)
             self.assertNotIn(PRIVATE_HOST, out)
+
+    def test_log_opts_scans_a_ref_that_is_not_checked_out(self):
+        rng = random.Random(5)
+        key = "".join(
+            rng.choice(string.ascii_letters + string.digits) for _ in range(40)
+        )
+        with tempfile.TemporaryDirectory() as repo:
+            self._repo_with(repo, {"README.md": "clean\n"})
+
+            def git(*a):
+                subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
+
+            git("switch", "-q", "-c", "candidate")
+            Path(repo, "settings.env").write_text(
+                "dashboard_api_key = " + '"' + key + '"' + "\n"
+            )
+            git("add", ".")
+            git("commit", "-q", "-m", "planted")
+            git("switch", "-q", "main")
+            base = [
+                sys.executable,
+                str(HERE / "secret_scan.py"),
+                "--gitleaks",
+                GITLEAKS,
+                "--repo",
+                repo,
+            ]
+            head = subprocess.run(base, capture_output=True, text=True)
+            self.assertEqual(head.returncode, 0, head.stdout + head.stderr)
+            cand = subprocess.run(
+                base + ["--log-opts", "candidate"], capture_output=True, text=True
+            )
+            self.assertEqual(cand.returncode, 1, cand.stdout + cand.stderr)
+            self.assertNotIn(key, cand.stdout + cand.stderr)
 
     def test_clean_repo_passes(self):
         with tempfile.TemporaryDirectory() as repo:
