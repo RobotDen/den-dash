@@ -1,0 +1,16 @@
+Den Dash is starting in namespace {{ .Release.Namespace }}.
+
+{{- if not .Values.fixture }}
+
+It is not set up yet. Its one-time setup code is in the pod's log:
+
+  kubectl logs -n {{ .Release.Namespace }} deploy/{{ include "den-dash.fullname" . }} | grep 'setup code'
+{{- end }}
+
+To open it from this machine:
+
+  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "den-dash.fullname" . }} 8080:{{ .Values.service.port }}
+
+then visit http://127.0.0.1:8080/{{ if not .Values.fixture }}setup{{ end }}
+
+Nothing has sign-in yet in this version: expose it beyond your own network only once that changes.

@@ -9,3 +9,12 @@ github.com
 anthropic.com
 claude.com
 crates.io
+# Container registries: where the image is published (GitHub's) and where its base image comes from.
+ghcr.io
+gcr.io
+# Changelog format and versioning references in CHANGELOG.md.
+keepachangelog.com
+semver.org
+# Kubernetes label prefixes and API groups (app.kubernetes.io/name, networking.k8s.io/v1) in the Helm chart.
+.kubernetes.io
+.k8s.io

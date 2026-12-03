@@ -1,0 +1,325 @@
+name: release
+
+# Builds every release artifact on each pull request and on main, as a check: static Linux binaries for
+# amd64 and arm64 (zig-based cross toolchain, D31), a multi-arch image, the installer and the Helm chart,
+# each smoke-tested. Nothing is published unless a v* tag is pushed, and tags come only from the operator.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: always
+  ZIG_VERSION: 0.15.1
+  CARGO_ZIGBUILD_VERSION: 0.24.1
+  KUBECONFORM_VERSION: v0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  HELM_VERSION: v4.3.2
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable branch
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+          cache-bin: true
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Install cargo-zigbuild (pinned)
+        run: cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"
+      - name: Build (static, cross-compiled with zig as the C toolchain)
+        run: cargo zigbuild --release --locked --target "${{ matrix.target }}"
+      - name: Package
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          bin="target/$TARGET/release/den-dash"
+          file "$bin"
+          file "$bin" | grep -q 'statically linked' || { echo "expected a static binary" >&2; exit 1; }
+          mkdir -p "pkg" dist
+          cp "$bin" LICENSE NOTICE README.md pkg/
+          tar -C pkg -czf "dist/den-dash-$TARGET.tar.gz" den-dash LICENSE NOTICE README.md
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: den-dash-${{ matrix.target }}
+          path: dist/den-dash-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  smoke:
+    name: smoke (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: den-dash-${{ matrix.target }}
+      - name: Run the binary and probe it
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          tar -xzf "den-dash-$TARGET.tar.gz"
+          ./den-dash --version
+          ./den-dash --listen 127.0.0.1:18080 --data-dir "$RUNNER_TEMP/data" --fixture sample-household \
+            > "$RUNNER_TEMP/out.log" 2>&1 &
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:18080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:18080/healthz
+          curl -fsS http://127.0.0.1:18080/readyz
+          curl -fsS -o /dev/null http://127.0.0.1:18080/d/kitchen-panel
+          curl -fsS http://127.0.0.1:18080/api/v0/displays | grep -q kitchen-panel
+          kill %1
+
+  installer:
+    name: installer
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: den-dash-x86_64-unknown-linux-musl
+          path: rel
+      - name: shellcheck
+        run: shellcheck -s sh packaging/install.sh
+      - name: Binary only, from a local release directory
+        run: |
+          (cd rel && sha256sum den-dash-*.tar.gz > SHA256SUMS)
+          sh packaging/install.sh --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/prefix" --no-service | tee out.txt
+          "$RUNNER_TEMP/prefix/bin/den-dash" --version
+          if grep -qiF "$(hostname)" out.txt; then echo "installer output names the host" >&2; exit 1; fi
+      - name: A tampered download is refused
+        run: |
+          mkdir bad && cp rel/den-dash-*.tar.gz bad/
+          printf '0%.0s' $(seq 1 64) > bad/SHA256SUMS && printf '  %s\n' "$(cd bad && ls den-dash-*.tar.gz)" >> bad/SHA256SUMS
+          if sh packaging/install.sh --base-url "file://$PWD/bad" --prefix "$RUNNER_TEMP/bad-prefix" --no-service 2> err.txt; then
+            echo "installer accepted a checksum mismatch" >&2; exit 1
+          fi
+          grep -q 'checksum mismatch' err.txt
+          test ! -e "$RUNNER_TEMP/bad-prefix/bin/den-dash"
+      - name: As root, with the systemd service
+        run: |
+          sudo sh packaging/install.sh --base-url "file://$PWD/rel" | tee out.txt
+          if grep -qiF "$(hostname)" out.txt; then echo "installer output names the host" >&2; exit 1; fi
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:8080/readyz
+          systemctl is-active den-dash
+          # The one-time code is in the journal (checked, not printed).
+          sudo journalctl -u den-dash --no-pager | grep -q 'setup code'
+
+  image:
+    name: image
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: den-dash-*
+          merge-multiple: true
+          path: rel
+      - name: Lay out the build context
+        run: .github/scripts/image-context.sh rel ctx
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build amd64 and arm64 (not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ctx
+          file: ctx/packaging/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: false
+      - name: Build amd64 into the local daemon
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ctx
+          file: ctx/packaging/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: den-dash:ci
+      - name: Run the image on a fresh volume and probe it
+        run: |
+          test "$(docker inspect -f '{{.Config.User}}' den-dash:ci)" = "65532:65532"
+          docker run -d --name dd -p 127.0.0.1:18080:8080 -v dd-data:/data den-dash:ci --fixture sample-lab
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:18080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:18080/readyz
+          curl -fsS -o /dev/null http://127.0.0.1:18080/d/shelf-screen
+          docker rm -f dd
+
+  chart:
+    name: chart
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Install kubeconform (pinned, checksum verified)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/kc.tgz" \
+            "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz"
+          echo "$KUBECONFORM_SHA256  $RUNNER_TEMP/kc.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/kc.tgz" -C "$RUNNER_TEMP" kubeconform
+      - name: Lint and validate the rendered manifests
+        run: |
+          helm lint --strict charts/den-dash
+          helm lint --strict charts/den-dash --set ingress.enabled=true --set persistence.enabled=false --set fixture=sample-lab
+          for args in "" "--set ingress.enabled=true" "--set persistence.existingClaim=data" "--set persistence.enabled=false"; do
+            # shellcheck disable=SC2086
+            helm template dd charts/den-dash $args | "$RUNNER_TEMP/kubeconform" -strict -summary
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: den-dash-*
+          merge-multiple: true
+          path: rel
+      - name: Build the amd64 image for the test cluster
+        run: |
+          .github/scripts/image-context.sh rel ctx
+          DOCKER_BUILDKIT=1 docker build --platform linux/amd64 -f ctx/packaging/Dockerfile -t den-dash:ci ctx
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: den-dash-ci
+      - name: Install the chart into kind and probe it
+        run: |
+          kind load docker-image den-dash:ci --name den-dash-ci
+          helm install dd charts/den-dash --set image.repository=den-dash --set image.tag=ci \
+            --set image.pullPolicy=Never --wait --timeout 4m
+          kubectl logs deploy/dd-den-dash | grep -q 'setup code'
+          kubectl port-forward svc/dd-den-dash 18080:8080 >/dev/null 2>&1 &
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:18080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:18080/readyz
+          curl -fsS -o /dev/null http://127.0.0.1:18080/setup
+          helm uninstall dd --wait
+          kubectl get pvc dd-den-dash  # kept on uninstall (helm.sh/resource-policy: keep)
+
+  # --- everything below runs only for a v* tag ----------------------------------------------------------
+
+  validate:
+    name: validate tag
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Tag, crate, chart and changelog agree
+        run: .github/scripts/check-release-version.sh "${GITHUB_REF_NAME}"
+
+  release:
+    name: publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [validate, build, smoke, installer, image, chart]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: den-dash-*
+          merge-multiple: true
+          path: dist
+      - name: Assemble assets and checksums
+        run: |
+          cp packaging/install.sh dist/install.sh
+          helm package charts/den-dash -d dist
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          version="${GITHUB_REF_NAME#v}"
+          sed -n "/^## \[${version}\]/,/^## \[/{ /^## \[/d; p; }" CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          name: Den Dash ${{ github.ref_name }}
+          body_path: ${{ runner.temp }}/notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: dist/*
+
+  publish-image:
+    name: publish image
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [validate, build, smoke, installer, image, chart]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: den-dash-*
+          merge-multiple: true
+          path: rel
+      - name: Lay out the build context and the tags
+        id: meta
+        run: |
+          .github/scripts/image-context.sh rel ctx
+          version="${GITHUB_REF_NAME#v}"
+          tags="ghcr.io/robotden/den-dash:$version"
+          case "$version" in *-*) ;; *) tags="$tags,ghcr.io/robotden/den-dash:latest" ;; esac
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ctx
+          file: ctx/packaging/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}

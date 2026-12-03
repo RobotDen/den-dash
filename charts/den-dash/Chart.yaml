@@ -1,0 +1,11 @@
+apiVersion: v2
+name: den-dash
+description: A self-hosted dashboard for the screens around a home or a home lab
+type: application
+# The release workflow checks that both match the release tag.
+version: 0.0.0
+appVersion: "0.0.0"
+home: https://github.com/RobotDen/den-dash
+sources:
+  - https://github.com/RobotDen/den-dash
+keywords: [dashboard, home, homelab, kiosk]

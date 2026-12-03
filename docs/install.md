@@ -1,0 +1,94 @@
+# Installing Den Dash
+
+There are three ways in, all running the same single binary (no database or language runtime to install). Linux
+on amd64 and arm64 is supported, including a Raspberry Pi 4 or 5 with a 64-bit OS. On other systems, build from
+source as the README shows.
+
+Nothing in this version has sign-in yet. Every way below keeps Den Dash on the machine (or cluster) it runs on until
+you choose otherwise; open it to your network only if you trust everyone on it.
+
+> The release artifacts below are published when the first version is tagged. Until then, build from source.
+
+## 1. One-line installer (a Pi or any Linux machine with systemd)
+
+```sh
+curl -fsSL https://github.com/RobotDen/den-dash/releases/latest/download/install.sh | sh
+```
+
+It downloads the binary for this machine, checks it against the release's `SHA256SUMS`, installs it as
+`/usr/local/bin/den-dash`, and registers a `den-dash` systemd service (with `sudo` when not run as root). The
+service runs as an unprivileged dynamic user and keeps its database in `/var/lib/den-dash`.
+
+To read the script before running it:
+
+```sh
+curl -fsSLO https://github.com/RobotDen/den-dash/releases/latest/download/install.sh
+curl -fsSLO https://github.com/RobotDen/den-dash/releases/latest/download/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+less install.sh
+sh install.sh
+```
+
+| Option | Environment | Default |
+|---|---|---|
+| `--version vX.Y.Z` | `DEN_DASH_VERSION` | the latest release |
+| `--listen ADDR` | `DEN_DASH_LISTEN` | `127.0.0.1:8080` (this machine only); `0.0.0.0:8080` serves other screens |
+| `--prefix DIR` | `DEN_DASH_PREFIX` | `/usr/local` |
+| `--no-service` | `DEN_DASH_NO_SERVICE=1` | install the binary only |
+| `--base-url URL` | `DEN_DASH_BASE_URL` | the GitHub release; for a mirror |
+
+On first start Den Dash prints a one-time setup code to its log:
+
+```sh
+sudo journalctl -u den-dash --no-pager | grep 'setup code'
+```
+
+Then open `http://127.0.0.1:8080/setup` (or the address you chose) and enter it.
+
+To remove it: `sudo systemctl disable --now den-dash`, then delete `/etc/systemd/system/den-dash.service`,
+`/usr/local/bin/den-dash` and, if you no longer want the data, `/var/lib/den-dash`.
+
+## 2. Container image (amd64 and arm64)
+
+```sh
+docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr.io/robotden/den-dash
+docker logs den-dash | grep 'setup code'
+```
+
+The image holds only the static binary on a distroless base. It runs as user 65532, keeps its database in `/data`,
+and listens on port 8080 inside the container. `-p 127.0.0.1:8080:8080` keeps it on this machine; publish it more
+widely only when you mean to. Settings are the same environment variables as everywhere else
+(`DEN_DASH_FIXTURE=sample-household` sets up the invented sample without the setup page).
+
+The image has no shell and no `git`, so `den-dash pack install` does not run inside it yet.
+
+## 3. Kubernetes (Helm)
+
+```sh
+helm install den-dash https://github.com/RobotDen/den-dash/releases/latest/download/den-dash-<version>.tgz
+```
+
+The chart runs one pod (Den Dash keeps one SQLite database, so there is exactly one replica and updates replace the
+pod) with its data on a PersistentVolumeClaim that is kept when the release is uninstalled. The pod runs as
+non-root with a read-only root filesystem and no service-account token. The install notes show how to read the
+setup code and open the setup page with `kubectl port-forward`.
+
+| Value | Default | What it does |
+|---|---|---|
+| `image.repository`, `image.tag` | `ghcr.io/robotden/den-dash`, the chart's appVersion | which image |
+| `fixture` | empty | `sample-household` or `sample-lab` sets up without the setup page |
+| `persistence.enabled`, `.size`, `.storageClass`, `.existingClaim` | on, `1Gi` | where the database lives |
+| `service.type`, `service.port` | `ClusterIP`, `8080` | how the cluster reaches it |
+| `ingress.enabled`, `ingress.hosts` | off | expose it through an ingress (`den-dash.example.com` in the example values) |
+| `extraEnv` | none | more environment, e.g. `DEN_DASH_LOG` |
+
+`/healthz` and `/readyz` back the liveness and readiness probes.
+
+## How releases are built
+
+`.github/workflows/release.yml` builds everything above on every pull request: static (musl) binaries for amd64
+and arm64, cross-compiled from one machine with a zig-based C toolchain (the embedded SQLite is C); each binary is
+started and probed on a machine of its own architecture; the image is built for both platforms and run; the
+installer is run with and without the service and shown to refuse a tampered download; the chart is linted,
+validated and installed into a throwaway kind cluster. Only a `vX.Y.Z` tag publishes: the binaries, `install.sh`,
+the packaged chart and `SHA256SUMS` go to the GitHub release, and the image goes to `ghcr.io/robotden/den-dash`.
