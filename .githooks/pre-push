@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Den Dash pre-push: the CI gates on the commits you are about to push.
+# Enable once per clone:  git config core.hooksPath .githooks
+# Run by hand (no refs on stdin) to check the current branch:  .githooks/pre-push </dev/null
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 1
+export PYTHONDONTWRITEBYTECODE=1
+remote=${1:-origin}
+failed=0
+step() { printf '→ [pre-push] %s\n' "$*" >&2; }
+fail() { printf '✗ [pre-push] %s\n' "$*" >&2; failed=1; }
+# The self-tests make throwaway repositories, so they must not inherit the GIT_DIR, GIT_INDEX_FILE and other
+# GIT_* variables git sets for hooks (they would act on this repository instead).
+run_selftests() (
+  for v in $(compgen -e); do
+    case "$v" in GIT_*) unset "$v" ;; esac
+  done
+  GITLEAKS_BIN=$(command -v gitleaks || true) python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+)
+
+ranges=()
+if [ ! -t 0 ]; then
+  while read -r _local lsha _remote rsha; do
+    [ -n "${lsha:-}" ] || continue
+    case "$lsha" in *[!0]*) ;; *) continue ;; esac            # branch deletion: nothing to check
+    case "$rsha" in
+      *[!0]*) ranges+=("$rsha..$lsha") ;;
+      *) ranges+=("$lsha --not --remotes=$remote") ;;          # new branch: commits not yet on the remote
+    esac
+  done
+fi
+[ ${#ranges[@]} -gt 0 ] || ranges=("HEAD --not --remotes=$remote")
+
+for range in "${ranges[@]}"; do
+  step "privacy scan ($range)"
+  python3 .github/scripts/privacy_scan.py --range "$range" || fail "privacy scan: use invented examples (see CONTRIBUTING.md)"
+done
+
+if command -v gitleaks >/dev/null 2>&1; then
+  step "secret scan (history of HEAD)"
+  python3 .github/scripts/secret_scan.py --gitleaks "$(command -v gitleaks)" || fail "secret scan: remove the secret, and rotate it if it was real"
+else
+  step "gitleaks not installed: secret scan skipped here (CI runs it)"
+fi
+
+step "scanner self-tests"
+run_selftests 2>&1 | tail -3 >&2
+[ "${PIPESTATUS[0]}" -eq 0 ] || fail "self-tests failed"
+
+if [ "$failed" -ne 0 ]; then
+  echo "✗ [pre-push] push refused: fix the cause above and push again." >&2
+  exit 1
+fi
+step "ok"

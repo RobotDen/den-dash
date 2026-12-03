@@ -53,7 +53,7 @@ def run(gitleaks: str, repo: str) -> int:
             # own config or paths, so it is not printed here: rerun the scan locally to see it.
             print(
                 f"secret-scan: gitleaks exited {status} without a report; its output is withheld "
-                "from this log. Run .github/scripts/secret_scan.py --gitleaks <path> locally to see it.",
+                "from this log. To see it, run gitleaks directly in your own checkout: gitleaks git --redact .",
                 file=sys.stderr,
             )
             return status or 2

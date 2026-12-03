@@ -14,6 +14,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+
+# Git hooks export GIT_DIR, GIT_INDEX_FILE and friends. Left in place, the throwaway repositories these
+# tests create would act on the repository running the hook instead (its index, branch and config).
+for _var in [k for k in os.environ if k.startswith("GIT_")]:
+    del os.environ[_var]
+
 HERE = Path(__file__).resolve().parent
 GITLEAKS = os.environ.get("GITLEAKS_BIN") or shutil.which("gitleaks")
 
