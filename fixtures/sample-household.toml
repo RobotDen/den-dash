@@ -1,0 +1,172 @@
+# Den Dash sample household. Everything here is invented: the people, the places and the lists.
+# Fixture format v0 (see fixtures/README.md). The core loads it when "use the sample household" is chosen on the
+# setup page, and screenshots and demos use only this household.
+
+format = "den-dash/fixture@0"
+kind = "household"
+id = "sample-household"
+name = "The Sample Household"
+timezone = "Etc/UTC"
+locale = "en"
+
+# --- places -------------------------------------------------------------------------------------------------------
+
+[[places]]
+id = "kitchen"
+name = "Kitchen"
+
+[[places]]
+id = "hallway"
+name = "Hallway"
+
+[[places]]
+id = "living-room"
+name = "Living room"
+
+# --- people and other actors (D17: adult, child, guest, service) ---------------------------------------------------
+
+[[people]]
+id = "ada"
+name = "Ada"
+role = "adult"
+
+[[people]]
+id = "rowan"
+name = "Rowan"
+role = "adult"
+
+[[people]]
+id = "juniper"
+name = "Juniper"
+role = "child"
+
+[[people]]
+id = "pip"
+name = "Pip"
+role = "child"
+
+[[people]]
+id = "teo"
+name = "Grandpa Teo"
+role = "guest"
+
+[[people]]
+id = "house-helper"
+name = "House helper"
+role = "service"
+kind = "agent"          # a conversational agent attached as a connector (D18); acts only through its grants
+
+# --- displays (D32 to D37) ---------------------------------------------------------------------------------------
+
+[[displays]]
+id = "kitchen-panel"
+name = "Kitchen panel"
+place = "kitchen"
+purpose = "The family's day: the time, today's plan and who does which chore."
+home_scene = "day-board"
+safe_mode = true        # unattended: read-only until a person unlocks it (D37)
+
+[displays.profile]
+width = 1280
+height = 800
+orientation = "landscape"
+input = "touch"
+
+[displays.audience]
+see = ["adult", "child", "guest"]
+act = ["adult", "child"]
+
+[[displays.scenes]]
+id = "day-board"
+name = "Day board"
+grid = { columns = 12, rows = 8 }
+cards = [
+  { id = "clock", kind = "clock", x = 0, y = 0, w = 4, h = 3, settings = { hour_cycle = "24h", show_date = true } },
+  { id = "today", kind = "list", x = 4, y = 0, w = 8, h = 4, settings = { list = "today" } },
+  { id = "chores", kind = "list", x = 0, y = 3, w = 4, h = 5, settings = { list = "chores" } },
+  { id = "shopping", kind = "list", x = 4, y = 4, w = 8, h = 4, settings = { list = "shopping" } },
+]
+
+[[displays.scenes]]
+id = "night"
+name = "Night"
+grid = { columns = 12, rows = 8 }
+cards = [
+  { id = "big-clock", kind = "clock", x = 2, y = 1, w = 8, h = 6, settings = { hour_cycle = "24h", show_date = false } },
+]
+
+[[displays]]
+id = "hall-glance"
+name = "Hallway glance"
+place = "hallway"
+purpose = "A look on the way out the door: the time and what to take along."
+home_scene = "glance"
+safe_mode = true
+
+[displays.profile]
+width = 800
+height = 480
+orientation = "landscape"
+input = "e-paper"       # battery e-paper: renders on the server, refreshes only when the frame changes (D38)
+
+[displays.audience]
+see = ["adult", "child", "guest"]
+act = []
+
+[[displays.scenes]]
+id = "glance"
+name = "Glance"
+grid = { columns = 6, rows = 4 }
+cards = [
+  { id = "clock", kind = "clock", x = 0, y = 0, w = 2, h = 2, settings = { hour_cycle = "24h", show_date = true } },
+  { id = "take-along", kind = "list", x = 2, y = 0, w = 4, h = 4, settings = { list = "take-along" } },
+  { id = "today", kind = "list", x = 0, y = 2, w = 2, h = 2, settings = { list = "today", max_items = 3 } },
+]
+
+[[displays.scenes]]
+id = "away"
+name = "Everyone away"
+grid = { columns = 6, rows = 4 }
+cards = [
+  { id = "clock", kind = "clock", x = 1, y = 1, w = 4, h = 2, settings = { hour_cycle = "24h", show_date = true } },
+]
+
+# --- lists (static content for the list card) ---------------------------------------------------------------------
+
+[[lists]]
+id = "today"
+name = "Today"
+items = [
+  { text = "Swimming lesson after school", person = "juniper" },
+  { text = "Grandpa Teo visits for dinner", person = "teo" },
+  { text = "Library books due", person = "pip" },
+]
+
+[[lists]]
+id = "chores"
+name = "Chores"
+items = [
+  { text = "Feed the cat", person = "pip" },
+  { text = "Water the plants", person = "juniper" },
+  { text = "Take out the recycling", person = "rowan" },
+  { text = "Fold the laundry", person = "ada" },
+]
+
+[[lists]]
+id = "shopping"
+name = "Shopping"
+items = [
+  { text = "Oat milk" },
+  { text = "Apples" },
+  { text = "Rice" },
+  { text = "Birthday candles" },
+]
+
+[[lists]]
+id = "take-along"
+name = "Take along"
+items = [
+  { text = "Swimming bag", person = "juniper" },
+  { text = "Library books", person = "pip" },
+  { text = "Umbrella" },
+]

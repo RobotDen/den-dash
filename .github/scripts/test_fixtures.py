@@ -1,0 +1,195 @@
+"""Checks for the sample fixtures in fixtures/ (format v0). Run with the other self-tests:
+
+    python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
+Needs Python 3.11+ for tomllib; skipped on older versions (CI uses a newer one).
+"""
+
+import copy
+import ipaddress
+import unittest
+from pathlib import Path
+
+try:
+    import tomllib
+except ImportError:  # Python < 3.11
+    tomllib = None
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = sorted((ROOT / "fixtures").glob("*.toml"))
+
+FORMAT = "den-dash/fixture@0"
+ROLES = {"adult", "child", "guest", "service"}
+SERVICE_KINDS = {"agent", "robot"}
+INPUTS = {"touch", "remote", "none", "e-paper"}
+ORIENTATIONS = {"landscape", "portrait"}
+CARD_KINDS = {"clock", "list"}
+DOC_NETS = [
+    ipaddress.ip_network(n)
+    for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
+]
+
+
+def ids(rows, where):
+    seen = set()
+    for row in rows:
+        rid = row["id"]
+        if rid in seen:
+            raise AssertionError(f"{where}: duplicate id {rid!r}")
+        seen.add(rid)
+    return seen
+
+
+@unittest.skipIf(tomllib is None, "tomllib needs Python 3.11+")
+class Fixtures(unittest.TestCase):
+    def test_both_fixtures_exist(self):
+        names = {p.name for p in FIXTURES}
+        self.assertTrue({"sample-household.toml", "sample-lab.toml"} <= names, names)
+
+    def test_each_fixture(self):
+        for path in FIXTURES:
+            with self.subTest(fixture=path.name):
+                self.check(path, tomllib.loads(path.read_text(encoding="utf-8")))
+
+    def test_checks_catch_mistakes(self):
+        path = next(p for p in FIXTURES if p.name == "sample-lab.toml")
+        base = tomllib.loads(path.read_text(encoding="utf-8"))
+
+        def broken(change):
+            fx = copy.deepcopy(base)
+            change(fx)
+            return fx
+
+        def overlap(fx):
+            cards = fx["displays"][0]["scenes"][0]["cards"]
+            cards[1]["x"], cards[1]["y"] = cards[0]["x"], cards[0]["y"]
+
+        def private_address(fx):
+            fx["machines"][0]["address"] = ".".join(["10", "0", "0", "7"])
+
+        def real_looking_host(fx):
+            fx["machines"][0]["hostname"] = ".".join(["atlas", "sample-lab", "io"])
+
+        def dangling_list(fx):
+            fx["displays"][0]["scenes"][0]["cards"][1]["settings"]["list"] = "missing"
+
+        def one_scene(fx):
+            del fx["displays"][1]["scenes"][1]
+
+        for change in (
+            overlap,
+            private_address,
+            real_looking_host,
+            dangling_list,
+            one_scene,
+        ):
+            with self.subTest(change=change.__name__):
+                with self.assertRaises(AssertionError):
+                    self.check(path, broken(change))
+
+    def check(self, path, fx):
+        name = path.name
+        self.assertEqual(fx.get("format"), FORMAT, name)
+        self.assertIn(fx.get("kind"), {"household", "lab"}, name)
+        self.assertEqual(
+            fx.get("id"), path.stem, f"{name}: id must match the file name"
+        )
+
+        places = ids(fx.get("places", []), f"{name} places")
+        people = ids(fx.get("people", []), f"{name} people")
+        lists = ids(fx.get("lists", []), f"{name} lists")
+        machines = ids(fx.get("machines", []), f"{name} machines")
+
+        for p in fx["people"]:
+            self.assertIn(p["role"], ROLES, f"{name} person {p['id']}")
+            if p["role"] == "service":
+                self.assertIn(
+                    p.get("kind"),
+                    SERVICE_KINDS,
+                    f"{name} service actor {p['id']} needs kind",
+                )
+
+        displays = fx.get("displays", [])
+        ids(displays, f"{name} displays")
+        self.assertGreaterEqual(len(displays), 2, f"{name}: at least two displays")
+        for d in displays:
+            where = f"{name} display {d['id']}"
+            self.assertIn(d["place"], places, where)
+            self.assertTrue(d.get("purpose"), f"{where}: purpose")
+            self.assertIsInstance(d.get("safe_mode"), bool, f"{where}: safe_mode")
+            prof = d["profile"]
+            self.assertIn(prof["input"], INPUTS, where)
+            self.assertIn(prof["orientation"], ORIENTATIONS, where)
+            self.assertGreater(prof["width"], 0, where)
+            self.assertGreater(prof["height"], 0, where)
+            self.assertEqual(
+                prof["orientation"] == "landscape",
+                prof["width"] >= prof["height"],
+                f"{where}: orientation",
+            )
+            for key in ("see", "act"):
+                self.assertTrue(
+                    set(d["audience"][key]) <= ROLES, f"{where}: audience {key}"
+                )
+            self.assertTrue(
+                set(d["audience"]["act"]) <= set(d["audience"]["see"]),
+                f"{where}: act within see",
+            )
+
+            scenes = d.get("scenes", [])
+            scene_ids = ids(scenes, f"{where} scenes")
+            self.assertGreaterEqual(len(scenes), 2, f"{where}: at least two scenes")
+            self.assertIn(d["home_scene"], scene_ids, f"{where}: home_scene")
+            for s in scenes:
+                self.check_scene(f"{where} scene {s['id']}", s, lists)
+
+        for lst in fx.get("lists", []):
+            for item in lst["items"]:
+                self.assertTrue(item.get("text"), f"{name} list {lst['id']}: item text")
+                if "person" in item:
+                    self.assertIn(item["person"], people, f"{name} list {lst['id']}")
+                if "machine" in item:
+                    self.assertIn(item["machine"], machines, f"{name} list {lst['id']}")
+
+        for m in fx.get("machines", []):
+            where = f"{name} machine {m['id']}"
+            self.assertTrue(
+                m["hostname"].endswith(".example"),
+                f"{where}: hostname must end in .example",
+            )
+            addr = ipaddress.ip_address(m["address"])
+            self.assertTrue(
+                any(addr in net for net in DOC_NETS),
+                f"{where}: address must be a documentation address",
+            )
+
+    def check_scene(self, where, scene, lists):
+        cols, rows = scene["grid"]["columns"], scene["grid"]["rows"]
+        self.assertGreater(cols, 0, where)
+        self.assertGreater(rows, 0, where)
+        cards = scene.get("cards", [])
+        self.assertTrue(cards, f"{where}: no cards")
+        ids(cards, f"{where} cards")
+        taken = {}
+        for c in cards:
+            cw = f"{where} card {c['id']}"
+            self.assertIn(c["kind"], CARD_KINDS, cw)
+            x, y, w, h = c["x"], c["y"], c["w"], c["h"]
+            self.assertTrue(
+                x >= 0 and y >= 0 and w > 0 and h > 0, f"{cw}: position and size"
+            )
+            self.assertTrue(
+                x + w <= cols and y + h <= rows, f"{cw}: outside the {cols}x{rows} grid"
+            )
+            for cx in range(x, x + w):
+                for cy in range(y, y + h):
+                    other = taken.setdefault((cx, cy), c["id"])
+                    self.assertEqual(
+                        other, c["id"], f"{cw}: overlaps card {other} at {cx},{cy}"
+                    )
+            if c["kind"] == "list":
+                self.assertIn(c["settings"]["list"], lists, cw)
+
+
+if __name__ == "__main__":
+    unittest.main()
