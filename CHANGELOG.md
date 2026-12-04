@@ -9,6 +9,9 @@ checks all three.
 
 ### Added
 
+- A `status` card in the basic cards: one group of a status list, or all of them, each entry with its state as a
+  badge. The sample lab's shelf screen is now a command center built from it: cluster, running tasks, agents and
+  hardware.
 - A read-only `status` capability for status lists (machines, hardware, agents and running jobs, each with a
   state), with the sample lab's invented data.
 - A `local_url` setting kind: the one way an integration reaches a service on the house network. Den Dash connects

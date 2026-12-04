@@ -4,9 +4,9 @@
 //! of them before using it.
 //!
 //! First-party packs use the same format and the same checks as everyone else's (D1). Four ship
-//! inside the binary, from `packs/` in this repository: `basic-cards` (a clock and a static list),
-//! `sample-theme`, `sample-data` (the invented sample household's data for every capability) and
-//! `ical` (calendars from iCal feeds, a component integration).
+//! inside the binary, from `packs/` in this repository: `basic-cards` (a clock, a static list, an
+//! agenda and status lists), `sample-theme`, `sample-data` (the invented sample household's data
+//! for every capability) and `ical` (calendars from iCal feeds, a component integration).
 //! Others are installed from a Git URL pinned to a commit ([`install`]).
 
 pub mod install;
@@ -333,7 +333,8 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
             "den-pack.toml",
             "cards/clock.toml",
             "cards/list.toml",
-            "cards/agenda.toml"
+            "cards/agenda.toml",
+            "cards/status.toml"
         ]
     ),
     builtin_pack!("sample-theme", ["den-pack.toml", "theme/tokens.toml"]),
