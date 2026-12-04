@@ -166,9 +166,12 @@ async fn a_dropped_server_is_reconnected_with_a_fresh_open() {
     let conn = Connection::spawn(spec(addr), Arc::new(Local(addr)), rec.clone(), fast());
     until("a second connection", || conns.load(Ordering::SeqCst) >= 2).await;
     until("connected again", || conn.is_connected()).await;
+    // The link is up just before the handler hears Open, so wait for the second Open itself.
+    until("a second open", || {
+        rec.events().iter().filter(|e| **e == Event::Open).count() >= 2
+    })
+    .await;
     let ev = rec.events();
-    let opens = ev.iter().filter(|e| **e == Event::Open).count();
-    assert!(opens >= 2, "{ev:?}");
     assert!(ev.iter().any(|e| matches!(e, Event::Closed(_))), "{ev:?}");
 }
 
@@ -347,5 +350,55 @@ fn the_sign_in_frame_never_shows_in_debug_output() {
     assert!(
         !shown.contains("s3cret") && shown.contains("redacted"),
         "{shown}"
+    );
+}
+
+#[tokio::test]
+async fn a_batch_never_holds_more_than_max_message_bytes() {
+    // Ten frames of 400 bytes against a 1,000-byte limit: at most two per batch, none lost.
+    let (addr, _, _) = server(|mut ws, _| async move {
+        for i in 0..10 {
+            ws.send(Message::text(format!("{i}{}", "x".repeat(399))))
+                .await
+                .ok();
+        }
+        while let Some(Ok(_)) = ws.next().await {}
+    })
+    .await;
+    let slow = Arc::new(Slow::default());
+    let mut s = spec(addr);
+    s.max_message = 1000;
+    let _conn = Connection::spawn(s, Arc::new(Local(addr)), slow.clone(), fast());
+    let batches = || -> Vec<Vec<String>> {
+        slow.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Event::Message(t) => Some(vec![t.clone()]),
+                Event::Messages(ts) => Some(ts.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    until("all ten frames", || batches().concat().len() == 10).await;
+    let b = batches();
+    for batch in &b {
+        let bytes: usize = batch.iter().map(String::len).sum();
+        assert!(bytes <= 1000, "{bytes} bytes in one batch");
+    }
+    let firsts: Vec<char> = b
+        .concat()
+        .iter()
+        .map(|t| t.chars().next().unwrap())
+        .collect();
+    assert_eq!(
+        firsts,
+        "0123456789".chars().collect::<Vec<_>>(),
+        "in order, none lost"
+    );
+    assert!(
+        b.iter().any(|batch| batch.len() == 2),
+        "still batched: {b:?}"
     );
 }

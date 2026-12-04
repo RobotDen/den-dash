@@ -15,7 +15,7 @@
 //!   [`Event::Closed`]; whatever frames it returns are written to the socket. It runs on a blocking
 //!   thread, since it calls the component. Frames that arrive while it runs are handed over
 //!   together next time ([`Event::Messages`]), so a busy service costs one call per batch, not
-//!   one per frame.
+//!   one per frame. A batch holds at most [`MAX_BATCH`] frames and `max_message` bytes in all.
 //! - **Stopping.** A handler that answers [`Reply::stop`] (a refused sign-in, say) ends the
 //!   connection for good: it is not dialled again, so a wrong token isn't retried until the
 //!   service bans the address. The owner starts a new connection when the settings change.
@@ -310,62 +310,78 @@ async fn session(
     let mut ping = tokio::time::interval(timing.ping_every);
     ping.reset();
     let mut last_heard = tokio::time::Instant::now();
+    // A frame that didn't fit in the last batch: it starts the next one.
+    let mut carry: Option<String> = None;
     loop {
-        tokio::select! {
-            frame = source.next() => {
-                let Some(frame) = frame else { return Ok(()) };
-                let frame = frame.map_err(|e| format!("read failed: {e}"))?;
-                last_heard = tokio::time::Instant::now();
-                match frame {
-                    Message::Text(t) => {
-                        // Take whatever else has already arrived, so one call covers the batch.
-                        let mut texts = vec![t.to_string()];
-                        let mut after: Option<Result<(), String>> = None;
-                        while texts.len() < MAX_BATCH {
-                            match source.next().now_or_never() {
-                                Some(Some(Ok(Message::Text(t)))) => texts.push(t.to_string()),
-                                Some(Some(Ok(Message::Close(_)))) | Some(None) => {
-                                    after = Some(Ok(()));
-                                    break;
-                                }
-                                Some(Some(Ok(_))) => {}
-                                Some(Some(Err(e))) => {
-                                    after = Some(Err(format!("read failed: {e}")));
-                                    break;
-                                }
-                                None => break,
-                            }
-                        }
-                        let event = if texts.len() == 1 {
-                            Event::Message(texts.remove(0))
-                        } else {
-                            Event::Messages(texts)
-                        };
-                        let reply = call(handler, event).await;
-                        write(&mut sink, reply.send).await?;
-                        if reply.stop {
-                            *stop = true;
-                            return Err("stopped by the integration".into());
-                        }
-                        if let Some(end) = after {
-                            return end;
-                        }
+        let first = match carry.take() {
+            Some(t) => t,
+            None => tokio::select! {
+                frame = source.next() => {
+                    let Some(frame) = frame else { return Ok(()) };
+                    let frame = frame.map_err(|e| format!("read failed: {e}"))?;
+                    last_heard = tokio::time::Instant::now();
+                    match frame {
+                        Message::Text(t) => t.to_string(),
+                        Message::Close(_) => return Ok(()),
+                        // Pings are answered by the library; pongs and binary frames carry nothing here.
+                        _ => continue,
                     }
-                    Message::Close(_) => return Ok(()),
-                    // Pings are answered by the library; pongs and binary frames carry nothing here.
-                    _ => {}
                 }
-            }
-            out = inbox.recv() => {
-                let Some(out) = out else { return Ok(()) };
-                sink.send(Message::text(out)).await.map_err(|e| format!("write failed: {e}"))?;
-            }
-            _ = ping.tick() => {
-                if last_heard.elapsed() >= timing.dead_after {
-                    return Err("no answer from the server".into());
+                out = inbox.recv() => {
+                    let Some(out) = out else { return Ok(()) };
+                    sink.send(Message::text(out)).await.map_err(|e| format!("write failed: {e}"))?;
+                    continue;
                 }
-                sink.send(Message::Ping(Vec::new().into())).await.map_err(|e| format!("write failed: {e}"))?;
+                _ = ping.tick() => {
+                    if last_heard.elapsed() >= timing.dead_after {
+                        return Err("no answer from the server".into());
+                    }
+                    sink.send(Message::Ping(Vec::new().into())).await.map_err(|e| format!("write failed: {e}"))?;
+                    continue;
+                }
+            },
+        };
+        // Take whatever else has already arrived, so one call covers the batch: at most
+        // MAX_BATCH frames and `max_message` bytes in all, so a flood can't pile up in memory.
+        let mut size = first.len();
+        let mut texts = vec![first];
+        let mut after: Option<Result<(), String>> = None;
+        while texts.len() < MAX_BATCH {
+            match source.next().now_or_never() {
+                Some(Some(Ok(Message::Text(t)))) => {
+                    last_heard = tokio::time::Instant::now();
+                    if size + t.len() > spec.max_message {
+                        carry = Some(t.to_string());
+                        break;
+                    }
+                    size += t.len();
+                    texts.push(t.to_string());
+                }
+                Some(Some(Ok(Message::Close(_)))) | Some(None) => {
+                    after = Some(Ok(()));
+                    break;
+                }
+                Some(Some(Ok(_))) => {}
+                Some(Some(Err(e))) => {
+                    after = Some(Err(format!("read failed: {e}")));
+                    break;
+                }
+                None => break,
             }
+        }
+        let event = if texts.len() == 1 {
+            Event::Message(texts.remove(0))
+        } else {
+            Event::Messages(texts)
+        };
+        let reply = call(handler, event).await;
+        write(&mut sink, reply.send).await?;
+        if reply.stop {
+            *stop = true;
+            return Err("stopped by the integration".into());
+        }
+        if let Some(end) = after {
+            return end;
         }
     }
 }
