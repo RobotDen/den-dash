@@ -535,10 +535,16 @@ kind = "{token_kind}"
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "--quiet", "-m", "v1"]);
     let v1 = git(&repo, &["rev-parse", "HEAD"]);
-    // A later version of the pack declares the same key as plain text.
+    // A later version of the pack declares the same key as plain text...
     std::fs::write(repo.join("den-pack.toml"), manifest("text")).unwrap();
     git(&repo, &["commit", "--quiet", "-am", "v2"]);
     let v2 = git(&repo, &["rev-parse", "HEAD"]);
+    // ...and a version after that drops the setting altogether.
+    let without = manifest("text");
+    let without = &without[..without.find("[[integrations.settings]]").unwrap()];
+    std::fs::write(repo.join("den-pack.toml"), without).unwrap();
+    git(&repo, &["commit", "--quiet", "-am", "v3"]);
+    let v3 = git(&repo, &["rev-parse", "HEAD"]);
 
     let packs = tmp.path().join("packs");
     let store = Store::open(&tmp.path().join("den-dash.db")).unwrap();
@@ -621,6 +627,26 @@ kind = "{token_kind}"
     assert_eq!(after.secret_keys, ["token"]);
     let r = send(&app, get("/settings", Some(&cookie))).await;
     assert!(!r.body.contains(TOKEN));
+
+    // When the setting disappears from the manifest, an edit still works and drops it.
+    install::install(
+        &st.store,
+        &packs,
+        &url,
+        &v3,
+        true,
+        &opts,
+        "test",
+        &mut |_, _| true,
+    )
+    .unwrap();
+    let edit = "capability=weather&provider=weather-hub%2Fhub&id=hub-weather&label=Hub+3&editing=1";
+    let r = send(&app, post("/settings/bind", Some(&cookie), edit, None)).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let after = st.store.binding("hub-weather").unwrap().unwrap();
+    assert_eq!(after.label, "Hub 3");
+    assert!(after.settings.get("token").is_none());
+    assert!(after.secret_keys.is_empty());
 }
 
 #[tokio::test]

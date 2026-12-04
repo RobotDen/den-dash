@@ -534,10 +534,14 @@ async fn bind_save(
         .as_ref()
         .filter(|b| editing && b.provider == provider);
     if let Some(old) = same_provider_edit {
+        // Only keys this manifest still declares: a setting a pack update dropped is dropped
+        // from the binding too, rather than making every edit fail on a field the admin can't see.
+        let declared = |k: &str| i.entry.settings.iter().any(|f| f.key == k);
         let keys: Vec<&str> = i
             .entry
             .secret_keys()
             .chain(old.secret_keys.iter().map(String::as_str))
+            .filter(|k| declared(k))
             .collect();
         for key in keys {
             if settings.get(key).is_none_or(|v| v.trim().is_empty())
