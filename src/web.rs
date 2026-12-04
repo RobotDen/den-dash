@@ -6,6 +6,7 @@
 //! including installing packs from the browser, arrive together with authentication (pairing
 //! codes, PINs and tokens, D17 and D32). Until then packs are installed with `den-dash pack`.
 
+use crate::capability::{Capability, provider};
 use crate::fixture;
 use crate::pack::{self, DataSource, Registry, View};
 use crate::samples;
@@ -132,6 +133,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v0/displays/{display}", get(api_display))
         .route("/api/v0/displays/{display}/scenes/{scene}", get(api_scene))
         .route("/api/v0/packs", get(api_packs))
+        .merge(crate::settings::routes())
         .with_state(state)
 }
 
@@ -251,6 +253,10 @@ async fn setup_submit(
     match result {
         Ok(()) => {
             st.clear_setup_code();
+            // A sample install starts with its capabilities bound to the sample data.
+            if form.start != "empty" {
+                crate::settings::bind_samples(&st.store, "setup")?;
+            }
             tracing::info!("first-run setup complete (start: {})", form.start);
             Ok(Redirect::to("/").into_response())
         }
@@ -417,9 +423,46 @@ fn card_view(
             };
             serde_json::json!({ "list": list })
         }
+        DataSource::Capability(cap) => capability_data(store, reg, cap, &card.settings)?,
     };
     let data = pack::card_data(&card.id, &card.settings, extra);
     Ok(Some(c.template.render(&data)))
+}
+
+/// A card on a capability gets the data of the binding its settings name (`binding`), or of the
+/// capability's default binding, under the capability's id; `source` says where it came from. With
+/// no binding, or a provider that can't answer, the data is null and the card shows its empty
+/// state.
+fn capability_data(
+    store: &Store,
+    reg: &Registry,
+    cap: Capability,
+    settings: &serde_json::Value,
+) -> Result<serde_json::Value, StoreError> {
+    let binding = match settings.get("binding").and_then(|v| v.as_str()) {
+        Some(id) => store.binding(id)?.filter(|b| b.capability == cap),
+        None => store.default_binding(cap)?,
+    };
+    let (data, source) = match &binding {
+        None => (serde_json::Value::Null, provider::source_json(None, None)),
+        Some(b) => match provider::read(reg, b) {
+            Ok(d) => (
+                serde_json::to_value(d).unwrap_or_default(),
+                provider::source_json(Some(b), None),
+            ),
+            Err(e) => {
+                tracing::warn!("binding {}: {e}", b.id);
+                (
+                    serde_json::Value::Null,
+                    provider::source_json(Some(b), Some(&e)),
+                )
+            }
+        },
+    };
+    let mut out = serde_json::Map::new();
+    out.insert(cap.id().into(), data);
+    out.insert("source".into(), source);
+    Ok(serde_json::Value::Object(out))
 }
 
 /// Draw a view tree as HTML. Every string is escaped; the class names come from this module only.
@@ -559,7 +602,7 @@ async fn api_packs(State(st): State<Arc<AppState>>) -> Result<Response, AppError
 // --- helpers ------------------------------------------------------------------------------------
 
 /// A store failure becomes a 500 with a generic message; the detail goes to the log only.
-struct AppError(StoreError);
+pub(crate) struct AppError(pub(crate) StoreError);
 
 impl From<StoreError> for AppError {
     fn from(e: StoreError) -> Self {
@@ -620,7 +663,7 @@ fn head(reg: &Registry, title: &str, extra: &str) -> String {
     )
 }
 
-fn page(reg: &Registry, title: &str, body: &str) -> String {
+pub(crate) fn page(reg: &Registry, title: &str, body: &str) -> String {
     format!("{}<body>{body}</body></html>", head(reg, title, ""))
 }
 
@@ -635,6 +678,7 @@ fn display_doc(reg: &Registry, title: &str, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capability::Binding;
 
     #[test]
     fn setup_codes_are_well_formed_and_differ() {
@@ -656,6 +700,105 @@ mod tests {
         assert!(!st.setup_code_matches(""));
         st.clear_setup_code();
         assert!(!st.setup_code_matches("ABCDE-FGH23"));
+    }
+
+    fn agenda(settings: serde_json::Value) -> fixture::Card {
+        fixture::Card {
+            id: "agenda".into(),
+            kind: "agenda".into(),
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 4,
+            settings,
+        }
+    }
+
+    fn texts(v: &View) -> String {
+        serde_json::to_string(v).unwrap()
+    }
+
+    #[test]
+    fn a_card_on_a_capability_reads_its_binding() {
+        let store = Store::open_in_memory().unwrap();
+        let reg = Registry::builtin_only();
+
+        // No binding yet: the card shows its empty state, and nothing fails.
+        let v = card_view(&store, &reg, &agenda(serde_json::json!({})))
+            .unwrap()
+            .unwrap();
+        assert!(
+            texts(&v).contains("No calendar is connected"),
+            "{}",
+            texts(&v)
+        );
+
+        // Bound to the sample data by default: the events come through, sorted by start.
+        crate::settings::bind_samples(&store, "test").unwrap();
+        let v = card_view(&store, &reg, &agenda(serde_json::json!({ "max_items": 2 })))
+            .unwrap()
+            .unwrap();
+        let t = texts(&v);
+        assert!(
+            t.contains("Sample calendar") && t.contains("Swimming lesson"),
+            "{t}"
+        );
+        assert!(
+            t.find("Swimming lesson") < t.find("Grandpa Teo visits"),
+            "{t}"
+        );
+        assert!(!t.contains("Bike repair"), "max_items holds: {t}");
+
+        // A card's settings may name another binding of the same capability...
+        store
+            .save_binding(
+                &Binding {
+                    id: "school".into(),
+                    capability: Capability::Calendar,
+                    provider: "sample-data/household".into(),
+                    label: "School calendar".into(),
+                    settings: Default::default(),
+                    is_default: false,
+                },
+                "test",
+            )
+            .unwrap();
+        let v = card_view(
+            &store,
+            &reg,
+            &agenda(serde_json::json!({ "binding": "school" })),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(texts(&v).contains("School calendar"));
+        // ...but not one of another capability: that is no binding at all.
+        let v = card_view(
+            &store,
+            &reg,
+            &agenda(serde_json::json!({ "binding": "sample-weather" })),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(texts(&v).contains("No calendar is connected"));
+
+        // A binding whose provider is gone shows the empty state too, not an error page.
+        store
+            .save_binding(
+                &Binding {
+                    id: "gone".into(),
+                    capability: Capability::Calendar,
+                    provider: "removed-pack/cal".into(),
+                    label: "Gone".into(),
+                    settings: Default::default(),
+                    is_default: true,
+                },
+                "test",
+            )
+            .unwrap();
+        let v = card_view(&store, &reg, &agenda(serde_json::json!({})))
+            .unwrap()
+            .unwrap();
+        assert!(texts(&v).contains("No calendar is connected"));
     }
 
     #[test]

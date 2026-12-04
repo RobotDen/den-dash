@@ -1,0 +1,16 @@
+# A first-party pack with one static integration: the invented sample household's data for every
+# capability, so the sample displays and the tests have something to show before a real integration
+# is connected. Nothing here describes a real household.
+format = "den-dash/pack@0"
+id = "sample-data"
+name = "Sample data"
+version = "0.1.0"
+description = "Invented weather, lights, sensors, presence, tasks, timers, calendar, photos and music for the sample household."
+license = "Apache-2.0"
+
+[[integrations]]
+id = "household"
+name = "Sample household"
+provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "calendar", "photos", "media_player"]
+source = "static"
+data = "data/household.toml"

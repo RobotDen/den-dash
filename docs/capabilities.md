@@ -1,0 +1,105 @@
+# Capabilities and bindings
+
+A card asks for **a capability**, such as "a calendar", never for one vendor's calendar. An **integration** says which
+capabilities it provides. An admin joins the two with a **binding** on the settings page. Bindings are data in the
+install's database, not code, so changing where a household's calendar comes from never touches a card.
+
+The same seam is how later providers arrive with no change to the core or the cards: a robot's sensors, a fleet, a
+new service. Each is one more provider of the same typed capabilities, bound the same way.
+
+## The capabilities
+
+Interface version 0. The shapes are defined in `src/capability/model.rs`, and every provider's data is checked against
+them before a card sees it: unknown fields, duplicate ids, bad times and out-of-range values are refused.
+
+| Id | What a card gets | Actions |
+|---|---|---|
+| `weather` | `location`, `unit` (`c`/`f`), `current` (condition, temperature, feels like, humidity), `forecast` days | none |
+| `lights` | `lights` (on, brightness 0 to 100, area) and `scenes` | `turn_on`, `turn_off`, `set_brightness`, `activate_scene` |
+| `sensors` | `sensors` (kind, value, unit, area, updated) | none |
+| `presence` | `people` (home, away or unknown, since) | none |
+| `tasks` | `lists`, each with `items` (done, due, assignee) | `add_item`, `complete_item`, `remove_item` (sensitive) |
+| `timers` | `timers` (running, paused or done, ends at, remaining) | `start`, `pause`, `cancel` |
+| `calendar` | `calendars` and `events` (start and end: a time, or a date when all day) | none |
+| `photos` | `albums` and `photos` (caption, taken at, size, a portal address) | none |
+| `media_player` | `players` (state, title, artist, album, art, volume) | `play`, `pause`, `next`, `previous`, `set_volume` |
+
+- Times are RFC 3339 with an offset; dates are `YYYY-MM-DD`.
+- Images are addresses on the portal itself (`/…`). A capability never makes the page load something from elsewhere.
+- Actions become named intents in milestone 1 step 2. Each carries the D44 sensitivity default: here only deletions
+  are sensitive. Locks, doors, alarms and cameras are not sensors: they will be capabilities of their own, sensitive
+  by default.
+
+`GET /api/v0/capabilities` lists the capabilities, their actions and every installed provider, with the settings each
+provider asks for.
+
+## A card on a capability
+
+In a card pack's manifest, set the card's `data` to the capability's id:
+
+```toml
+[[cards]]
+id = "agenda"
+name = "Agenda"
+data = "calendar"
+template = "cards/agenda.toml"
+```
+
+The template reads the data under the capability's id (`{{ calendar.events }}`), and where it came from under `source`
+(`connected`, `label`, `binding`, `provider`). When nothing is bound, or the provider can't answer, the data is null
+and `source.connected` is false, so the card can show an empty state rather than an error. `basic-cards/agenda` is
+an example.
+
+A card uses the capability's **default** binding, or the binding its settings name: `settings = { binding =
+"school-calendar" }`. A named binding of another capability counts as no binding.
+
+## An integration
+
+An integration is declared in a pack's manifest:
+
+```toml
+[[integrations]]
+id = "hub"
+name = "Weather hub"
+provides = ["weather"]
+source = "static"
+data = "data/weather.toml"
+
+[[integrations.settings]]
+key = "address"
+label = "Address"
+kind = "url"          # text, url, number, secret or choice (with choices = [...])
+required = true
+
+[[integrations.settings]]
+key = "token"
+label = "Access token"
+kind = "secret"
+```
+
+| `source` | Where the data comes from | Status |
+|---|---|---|
+| `static` | A TOML file in the pack with one table per capability it provides, exactly those, each in its shape. Nothing runs. | Works now. Installable from a Git URL like any pack. |
+| `component` | A WebAssembly component (`component = "….wasm"`) that may reach only the exact host names in `hosts` (its permission list, D4). | Checked in manifests. Installs and runs with the Home Assistant step. |
+| `connector` | A program outside the portal that sends data with a token. | Checked in manifests. Comes with the API for it. |
+
+A provider's id is `pack-id/integration-id`. The built-in `sample-data` pack's `household` integration provides every
+capability with the invented sample household's data. An install started from a sample is bound to it from the start.
+
+## Binding, on the settings page
+
+1. On the machine running Den Dash, run `den-dash admin code`. It prints a one-time code, valid for 15 minutes.
+2. Open `/admin` and enter it. That starts an admin session for 12 hours, kept in an `HttpOnly`, `SameSite=Strict`
+   cookie and stored only as a hash.
+3. `/settings` lists every capability with its bindings. Choose a provider for a capability, fill in the settings it
+   asks for, and save. The first binding of a capability becomes its default.
+
+- Settings are checked against what the provider declares: required ones, kinds, and choices.
+- **A secret is stored, and never shown again**, not on the page, not in the API and not in the event log. Leaving a
+  secret empty when editing keeps the stored one.
+- Every change is a same-origin form `POST` and is written to the event log with the provider's name, never the
+  settings.
+- `GET /api/v0/bindings` lists the bindings, with secrets redacted, to a signed-in admin only.
+
+This interim admin access is replaced by people, roles and grants when intents arrive (milestone 1 step 2), and by
+pairing and PINs for displays (step 10).

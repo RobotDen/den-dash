@@ -51,3 +51,9 @@ den-dash theme use night
 
 Installing needs nothing else on the machine: Git is built in. The format, the template language and what an
 install checks are in [docs/packs.md](docs/packs.md).
+
+## Capabilities and settings
+
+Cards ask for capabilities (a calendar, the weather, the lights) and an admin binds each one to a provider on the
+settings page. Run `den-dash admin code` on the machine running Den Dash for a one-time code, then open `/admin`.
+See [docs/capabilities.md](docs/capabilities.md).

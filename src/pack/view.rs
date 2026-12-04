@@ -23,7 +23,25 @@ pub const MAX_TEXT: usize = 2000;
 pub const MAX_EACH: usize = 200;
 
 /// The names a binding may start with. `item` is only valid inside a list's `item` template.
-pub const ROOTS: &[&str] = &["now", "list", "settings", "card", "item"];
+pub const ROOTS: &[&str] = &[
+    "now",
+    "list",
+    "settings",
+    "card",
+    "item",
+    // A card on a capability (D14) reads its data under the capability's id, and where it came
+    // from under `source`.
+    "source",
+    "weather",
+    "lights",
+    "sensors",
+    "presence",
+    "tasks",
+    "timers",
+    "calendar",
+    "photos",
+    "media_player",
+];
 
 // --- the template file, as written ------------------------------------------------------------
 
