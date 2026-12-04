@@ -55,7 +55,7 @@ docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr
 docker logs den-dash | grep 'setup code'
 ```
 
-The image holds only the static binary on a distroless base. It runs as user 65532, keeps its database in `/data`,
+The image holds only the static binary on a distroless base. It runs as user 65532, keeps its database in `/data/den-dash` (mount a volume at `/data`),
 and listens on port 8080 inside the container. `-p 127.0.0.1:8080:8080` keeps it on this machine; publish it more
 widely only when you mean to. Settings are the same environment variables as everywhere else
 (`DEN_DASH_FIXTURE=sample-household` sets up the invented sample without the setup page).
@@ -69,7 +69,8 @@ helm install den-dash https://github.com/RobotDen/den-dash/releases/latest/downl
 ```
 
 The chart runs one pod (Den Dash keeps one SQLite database, so there is exactly one replica and updates replace the
-pod) with its data on a PersistentVolumeClaim that is kept when the release is uninstalled. The pod runs as
+pod) with its data on a PersistentVolumeClaim (in a `den-dash` subdirectory it creates owner-only, since many
+provisioners hand out world-writable volume roots) that is kept when the release is uninstalled. The pod runs as
 non-root with a read-only root filesystem and no service-account token. The install notes show how to read the
 setup code and open the setup page with `kubectl port-forward`.
 

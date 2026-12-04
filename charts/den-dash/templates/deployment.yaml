@@ -37,8 +37,10 @@ spec:
           env:
             - name: DEN_DASH_LISTEN
               value: "0.0.0.0:{{ .Values.service.port }}"
+            # A subdirectory of the volume: Den Dash creates it owner-only. Many storage provisioners hand
+            # out the volume root as root-owned and world-writable, which Den Dash refuses to keep data in.
             - name: DEN_DASH_DATA_DIR
-              value: /data
+              value: /data/den-dash
             {{- with .Values.fixture }}
             - name: DEN_DASH_FIXTURE
               value: {{ . | quote }}
