@@ -24,7 +24,9 @@ sudo systemctl start den-dash
 ```
 
 A restore moves the data that was there to `/var/lib/private/den-dash.before-restore-<date>-<time>` rather than
-deleting it; remove that once the restored install is right. CI runs exactly these commands against a real systemd
+deleting it; remove that once the restored install is right. If the restore fails, that data is moved back. Export and
+restore through `-` use a private scratch file in the temporary directory; one left by an interrupted run is only
+readable by its owner, and can be deleted. CI runs exactly these commands against a real systemd
 install on every pull request.
 
 **In the container image**, the data is in `/data/den-dash` (user 65532):

@@ -169,6 +169,9 @@ SystemCallArchitectures=native
 [Install]
 WantedBy=multi-user.target
 EOF
+case "$PREFIX" in
+  *[!A-Za-z0-9/_.-]*) die "--prefix may hold only letters, digits and / _ . - (it is written into den-dash-admin)" ;;
+esac
 # The admin commands, as the service's own (dynamic) user: run as root, any file they write keeps the
 # service's owner, and nothing they print goes to the journal.
 ADMIN="$PREFIX/sbin/den-dash-admin"
@@ -200,20 +203,33 @@ case "\${1:-}" in
     cat "\$STATE/setup-code" ;;
   export)
     [ \$# -eq 2 ] || die "usage: den-dash-admin export FILE"
-    [ ! -e "\$2" ] || die "\$2 already exists"
     umask 077
+    # Created new, never through a link someone left there: noclobber opens it with O_EXCL.
+    if [ -e "\$2" ] || [ -L "\$2" ]; then die "\$2 already exists"; fi
+    ( set -C; : > "\$2" ) 2>/dev/null || die "\$2 already exists"
     if ! run export --to - > "\$2"; then rm -f "\$2"; die "export failed"; fi
     printf 'den-dash-admin: exported to %s\n' "\$2" ;;
   restore)
     [ \$# -eq 2 ] || die "usage: den-dash-admin restore FILE"
     [ -r "\$2" ] || die "can't read \$2"
-    ! systemctl is-active --quiet den-dash || die "stop the service first: systemctl stop den-dash"
+    # Not while it runs, starts, or restarts after a crash: only when stopped.
+    case "\$(systemctl is-active den-dash || true)" in
+      inactive|failed|unknown) ;;
+      *) die "stop the service first: systemctl stop den-dash" ;;
+    esac
+    aside=""
     if [ -d "\$STATE" ] && [ -n "\$(ls -A "\$STATE")" ]; then
       aside="\$STATE.before-restore-\$(date +%Y%m%d-%H%M%S)"
       mv "\$STATE" "\$aside"
       printf 'den-dash-admin: moved the current data aside to %s\n' "\$aside"
     fi
-    run restore - < "\$2"
+    if ! run restore - < "\$2"; then
+      [ -n "\$aside" ] || die "restore failed; nothing was there before, and nothing was changed"
+      failed="\$STATE.failed-restore-\$(date +%Y%m%d-%H%M%S)"
+      if [ -e "\$STATE" ]; then mv "\$STATE" "\$failed"; fi
+      mv "\$aside" "\$STATE"
+      die "restore failed; the data that was there is back in place"
+    fi
     printf 'den-dash-admin: start it again with: systemctl start den-dash\n' ;;
   *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE" ;;
 esac

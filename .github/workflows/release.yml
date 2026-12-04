@@ -193,7 +193,20 @@ jobs:
           if sudo den-dash-admin restore "$RUNNER_TEMP/den-export.db" 2>/dev/null; then
             echo "restored over a running service" >&2; exit 1
           fi
+          # Never through a link left at the export's name: refused, and its target not made.
+          sudo ln -s /etc/den-dash-must-not-exist "$RUNNER_TEMP/planted.db"
+          if sudo den-dash-admin export "$RUNNER_TEMP/planted.db" 2>/dev/null; then
+            echo "exported through a symlink" >&2; exit 1
+          fi
+          test ! -e /etc/den-dash-must-not-exist
           sudo systemctl stop den-dash
+          # A restore that fails puts the data that was there back.
+          echo "not an export" > "$RUNNER_TEMP/junk.db"
+          if sudo den-dash-admin restore "$RUNNER_TEMP/junk.db" 2>/dev/null; then
+            echo "restored junk" >&2; exit 1
+          fi
+          sudo test -s /var/lib/private/den-dash/den-dash.db
+          if sudo den-dash-admin setup-code 2>/dev/null; then echo "the data was not put back" >&2; exit 1; fi
           sudo den-dash-admin restore "$RUNNER_TEMP/den-export.db"
           sudo sh -c 'ls -d /var/lib/private/den-dash.before-restore-*'
           sudo systemctl start den-dash
