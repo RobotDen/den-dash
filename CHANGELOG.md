@@ -9,6 +9,9 @@ checks all three.
 
 ### Added
 
+- Music Assistant album art: each playing player's art, served at `/media/<binding>/<id>` from the server's image
+  proxy at the bound address only. A connection integration's component may name pictures (`media`); the host keeps
+  those under the manifest's media prefix and gives them ids of its own.
 - The first-party cards (docs/packs.md): date, weather, tasks, groceries, dinner, timers, now playing and photo, next to
   the clock, agenda, list and status cards. Each says when nothing is connected and marks data that isn't fresh.
   Groceries and dinner use a tasks list and a calendar the admin picks.

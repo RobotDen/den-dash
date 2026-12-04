@@ -29,10 +29,17 @@ Each media intent becomes one command for one player the server has listed:
 Everything the server sends is treated as untrusted: names and titles are cut to 200 characters and cleaned of
 control characters, at most 64 players are kept, and anything the component doesn't recognise is ignored.
 
+## Album art
+
+A playing player's art is the picture the server names for its current track (`current_media.image_url`). Den Dash
+serves it at `/media/<binding>/<id>`, fetched from the server's own image proxy (`/imageproxy` at the bound address)
+only when a display asks, and only to whoever may see the binding. Only PNG, JPEG, GIF or WebP pictures of at most
+2 MiB are passed on. Art the server names somewhere else, such as an image on the internet, is not shown: Den Dash
+reaches nothing but the bound address.
+
 ## Not yet
 
 - **Sign-in.** Music Assistant's local API has traditionally needed no token, and this pack sends none. A server
   that requires one won't list any players yet.
-- **Album art** needs the portal's picture route to serve a player's art; it comes in a later change.
 - The protocol follows Music Assistant's documented WebSocket API and is tested against a fake server with invented
   players (`tests/music_assistant.rs`), not yet against a real server.

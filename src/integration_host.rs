@@ -384,11 +384,21 @@ impl Integrations {
     /// The cached data for a component binding, if it has been polled with its current settings.
     pub fn read(&self, b: &Binding) -> Option<Read> {
         if let Some(h) = self.sockets().get(&socket_key(b)) {
-            return Some(h.socket.read(b.capability));
+            return Some(h.socket.read(b.capability, &b.id));
         }
         let live = self.live();
         let l = live.get(&b.id)?;
         (l.fingerprint == fingerprint(b)).then(|| l.read.clone())
+    }
+
+    /// The path of a picture a connection's component named for a binding, by the id the host
+    /// gave it (served at `/media/<binding>/<id>`). `None` for any other id.
+    pub fn picture_path(&self, b: &Binding, id: &str) -> Option<String> {
+        let socket = self
+            .sockets()
+            .get(&socket_key(b))
+            .map(|h| h.socket.clone())?;
+        socket.picture_path(id)
     }
 
     /// Keep data a connector pushed for a binding (see [`crate::push`]): already checked against
@@ -754,6 +764,7 @@ impl Integrations {
                         runtime.clone(),
                         loaded,
                         entry.connection.as_ref().expect("checked above"),
+                        entry.media.as_ref().map(|m| m.path.as_str()),
                         &b.provider,
                         entry.provides.clone(),
                         &b.settings,

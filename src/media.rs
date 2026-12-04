@@ -7,10 +7,12 @@
 //! 'self'\`, and a picture can't carry script.
 //!
 //! Only ids the binding's cached data currently lists are served, so a display can't use the
-//! route to fetch arbitrary assets from the service. And only to whoever may see the binding: the
-//! signed-in admin, or a paired screen whose display's audience may see it
-//! ([`crate::display_web::request_may_see`]). Anyone else gets the same 404 as for an unknown
-//! picture, before anything is fetched.
+//! route to fetch arbitrary assets from the service. For an integration that holds a connection,
+//! those are the pictures its component named (a player's art): the host checked each path is
+//! under the connection's address and the manifest's media prefix, and gave it an id. And only to
+//! whoever may see the binding: the signed-in admin, or a paired screen whose display's audience
+//! may see it ([`crate::display_web::request_may_see`]). Anyone else gets the same 404 as for an
+//! unknown picture, before anything is fetched.
 //!
 //! A display wall can't stampede the service (or the machine Den Dash runs on): pictures fetched
 //! are kept in memory for a while ([`Pictures`]), at most [`MAX_PICTURE_FETCHES`] are fetched at
@@ -131,23 +133,34 @@ pub(crate) async fn media(
     let Some(media) = entry.media.as_ref() else {
         return not_found();
     };
-    let listed = st
-        .integrations
-        .read(&b)
-        .and_then(|r| r.data)
-        .is_some_and(|d| matches!(d, Data::Photos(p) if p.photos.iter().any(|x| x.id == id)));
-    if !listed {
-        return not_found();
-    }
+    // Only a picture the binding's data lists now: a photo by its id, or a picture a connection's
+    // component named (a player's art), by the id the host gave it.
+    let named = if entry.connection.is_some() {
+        match st.integrations.picture_path(&b, &id) {
+            Some(path) => Some(path),
+            None => return not_found(),
+        }
+    } else {
+        let listed =
+            st.integrations.read(&b).and_then(|r| r.data).is_some_and(
+                |d| matches!(d, Data::Photos(p) if p.photos.iter().any(|x| x.id == id)),
+            );
+        if !listed {
+            return not_found();
+        }
+        None
+    };
     let size = match q.get("size") {
         Some(s) if media.sizes.contains(s) => s.clone(),
         Some(_) => return Ok((StatusCode::BAD_REQUEST, "unknown size\n").into_response()),
         None => media.sizes.first().cloned().unwrap_or_default(),
     };
-    let path = media
-        .path
-        .replacen("{id}", &id, 1)
-        .replacen("{size}", &size, 1);
+    let path = named.unwrap_or_else(|| {
+        media
+            .path
+            .replacen("{id}", &id, 1)
+            .replacen("{size}", &size, 1)
+    });
     // Kept by binding, its settings (new settings, new pictures), picture and size.
     let key = format!(
         "{}\n{:x}\n{id}\n{size}",
