@@ -23,13 +23,20 @@ impl Dial for Local {
 struct Recorder(Mutex<Vec<Event>>);
 
 impl Handler for Recorder {
-    fn on_event(&self, event: Event) -> Vec<String> {
+    fn on_event(&self, event: Event) -> Reply {
         self.0.lock().unwrap().push(event.clone());
         match event {
             Event::Open => vec!["hello".into()],
             Event::Message(m) if m == "ping?" => vec!["pong!".into()],
+            Event::Message(m) if m == "go away" => {
+                return Reply {
+                    send: vec!["bye".into()],
+                    stop: true,
+                };
+            }
             _ => vec![],
         }
+        .into()
     }
 }
 
@@ -260,4 +267,85 @@ fn backoff_doubles_to_its_cap_and_resets() {
             "{d:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_handler_that_says_stop_is_not_dialled_again() {
+    let (addr, got, conns) = server(|mut ws, got| async move {
+        ws.send(Message::text("go away")).await.ok();
+        while let Some(Ok(m)) = ws.next().await {
+            if let Message::Text(t) = m {
+                got.lock().unwrap().push(t.to_string());
+            }
+        }
+    })
+    .await;
+    let rec = Arc::new(Recorder::default());
+    let conn = Connection::spawn(spec(addr), Arc::new(Local(addr)), rec.clone(), fast());
+    until("the parting frame", || {
+        got.lock().unwrap().iter().any(|f| f == "bye")
+    })
+    .await;
+    // Ten times the longest backoff: a redial would have happened by now.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(conns.load(Ordering::SeqCst), 1, "dialled once only");
+    assert!(!conn.is_connected());
+    assert!(conn.send(vec!["late".into()]).is_err());
+}
+
+/// Answers slowly, so frames pile up while it runs.
+#[derive(Default)]
+struct Slow(Mutex<Vec<Event>>);
+
+impl Handler for Slow {
+    fn on_event(&self, event: Event) -> Reply {
+        self.0.lock().unwrap().push(event);
+        std::thread::sleep(Duration::from_millis(200));
+        Reply::default()
+    }
+}
+
+#[tokio::test]
+async fn frames_that_arrive_during_a_call_come_as_one_batch() {
+    let (addr, _, _) = server(|mut ws, _| async move {
+        for i in 0..20 {
+            ws.send(Message::text(format!("event {i}"))).await.ok();
+        }
+        while let Some(Ok(_)) = ws.next().await {}
+    })
+    .await;
+    let slow = Arc::new(Slow::default());
+    let _conn = Connection::spawn(spec(addr), Arc::new(Local(addr)), slow.clone(), fast());
+    let texts = |ev: &[Event]| -> Vec<String> {
+        ev.iter()
+            .flat_map(|e| match e {
+                Event::Message(t) => vec![t.clone()],
+                Event::Messages(ts) => ts.clone(),
+                _ => vec![],
+            })
+            .collect()
+    };
+    until("all twenty frames", || {
+        texts(&slow.0.lock().unwrap()).len() == 20
+    })
+    .await;
+    let ev = slow.0.lock().unwrap().clone();
+    let all = texts(&ev);
+    let want: Vec<String> = (0..20).map(|i| format!("event {i}")).collect();
+    assert_eq!(all, want, "in order, none lost");
+    let calls = ev
+        .iter()
+        .filter(|e| matches!(e, Event::Message(_) | Event::Messages(_)))
+        .count();
+    assert!(calls < 20, "batched into fewer calls: {calls}");
+}
+
+#[test]
+fn the_sign_in_frame_never_shows_in_debug_output() {
+    let s = spec("127.0.0.1:1".parse().unwrap());
+    let shown = format!("{s:?}");
+    assert!(
+        !shown.contains("s3cret") && shown.contains("redacted"),
+        "{shown}"
+    );
 }

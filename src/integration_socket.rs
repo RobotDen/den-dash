@@ -11,16 +11,21 @@
 //! - **Secrets stay out of the sandbox.** A `first_message` (an authentication frame with the
 //!   secret filled in by the host) is written right after the handshake, before the component hears
 //!   of the connection, and is never handed to it.
-//! - **Events.** The [`Handler`] is told [`Event::Open`], each inbound text frame, and
+//! - **Events.** The [`Handler`] is told [`Event::Open`], the inbound text frames, and
 //!   [`Event::Closed`]; whatever frames it returns are written to the socket. It runs on a blocking
-//!   thread, since it calls the component.
+//!   thread, since it calls the component. Frames that arrive while it runs are handed over
+//!   together next time ([`Event::Messages`]), so a busy service costs one call per batch, not
+//!   one per frame.
+//! - **Stopping.** A handler that answers [`Reply::stop`] (a refused sign-in, say) ends the
+//!   connection for good: it is not dialled again, so a wrong token isn't retried until the
+//!   service bans the address. The owner starts a new connection when the settings change.
 //! - **Staying up.** After a drop the socket is dialled again with jittered exponential backoff
 //!   (1 s doubling to 60 s, back to 1 s once a connection has lasted a minute). A ping every 30 s,
 //!   and no traffic at all for 75 s, means the link is dead and is dropped.
 //! - **Limits.** Inbound frames above `max_message` close the connection; binary frames are
 //!   ignored.
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,16 +50,36 @@ pub trait Dial: Send + Sync + 'static {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Open,
+    /// One inbound text frame.
     Message(String),
+    /// Several inbound text frames, in order, that arrived while the handler was busy.
+    Messages(Vec<String>),
     Closed(String),
 }
 
-/// The integration's side of the connection. Returns the frames to write.
-pub trait Handler: Send + Sync + 'static {
-    fn on_event(&self, event: Event) -> Vec<String>;
+/// The most frames handed to the handler in one [`Event::Messages`].
+pub const MAX_BATCH: usize = 256;
+
+/// What the handler answers: frames to write, and whether to end the connection for good.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reply {
+    pub send: Vec<String>,
+    /// Close the connection after writing `send`, and don't dial again.
+    pub stop: bool,
 }
 
-#[derive(Debug, Clone)]
+impl From<Vec<String>> for Reply {
+    fn from(send: Vec<String>) -> Self {
+        Self { send, stop: false }
+    }
+}
+
+/// The integration's side of the connection.
+pub trait Handler: Send + Sync + 'static {
+    fn on_event(&self, event: Event) -> Reply;
+}
+
+#[derive(Clone)]
 pub struct Spec {
     /// The `ws://` or `wss://` URL for the handshake (host, path); the stream itself comes from the
     /// [`Dial`].
@@ -63,6 +88,20 @@ pub struct Spec {
     pub first_message: Option<String>,
     /// The largest inbound frame accepted, in bytes.
     pub max_message: usize,
+}
+
+/// `first_message` carries a secret, so it never appears in debug output.
+impl std::fmt::Debug for Spec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Spec")
+            .field("url", &self.url)
+            .field(
+                "first_message",
+                &self.first_message.as_ref().map(|_| "(redacted)"),
+            )
+            .field("max_message", &self.max_message)
+            .finish()
+    }
 }
 
 impl Spec {
@@ -202,15 +241,25 @@ async fn run(
     let mut backoff = Backoff::new(timing.backoff_start, timing.backoff_max);
     loop {
         let started = tokio::time::Instant::now();
-        let reason = match session(&spec, &*dial, &handler, timing, &mut inbox, &connected).await {
+        let mut stop = false;
+        let reason = match session(
+            &spec, &*dial, &handler, timing, &mut inbox, &connected, &mut stop,
+        )
+        .await
+        {
             Ok(()) => "closed by the server".to_string(),
             Err(e) => e,
         };
         let was_up = connected.swap(false, Ordering::SeqCst);
         if was_up {
+            // The handler already said to stop; what it answers now changes nothing.
             call(&handler, Event::Closed(reason.clone())).await;
         }
         tracing::info!("integration socket: {reason}");
+        if stop {
+            tracing::info!("integration socket: stopped by the integration; not dialling again");
+            return;
+        }
         if started.elapsed() >= timing.stable_after {
             backoff.reset();
         }
@@ -228,6 +277,7 @@ async fn session(
     timing: Timing,
     inbox: &mut mpsc::UnboundedReceiver<String>,
     connected: &AtomicBool,
+    stop: &mut bool,
 ) -> Result<(), String> {
     let stream = tokio::time::timeout(timing.connect_timeout, dial.dial())
         .await
@@ -250,10 +300,11 @@ async fn session(
             .map_err(|e| format!("write failed: {e}"))?;
     }
     connected.store(true, Ordering::SeqCst);
-    for f in call(handler, Event::Open).await {
-        sink.send(Message::text(f))
-            .await
-            .map_err(|e| format!("write failed: {e}"))?;
+    let reply = call(handler, Event::Open).await;
+    write(&mut sink, reply.send).await?;
+    if reply.stop {
+        *stop = true;
+        return Err("stopped by the integration".into());
     }
 
     let mut ping = tokio::time::interval(timing.ping_every);
@@ -267,8 +318,37 @@ async fn session(
                 last_heard = tokio::time::Instant::now();
                 match frame {
                     Message::Text(t) => {
-                        for f in call(handler, Event::Message(t.to_string())).await {
-                            sink.send(Message::text(f)).await.map_err(|e| format!("write failed: {e}"))?;
+                        // Take whatever else has already arrived, so one call covers the batch.
+                        let mut texts = vec![t.to_string()];
+                        let mut after: Option<Result<(), String>> = None;
+                        while texts.len() < MAX_BATCH {
+                            match source.next().now_or_never() {
+                                Some(Some(Ok(Message::Text(t)))) => texts.push(t.to_string()),
+                                Some(Some(Ok(Message::Close(_)))) | Some(None) => {
+                                    after = Some(Ok(()));
+                                    break;
+                                }
+                                Some(Some(Ok(_))) => {}
+                                Some(Some(Err(e))) => {
+                                    after = Some(Err(format!("read failed: {e}")));
+                                    break;
+                                }
+                                None => break,
+                            }
+                        }
+                        let event = if texts.len() == 1 {
+                            Event::Message(texts.remove(0))
+                        } else {
+                            Event::Messages(texts)
+                        };
+                        let reply = call(handler, event).await;
+                        write(&mut sink, reply.send).await?;
+                        if reply.stop {
+                            *stop = true;
+                            return Err("stopped by the integration".into());
+                        }
+                        if let Some(end) = after {
+                            return end;
                         }
                     }
                     Message::Close(_) => return Ok(()),
@@ -290,8 +370,21 @@ async fn session(
     }
 }
 
+async fn write<S>(sink: &mut S, frames: Vec<String>) -> Result<(), String>
+where
+    S: futures_util::Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+{
+    for f in frames {
+        sink.send(Message::text(f))
+            .await
+            .map_err(|e| format!("write failed: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Run the handler on a blocking thread (it calls the component).
-async fn call(handler: &Arc<dyn Handler>, event: Event) -> Vec<String> {
+async fn call(handler: &Arc<dyn Handler>, event: Event) -> Reply {
     let h = handler.clone();
     tokio::task::spawn_blocking(move || h.on_event(event))
         .await

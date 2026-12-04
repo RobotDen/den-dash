@@ -17,11 +17,13 @@
 //!           "error"? }
 //! ```
 
-use super::{MAX_STATE_BYTES, Read, Runtime, now_rfc3339, refused};
+use super::{Read, Runtime, now_rfc3339, refused};
 use crate::capability::{Capability, Data};
 use crate::component;
 use crate::egress::{self, LocalEndpoint, Resolve};
-use crate::integration_socket::{self as socket, BoxStream, Dial, Event, Handler, Spec, Timing};
+use crate::integration_socket::{
+    self as socket, BoxStream, Dial, Event, Handler, Reply, Spec, Timing,
+};
 use crate::pack::integration::{Connection, SECRET_PLACEHOLDER};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -32,6 +34,9 @@ use std::sync::{Arc, Mutex};
 /// The largest frame accepted from a connected service. A large home's full state can run to
 /// several megabytes.
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+/// The most state a connection's component may keep between calls. More than a polling one's: a
+/// large home's entities have to fit, and there is one connection per service.
+pub const MAX_CONNECTION_STATE_BYTES: usize = 4 * 1024 * 1024;
 /// The most frames one component call may ask to send.
 const MAX_SEND_FRAMES: usize = 256;
 /// The largest frame a component may ask to send.
@@ -200,6 +205,7 @@ fn spec(
 struct Outcome {
     send: Vec<String>,
     error: Option<String>,
+    stop: bool,
 }
 
 impl Shared {
@@ -237,6 +243,7 @@ impl Shared {
         Outcome {
             send: out.send,
             error: out.error,
+            stop: out.stop,
         }
     }
 }
@@ -244,13 +251,14 @@ impl Shared {
 struct ComponentHandler(Arc<Shared>);
 
 impl Handler for ComponentHandler {
-    fn on_event(&self, event: Event) -> Vec<String> {
+    fn on_event(&self, event: Event) -> Reply {
         let input = match event {
             Event::Open => {
                 self.0.lock().open = true;
                 json!({ "op": "open" })
             }
             Event::Message(text) => json!({ "op": "message", "text": text }),
+            Event::Messages(texts) => json!({ "op": "messages", "texts": texts }),
             Event::Closed(reason) => {
                 self.0.lock().open = false;
                 json!({ "op": "closed", "reason": reason })
@@ -266,7 +274,17 @@ impl Handler for ComponentHandler {
                 .error
                 .get_or_insert_with(|| "not connected to the service right now".into());
         }
-        out.send
+        if out.stop {
+            // Not dialled again until the binding's settings change (a new connection).
+            self.0
+                .lock()
+                .error
+                .get_or_insert_with(|| "the integration stopped the connection".into());
+        }
+        Reply {
+            send: out.send,
+            stop: out.stop,
+        }
     }
 }
 
@@ -276,6 +294,8 @@ struct Answer {
     state: Option<Value>,
     send: Vec<String>,
     error: Option<String>,
+    /// End the connection and don't redial (a refused sign-in).
+    stop: bool,
 }
 
 /// Read a connected component's answer: checked data for each capability it provides, new state,
@@ -288,6 +308,7 @@ fn interpret_all(text: &str, provides: &[Capability]) -> Answer {
         };
     };
     let mut a = Answer {
+        stop: v.get("stop").and_then(Value::as_bool).unwrap_or(false),
         error: v
             .get("error")
             .and_then(Value::as_str)
@@ -295,7 +316,7 @@ fn interpret_all(text: &str, provides: &[Capability]) -> Answer {
         ..Answer::default()
     };
     if let Some(s) = v.get("state") {
-        if s.to_string().len() <= MAX_STATE_BYTES {
+        if s.to_string().len() <= MAX_CONNECTION_STATE_BYTES {
             a.state = Some(s.clone());
         } else {
             a.error

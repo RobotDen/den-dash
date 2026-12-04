@@ -47,26 +47,47 @@ fn dispatch(input: &Value) -> Value {
             st.pending = Map::new();
             json!({ "state": st.save() })
         }
-        Some("message") => {
-            let text = input.get("text").and_then(Value::as_str).unwrap_or("");
-            match serde_json::from_str::<Value>(text) {
-                Ok(msg) => {
-                    let mut send = Vec::new();
-                    let mut error = None;
-                    let changed = st.on_message(&msg, &mut send, &mut error);
-                    let mut out = json!({ "state": st.save(), "send": send });
-                    if changed && st.loaded {
-                        out["data"] = st.all_data(now);
+        // One frame, or several that arrived together: one answer, with the data once.
+        Some(op @ ("message" | "messages")) => {
+            let texts: Vec<&str> = if op == "message" {
+                vec![input.get("text").and_then(Value::as_str).unwrap_or("")]
+            } else {
+                input
+                    .get("texts")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect()
+            };
+            let mut send = Vec::new();
+            let mut error = None;
+            let mut changed = false;
+            let mut refused = false;
+            for text in texts {
+                match serde_json::from_str::<Value>(text) {
+                    Ok(msg) => {
+                        refused |= msg.get("type").and_then(Value::as_str) == Some("auth_invalid");
+                        changed |= st.on_message(&msg, &mut send, &mut error);
                     }
-                    if let Some(e) = error {
-                        out["error"] = e.into();
+                    Err(_) => {
+                        error = Some("Home Assistant sent a frame that is not JSON".into());
                     }
-                    out
-                }
-                Err(_) => {
-                    json!({ "state": st.save(), "error": "Home Assistant sent a frame that is not JSON" })
                 }
             }
+            let mut out = json!({ "state": st.save(), "send": send });
+            if changed && st.loaded {
+                out["data"] = st.all_data(now);
+            }
+            if let Some(e) = error {
+                out["error"] = e.into();
+            }
+            // A refused token isn't tried again: each try is a failed login, and Home Assistant
+            // can ban the address after a few. The host reconnects when the settings change.
+            if refused {
+                out["stop"] = true.into();
+            }
+            out
         }
         Some("read") => {
             let cap = input
@@ -121,20 +142,22 @@ struct State {
     forecast: Map<String, Value>,
 }
 
-/// The attributes kept per entity.
-const KEEP: &[&str] = &[
-    "friendly_name",
-    "brightness",
-    "device_class",
-    "unit_of_measurement",
-    "temperature",
-    "apparent_temperature",
-    "humidity",
-    "temperature_unit",
-    "duration",
-    "remaining",
-    "finishes_at",
-];
+/// The attributes kept for an entity of a domain: only what its capability reads.
+fn keep(dom: &str) -> &'static [&'static str] {
+    match dom {
+        "light" => &["friendly_name", "brightness"],
+        "sensor" | "binary_sensor" => &["friendly_name", "device_class", "unit_of_measurement"],
+        "weather" => &[
+            "friendly_name",
+            "temperature",
+            "apparent_temperature",
+            "humidity",
+            "temperature_unit",
+        ],
+        "timer" => &["friendly_name", "duration", "remaining", "finishes_at"],
+        _ => &["friendly_name"],
+    }
+}
 
 /// The entity domains used.
 const DOMAINS: &[&str] = &[
@@ -353,6 +376,18 @@ impl State {
                 Some("states" | "areas" | "entity_registry" | "device_registry")
             )
         });
+        if self.loaded {
+            // Registry entries only for the entities kept, and devices only those they name.
+            let entities = &self.entities;
+            self.entity_area.retain(|id, _| entities.contains_key(id));
+            let used: std::collections::HashSet<String> = self
+                .entity_area
+                .values()
+                .filter_map(|e| e.get("device").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect();
+            self.devices.retain(|id, _| used.contains(id));
+        }
     }
 
     fn on_event(&mut self, msg: &Value, send: &mut Vec<Value>) -> bool {
@@ -386,25 +421,40 @@ impl State {
         let Some(id) = s.get("entity_id").and_then(Value::as_str) else {
             return;
         };
-        if !DOMAINS.contains(&domain(id)) {
+        let dom = domain(id);
+        if !DOMAINS.contains(&dom) {
             return;
         }
+        let a = s.get("attributes").and_then(Value::as_object);
+        // Sensors no capability shows (signal strength, diagnostics, ...) are most of a large
+        // home's entities: they aren't kept at all.
+        if matches!(dom, "sensor" | "binary_sensor") {
+            let class = a
+                .and_then(|a| a.get("device_class"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if sensor_kind(dom, class).is_none() {
+                self.entities.remove(id);
+                return;
+            }
+        }
         let mut attrs = Map::new();
-        if let Some(a) = s.get("attributes").and_then(Value::as_object) {
-            for k in KEEP {
+        if let Some(a) = a {
+            for k in keep(dom) {
                 if let Some(v) = a.get(*k) {
                     attrs.insert((*k).into(), v.clone());
                 }
             }
         }
-        self.entities.insert(
-            id.into(),
-            json!({
-                "state": s.get("state").cloned().unwrap_or(Value::Null),
-                "attrs": attrs,
-                "changed": s.get("last_changed").cloned().unwrap_or(Value::Null),
-            }),
-        );
+        let mut e = json!({
+            "state": s.get("state").cloned().unwrap_or(Value::Null),
+            "attrs": attrs,
+        });
+        // Only sensors and people show when they last changed.
+        if matches!(dom, "sensor" | "binary_sensor" | "person") {
+            e["changed"] = s.get("last_changed").cloned().unwrap_or(Value::Null);
+        }
+        self.entities.insert(id.into(), e);
     }
 
     fn items_request(&mut self, entity: &str) -> Value {

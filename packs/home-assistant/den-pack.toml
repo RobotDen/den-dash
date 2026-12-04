@@ -15,7 +15,7 @@ name = "Home Assistant"
 provides = ["weather", "lights", "sensors", "presence", "tasks", "timers"]
 source = "component"
 component = "home-assistant.wasm"
-component_sha256 = "3c17827ae5f1002918ea4c0d76021656453b323346bf567ca91a29f239b4f609"
+component_sha256 = "51ea11a4ee1e870c973972db790b315d09738942d79a14824fedc2752d710036"
 connection = { kind = "websocket", setting = "address", path = "/api/websocket", auth = { setting = "token", first_message = '{"type":"auth","access_token":"{secret}"}' } }
 
 [[integrations.settings]]

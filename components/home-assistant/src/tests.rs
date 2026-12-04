@@ -228,10 +228,14 @@ fn authenticates_then_asks_for_everything_once() {
 #[test]
 fn a_refused_token_is_reported() {
     let mut s = Session::new();
-    s.message(json!({ "type": "auth_invalid", "message": "Invalid access token" }));
+    let out = s.message(json!({ "type": "auth_invalid", "message": "Invalid access token" }));
     assert_eq!(
         s.error.as_deref(),
         Some("Home Assistant refused the access token")
+    );
+    assert_eq!(
+        out["stop"], true,
+        "the host must not dial again with this token"
     );
     s.call(
         json!({ "op": "act", "intent": "lights.turn_on", "params": { "light": "light.kitchen" } }),
@@ -509,4 +513,113 @@ fn time_helpers() {
         Some("2026-12-05")
     );
     assert_eq!(date_part("tomorrow"), None);
+}
+
+#[test]
+fn a_successful_sign_in_never_asks_to_stop() {
+    let mut s = Session::new();
+    let out = s.message(json!({ "type": "auth_ok" }));
+    assert!(out.get("stop").is_none());
+}
+
+/// A large home: 3,000 entities, most of them sensors no capability shows.
+fn large_home() -> Value {
+    let mut states = Vec::new();
+    for i in 0..1200 {
+        states.push(state(
+            &format!("sensor.signal_{i}"),
+            "-61",
+            json!({ "friendly_name": format!("Plug {i} signal"), "device_class": "signal_strength",
+                    "unit_of_measurement": "dBm", "state_class": "measurement" }),
+        ));
+        states.push(state(
+            &format!("sensor.misc_{i}"),
+            "ok",
+            json!({ "friendly_name": format!("Thing {i}"), "icon": "mdi:information" }),
+        ));
+    }
+    for i in 0..300 {
+        states.push(state(
+            &format!("sensor.room_{i}_temperature"),
+            "20.5",
+            json!({ "friendly_name": format!("Room {i} temperature"), "device_class": "temperature",
+                    "unit_of_measurement": "°C", "state_class": "measurement" }),
+        ));
+        states.push(state(
+            &format!("light.lamp_{i}"),
+            "off",
+            json!({ "friendly_name": format!("Lamp {i}"), "supported_color_modes": ["brightness"],
+                    "color_mode": null, "brightness": null }),
+        ));
+    }
+    Value::Array(states)
+}
+
+#[test]
+fn a_large_home_fits_and_tracks_changes() {
+    let mut s = Session::new();
+    s.message(json!({ "type": "auth_ok" }));
+    let home = large_home();
+    assert_eq!(home.as_array().unwrap().len(), 3000);
+    let registry: Vec<Value> = home
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| json!({ "entity_id": e["entity_id"], "area_id": null, "device_id": format!("dev-{}", e["entity_id"]) }))
+        .collect();
+    let devices: Vec<Value> = registry
+        .iter()
+        .map(|r| json!({ "id": r["device_id"], "area_id": "lounge" }))
+        .collect();
+    s.answer("get_states", home);
+    s.answer(
+        "config/area_registry/list",
+        json!([{ "area_id": "lounge", "name": "Lounge" }]),
+    );
+    s.answer("config/entity_registry/list", Value::Array(registry));
+    s.answer("config/device_registry/list", Value::Array(devices));
+
+    let size = s.state.to_string().len();
+    assert!(size < 256 * 1024, "state is {size} bytes");
+    assert_eq!(s.data["sensors"]["sensors"].as_array().unwrap().len(), 300);
+    assert_eq!(s.data["lights"]["lights"].as_array().unwrap().len(), 300);
+    assert_eq!(s.data["sensors"]["sensors"][0]["area"], "Lounge");
+
+    // A change to one of them still comes through.
+    s.message(json!({ "id": 5, "type": "event", "event": { "event_type": "state_changed", "data": {
+        "entity_id": "light.lamp_7",
+        "new_state": state("light.lamp_7", "on", json!({ "friendly_name": "Lamp 7", "brightness": 255 })),
+    } } }));
+    let lamp = s.data["lights"]["lights"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == "light.lamp_7")
+        .unwrap()
+        .clone();
+    assert_eq!(lamp["on"], true);
+    assert_eq!(lamp["brightness"], 100);
+}
+
+#[test]
+fn frames_that_arrive_together_are_handled_in_order_in_one_call() {
+    let mut s = loaded();
+    let ev = |st: &str| {
+        json!({ "id": 5, "type": "event", "event": { "event_type": "state_changed", "data": {
+            "entity_id": "light.kitchen",
+            "new_state": state("light.kitchen", st, json!({ "friendly_name": "Kitchen" })),
+        } } })
+        .to_string()
+    };
+    let out =
+        s.call(json!({ "op": "messages", "texts": [ev("on"), ev("off"), "not json", ev("on")] }));
+    let kitchen = out["data"]["lights"]["lights"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == "light.kitchen")
+        .unwrap()
+        .clone();
+    assert_eq!(kitchen["on"], true, "the last frame wins");
+    assert!(out["error"].as_str().unwrap().contains("not JSON"));
 }

@@ -28,7 +28,7 @@
 
 mod connections;
 
-pub use connections::MAX_MESSAGE_BYTES;
+pub use connections::{MAX_CONNECTION_STATE_BYTES, MAX_MESSAGE_BYTES};
 
 use crate::capability::{Binding, Capability, Data};
 use crate::component::{self, Limits};

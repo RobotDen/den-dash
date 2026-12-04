@@ -57,7 +57,12 @@ than wait.
 
 - **The connection drops.** Cards keep the last data, marked stale, and Den Dash reconnects with backoff (1 second,
   doubling to a minute).
-- **The token is refused.** Cards say "Home Assistant refused the access token". Create a new token and bind again.
+- **The token is refused.** Cards say "Home Assistant refused the access token", and Den Dash stops trying: each try
+  would be a failed login, and Home Assistant can ban an address after a few. Create a new token and bind again;
+  that starts a new connection.
+- **The certificate isn't trusted.** With an `https` address and a self-signed certificate, cards say "the service's
+  certificate is not trusted". Use the `http` address on your home network, or give Home Assistant a certificate the
+  machine running Den Dash trusts.
 - **The address is refused.** Link-local, multicast, broadcast and unspecified addresses are never contacted (see
   [the local address rules](capabilities.md#binding-on-the-settings-page)).
 

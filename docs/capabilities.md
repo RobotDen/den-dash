@@ -146,10 +146,15 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
 - **Signing in.** With `auth`, the host writes `first_message` right after the handshake, with `{secret}` replaced by
   the secret setting's value (escaped as JSON string text, so a token can't change the frame's shape). The component
   never sees the token, and is told of the connection only after it.
-- **The calls.** The component is called once per event: `{ "op": "open" }`, `{ "op": "message", "text" }` for each
-  frame that arrives, and `{ "op": "closed", "reason" }`. Each call also carries `now`, `settings` (without secrets)
-  and `state`, as for polling. It answers `{ "data", "state", "send": [frame, …], "error" }`, each part optional;
-  the host writes the `send` frames (at most 256, each up to 64 KiB). Inbound frames over 16 MiB close the connection.
+- **The calls.** The component is called once per event: `{ "op": "open" }`, `{ "op": "message", "text" }` for a
+  frame that arrives, `{ "op": "messages", "texts": [...] }` for frames that arrived together while the last call
+  ran (up to 256, in order: a busy service costs one call per batch), and `{ "op": "closed", "reason" }`. Each call
+  also carries `now`, `settings` (without secrets) and `state`, as for polling; a connection's `state` may be up to
+  4 MiB. It answers `{ "data", "state", "send": [frame, …], "error", "stop" }`, each part optional; the host writes
+  the `send` frames (at most 256, each up to 64 KiB). Inbound frames over 16 MiB close the connection.
+- **Stopping.** `"stop": true` ends the connection and it is not dialled again until the binding's settings change.
+  A component says it when the service refuses the sign-in: retrying a wrong token is a failed login each time, and
+  a service may ban the address.
 - **One connection per service.** `data` may hold every capability the integration provides. Bindings of the same
   integration with the same settings share one connection (lights and weather from one Home Assistant are one
   socket), and each reads its own capability from it.

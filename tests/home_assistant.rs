@@ -331,5 +331,20 @@ async fn a_wrong_token_is_reported_without_showing_it() {
     let error = read.error.unwrap();
     assert_eq!(error, "Home Assistant refused the access token");
     assert!(read.data.is_none());
+    // Not retried: each try is a failed login, and Home Assistant can ban the address.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(
+        fake.connections.load(Ordering::SeqCst),
+        1,
+        "dialled once only"
+    );
+    // New settings (a new token) start a new connection.
+    let fixed = hub_binding(fake.port, TOKEN);
+    ints.hold_connections(&reg, std::slice::from_ref(&fixed));
+    until(&ints, &fixed, "data with the new token", |v| {
+        v["lights"][0]["on"] == true
+    })
+    .await;
+    assert_eq!(fake.connections.load(Ordering::SeqCst), 2);
     assert!(!error.contains("invented"), "{error}");
 }
