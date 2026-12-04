@@ -111,7 +111,7 @@ toolchain. Like everything else, they run on x86 and on arm64.
 
 | Limit | Default | Test |
 |---|---|---|
-| Time | 500 ms, checked every 5 ms (epoch interruption) | An endless loop with a 200 ms limit stops within a few milliseconds of it. The worst overshoot over 5 runs was about 3.5 ms on an x86 workstation and is printed in the CI log on both architectures. The spike overshot by 100 to 150 ms. |
+| Time | 500 ms, checked every 5 ms (epoch interruption); a call always gets at least its full limit | An endless loop with a 200 ms limit stops within a few milliseconds after it, never before. The worst overshoot over 5 runs was about 9 ms on an x86 workstation (the extra tick that guarantees the full limit; 3.5 ms before that fix) and is printed in the CI log on both architectures. The spike overshot by 100 to 150 ms. |
 | Memory | 64 MiB per call, for all of its linear memories together (initial sizes included); at most 16 memories, 64 tables and 64 instances | A guest that keeps growing its memory, with a 16 MiB limit, is stopped and reported as a memory error, and the next call works. A component with two 1 MiB memories is refused under a 1.5 MiB limit, although each one alone fits. Growing past what is left is refused too. |
 | Stack | 512 KiB | Runaway recursion traps as a stack overflow. |
 | Output | 1 MiB | 2,000,000 bytes returned are refused; exactly 1 MiB is accepted. |
