@@ -6,27 +6,27 @@
 //! - The commit is a full 40-character SHA-1 commit id; branch and tag names are refused, so what
 //!   is installed can't change after the admin approved it. After the fetch, the commit is checked
 //!   to be exactly the one asked for. Git verifies every object it receives against its id (with
-//!   `transfer.fsckObjects` on, and SHA-1 collision detection, which Git has used by default since
-//!   2.13).
-//! - Fetching uses the system `git` with no user or system configuration, no credential helpers or
-//!   prompts, no redirects, only the https transport, a wall-clock limit and a fresh bare
-//!   repository. Nothing is checked out: no hooks, filters, submodules or symbolic links are
-//!   involved. The portal reads only the files the manifest names, as plain blobs, within size
-//!   limits.
+//!   SHA-1 collision detection).
+//! - Fetching is built in (gitoxide); no `git` program is needed, so it works in the minimal
+//!   container image too. It uses a fresh bare repository that reads no user, system or environment
+//!   configuration, no credentials and no prompts, a depth of one commit, no redirects, only https,
+//!   no proxy and a wall-clock limit. The host name is resolved by Den Dash and every address must be
+//!   public (`egress::is_public`); the connection goes to the address that was checked. Nothing is
+//!   checked out: no hooks, filters, submodules or symbolic links are involved. The portal reads only
+//!   the files the manifest names, as plain blobs, within size limits.
 //! - Nothing from the pack runs at install time or later: packs are data, and every file is
 //!   checked before it is stored.
 //! - Files land under the data directory, owner-only, at `packs/<id>/<commit>/`.
 //!
-//! Left for later (milestone 0 step 6, D28-D30): refusing hosts that resolve to private
-//! addresses, a cap on what the fetch itself may download, and the same rules for the component
-//! tier's `.wasm` files.
+//! Left for later: a cap on what the fetch itself may download (beyond the time limit), and the same
+//! rules for the component tier's `.wasm` files.
 
 use super::{Installed, MANIFEST_FILE, Pack, Source, builtin_ids, install_dir};
 use crate::store::{Store, StoreError};
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The largest file a pack may use.
@@ -114,58 +114,17 @@ pub fn fetch(url: &str, commit: &str, work_dir: &Path, opts: &Options) -> Result
     check_url(url, opts.allow_file_urls)?;
     let commit = check_commit(commit)?;
     let scratch = Scratch::new(work_dir)?;
-    let repo = scratch.0.join("repo.git");
     let deadline = Instant::now() + opts.timeout;
-    let git = Git {
-        git_home: &scratch.0,
-        deadline,
-        allow_file: opts.allow_file_urls,
-    };
-
-    git.run(&scratch.0, &["init", "--bare", "--quiet", "repo.git"], 0)?;
-    git.run(
-        &repo,
-        &[
-            "fetch",
-            "--quiet",
-            "--depth=1",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--no-write-fetch-head",
-            "--",
-            url,
-            &commit,
-        ],
-        0,
-    )
-    .map_err(|e| format!("fetching {commit}: {e}"))?;
-    let found = git.run(
-        &repo,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{commit}^{{commit}}"),
-        ],
-        1024,
-    )?;
-    if String::from_utf8_lossy(&found).trim() != commit {
-        return Err(format!("the repository did not give commit {commit}"));
-    }
-
-    let listing = git.run(
-        &repo,
-        &["ls-tree", "-r", "-z", "-l", "--full-tree", &commit],
-        MAX_TREE_ENTRIES * 400,
-    )?;
-    let tree = parse_tree(&listing)?;
+    let repo = fetch_commit(url, &commit, &scratch.0.join("repo.git"), deadline)?;
+    let id = gix::ObjectId::from_hex(commit.as_bytes()).map_err(|e| e.to_string())?;
+    let tree = list_tree(&repo, id)?;
     let mut total = 0u64;
     let mut files = BTreeMap::new();
     let mut read = |path: &str| -> Result<String, String> {
         let entry = tree
             .get(path)
             .ok_or_else(|| format!("{path} is not in commit {commit}"))?;
-        if entry.kind != "blob" || !matches!(entry.mode.as_str(), "100644" | "100755") {
+        if entry.kind != "blob" || !matches!(entry.mode, "100644" | "100755") {
             return Err(format!(
                 "{path} is not a regular file (symbolic links and submodules are not accepted)"
             ));
@@ -179,12 +138,14 @@ pub fn fetch(url: &str, commit: &str, work_dir: &Path, opts: &Options) -> Result
                 "the pack's files add up to more than {MAX_PACK_BYTES} bytes"
             ));
         }
-        let bytes = git.run(
-            &repo,
-            &["cat-file", "blob", &entry.object],
-            MAX_FILE_BYTES as usize,
-        )?;
-        let text = String::from_utf8(bytes).map_err(|_| format!("{path} is not UTF-8 text"))?;
+        let blob = repo
+            .find_blob(entry.object)
+            .map_err(|e| format!("reading {path}: {e}"))?;
+        if blob.data.len() as u64 > MAX_FILE_BYTES {
+            return Err(format!("{path} is larger than {MAX_FILE_BYTES} bytes"));
+        }
+        let text = String::from_utf8(blob.data.clone())
+            .map_err(|_| format!("{path} is not UTF-8 text"))?;
         files.insert(path.to_string(), text.clone());
         Ok(text)
     };
@@ -338,163 +299,238 @@ impl Drop for Scratch {
 }
 
 struct TreeEntry {
-    mode: String,
-    kind: String,
-    object: String,
+    /// As `git ls-tree` shows it: 100644, 100755, 120000 (symbolic link) or 160000 (submodule).
+    mode: &'static str,
+    /// `blob` or `commit` (a submodule).
+    kind: &'static str,
+    object: gix::ObjectId,
     size: u64,
 }
 
-/// Parse `git ls-tree -r -z -l`: `<mode> <type> <object> <size>\t<path>\0` per entry.
-fn parse_tree(raw: &[u8]) -> Result<BTreeMap<String, TreeEntry>, String> {
+/// Fetch exactly `commit` (depth 1) from `url` into a new bare repository at `dir`.
+fn fetch_commit(
+    url: &str,
+    commit: &str,
+    dir: &Path,
+    deadline: Instant,
+) -> Result<gix::Repository, String> {
+    use gix::remote::Direction;
+    // Isolated: no system, user or environment configuration, so nothing on the machine (URL
+    // rewrites, credential helpers, proxies, hooks) changes what is fetched or from where.
+    let repo = gix::ThreadSafeRepository::init_opts(
+        dir,
+        gix::create::Kind::Bare,
+        gix::create::Options::default(),
+        gix::open::Options::isolated(),
+    )
+    .map_err(|e| format!("preparing a scratch repository: {e}"))?
+    .to_thread_local();
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let spec = format!("+{commit}:refs/pinned");
+    let remote = repo
+        .remote_at_without_url_rewrite(url)
+        .map_err(|e| format!("{url}: {e}"))?
+        .with_refspecs([spec.as_str()], Direction::Fetch)
+        .map_err(|e| e.to_string())?;
+
+    // Give up at the deadline: the fetch checks this flag as it reads, and every HTTP request has
+    // the same time limit.
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let timer = {
+        let interrupt = interrupt.clone();
+        std::thread::spawn(move || {
+            let step = Duration::from_millis(100);
+            while !interrupt.load(Ordering::Relaxed) {
+                if Instant::now() >= deadline {
+                    interrupt.store(true, Ordering::Relaxed);
+                    break;
+                }
+                std::thread::sleep(step);
+            }
+        })
+    };
+    let result = (|| {
+        if url.starts_with("https://") {
+            check_address_literal(url)?;
+        }
+        let mut connection = remote
+            .connect(Direction::Fetch)
+            .map_err(|e| chain(&e))?
+            // Public packs only: never look up or send credentials.
+            .with_credentials(|_| Ok(None));
+        if url.starts_with("https://") {
+            connection = connection.with_transport_options(Box::new(https_options(remaining)?));
+        }
+        connection
+            .prepare_fetch(gix::progress::Discard, Default::default())
+            .map_err(|e| chain(&e))?
+            .with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(
+                std::num::NonZeroU32::MIN,
+            ))
+            .receive(gix::progress::Discard, &interrupt)
+            .map(drop)
+            .map_err(|e| chain(&e))
+    })();
+    let timed_out = interrupt.swap(true, Ordering::Relaxed);
+    let _ = timer.join();
+    if let Err(e) = result {
+        return Err(if timed_out {
+            "the fetch took too long".into()
+        } else {
+            format!("fetching {commit}: {e}")
+        });
+    }
+    // The pack's objects were checked against their ids as it was indexed. Now make sure the commit
+    // asked for is the one that arrived.
+    let id = gix::ObjectId::from_hex(commit.as_bytes()).map_err(|e| e.to_string())?;
+    if repo.find_commit(id).is_err() {
+        return Err(format!("the repository did not give commit {commit}"));
+    }
+    Ok(repo)
+}
+
+/// HTTP settings for an https fetch: no redirects, no proxy, https only, a time limit, rustls with
+/// the system's certificates, and a resolver that refuses any address that isn't public.
+fn https_options(
+    timeout: Duration,
+) -> Result<gix::protocol::transport::client::blocking_io::http::Options, String> {
+    use gix::protocol::transport::client::blocking_io::http;
+    let tls = crate::egress::client_config()?;
+    let configure: Box<http::reqwest::ConfigureClientFn> = Box::new(move |builder| {
+        Ok(builder
+            .dns_resolver(Arc::new(PublicOnly))
+            .tls_backend_preconfigured((*tls).clone())
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(timeout))
+    });
+    let mut options = http::Options {
+        follow_redirects: http::options::FollowRedirects::None,
+        connect_timeout: Some(timeout),
+        ..Default::default()
+    };
+    options.backend = Some(Arc::new(std::sync::Mutex::new(http::reqwest::Options {
+        configure_client: Some(configure),
+        configure_request: None,
+    })));
+    Ok(options)
+}
+
+/// The resolver below never sees a host the HTTP client reads as an address, so such a host must be
+/// public itself. The host is parsed exactly as the client parses it (the WHATWG URL rules of the
+/// `url` crate, which reqwest uses), so every spelling of an address is seen as that address:
+/// `127.1`, `2130706433`, `0x7f.0.0.1`, `0177.0.0.1`, IPv4-mapped IPv6 and the rest. A host that
+/// parses as a name goes to the resolver, which checks every address it resolves to.
+fn check_address_literal(url: &str) -> Result<(), String> {
+    let parsed = url::Url::parse(url).map_err(|e| format!("not a usable URL: {e}"))?;
+    let ip = match parsed.host() {
+        Some(url::Host::Ipv4(v4)) => std::net::IpAddr::V4(v4),
+        Some(url::Host::Ipv6(v6)) => std::net::IpAddr::V6(v6),
+        Some(url::Host::Domain(_)) => return Ok(()),
+        None => return Err("the URL has no host".into()),
+    };
+    if crate::egress::is_public(ip) {
+        Ok(())
+    } else {
+        Err(format!("{ip} is not a public address"))
+    }
+}
+
+/// An error with its causes, so a refusal deep in the transport (a private address) is visible.
+fn chain(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut source = e.source();
+    while let Some(s) = source {
+        let text = s.to_string();
+        if !out.contains(&text) {
+            out.push_str(": ");
+            out.push_str(&text);
+        }
+        source = s.source();
+    }
+    out
+}
+
+/// Resolves a pack host's name and refuses the whole answer if any address isn't public, so a
+/// pasted link can't reach this machine or the home network. The connection then goes to an
+/// address from this answer, not to a fresh lookup.
+struct PublicOnly;
+
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let addrs = public_addresses(&host)?;
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+fn public_addresses(
+    host: &str,
+) -> Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
+    use std::net::ToSocketAddrs;
+    let addrs: Vec<_> = (host, 0).to_socket_addrs()?.collect();
+    if addrs.is_empty() {
+        return Err(format!("{host} has no addresses").into());
+    }
+    if let Some(a) = addrs.iter().find(|a| !crate::egress::is_public(a.ip())) {
+        return Err(format!(
+            "{host} resolves to {}, which is not a public address",
+            a.ip()
+        )
+        .into());
+    }
+    Ok(addrs)
+}
+
+/// Every file in `commit`'s tree, as `git ls-tree -r` would list it (directories left out).
+fn list_tree(
+    repo: &gix::Repository,
+    commit: gix::ObjectId,
+) -> Result<BTreeMap<String, TreeEntry>, String> {
+    let tree = repo
+        .find_commit(commit)
+        .and_then(|c| c.tree())
+        .map_err(|e| format!("reading commit {commit}: {e}"))?;
+    let mut recorder = gix::traverse::tree::Recorder::default();
+    tree.traverse()
+        .breadthfirst(&mut recorder)
+        .map_err(|e| format!("reading the tree of {commit}: {e}"))?;
     let mut out = BTreeMap::new();
-    for rec in raw.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+    for e in recorder.records {
+        use gix::object::tree::EntryKind;
+        let (mode, kind) = match e.mode.kind() {
+            EntryKind::Tree => continue,
+            EntryKind::Blob => ("100644", "blob"),
+            EntryKind::BlobExecutable => ("100755", "blob"),
+            EntryKind::Link => ("120000", "blob"),
+            EntryKind::Commit => ("160000", "commit"),
+        };
         if out.len() >= MAX_TREE_ENTRIES {
             return Err(format!(
                 "the repository has more than {MAX_TREE_ENTRIES} files"
             ));
         }
-        let rec = String::from_utf8_lossy(rec);
-        let (meta, path) = rec
-            .split_once('\t')
-            .ok_or("unexpected output from git ls-tree")?;
-        let mut f = meta.split_whitespace();
-        let (Some(mode), Some(kind), Some(object), Some(size)) =
-            (f.next(), f.next(), f.next(), f.next())
-        else {
-            return Err("unexpected output from git ls-tree".into());
+        let size = if kind == "blob" {
+            repo.find_header(e.oid)
+                .map(|h| h.size())
+                .map_err(|err| format!("reading {}: {err}", e.filepath))?
+        } else {
+            0
         };
         out.insert(
-            path.to_string(),
+            e.filepath.to_string(),
             TreeEntry {
-                mode: mode.into(),
-                kind: kind.into(),
-                object: object.into(),
-                size: size.parse().unwrap_or(u64::MAX),
+                mode,
+                kind,
+                object: e.oid,
+                size,
             },
         );
     }
     Ok(out)
-}
-
-/// The environment variables passed through to `git`: the path, certificate locations and proxy
-/// settings. Everything else, including any Git configuration, is left out.
-const PASS_ENV: &[&str] = &[
-    "PATH",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "HTTPS_PROXY",
-    "https_proxy",
-    "NO_PROXY",
-    "no_proxy",
-    "LANG",
-    "LC_ALL",
-];
-
-struct Git<'a> {
-    git_home: &'a Path,
-    deadline: Instant,
-    allow_file: bool,
-}
-
-impl Git<'_> {
-    /// Run git in `dir` with a locked-down configuration and return its standard output, up to
-    /// `max_out` bytes (0: discard it).
-    fn run(&self, dir: &Path, args: &[&str], max_out: usize) -> Result<Vec<u8>, String> {
-        let mut cmd = Command::new("git");
-        cmd.env_clear();
-        for k in PASS_ENV {
-            if let Some(v) = std::env::var_os(k) {
-                cmd.env(k, v);
-            }
-        }
-        cmd.env("HOME", self.git_home)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_PROTOCOL_FROM_USER", "0");
-        let mut config = vec![
-            "protocol.allow=never",
-            "protocol.https.allow=always",
-            "http.followRedirects=false",
-            "credential.helper=",
-            "core.askPass=",
-            "core.hooksPath=/dev/null",
-            "core.fsmonitor=false",
-            "transfer.fsckObjects=true",
-            "fetch.fsckObjects=true",
-            "http.lowSpeedLimit=1024",
-            "http.lowSpeedTime=30",
-            "gc.auto=0",
-            "maintenance.auto=false",
-            "submodule.recurse=false",
-        ];
-        if self.allow_file {
-            config.push("protocol.file.allow=always");
-        }
-        for c in config {
-            cmd.arg("-c").arg(c);
-        }
-        cmd.args(args)
-            .current_dir(dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd.spawn().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                "installing from a Git URL needs git on this machine".to_string()
-            } else {
-                format!("running git: {e}")
-            }
-        })?;
-        let out = reader(child.stdout.take(), max_out);
-        let err = reader(child.stderr.take(), 16 * 1024);
-        let status = loop {
-            match child.try_wait().map_err(|e| e.to_string())? {
-                Some(s) => break s,
-                None if Instant::now() >= self.deadline => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("git took too long; giving up".into());
-                }
-                None => std::thread::sleep(Duration::from_millis(20)),
-            }
-        };
-        let out = out.join().unwrap_or_default();
-        let err = err.join().unwrap_or_default();
-        if !status.success() {
-            let msg = String::from_utf8_lossy(&err);
-            let last = msg
-                .lines()
-                .rev()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("");
-            return Err(format!("git {} failed: {}", args[0], last.trim()));
-        }
-        if max_out > 0 && out.len() > max_out {
-            return Err(format!("git {} returned more than expected", args[0]));
-        }
-        Ok(out)
-    }
-}
-
-/// Read a pipe on its own thread, keeping at most `max + 1` bytes and draining the rest.
-fn reader<R: Read + Send + 'static>(
-    pipe: Option<R>,
-    max: usize,
-) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut kept = Vec::new();
-        let Some(mut pipe) = pipe else { return kept };
-        let mut buf = [0u8; 8192];
-        while let Ok(n) = pipe.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            let room = (max + 1).saturating_sub(kept.len());
-            kept.extend_from_slice(&buf[..n.min(room)]);
-        }
-        kept
-    })
 }
 
 #[cfg(test)]
@@ -542,10 +578,64 @@ mod tests {
     }
 
     #[test]
-    fn parses_a_tree_listing() {
-        let raw = b"100644 blob 1111111111111111111111111111111111111111      42\tden-pack.toml\x00120000 blob 2222222222222222222222222222222222222222      9\tlink.toml\0";
-        let t = parse_tree(raw).unwrap();
-        assert_eq!(t["den-pack.toml"].size, 42);
-        assert_eq!(t["link.toml"].mode, "120000");
+    fn refuses_private_address_literals() {
+        for url in [
+            "https://127.0.0.1/den/pack",
+            "https://10.1.2.3:8443/den/pack", // privacy-scan: allow-private-ip
+            "https://[::1]/den/pack",
+            "https://[fd00::1]:443/den/pack", // privacy-scan: allow-private-ip
+            "https://169.254.169.254/latest",
+        ] {
+            assert!(check_address_literal(url).is_err(), "{url} must be refused");
+        }
+    }
+
+    #[test]
+    fn every_spelling_of_a_private_address_is_refused() {
+        // The HTTP client reads all of these as an address (WHATWG URL rules) and would connect to
+        // it without asking the resolver.
+        for (url, means) in [
+            ("https://127.1/den/pack", "127.0.0.1"),
+            ("https://127.0.1/den/pack", "127.0.0.1"),
+            ("https://2130706433/den/pack", "127.0.0.1"),
+            ("https://0x7f000001/den/pack", "127.0.0.1"),
+            ("https://0x7f.0.0.1/den/pack", "127.0.0.1"),
+            ("https://0177.0.0.1/den/pack", "127.0.0.1"),
+            ("https://0x7F.1/den/pack", "127.0.0.1"),
+            ("https://10.1/den/pack", "10.0.0.1"), // privacy-scan: allow-private-ip
+            ("https://167772161/den/pack", "10.0.0.1"), // privacy-scan: allow-private-ip
+            ("https://0xa9fea9fe/latest", "169.254.169.254"),
+            ("https://127.0.0.1./den/pack", "127.0.0.1"),
+            ("https://[::ffff:127.0.0.1]/den/pack", "::ffff:127.0.0.1"),
+            ("https://[::ffff:7f00:1]/den/pack", "::ffff:127.0.0.1"),
+            ("https://[::ffff:a00:1]/den/pack", "::ffff:10.0.0.1"), // privacy-scan: allow-private-ip
+            (
+                "https://[0:0:0:0:0:ffff:7f00:1]/den/pack",
+                "::ffff:127.0.0.1",
+            ),
+            ("https://[::127.0.0.1]/den/pack", "::7f00:1"),
+        ] {
+            let err = check_address_literal(url).expect_err(url);
+            assert_eq!(err, format!("{means} is not a public address"), "{url}");
+        }
+        for url in ["https://example.com/den/pack", "https://example.com:8443/x"] {
+            // A name is left to the resolver, which is tested below.
+            assert!(check_address_literal(url).is_ok(), "{url} is fine here");
+        }
+    }
+
+    #[test]
+    fn refuses_names_that_resolve_to_private_addresses() {
+        for host in [
+            "localhost",
+            "127.0.0.1",
+            "10.0.0.1",    // privacy-scan: allow-private-ip
+            "192.168.1.1", // privacy-scan: allow-private-ip
+            "169.254.169.254",
+            "::1",
+        ] {
+            let err = public_addresses(host).unwrap_err().to_string();
+            assert!(err.contains("not a public address"), "{host}: {err}");
+        }
     }
 }

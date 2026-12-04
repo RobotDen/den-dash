@@ -49,5 +49,5 @@ den-dash pack list
 den-dash theme use night
 ```
 
-Installing needs `git` on the machine; the server itself does not. The format, the template language and what an
+Installing needs nothing else on the machine: Git is built in. The format, the template language and what an
 install checks are in [docs/packs.md](docs/packs.md).

@@ -168,11 +168,15 @@ A pasted link is untrusted input, so an install is deliberately narrow:
   or token are refused. Redirects are not followed.
 - **One exact commit.** You give the full 40-character commit id; branch and tag names are refused, because what
   they point to can change after you approved them. Den Dash fetches that one commit with nothing else, and checks
-  that it got exactly that commit. Git checks every object it receives against its id (`transfer.fsckObjects`, with
-  SHA-1 collision detection).
-- **Locked-down Git.** Den Dash runs the system `git` with no user or system configuration, no credential helpers
-  and no prompts. It uses a fresh bare repository and has a time limit. Nothing is checked out, so no hooks, filters,
-  submodules or symbolic links are involved.
+  that it got exactly that commit. Every object received is checked against its id as the pack is indexed (SHA-1
+  with collision detection).
+- **Git built in, locked down.** Den Dash fetches with its own Git implementation (gitoxide); no `git` program is
+  needed or used. The fetch uses a fresh bare repository that reads no user, system or environment configuration,
+  sends no credentials, ignores proxy settings, asks for one commit at depth one, and has a time limit. Nothing is
+  checked out, so no hooks, filters, submodules or symbolic links are involved.
+- **Public hosts only.** Den Dash resolves the host name itself and refuses it if any address it resolves to is not
+  public: loopback, private, link-local, carrier-grade NAT, unique-local and other special ranges, including an
+  address given directly in the URL. The connection goes to an address from that same answer, not to a fresh lookup.
 - **Only what the manifest names.** Den Dash reads the manifest and the files it names as plain blobs. Each must be
   a regular file: a symbolic link or a submodule is refused. Each may be at most 1 MiB, and together at most 4 MiB.
   Every file is checked (manifest, tokens, templates) before anything is stored.
@@ -180,11 +184,10 @@ A pasted link is untrusted input, so an install is deliberately narrow:
   install is recorded in the database and the event log. An installed pack can't reuse the id of a built-in one.
 - **Nothing runs.** Not at install, and not later.
 
-Not yet covered, and planned for milestone 0 step 6 together with the component tier's limits (D28 to D30):
+Not yet covered:
 
-- refusing a host name that resolves to a private address;
 - a cap on how much the fetch itself may download, beyond the time limit;
 - installing from the browser, which waits for sign-in.
 
-The container image has no `git`, so `den-dash pack install` doesn't work inside it. There, install packs by
-running the binary against the same data directory, until the fetch no longer needs the system `git`.
+Because no `git` program is involved, `den-dash pack install` works the same inside the container image, for example
+`docker exec den-dash den-dash pack install <url> --commit <id> --yes`.

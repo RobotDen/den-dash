@@ -186,6 +186,14 @@ jobs:
           curl -fsS http://127.0.0.1:18080/readyz
           curl -fsS -o /dev/null http://127.0.0.1:18080/d/shelf-screen
           docker rm -f dd
+      - name: Pack install works inside the image (Git built in, the image's own certificates)
+        run: |
+          # A real https fetch of a commit of this repository, which has no den-pack.toml: reaching that
+          # message means the fetch, the TLS and the tree read all worked with no git program present.
+          out=$(docker run --rm den-dash:ci pack install https://github.com/RobotDen/den-dash \
+            --commit b9bbc7434b0fd5e7d24a00d72ff8756f3eef61f2 --yes 2>&1 || true)
+          echo "$out"
+          echo "$out" | grep -q 'den-pack.toml is not in commit'
 
   chart:
     name: chart

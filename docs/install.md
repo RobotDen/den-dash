@@ -60,7 +60,8 @@ and listens on port 8080 inside the container. `-p 127.0.0.1:8080:8080` keeps it
 widely only when you mean to. Settings are the same environment variables as everywhere else
 (`DEN_DASH_FIXTURE=sample-household` sets up the invented sample without the setup page).
 
-The image has no shell and no `git`, so `den-dash pack install` does not run inside it yet.
+The image has no shell. Packs install inside it with `docker exec den-dash den-dash pack install <url> --commit <id> --yes`;
+Git is built into the binary.
 
 ## 3. Kubernetes (Helm)
 

@@ -366,6 +366,14 @@ where
 }
 
 fn tls_connector() -> Result<tokio_rustls::TlsConnector, Refused> {
+    client_config()
+        .map(tokio_rustls::TlsConnector::from)
+        .map_err(Refused::Connection)
+}
+
+/// The TLS client configuration for outbound connections: the system's certificates and the ring
+/// provider. Shared with the pack installer's Git fetch.
+pub(crate) fn client_config() -> Result<Arc<rustls::ClientConfig>, String> {
     static CONFIG: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>, String>> =
         std::sync::OnceLock::new();
     let config = CONFIG.get_or_init(|| {
@@ -387,10 +395,7 @@ fn tls_connector() -> Result<tokio_rustls::TlsConnector, Refused> {
             .map(|b| Arc::new(b.with_root_certificates(roots).with_no_client_auth()))
             .map_err(|e| e.to_string())
     });
-    match config {
-        Ok(c) => Ok(tokio_rustls::TlsConnector::from(c.clone())),
-        Err(e) => Err(Refused::Connection(e.clone())),
-    }
+    config.clone()
 }
 
 #[cfg(test)]
