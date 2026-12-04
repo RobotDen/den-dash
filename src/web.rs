@@ -926,7 +926,7 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let reg = Registry::builtin_only();
         let ints = crate::integration_host::Integrations::inert();
-        let v = card_view(&store, &reg, &ints, &status(serde_json::json!({})))
+        let v = card_view(&store, &reg, &ints, &status(serde_json::json!({})), None)
             .unwrap()
             .unwrap();
         assert!(texts(&v).contains("No status source is connected"));
@@ -937,6 +937,7 @@ mod tests {
             &reg,
             &ints,
             &status(serde_json::json!({ "group": "tasks", "title": "Running tasks" })),
+            None,
         )
         .unwrap()
         .unwrap();
@@ -962,6 +963,7 @@ mod tests {
             &reg,
             &ints,
             &status(serde_json::json!({ "max_items": 3 })),
+            None,
         )
         .unwrap()
         .unwrap();
