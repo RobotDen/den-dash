@@ -9,6 +9,12 @@ checks all three.
 
 ### Added
 
+- A Raspberry Pi kiosk recipe (docs/kiosk.md) and `kiosk-setup.sh`. It's POSIX `sh`, run with
+  `sh kiosk-setup.sh --display <display> [--ssid <ssid>] [--dry-run]`, and is also a release asset. It starts
+  Chromium full screen on one display at desktop start, with a persistent profile of its own so the screen stays
+  paired, scale 1, and sound allowed. It can also turn Wi-Fi power save off for a connection. It prints every
+  change, and a second run changes nothing. The recipe also covers resolution, screen blanking, the sound output,
+  and reaching Settings over an SSH tunnel. CI checks the script as `sh` and runs it under dash and bash.
 - The landing page says what to do next on a new install: get an admin code, sign in and pair the screen, connect
   Home Assistant and other services. It goes once the admin has signed in and a screen is paired or a service is
   connected.

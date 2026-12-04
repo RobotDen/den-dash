@@ -16,6 +16,7 @@ multi-arch container image, and a Helm chart. See [docs/install.md](docs/install
 with the first tagged version; until then, build from source as below. Export, restore, upgrading and memory on a
 Pi: [docs/operations.md](docs/operations.md). Replacing the sample household with your own, on the settings page or
 from a private household file: [docs/household.md](docs/household.md).
+A Raspberry Pi as a full-screen display: [docs/kiosk.md](docs/kiosk.md).
 
 ## Trying the skeleton
 
