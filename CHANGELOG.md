@@ -38,6 +38,15 @@ checks all three.
   (bash, zsh, fish, ...) doesn't matter. CI runs it under dash and bash, piped as documented and from a zsh prompt,
   and `--help` now works when it is piped.
 
+### Security
+
+- wasmtime 36.0.24 (from 36.0.23), with its Cranelift and WASI crates, for RUSTSEC-2026-0637 (critical: Cranelift
+  jump offsets could overflow at the far ends of their ranges), RUSTSEC-2026-0639 (high: `memory.copy` and
+  `memory.fill` lacked Spectre guards), RUSTSEC-2026-0633 (medium: memory corruption when a component instantiates a
+  module it does not export) and RUSTSEC-2026-0642 (low: a stale stack limit on re-entry from another thread). Den
+  Dash runs installed components in wasmtime, so these touch the sandbox that keeps a component from the rest of the
+  install. Upgrade to the next pre-release when it is out; until then, install only components you trust.
+
 ## [0.1.0-beta.1] - 2026-12-04
 
 The first milestone-1 pre-release: Den Dash reads real household services, pairs real screens, and can be exported,
