@@ -385,11 +385,7 @@ fn picture_path(ep: &LocalEndpoint, prefix: &str, raw: &str) -> Option<String> {
         let same = tls == ep.tls()
             && u.username().is_empty()
             && u.password().is_none()
-            && u.host_str().is_some_and(|h| {
-                h.trim_start_matches('[')
-                    .trim_end_matches(']')
-                    .eq_ignore_ascii_case(ep.host())
-            })
+            && u.host_str().is_some_and(|h| same_host(h, ep.host()))
             && u.port_or_known_default() == Some(ep.port());
         if !same {
             return None;
@@ -409,6 +405,22 @@ fn picture_path(ep: &LocalEndpoint, prefix: &str, raw: &str) -> Option<String> {
                         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
             }));
     plain.then_some(path)
+}
+
+/// Whether two host names or addresses are the same host: case and a trailing dot aside, and
+/// addresses compared as addresses (`[2001:db8::10]` is `2001:db8:0:0:0:0:0:10`).
+fn same_host(a: &str, b: &str) -> bool {
+    let norm = |h: &str| {
+        h.trim_start_matches('[')
+            .trim_end_matches(']')
+            .trim_end_matches('.')
+            .to_ascii_lowercase()
+    };
+    let (a, b) = (norm(a), norm(b));
+    match (a.parse::<std::net::IpAddr>(), b.parse::<std::net::IpAddr>()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
 }
 
 /// What one component call came to.
@@ -821,5 +833,14 @@ setting = "address""#,
             assert_eq!(ok(bad), None, "{bad}");
         }
         assert_eq!(ok(&format!("/imageproxy?p={}", "x".repeat(2000))), None);
+        // The same host, written another way.
+        assert!(ok("http://music.example.:8095/imageproxy").is_some());
+        let v6 = LocalEndpoint::parse("http://[2001:db8:0:0:0:0:0:10]:8095").unwrap();
+        assert!(
+            picture_path(&v6, "/imageproxy", "http://[2001:DB8::10]:8095/imageproxy").is_some()
+        );
+        assert!(
+            picture_path(&v6, "/imageproxy", "http://[2001:db8::11]:8095/imageproxy").is_none()
+        );
     }
 }

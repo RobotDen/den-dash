@@ -659,13 +659,14 @@ impl IntegrationEntry {
             if let Some(c) = &self.connection {
                 // A prefix: a plain path, nothing to fill in, under the connection's own address.
                 let ok = plain_path(&m.path)
+                    && m.path.len() > 1
                     && !m.path.contains(['{', '}', '?', '%', '.'])
                     && m.sizes.is_empty()
                     && m.setting == c.setting
                     && c.kind == ConnectionKind::Websocket;
                 if !ok {
                     return Err(format!(
-                        "integration {id}: a connection's media path is the plain prefix its pictures' paths start with (no {{id}}, sizes, ? or dots), under the connection's websocket address"
+                        "integration {id}: a connection's media path is the plain prefix its pictures' paths start with (a named path, no {{id}}, sizes, ? or dots), under the connection's websocket address"
                     ));
                 }
             } else {
@@ -1642,6 +1643,8 @@ mod tests {
             r#"media = { setting = "address", path = "/a/../b" }"#,
             r#"media = { setting = "address", path = "/a", sizes = ["s"] }"#,
             r#"media = { setting = "other", path = "/imageproxy" }"#,
+            // The whole server is not a prefix.
+            r#"media = { setting = "address", path = "/" }"#,
         ] {
             let err = comp(bad).unwrap_err();
             assert!(err.contains("media"), "{bad}: {err}");

@@ -9,10 +9,10 @@
 //! Only ids the binding's cached data currently lists are served, so a display can't use the
 //! route to fetch arbitrary assets from the service. For an integration that holds a connection,
 //! those are the pictures its component named (a player's art): the host checked each path is
-//! under the connection's address and the manifest's media prefix, and gave it an id. And only to whoever may see the binding: the
-//! signed-in admin, or a paired screen whose display's audience may see it
-//! ([`crate::display_web::request_may_see`]). Anyone else gets the same 404 as for an unknown
-//! picture, before anything is fetched.
+//! under the connection's address and the manifest's media prefix, and gave it an id. And only to
+//! whoever may see the binding: the signed-in admin, or a paired screen whose display's audience
+//! may see it ([`crate::display_web::request_may_see`]). Anyone else gets the same 404 as for an
+//! unknown picture, before anything is fetched.
 //!
 //! A display wall can't stampede the service (or the machine Den Dash runs on): pictures fetched
 //! are kept in memory for a while ([`Pictures`]), at most [`MAX_PICTURE_FETCHES`] are fetched at
