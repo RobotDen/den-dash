@@ -47,7 +47,7 @@ key = "address"
 label = "Address"
 kind = "local_url"
 required = true
-help = "Where it answers on your network, including its path, like http://192.0.2.30:8000/status.json. Den Dash reaches exactly this scheme, host and port and nothing else on your network."
+help = "Where it answers on your network, including its path but no ?query, like http://192.0.2.30:8000/status.json. Den Dash reaches exactly this scheme, host and port and nothing else on your network."
 
 [[integrations.settings]]
 key = "token"

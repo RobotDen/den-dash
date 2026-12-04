@@ -23,4 +23,5 @@ be on the public internet.
 For a service on your own network (a script on a lab machine, a home server), choose **JSON feed (house network)**
 instead. Its **Address** is a `local_url`: `http` or `https`, any host on your network, a port and a path, like
 `http://192.0.2.30:8000/status.json`. Den Dash reaches exactly that scheme, host and port and nothing else on your
-network, follows no redirects off it, and asks every 15 seconds. The token works the same way.
+network, follows no redirects off it, and asks every 15 seconds. The address can't carry a `?query`. The token works
+the same way, but over plain `http` it crosses your network unencrypted: use `https` for a token that matters.
