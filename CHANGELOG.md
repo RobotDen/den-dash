@@ -12,6 +12,12 @@ checks all three.
 - The landing page says what to do next on a new install: get an admin code, sign in and pair the screen, connect
   Home Assistant and other services. It goes once the admin has signed in and a screen is paired or a service is
   connected.
+- Walkthroughs for connecting Home Assistant, an iCal calendar, Immich and Music Assistant on the settings pages, from
+  a new install to the cards showing the service's data (`docs/integrations/`), linked from the landing page's next
+  steps and the install guide. A test follows each one through the real settings forms against a fake service with
+  invented data and takes its screenshot, so the steps and the forms can't drift apart.
+- The settings page says how each service binding is doing: *Working*, *Waiting for the first answer*, or *Not
+  working* with the reason (such as Home Assistant refusing the access token), which was only on the cards before.
 - `den-dash-admin` on the one-line install: a root-only script that runs the admin commands as the service's own
   user (`code`, `setup-code`, `export FILE`, `restore FILE`), so the database keeps its owner and nothing goes to the
   journal. `den-dash export --to -` and `den-dash restore -` stream through standard output and input. CI runs each
@@ -28,6 +34,13 @@ checks all three.
 - The installer says how it runs: it is POSIX `sh`, run by the `sh` in the documented one-liner, so the login shell
   (bash, zsh, fish, ...) doesn't matter. CI runs it under dash and bash, piped as documented and from a zsh prompt,
   and `--help` now works when it is piped.
+
+### Fixed
+
+- A bind form the settings page refuses keeps what was typed (secrets excepted), instead of coming back empty.
+- An address without `http://` is refused with what to write instead ("write the whole address, starting with
+  http://…") rather than "not a usable URL", and a `webcal://` calendar address is refused with "write https:// in
+  place of webcal://".
 
 ## [0.1.0-beta.1] - 2026-12-04
 

@@ -3,6 +3,8 @@
 The built-in `ical` pack shows calendars from iCal feed addresses. Google Calendar, Nextcloud, Outlook and most
 calendar apps publish one for each calendar, often as a private address.
 
+**Step by step:** [Connect a calendar](integrations/ical.md) goes from a new install to cards showing your data.
+
 ## Binding a calendar
 
 On `/settings`, choose **iCal feeds** for the calendar capability and fill in:
