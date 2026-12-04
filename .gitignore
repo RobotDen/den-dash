@@ -3,3 +3,4 @@ __pycache__/
 /target/
 /den-dash-data/
 /ui/node_modules/
+/components/*/target/
