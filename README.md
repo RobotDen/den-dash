@@ -9,6 +9,12 @@ and larger systems connect from outside through the same permissioned API. The p
 exists is the core skeleton below. It is licensed under Apache-2.0, and contributions are welcome under the rules
 in [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Installing
+
+Three ways in, one binary behind all of them: a one-line installer for a Pi or any Linux machine with systemd, a
+multi-arch container image, and a Helm chart. See [docs/install.md](docs/install.md). Release artifacts appear
+with the first tagged version; until then, build from source as below.
+
 ## Trying the skeleton
 
 The core is one Rust binary with an embedded SQLite database. With Rust 1.89 or newer:
