@@ -9,6 +9,8 @@ checks all three.
 
 ### Added
 
+- A read-only `status` capability for status lists (machines, hardware, agents and running jobs, each with a
+  state), with the sample lab's invented data.
 - A `local_url` setting kind: the one way an integration reaches a service on the house network. Den Dash connects
   to exactly the scheme, host and port the admin bound, follows no redirects off it, checks the address again before
   every connection, and never contacts link-local, multicast, broadcast or unspecified addresses.

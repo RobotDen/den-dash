@@ -23,6 +23,7 @@ pub enum Data {
     Calendar(Calendar),
     Photos(Photos),
     MediaPlayer(MediaPlayer),
+    Status(Status),
 }
 
 impl Data {
@@ -41,6 +42,7 @@ impl Data {
             Capability::Calendar => Data::Calendar(typed(value)?),
             Capability::Photos => Data::Photos(typed(value)?),
             Capability::MediaPlayer => Data::MediaPlayer(typed(value)?),
+            Capability::Status => Data::Status(typed(value)?),
         };
         data.check().map_err(|e| format!("{cap}: {e}"))?;
         Ok(data)
@@ -181,6 +183,32 @@ impl Data {
                     }
                     if let Some(u) = &x.art_url {
                         portal_path("art_url", u)?;
+                    }
+                }
+                Ok(())
+            }
+            Data::Status(st) => {
+                if st.groups.len() > 50 || st.items.len() > 500 {
+                    return Err("at most 50 groups and 500 items".into());
+                }
+                unique("group", st.groups.iter().map(|g| &g.id))?;
+                unique("item", st.items.iter().map(|i| &i.id))?;
+                for g in &st.groups {
+                    text("group name", &g.name)?;
+                }
+                for i in &st.items {
+                    text("item name", &i.name)?;
+                    if !st.groups.iter().any(|g| g.id == i.group) {
+                        return Err(format!("item {}: unknown group {}", i.id, i.group));
+                    }
+                    if let Some(d) = &i.detail {
+                        text("item detail", d)?;
+                    }
+                    if let Some(t) = &i.since {
+                        instant("item since", t)?;
+                    }
+                    if i.progress.is_some_and(|p| p > 100) {
+                        return Err(format!("item {}: progress above 100", i.id));
                     }
                 }
                 Ok(())
@@ -554,6 +582,57 @@ pub struct Player {
     pub volume: Option<u8>,
 }
 
+/// Status lists: what machines, services, agents and jobs are doing. Read-only. Items belong to a
+/// group (a cluster, the hardware, the agents, the running jobs), and a card shows one group or
+/// all of them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Status {
+    #[serde(default)]
+    pub groups: Vec<StatusGroup>,
+    #[serde(default)]
+    pub items: Vec<StatusItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusGroup {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StatusState {
+    Ok,
+    Warning,
+    Failing,
+    Running,
+    Idle,
+    /// Not reachable: a machine that is down, an agent that stopped reporting.
+    Offline,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusItem {
+    pub id: String,
+    pub name: String,
+    /// The id of the group it belongs to.
+    pub group: String,
+    pub state: StatusState,
+    /// One line on what it is doing or what is wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// When it entered this state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// For a running job, how far along it is, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u8>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,6 +716,36 @@ mod tests {
             Capability::Sensors,
             json!({ "sensors": [{ "id": "s", "name": "S", "kind": "power", "value": [1] }] }),
             "a value is",
+        );
+        let group = json!([{ "id": "machines", "name": "Machines" }]);
+        bad(
+            Capability::Status,
+            json!({ "groups": group, "items": [{ "id": "a", "name": "A", "group": "jobs", "state": "ok" }] }),
+            "unknown group",
+        );
+        bad(
+            Capability::Status,
+            json!({ "groups": group, "items": [{ "id": "a", "name": "A", "group": "machines", "state": "on fire" }] }),
+            "unknown variant",
+        );
+        bad(
+            Capability::Status,
+            json!({ "groups": group, "items": [{ "id": "a", "name": "A", "group": "machines", "state": "running", "progress": 140 }] }),
+            "progress above 100",
+        );
+        bad(
+            Capability::Status,
+            json!({ "groups": group, "items": [{ "id": "a", "name": "A", "group": "machines", "state": "ok", "since": "lately" }] }),
+            "RFC 3339",
+        );
+        assert!(
+            Data::parse(
+                Capability::Status,
+                json!({ "groups": group, "items": [{ "id": "a", "name": "A", "group": "machines", "state": "running",
+                        "detail": "training run 3 of 5", "since": "2026-12-04T03:00:00Z", "progress": 60 },
+                      { "id": "b", "name": "B", "group": "machines", "state": "offline" }] })
+            )
+            .is_ok()
         );
     }
 

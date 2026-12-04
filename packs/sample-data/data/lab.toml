@@ -1,0 +1,24 @@
+# The sample lab's status lists, in the shape the status capability defines. Everything here is
+# invented: the machines, the agents and the jobs come from fixtures/sample-lab.toml.
+
+[status]
+groups = [
+  { id = "cluster", name = "Cluster" },
+  { id = "hardware", name = "Hardware" },
+  { id = "agents", name = "Agents" },
+  { id = "tasks", name = "Running tasks" },
+]
+items = [
+  { id = "atlas", name = "atlas", group = "cluster", state = "running", detail = "GPU worker: training run 3 of 5", since = "2026-12-04T01:10:00Z" },
+  { id = "birch", name = "birch", group = "cluster", state = "idle", detail = "GPU worker" },
+  { id = "cedar", name = "cedar", group = "cluster", state = "warning", detail = "Storage: 71% used", since = "2026-12-03T22:40:00Z" },
+  { id = "dune", name = "dune", group = "cluster", state = "ok", detail = "Build runner: 2 jobs queued" },
+  { id = "atlas-fans", name = "atlas fans", group = "hardware", state = "warning", detail = "Fan speed high" },
+  { id = "cedar-disks", name = "cedar disks", group = "hardware", state = "ok", detail = "4 of 4 healthy" },
+  { id = "bench-arm", name = "Bench arm", group = "hardware", state = "ok", detail = "Calibrated" },
+  { id = "build-agent", name = "Build agent", group = "agents", state = "running", detail = "Nightly image build" },
+  { id = "arm-01", name = "Bench arm agent", group = "agents", state = "idle", detail = "Waiting for trial set B" },
+  { id = "nightly-image", name = "Nightly image build", group = "tasks", state = "running", since = "2026-12-04T02:00:00Z", progress = 60 },
+  { id = "checksum-sweep", name = "Dataset checksum sweep", group = "tasks", state = "running", since = "2026-12-04T02:30:00Z", progress = 25 },
+  { id = "calibration-replay", name = "Arm calibration replay", group = "tasks", state = "failing", detail = "Stopped: gripper pad worn", since = "2026-12-04T03:05:00Z" },
+]

@@ -90,14 +90,17 @@ mod tests {
     fn the_sample_provider_serves_every_capability_in_its_shape() {
         let reg = Registry::builtin_only();
         for cap in Capability::ALL {
+            // The household provides everything but status lists, which come from the lab.
+            let provider = match cap {
+                Capability::Status => "sample-data/lab",
+                _ => "sample-data/household",
+            };
             let providers = reg.providers(cap);
             assert!(
-                providers
-                    .iter()
-                    .any(|(id, _)| id == "sample-data/household"),
+                providers.iter().any(|(id, _)| id == provider),
                 "sample data provides {cap}"
             );
-            let data = read(&reg, &binding(cap, "sample-data/household")).unwrap();
+            let data = read(&reg, &binding(cap, provider)).unwrap();
             assert_ne!(
                 serde_json::to_value(&data).unwrap(),
                 serde_json::Value::Null

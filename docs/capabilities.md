@@ -23,6 +23,7 @@ them before a card sees it: unknown fields, duplicate ids, bad times and out-of-
 | `calendar` | `calendars` and `events` (start and end: a time, or a date when all day) | none |
 | `photos` | `albums` and `photos` (caption, taken at, size, a portal address) | none |
 | `media_player` | `players` (state, title, artist, album, art, volume) | `play`, `pause`, `next`, `previous`, `set_volume` |
+| `status` | `groups` (a cluster, the hardware, the agents, the running jobs) and `items`, each in a group with a state (`ok`, `warning`, `failing`, `running`, `idle`, `offline` or `unknown`), a one-line detail, since when, and progress 0 to 100 | none (read-only) |
 
 - Times are RFC 3339 with an offset; dates are `YYYY-MM-DD`.
 - Images are addresses on the portal itself (`/…`). A capability never makes the page load something from elsewhere.
@@ -84,7 +85,8 @@ kind = "secret"
 | `connector` | A program outside the portal that sends data with a token. | Checked in manifests. Comes with the API for it. |
 
 A provider's id is `pack-id/integration-id`. The built-in `sample-data` pack's `household` integration provides every
-capability with the invented sample household's data. An install started from a sample is bound to it from the start.
+capability but `status` with the invented sample household's data, and its `lab` integration provides `status` with
+the invented sample lab's machines, agents and jobs. An install started from a sample is bound to them from the start.
 
 ## Binding, on the settings page
 

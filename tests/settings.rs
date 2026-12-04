@@ -308,7 +308,7 @@ async fn the_capabilities_api_lists_interfaces_actions_and_providers() {
     assert_eq!(r.status, StatusCode::OK);
     let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
     let caps = v.as_array().unwrap();
-    assert_eq!(caps.len(), 9);
+    assert_eq!(caps.len(), 10);
     let tasks = caps.iter().find(|c| c["id"] == "tasks").unwrap();
     let remove = tasks["actions"]
         .as_array()
@@ -317,12 +317,18 @@ async fn the_capabilities_api_lists_interfaces_actions_and_providers() {
         .find(|a| a["name"] == "remove_item")
         .unwrap();
     assert_eq!(remove["sensitive"], true);
+    // Every capability has its sample provider: the lab for status lists, the household for the rest.
     assert!(caps.iter().all(|c| {
+        let sample = if c["id"] == "status" {
+            "sample-data/lab"
+        } else {
+            "sample-data/household"
+        };
         c["providers"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p["id"] == "sample-data/household")
+            .any(|p| p["id"] == sample)
     }));
 }
 
