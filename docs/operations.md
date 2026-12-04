@@ -91,13 +91,26 @@ measured on the device, not estimated.
    board. No other tabs.
 4. **Settle.** Leave it untouched for 10 minutes after the day board first shows data, so the page's start-up and
    the first polls are over and the picture show has cycled at least once.
-5. **Read.** Then take three readings one minute apart and keep the highest:
-   - Den Dash: `grep VmRSS /proc/$(pidof den-dash)/status`;
-   - the browser: `ps -C chromium -o rss= | awk '{s+=$1} END {print s}'` (KiB, all of its processes);
-   - the system: `free -m` (`used` and `available`).
-6. **Pass.** Den Dash's RSS under 64 MiB, and `available` memory above 512 MiB with the browser running: the
-   2 GB board keeps a quarter free. Record the Den Dash version, the OS image date and the browser version with the
-   numbers.
+5. **Read.** Run [`tools/measure_memory.py`](../tools/measure_memory.py) on the device. It does steps 4 and 5 for
+   you: it waits the 10 minutes, then takes three readings one minute apart and keeps the highest.
+   - It needs `python3` (3.8 or newer, standard library only; Raspberry Pi OS has it) and root, to read the
+     memory of processes that run as other users.
+   - It reads **PSS** (proportional set size, from `/proc/<pid>/smaps_rollup`): memory shared between processes is
+     split among them. Summed RSS would count the browser's shared libraries once per process.
+   - It measures Den Dash, the browser (all of its processes, summed) and the system's available memory
+     (`/proc/meminfo`).
+
+   ```sh
+   curl -fsSLO https://raw.githubusercontent.com/RobotDen/den-dash/main/tools/measure_memory.py
+   sudo python3 measure_memory.py
+   ```
+
+   It prints one line, such as `Den Dash 11.9 MiB PSS; browser 291.4 MiB PSS (7 processes); available 1210 of 1906
+   MiB; pass …`, and writes the numbers to `idle-memory.json`. It prints nothing about the machine but the numbers
+   and its architecture. `--settle`, `--interval` and `--readings` change the timing, and `--browser NAME` names
+   another browser. `--help` lists every option.
+6. **Pass.** Den Dash's PSS under 64 MiB, and available memory above 512 MiB with the browser running: the 2 GB board
+   keeps a quarter free. Record the Den Dash version, the OS image date and the browser version with the numbers.
 
 ### Results
 
@@ -106,14 +119,15 @@ measured on the device, not estimated.
 | not yet measured | Raspberry Pi 4, 2 GB | | | | |
 | not yet measured | Raspberry Pi 5, 2 GB | | | | |
 
-**Proposed for D25:** Den Dash idle RSS under 64 MiB on a Pi, and at least 512 MiB available on a 2 GB Pi with the
+**Proposed for D25:** Den Dash idle PSS under 64 MiB on a Pi, and at least 512 MiB available on a 2 GB Pi with the
 kiosk browser showing the day board, by the method above. The rows above are filled when it has been measured on the
 devices; until then this is a proposal.
 
 **A proxy, until then.** CI's `memory-arm64` job runs the release build on an Arm runner with the sample household,
 opens the day board once and samples the server's RSS for two minutes (`.github/scripts/idle_memory.py`). It has no
 browser and is not a Pi; it shows what the server holds and whether a change moved it. Its number is in the job's
-summary.
+summary. The same job runs `tools/measure_memory.py` quickly (5 s settle) against the release build and a stand-in
+browser, so the device script is known to work before it is taken to a Pi.
 
 ### Home Assistant in a busy home
 
@@ -125,12 +139,12 @@ power and energy sensors reporting every few seconds, that is the steady load to
    one minute).
 2. After the 10-minute settle, read Den Dash's CPU time twice, 10 minutes apart:
    `awk '{print $14+$15}' /proc/$(pidof den-dash)/stat` (clock ticks; `getconf CLK_TCK` per second). The
-   difference over 600 seconds is its average share of one core. Read RSS as in step 5.
+   difference over 600 seconds is its average share of one core. Read Den Dash's PSS as in step 5 (`sudo python3 measure_memory.py --settle 0 --readings 1`).
 3. Do the same with the Home Assistant binding removed.
-4. **Pass:** with Home Assistant, Den Dash averages under 5% of one core and its RSS stays under the limit above.
+4. **Pass:** with Home Assistant, Den Dash averages under 5% of one core and its PSS stays under the limit above.
    If not, narrow the subscription to the entities the cards keep, or recompute only the capability an event
    touched, and measure again.
 
-| Date | Device | State changes / min | CPU with HA | CPU without | RSS with HA | Pass |
+| Date | Device | State changes / min | CPU with HA | CPU without | PSS with HA | Pass |
 |---|---|---|---|---|---|---|
 | not yet measured | | | | | | |

@@ -9,6 +9,9 @@ checks all three.
 
 ### Added
 
+- `tools/measure_memory.py`: the Pi memory method (docs/operations.md) as a script. It settles, takes three readings
+  a minute apart and keeps the highest, measures Den Dash and the kiosk browser separately by PSS, and prints one line
+  and a JSON file. Python 3 with the standard library only.
 - The landing page says what to do next on a new install: get an admin code, sign in and pair the screen, connect
   Home Assistant and other services. It goes once the admin has signed in and a screen is paired or a service is
   connected.

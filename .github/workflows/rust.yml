@@ -144,6 +144,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked --release
       - run: python3 .github/scripts/idle_memory.py target/release/den-dash 120
+      # The device method's script (docs/operations.md), quickly, against the release build and a
+      # stand-in "browser" (copies of sleep named chromium): it must find both and pass.
+      - name: device memory script (quick run)
+        run: |
+          target/release/den-dash --data-dir "$RUNNER_TEMP/dd" --listen 127.0.0.1:18080 --fixture sample-household &
+          cp "$(command -v sleep)" "$RUNNER_TEMP/chromium"
+          "$RUNNER_TEMP/chromium" 600 &
+          "$RUNNER_TEMP/chromium" 600 &
+          for _ in $(seq 100); do curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1 && break; sleep 0.2; done
+          curl -fsS -o /dev/null http://127.0.0.1:18080/d/kitchen-panel || true
+          python3 tools/measure_memory.py --settle 5 --interval 2 --readings 3 --json "$RUNNER_TEMP/idle-memory.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert all(x["browser_processes"]==2 for x in r["readings"]), r' "$RUNNER_TEMP/idle-memory.json"
 
   cargo-deny:
     name: cargo deny
