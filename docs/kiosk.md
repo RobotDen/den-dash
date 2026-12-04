@@ -1,0 +1,110 @@
+# A Raspberry Pi as a kiosk
+
+This recipe turns a Raspberry Pi running Raspberry Pi OS with the desktop into a screen that shows one Den Dash display
+full screen from the moment it starts. Den Dash itself can run on the same Pi (the one-line install,
+[install.md](install.md)) or on another machine.
+
+It is written for Raspberry Pi OS (Bookworm or later) with its default Wayland desktop (labwc) and Chromium. These
+settings have been checked on a Pi 5 driving a 1920×860 panel:
+
+- Pairing works.
+- The day board fills the screen at scale 1, with no bars at the sides.
+- Wi-Fi power save had to be turned off (below).
+
+The setup script is tested in CI on Linux, not on a Pi. If a step reads differently on yours, the manual commands are
+given with each step.
+
+Placeholders in angle brackets are yours to fill in: `<display>` is the display's id (Settings → Displays), `<ssid>`
+is the Wi-Fi connection's name, and `<user>@<device>` is how you reach the Pi with SSH.
+
+## 1. Start the browser full screen on the display
+
+The setup script does this. It's POSIX `sh`: run it with `sh`, as the desktop user (not root), and try `--dry-run`
+first. It prints each change, and running it again changes nothing that is already right.
+
+```sh
+curl -fsSLO https://github.com/RobotDen/den-dash/releases/download/vX.Y.Z/kiosk-setup.sh
+sh kiosk-setup.sh --display <display> --ssid <ssid> --dry-run
+sh kiosk-setup.sh --display <display> --ssid <ssid>
+```
+
+Releases from the next one on carry `kiosk-setup.sh`, with its checksum in `SHA256SUMS`. Name the version, as for
+the installer ([install.md](install.md)): pre-releases never count as "latest". Until then, use
+`packaging/kiosk-setup.sh` from this repository. Read the script first, as with anything you download and run.
+
+It writes one XDG autostart entry, `~/.config/autostart/den-dash-kiosk.desktop`, which starts Chromium
+(`chromium`, or `chromium-browser` on older releases) as:
+
+```sh
+chromium --kiosk --noerrdialogs --disable-infobars --no-first-run --password-store=basic \
+  --autoplay-policy=no-user-gesture-required --force-device-scale-factor=1 \
+  --user-data-dir=$HOME/.config/den-dash-kiosk http://127.0.0.1:8080/d/<display>
+```
+
+- **`--user-data-dir`:** the screen gets a browser profile of its own, and it must persist.
+  - The pairing cookie lives in it. Never use `--incognito`, or the screen asks to pair again after every restart.
+  - Keep signing in to Settings out of this profile: a browser signed in as the admin can't pair itself.
+- **`--autoplay-policy=no-user-gesture-required`** lets the timer chime and media sound play without a tap first.
+- **`--force-device-scale-factor=1`** draws the page at scale 1, whatever the desktop's scale. The display's layout
+  is made for the screen's real pixels.
+- **`--password-store=basic`** stops a keyring prompt from covering the page.
+- **`--url`:** when Den Dash runs on another machine, pass where it answers, for example
+  `--url http://192.0.2.10:8080`.
+
+An autostart entry adds to the desktop rather than replacing it. A `~/.config/labwc/autostart` file would replace
+the system's own, which also starts the panel and the screen configuration, so the script doesn't use one.
+
+Restart the desktop (or reboot). The screen shows a pairing code: on another computer, open **Settings → Displays**
+(see step 5 for reaching it) and enter the code. The screen shows the display within a few seconds and stays paired
+across restarts.
+
+To stop the kiosk, remove `~/.config/autostart/den-dash-kiosk.desktop` and restart the desktop. To get out of it for
+now, press Alt+F4.
+
+## 2. Resolution, scale and screen blanking
+
+- **Resolution and scale.** In the desktop's screen settings (Screen Configuration, or Control Centre → Screens in
+  newer releases), choose the panel's native resolution and scale 1. Check from a terminal on the Pi with
+  `wlr-randr`: the panel's output should show its native mode as current, and a scale of 1.
+- **Screen blanking off**, or the screen goes dark after a few minutes. Use `sudo raspi-config` → Display Options →
+  Screen Blanking → No, then reboot.
+
+## 3. Sound
+
+The timer chime and the media cards play through the system's default output. With PipeWire (Raspberry Pi OS's
+default), list the outputs and choose one:
+
+```sh
+wpctl status              # Audio → Sinks: HDMI and the headphone jack, with their ids
+wpctl set-default <id>    # the one the speaker is on
+```
+
+The panel's volume icon does the same (right-click it), but in kiosk mode the panel is covered, so choose the output
+before starting the kiosk or over SSH.
+
+## 4. Wi-Fi power save off
+
+On a Pi 5, Wi-Fi power save made the Pi unreachable from wired machines on the same network. Broadcast ARP went
+unanswered, so the screen worked but SSH and Settings from other computers didn't. With NetworkManager (Raspberry Pi
+OS's default), turn it off for the connection:
+
+```sh
+sudo nmcli connection modify <ssid> 802-11-wireless.powersave 2
+sudo nmcli connection up <ssid>      # or reboot; over Wi-Fi SSH, this reconnects
+iw dev wlan0 get power_save          # Power save: off
+```
+
+`--ssid <ssid>` in the setup script makes the same change to the connection, and prints the change. It doesn't
+reconnect, so an SSH session over that Wi-Fi isn't cut. The change applies from the next connect.
+
+## 5. Reaching Settings
+
+The one-line install answers on the Pi only (`127.0.0.1:8080`). From another computer, use an SSH tunnel:
+
+```sh
+ssh -L 8080:127.0.0.1:8080 <user>@<device>
+```
+
+Then open `http://127.0.0.1:8080/admin` on that computer and enter an admin code. To get one on the Pi, see
+[Getting an admin code](install.md#getting-an-admin-code) (`sudo den-dash-admin code` on the one-line install). Use
+that computer's browser, not the kiosk's: pair the screen from there (step 1).

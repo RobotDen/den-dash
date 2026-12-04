@@ -206,6 +206,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/media/{binding}/{id}", get(crate::media::media))
         .merge(crate::settings::routes())
         .merge(crate::display_web::routes())
+        .merge(crate::household_web::routes())
         .merge(crate::intent_web::routes())
         .merge(crate::push::routes())
         .with_state(state)
@@ -501,6 +502,14 @@ async fn display_page(
     {
         res.headers_mut().append(header::SET_COOKIE, v);
     }
+    // The admin's browser may still hold a code it was shown before signing in: drop it.
+    if matches!(access, crate::display_web::Access::Admin) {
+        for c in crate::display_web::drop_admin_pairing(&st, &headers)? {
+            if let Ok(v) = c.parse() {
+                res.headers_mut().append(header::SET_COOKIE, v);
+            }
+        }
+    }
     Ok(res)
 }
 
@@ -603,8 +612,12 @@ fn card_view(
         DataSource::List => {
             let id = card.settings.get("list").and_then(|v| v.as_str());
             let list = match id {
-                Some(id) => store.list(id)?,
-                None => None,
+                Some(id) => match store.list(id)? {
+                    Some(l) => serde_json::to_value(l)?,
+                    // Removed since the card was placed: the card says so, instead of an empty list.
+                    None => serde_json::json!({ "id": id, "removed": true, "items": [] }),
+                },
+                None => serde_json::Value::Null,
             };
             serde_json::json!({ "list": list })
         }

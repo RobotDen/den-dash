@@ -9,6 +9,16 @@ checks all three.
 
 ### Added
 
+- `packaging/measure-memory.py`: measures Den Dash's and the kiosk browser's idle memory on a Raspberry Pi by the
+  method in docs/operations.md (10 minutes' settle, three readings a minute apart, the worst kept), as PSS, with the
+  browser's processes summed. It prints one line and writes a JSON file, and names nothing about the device but its
+  model. The method now measures PSS rather than RSS.
+- A Raspberry Pi kiosk recipe (docs/kiosk.md) and `kiosk-setup.sh`. It's POSIX `sh`, run with
+  `sh kiosk-setup.sh --display <display> [--ssid <ssid>] [--dry-run]`, and is also a release asset. It starts
+  Chromium full screen on one display at desktop start, with a persistent profile of its own so the screen stays
+  paired, scale 1, and sound allowed. It can also turn Wi-Fi power save off for a connection. It prints every
+  change, and a second run changes nothing. The recipe also covers resolution, screen blanking, the sound output,
+  and reaching Settings over an SSH tunnel. CI checks the script as `sh` and runs it under dash and bash.
 - The landing page says what to do next on a new install: get an admin code, sign in and pair the screen, connect
   Home Assistant and other services. It goes once the admin has signed in and a screen is paired or a service is
   connected.
@@ -21,7 +31,21 @@ checks all three.
 - `den-dash-admin` on the one-line install: a root-only script that runs the admin commands as the service's own
   user (`code`, `setup-code`, `export FILE`, `restore FILE`), so the database keeps its owner and nothing goes to the
   journal. `den-dash export --to -` and `den-dash restore -` stream through standard output and input. CI runs each
-  of them against a real systemd install.
+  of them against a real systemd install. Its export writes through the same new file it creates, never through one
+  put there by someone else; a failed restore leaves the data directory as it was, and says where anything it wrote
+  went. The installer checks `--prefix` (written into the script) before it downloads or writes anything.
+- The household can change after setup (docs/household.md):
+  - **Settings → Household** adds, renames and removes people (with their role), places and lists, and edits list
+    items. At least one adult always remains. A place with a display in it stays. A removed person's own grants go
+    with them. Each change is logged.
+  - **`den-dash admin household replace FILE`** (`--dry-run` first; `-` reads standard input) starts over from a
+    household file of your own. It replaces people, places, lists and machines, and keeps displays, pairings and
+    bindings. It refuses, with nothing changed, if a display would lose its place.
+  - A list card whose list was removed says so instead of showing an empty list.
+  - `--fixture` given to an install that's already set up logs that it is ignored and what to run instead.
+- Pairing feedback on **Settings → Displays**: after a code is entered the page says it is accepted and waiting for
+  the screen, checks again every few seconds, and says when the screen has paired. Waiting codes show how long ago
+  they were shown.
 
 ### Changed
 
@@ -30,7 +54,9 @@ checks all three.
   the log says to run `sudo den-dash-admin setup-code`. Any install can do the same with `--setup-code-file`.
 - The installer's last lines say how to get the setup and admin codes, that the service answers on the device only,
   how to reach it over an SSH tunnel, and what `--listen 0.0.0.0:8080` opens up.
-
+- Pairing codes last 5 minutes (was 10); an entered code gives the screen 2 minutes to pick it up. A browser that
+  signs in as the admin, or the admin opening a display, drops the code that browser was shown, so none is left
+  waiting for a screen that never comes.
 - The installer says how it runs: it is POSIX `sh`, run by the `sh` in the documented one-liner, so the login shell
   (bash, zsh, fish, ...) doesn't matter. CI runs it under dash and bash, piped as documented and from a zsh prompt,
   and `--help` now works when it is piped.
@@ -41,6 +67,22 @@ checks all three.
 - An address without `http://` is refused with what to write instead ("write the whole address, starting with
   http://…") rather than "not a usable URL", and a `webcal://` calendar address is refused with "write https:// in
   place of webcal://".
+
+### Security
+
+- wasmtime 36.0.24 (from 36.0.23), with its Cranelift and WASI crates, for nine advisories published on 2026-12-04:
+  - critical: RUSTSEC-2026-0637 (Cranelift jump offsets could overflow at the far ends of their ranges) and
+    RUSTSEC-2026-0634 (Cranelift spill-slot offsets wrap in very large function frames);
+  - high: RUSTSEC-2026-0639 (`memory.copy` and `memory.fill` lacked Spectre guards) and RUSTSEC-2026-0638 (Cranelift's
+    loop-invariant code motion can make execution time grow faster than the fuel it uses);
+  - medium: RUSTSEC-2026-0633 (memory corruption when a component instantiates a module it does not export) and
+    RUSTSEC-2026-0646 (a component instantiating itself with resources can panic the runtime);
+  - low: RUSTSEC-2026-0642 (a stale stack limit on re-entry from another thread), RUSTSEC-2026-0640 (invalid roots from
+    struct and array downcasts) and RUSTSEC-2026-0648 (lists of zero-sized types use no hostcall fuel, so a guest can
+    stall the host).
+
+  Den Dash runs installed components in wasmtime, so these touch the sandbox that keeps a component from the rest of the
+  install. Upgrade to the next pre-release when it is out; until then, install only components you trust.
 
 ## [0.1.0-beta.1] - 2026-12-04
 

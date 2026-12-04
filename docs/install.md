@@ -50,7 +50,7 @@ sh install.sh
 |---|---|---|
 | `--version vX.Y.Z` | `DEN_DASH_VERSION` | the latest release |
 | `--listen ADDR` | `DEN_DASH_LISTEN` | `127.0.0.1:8080` (this machine only); `0.0.0.0:8080` serves other screens |
-| `--prefix DIR` | `DEN_DASH_PREFIX` | `/usr/local` |
+| `--prefix DIR` | `DEN_DASH_PREFIX` | `/usr/local`; with the service, only letters, digits and `/ _ . -` |
 | `--no-service` | `DEN_DASH_NO_SERVICE=1` | install the binary only |
 | `--base-url URL` | `DEN_DASH_BASE_URL` | the GitHub release; for a mirror |
 
@@ -75,6 +75,8 @@ can reach that address then sees the display pages, which have no sign-in yet, s
 For the settings pages, get an admin code with `sudo den-dash-admin code` ([getting an admin
 code](#getting-an-admin-code)). Then connect your services: [Home Assistant, calendars, Immich and Music
 Assistant, step by step](integrations/README.md).
+
+To make a Pi with a screen show a display full screen from start-up, see [kiosk.md](kiosk.md).
 
 To remove it: `sudo systemctl disable --now den-dash`, then delete `/etc/systemd/system/den-dash.service`,
 `/usr/local/bin/den-dash`, `/usr/local/sbin/den-dash-admin` and, if you no longer want the data,

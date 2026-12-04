@@ -152,6 +152,14 @@ jobs:
             grep -q 'checksum mismatch' err.txt
             test ! -e "$RUNNER_TEMP/bad-$shell/bin/den-dash"
           done
+      - name: A --prefix that can't go into den-dash-admin is refused before anything is written
+        run: |
+          if sh packaging/install.sh --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/a b" 2> err.txt; then
+            echo "installer accepted a prefix with a space" >&2; exit 1
+          fi
+          grep -q 'may hold only' err.txt
+          test ! -e "$RUNNER_TEMP/a b"
+          test ! -e /etc/systemd/system/den-dash.service
       - name: As root, with the systemd service
         run: |
           sudo sh packaging/install.sh --base-url "file://$PWD/rel" | tee out.txt
@@ -222,6 +230,86 @@ jobs:
           code=$(sudo den-dash-admin code | sed -n 's/^Admin code[^:]*: //p')
           status=$(curl -s -o /dev/null -w '%{http_code}' -d "code=$code" http://127.0.0.1:8080/admin)
           [ "$status" = 303 ] || { echo "admin sign-in after restore answered $status" >&2; exit 1; }
+      - name: den-dash-admin leaves an existing file alone, and says what a failed first restore left
+        run: |
+          echo keep > "$RUNNER_TEMP/existing.db"
+          if sudo den-dash-admin export "$RUNNER_TEMP/existing.db" 2>/dev/null; then
+            echo "exported over an existing file" >&2; exit 1
+          fi
+          grep -qx keep "$RUNNER_TEMP/existing.db"
+          # No data before: the message must match what is left in the data directory.
+          sudo systemctl stop den-dash
+          sudo mv /var/lib/private/den-dash /var/lib/private/den-dash.ci-saved
+          if sudo den-dash-admin restore "$RUNNER_TEMP/junk.db" 2> err.txt; then echo "restored junk" >&2; exit 1; fi
+          cat err.txt
+          if grep -q 'nothing was changed' err.txt; then
+            sudo sh -c '[ ! -e /var/lib/private/den-dash ] || [ -z "$(ls -A /var/lib/private/den-dash)" ]'
+          else
+            grep -q 'what it wrote is in /var/lib/private/den-dash.failed-restore-' err.txt
+            sudo test ! -e /var/lib/private/den-dash
+          fi
+          sudo rm -rf /var/lib/private/den-dash
+          sudo mv /var/lib/private/den-dash.ci-saved /var/lib/private/den-dash
+          sudo systemctl start den-dash
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:8080/readyz
+
+  kiosk-setup:
+    # The Pi kiosk script (docs/kiosk.md): POSIX sh, documented as `sh kiosk-setup.sh`. Checked as sh, and
+    # run under dash and bash with stand-ins for Chromium and nmcli: a dry run writes nothing, a run writes
+    # the autostart entry, and a second run changes nothing.
+    name: kiosk-setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: shellcheck (POSIX sh)
+        run: shellcheck -s sh packaging/kiosk-setup.sh
+      - name: Install desktop-file-validate
+        run: sudo apt-get install -y --no-install-recommends desktop-file-utils
+      - name: Dry run, run, run again, under dash and bash
+        run: |
+          set -eu
+          for shell in dash bash; do
+            home="$RUNNER_TEMP/home-$shell"; bin="$RUNNER_TEMP/bin-$shell"
+            mkdir -p "$home" "$bin"
+            printf '#!/bin/sh\nexit 0\n' > "$bin/chromium"
+            cat > "$bin/nmcli" <<'EOF'
+          #!/bin/sh
+          f="$HOME/powersave"
+          case "$*" in
+            "-g 802-11-wireless.powersave connection show example-ssid") cat "$f" 2>/dev/null || echo "0 (default)" ;;
+            "connection modify example-ssid 802-11-wireless.powersave 2") echo "2 (disable)" > "$f" ;;
+            *) exit 10 ;;
+          esac
+          EOF
+            chmod +x "$bin/chromium" "$bin/nmcli"
+            run() { HOME="$home" PATH="$bin:$PATH" "$shell" packaging/kiosk-setup.sh --display kitchen-panel --ssid example-ssid "$@"; }
+            entry="$home/.config/autostart/den-dash-kiosk.desktop"
+            run --dry-run | tee out.txt
+            grep -q 'would write' out.txt && grep -q 'would turn Wi-Fi power save off' out.txt
+            test ! -e "$entry" && test ! -e "$home/powersave"
+            run | tee out.txt
+            grep -q '/d/kitchen-panel' "$entry"
+            desktop-file-validate "$entry"
+            grep -q 'user-data-dir=' "$entry"
+            if grep -q -- '--incognito' "$entry"; then exit 1; fi
+            grep -q '^2' "$home/powersave"
+            run | tee out.txt
+            grep -q 'nothing to change' out.txt
+            # Refusals: a bad display id, a URL an Exec line can't hold as is, and running as root.
+            if run --display 'x;y' 2>/dev/null; then exit 1; fi
+            # shellcheck disable=SC2016 # the $ is meant literally: a URL the script must refuse
+            for url in 'https://example.com/a%20b' 'https://example.com/~house' 'http://example.com/$x'; do
+              if run --url "$url" --dry-run 2>/dev/null; then echo "accepted $url"; exit 1; fi
+            done
+            # A host and port, with a path, as a desktop entry takes it.
+            run --url 'http://192.0.2.10:8080/' --dry-run | grep -q 'http://192.0.2.10:8080/d/kitchen-panel'
+          done
+          if sudo sh packaging/kiosk-setup.sh --display kitchen-panel --dry-run 2>err.txt; then exit 1; fi
+          grep -q 'not root' err.txt
 
   image:
     name: image
@@ -353,7 +441,7 @@ jobs:
   release:
     name: publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [validate, build, smoke, installer, image, chart]
+    needs: [validate, build, smoke, installer, image, chart, kiosk-setup]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -375,6 +463,7 @@ jobs:
       - name: Assemble assets and checksums
         run: |
           cp packaging/install.sh dist/install.sh
+          cp packaging/kiosk-setup.sh dist/kiosk-setup.sh
           helm package charts/den-dash -d dist
           (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           version="${GITHUB_REF_NAME#v}"
@@ -393,7 +482,7 @@ jobs:
   publish-image:
     name: publish image
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [validate, build, smoke, installer, image, chart]
+    needs: [validate, build, smoke, installer, image, chart, kiosk-setup]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

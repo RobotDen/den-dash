@@ -27,7 +27,8 @@ struct Args {
     data_dir: PathBuf,
 
     /// Set up a fresh install from this fixture instead of the setup page: a path to a fixture
-    /// file, or the name of a built-in sample (sample-household, sample-lab). Ignored once set up.
+    /// file, or the name of a built-in sample (sample-household, sample-lab). Ignored once set up:
+    /// then `den-dash admin household replace FILE` replaces the household.
     #[arg(long, env = "DEN_DASH_FIXTURE")]
     fixture: Option<String>,
 
@@ -74,6 +75,24 @@ enum AdminCmd {
     /// Print a one-time code for the settings pages (valid for 15 minutes). Only someone who can
     /// run Den Dash on this machine, with its data directory, can get one.
     Code,
+    /// The household: people, places and lists.
+    #[command(subcommand)]
+    Household(HouseholdCmd),
+}
+
+#[derive(Subcommand, Debug)]
+enum HouseholdCmd {
+    /// Replace the people, places, lists and machines with a household file's (the fixture
+    /// format, fixtures/README.md). Displays, their scenes, pairings and bindings stay. Keep the
+    /// file somewhere private: it describes a real household.
+    Replace {
+        /// The household file; `-` reads it from standard input (so it needn't be readable by the
+        /// user Den Dash runs as).
+        file: PathBuf,
+        /// Only say what would be replaced; change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -167,12 +186,21 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("Enter it at /admin on Den Dash to open the settings.");
             return Ok(());
         }
+        Some(Cmd::Admin(AdminCmd::Household(HouseholdCmd::Replace { file, dry_run }))) => {
+            return household_replace(&store, &file, dry_run);
+        }
         Some(Cmd::Export { .. } | Cmd::Restore { .. }) => unreachable!("handled above"),
         None => {}
     }
 
     let mut setup_code = None;
-    if !store.is_set_up()? {
+    if store.is_set_up()? {
+        if let Some(source) = &args.fixture {
+            tracing::warn!(
+                "--fixture {source} is ignored: this install is already set up. To replace its household, run `den-dash admin household replace FILE --dry-run`, then without --dry-run"
+            );
+        }
+    } else {
         match &args.fixture {
             Some(source) => {
                 let text = match samples::by_id(source) {
@@ -545,4 +573,39 @@ async fn shutdown_signal() {
         _ = ctrl_c => {},
         _ = term => {},
     }
+}
+
+/// `den-dash admin household replace`: say what would change, then (unless a dry run) do it.
+fn household_replace(
+    store: &Store,
+    file: &std::path::Path,
+    dry_run: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let text = if file == std::path::Path::new("-") {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin().lock(), &mut s)
+            .map_err(|e| format!("reading the household file from standard input: {e}"))?;
+        s
+    } else {
+        std::fs::read_to_string(file).map_err(|e| format!("reading {}: {e}", file.display()))?
+    };
+    let f = den_dash::store::household::read_file(&text)
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    if !store.is_set_up()? {
+        return Err(
+            "this install isn't set up yet: start Den Dash with --fixture FILE instead".into(),
+        );
+    }
+    let plan = store.plan_household(&f)?;
+    print!("{}", plan.describe());
+    if !plan.blockers.is_empty() {
+        return Err("nothing was changed".into());
+    }
+    if dry_run {
+        println!("Dry run: nothing was changed. Run again without --dry-run to replace.");
+        return Ok(());
+    }
+    store.replace_household(&f, "admin-cli")?;
+    println!("Replaced the household with {} ({}).", f.name, f.id);
+    Ok(())
 }

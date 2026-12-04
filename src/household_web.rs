@@ -1,0 +1,320 @@
+//! The household settings page: add, change and remove people, places and lists after setup.
+//!
+//! Changing who is in the household and what they may do are D44's sensitive "people, roles,
+//! grants" changes. Like grants and intent sensitivity, they are made on the settings pages only:
+//! the signed-in admin is the adult who confirms them, and each one is written to the event log
+//! (`people.added`, `places.removed`, `lists.changed`, ...). A person's grants are on the intents
+//! page. Displays show people by role (each display's audience), so a person's role decides which
+//! displays show them and what they may do there.
+//!
+//! Replacing the whole household from a file is `den-dash admin household replace` (see
+//! `docs/household.md`).
+
+use crate::fixture::{Role, ServiceKind};
+use crate::settings::admin;
+use crate::store::StoreError;
+use crate::web::{AppError, AppState, esc, page};
+use axum::Router;
+use axum::extract::{Form, Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use serde::Deserialize;
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+const ACTOR: &str = "admin";
+const PAGE: &str = "/settings/household";
+
+pub fn routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route(PAGE, get(household_page))
+        .route("/settings/household/people", post(person_add))
+        .route("/settings/household/people/{id}", post(person_save))
+        .route(
+            "/settings/household/people/{id}/delete",
+            post(person_delete),
+        )
+        .route("/settings/household/places", post(place_add))
+        .route("/settings/household/places/{id}", post(place_save))
+        .route("/settings/household/places/{id}/delete", post(place_delete))
+        .route("/settings/household/lists", post(list_add))
+        .route("/settings/household/lists/{id}", post(list_save))
+        .route("/settings/household/lists/{id}/delete", post(list_delete))
+}
+
+/// The role choices: a service actor's kind rides along (`service:robot`).
+const ROLES: [(&str, &str); 6] = [
+    ("adult", "Adult"),
+    ("child", "Child"),
+    ("guest", "Guest"),
+    ("service:agent", "Service: agent"),
+    ("service:robot", "Service: robot"),
+    ("service", "Service"),
+];
+
+fn parse_role(v: &str) -> Option<(Role, Option<ServiceKind>)> {
+    Some(match v {
+        "adult" => (Role::Adult, None),
+        "child" => (Role::Child, None),
+        "guest" => (Role::Guest, None),
+        "service:agent" => (Role::Service, Some(ServiceKind::Agent)),
+        "service:robot" => (Role::Service, Some(ServiceKind::Robot)),
+        _ => return None,
+    })
+}
+
+fn role_select(current: &str) -> String {
+    let mut out = String::from("<select name=\"role\">");
+    for (v, label) in ROLES {
+        // A bare "service" is only how a stored row without a kind would read; it isn't offered.
+        if v == "service" && current != "service" {
+            continue;
+        }
+        let _ = write!(
+            out,
+            "<option value=\"{v}\"{}>{label}</option>",
+            if v == current { " selected" } else { "" }
+        );
+    }
+    out.push_str("</select>");
+    out
+}
+
+fn household_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, StoreError> {
+    let reg = st.registry()?;
+    let mut body = String::from(
+        "<h1>Household</h1><p><a href=\"/settings\">Settings</a></p>\
+         <p class=\"muted\">Who lives here, the places screens stand in, and the house's lists. \
+         Each change is made as the signed-in admin and written to the event log. To start over \
+         from a household file of your own, see <code>den-dash admin household replace</code> in \
+         the documentation.</p>",
+    );
+    if let Some((class, msg)) = notice {
+        let _ = write!(body, "<p class=\"{class}\">{}</p>", esc(msg));
+    }
+
+    body.push_str(
+        "<section><h2>People</h2><p class=\"muted\">A person's role decides which displays show \
+         them and what they may do (each display's audience lists roles). Personal grants are on \
+         the <a href=\"/settings/intents\">intents page</a>. At least one adult always remains: \
+         only adults confirm sensitive changes.</p><ul>",
+    );
+    for p in st.store.people()? {
+        let current = match (&*p.role, p.kind.as_deref()) {
+            ("service", Some(k)) => format!("service:{k}"),
+            (r, _) => r.to_string(),
+        };
+        let _ = write!(
+            body,
+            "<li><form method=\"post\" action=\"/settings/household/people/{id}\" style=\"display:inline\">\
+             <input name=\"name\" value=\"{name}\" maxlength=\"80\" required aria-label=\"Name\"> {roles} \
+             <button>Save</button></form> \
+             <form method=\"post\" action=\"/settings/household/people/{id}/delete\" style=\"display:inline\">\
+             <button>Remove</button></form> <span class=\"muted\">({id})</span></li>",
+            id = esc(&p.id),
+            name = esc(&p.name),
+            roles = role_select(&current),
+        );
+    }
+    let _ = write!(
+        body,
+        "</ul><form method=\"post\" action=\"/settings/household/people\"><label>New person \
+         <input name=\"name\" maxlength=\"80\" required></label> {} <button>Add</button></form></section>",
+        role_select("adult")
+    );
+
+    body.push_str(
+        "<section><h2>Places</h2><p class=\"muted\">The rooms displays stand in. A place with a \
+         display in it can't be removed.</p><ul>",
+    );
+    for p in st.store.places()? {
+        let _ = write!(
+            body,
+            "<li><form method=\"post\" action=\"/settings/household/places/{id}\" style=\"display:inline\">\
+             <input name=\"name\" value=\"{name}\" maxlength=\"80\" required aria-label=\"Name\"> \
+             <button>Rename</button></form> \
+             <form method=\"post\" action=\"/settings/household/places/{id}/delete\" style=\"display:inline\">\
+             <button>Remove</button></form> <span class=\"muted\">({id})</span></li>",
+            id = esc(&p.id),
+            name = esc(&p.name),
+        );
+    }
+    body.push_str(
+        "</ul><form method=\"post\" action=\"/settings/household/places\"><label>New place \
+         <input name=\"name\" maxlength=\"80\" required></label> <button>Add</button></form></section>",
+    );
+
+    body.push_str(
+        "<section><h2>Lists</h2><p class=\"muted\">One item per line. A card that shows a list \
+         that is removed says so until it is given another.</p>",
+    );
+    for l in st.store.lists()? {
+        let items: Vec<&str> = l.items.iter().map(|i| i.text.as_str()).collect();
+        let _ = write!(
+            body,
+            "<form method=\"post\" action=\"/settings/household/lists/{id}\">\
+             <p><label>Name <input name=\"name\" value=\"{name}\" maxlength=\"80\" required></label> \
+             <span class=\"muted\">({id})</span></p>\
+             <p><textarea name=\"items\" rows=\"{rows}\" cols=\"48\" aria-label=\"Items\">{items}</textarea></p>\
+             <p><button>Save</button></p></form>\
+             <form method=\"post\" action=\"/settings/household/lists/{id}/delete\"><button>Remove {name}</button></form>",
+            id = esc(&l.id),
+            name = esc(&l.name),
+            rows = (items.len() + 1).clamp(3, 12),
+            items = esc(&items.join("\n")),
+        );
+    }
+    body.push_str(
+        "<form method=\"post\" action=\"/settings/household/lists\"><label>New list \
+         <input name=\"name\" maxlength=\"80\" required></label> <button>Add</button></form></section>",
+    );
+    Ok(page(&reg, "Household", &body))
+}
+
+async fn household_page(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, false) {
+        return Ok(r);
+    }
+    Ok(Html(household_html(&st, None)?).into_response())
+}
+
+/// After a change: back to the page, or the page with the reason it was refused.
+fn done(st: &AppState, r: Result<(), StoreError>) -> Result<Response, AppError> {
+    match r {
+        Ok(()) => Ok(Redirect::to(PAGE).into_response()),
+        Err(StoreError::Invalid(e)) => Ok((
+            StatusCode::BAD_REQUEST,
+            Html(household_html(st, Some(("error", &e)))?),
+        )
+            .into_response()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+macro_rules! change {
+    ($st:expr, $headers:expr) => {
+        if let Err(r) = admin(&$st, &$headers, true) {
+            return Ok(r);
+        }
+    };
+}
+
+#[derive(Deserialize)]
+struct PersonForm {
+    name: String,
+    role: String,
+}
+
+#[derive(Deserialize)]
+struct NameForm {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct ListForm {
+    name: String,
+    #[serde(default)]
+    items: String,
+}
+
+fn role_of(form: &PersonForm) -> Result<(Role, Option<ServiceKind>), StoreError> {
+    parse_role(&form.role).ok_or_else(|| StoreError::Invalid("choose a role".into()))
+}
+
+async fn person_add(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<PersonForm>,
+) -> Result<Response, AppError> {
+    change!(st, headers);
+    let r = role_of(&form).and_then(|(role, kind)| {
+        st.store
+            .add_person(&form.name, role, kind, ACTOR)
+            .map(|_| ())
+    });
+    done(&st, r)
+}
+
+async fn person_save(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<PersonForm>,
+) -> Result<Response, AppError> {
+    change!(st, headers);
+    let r = role_of(&form)
+        .and_then(|(role, kind)| st.store.update_person(&id, &form.name, role, kind, ACTOR));
+    done(&st, r)
+}
+
+async fn person_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    change!(st, headers);
+    done(&st, st.store.remove_person(&id, ACTOR))
+}
+
+async fn place_add(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<NameForm>,
+) -> Result<Response, AppError> {
+    change!(st, headers);
+    done(&st, st.store.add_place(&form.name, ACTOR).map(|_| ()))
+}
+
+async fn place_save(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<NameForm>,
+) -> Result<Response, AppError> {
+    change!(st, headers);
+    done(&st, st.store.rename_place(&id, &form.name, ACTOR))
+}
+
+async fn place_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    change!(st, headers);
+    done(&st, st.store.remove_place(&id, ACTOR))
+}
+
+async fn list_add(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<NameForm>,
+) -> Result<Response, AppError> {
+    change!(st, headers);
+    done(&st, st.store.add_list(&form.name, ACTOR).map(|_| ()))
+}
+
+async fn list_save(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<ListForm>,
+) -> Result<Response, AppError> {
+    change!(st, headers);
+    done(
+        &st,
+        st.store.update_list(&id, &form.name, &form.items, ACTOR),
+    )
+}
+
+async fn list_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    change!(st, headers);
+    done(&st, st.store.remove_list(&id, ACTOR))
+}

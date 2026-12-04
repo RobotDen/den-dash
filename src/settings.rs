@@ -187,7 +187,7 @@ async fn admin_enter(
     let token = new_token();
     st.store.add_admin_session(&token, SESSION_TTL_SECS)?;
     tracing::info!("admin signed in");
-    Ok((
+    let mut res = (
         StatusCode::SEE_OTHER,
         [
             (header::LOCATION, "/settings".to_string()),
@@ -197,7 +197,15 @@ async fn admin_enter(
             ),
         ],
     )
-        .into_response())
+        .into_response();
+    // A code this browser was shown on a display before signing in would wait for a screen that
+    // never comes: this browser is the admin's. Drop it.
+    for c in crate::display_web::drop_admin_pairing(&st, &headers)? {
+        if let Ok(v) = c.parse() {
+            res.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
+    Ok(res)
 }
 
 async fn admin_sign_out(
@@ -242,7 +250,7 @@ async fn settings_page(
     let reg = st.registry()?;
     let bindings = st.store.bindings()?;
     let mut body = String::from(
-        "<h1>Settings</h1><p><a href=\"/settings/displays\">Displays: pair screens, PINs, new displays from templates</a></p><p><a href=\"/settings/intents\">Intents: proposals, grants and sensitivity</a></p>\
+        "<h1>Settings</h1><p><a href=\"/settings/displays\">Displays: pair screens, PINs, new displays from templates</a></p><p><a href=\"/settings/household\">Household: people, places and lists</a></p><p><a href=\"/settings/intents\">Intents: proposals, grants and sensitivity</a></p>\
          <form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>\
          <h2>Capabilities</h2><p class=\"muted\">A card asks for a capability, such as a calendar. \
          Bind each capability to a provider here; a card uses the default binding unless its \
