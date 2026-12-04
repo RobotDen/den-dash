@@ -6,9 +6,10 @@
 //! First-party packs use the same format and the same checks as everyone else's (D1). Nine ship
 //! inside the binary, from `packs/` in this repository: `basic-cards` (a clock, a static list, an
 //! agenda and status lists), `sample-theme`, `sample-data` (the invented sample household's data
-//! for every capability), `day-board` and `picture-frame` (ready-made displays), `ical` (calendars from iCal feeds), `home-assistant` (a home's lights,
-//! sensors and more over a held connection) and `immich` (photos from a home Immich server), all
-//! three component integrations, and `push` (data pushed in over HTTP, a connector).
+//! for every capability), `day-board` and `picture-frame` (ready-made displays), `ical`
+//! (calendars from iCal feeds), `home-assistant` (a home's lights, sensors and more over a held
+//! connection) and `immich` (photos from a home Immich server), all three component
+//! integrations, and `push` (data pushed in over HTTP, a connector).
 //! Others are installed from a Git URL pinned to a commit ([`install`]).
 
 pub mod display;

@@ -7,7 +7,10 @@
 //! 'self'\`, and a picture can't carry script.
 //!
 //! Only ids the binding's cached data currently lists are served, so a display can't use the
-//! route to fetch arbitrary assets from the service.
+//! route to fetch arbitrary assets from the service. And only to whoever may see the binding: the
+//! signed-in admin, or a paired screen whose display's audience may see it
+//! ([`crate::display_web::request_may_see`]). Anyone else gets the same 404 as for an unknown
+//! picture, before anything is fetched.
 
 use crate::art::{self, ArtError};
 use crate::capability::Data;
@@ -16,7 +19,7 @@ use crate::integration_host::header_pairs;
 use crate::pack::integration::media_id_ok;
 use crate::web::{AppError, AppState};
 use axum::extract::{Path, Query, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,6 +28,7 @@ pub(crate) async fn media(
     State(st): State<Arc<AppState>>,
     Path((binding, id)): Path<(String, String)>,
     Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let not_found = || Ok((StatusCode::NOT_FOUND, "no such picture\n").into_response());
     if !media_id_ok(&id) || !crate::capability::provider::is_binding_id(&binding) {
@@ -33,6 +37,9 @@ pub(crate) async fn media(
     let Some(b) = st.store.binding(&binding)? else {
         return not_found();
     };
+    if !crate::display_web::request_may_see(&st, &headers, &b)? {
+        return not_found();
+    }
     let reg = st.registry()?;
     let Some(entry) = reg.integration(&b.provider).map(|i| i.entry.clone()) else {
         return not_found();

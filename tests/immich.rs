@@ -111,10 +111,25 @@ fn host(dir: &FsPath) -> Integrations {
     .with_resolver(Arc::new(Here))
 }
 
+/// The signed-in admin's session: pictures are served only to whoever may see the binding.
+const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 async fn get_media(app: &Router, uri: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+    get_media_as(app, uri, Some(&format!("dd_admin={ADMIN}"))).await
+}
+
+async fn get_media_as(
+    app: &Router,
+    uri: &str,
+    cookie: Option<&str>,
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let mut req = Request::get(uri);
+    if let Some(c) = cookie {
+        req = req.header(header::COOKIE, c);
+    }
     let res = app
         .clone()
-        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        .oneshot(req.body(Body::empty()).unwrap())
         .await
         .unwrap();
     let (status, headers) = (res.status(), res.headers().clone());
@@ -156,6 +171,7 @@ async fn photos_are_listed_and_served_through_the_bound_address_only() {
     // The portal serves the pictures it lists, and nothing else.
     let store = Store::open_in_memory().unwrap();
     store.save_binding(&b, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
     let app = web::router(AppState::with_integrations(
         store,
         None,
@@ -202,6 +218,21 @@ async fn photos_are_listed_and_served_through_the_bound_address_only() {
         "/media/family-photos/..%2Fapi%2Falbums",
     ] {
         assert_eq!(get_media(&app, uri).await.0, StatusCode::NOT_FOUND, "{uri}");
+    }
+    // Only whoever may see the binding gets its pictures: without the admin's session or a paired
+    // screen's device cookie, a listed picture is the same 404, and nothing is fetched.
+    for cookie in [
+        None,
+        Some("dd_display=not-a-paired-screen"),
+        Some("dd_admin=not-a-session"),
+    ] {
+        assert_eq!(
+            get_media_as(&app, "/media/family-photos/p-1", cookie)
+                .await
+                .0,
+            StatusCode::NOT_FOUND,
+            "{cookie:?}"
+        );
     }
     assert_eq!(
         sizes.lock().unwrap().len(),

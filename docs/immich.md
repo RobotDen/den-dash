@@ -28,8 +28,9 @@ On `/settings`, choose **Immich** for the photos capability and fill in:
   endpoint (`?size=preview` by default, or `?size=thumbnail`) and passes it on only if its bytes are a PNG, JPEG,
   GIF or WebP image of at most 2 MiB. SVG and everything else are refused, so a picture can't carry script. A
   display's Content-Security-Policy stays `img-src 'self'`.
-- **Only listed photos are served.** `/media` serves the photos the binding currently lists and nothing else, so it
-  can't be used to read other assets from Immich.
+- **Only listed photos, only to who may see them.** `/media` serves the photos the binding currently lists and
+  nothing else, so it can't be used to read other assets from Immich. And it serves them only to the signed-in admin
+  or a paired screen whose display's audience may see photos; anyone else gets a 404 and nothing is fetched.
 
 ## How it reads
 

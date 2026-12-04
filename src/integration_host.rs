@@ -21,9 +21,12 @@
 //! The contract a component sees (shared with the WebSocket transport and with actions):
 //!
 //! \`\`\`text
-//! input:  { "op": "fetched", "now": RFC 3339, "settings": {...}, "state": <last state or null>,
-//!           "responses": [ { "setting", "index", "status", "body" } | { "setting", "index", "error" } ] }
-//! output: { "data"?: { "<capability id>": <its shape> }, "state"?: <opaque JSON>, "error"?: text }
+//! input:  { "op": "fetched", "round": 1 to 3, "now": RFC 3339, "settings": {...},
+//!           "state": <last state or null>,
+//!           "responses": [ { "setting", "index"?, "path"?, "status", "body" }
+//!                        | { "setting", "index"?, "path"?, "error" } ] }
+//! output: { "data"?: { "<capability id>": <its shape> }, "state"?: <opaque JSON>, "error"?: text,
+//!           "fetch"?: [ { "setting", "path" } ] (local_url settings only; rounds 2 and 3) }
 //! \`\`\`
 
 mod connections;
