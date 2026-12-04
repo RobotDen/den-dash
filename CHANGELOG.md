@@ -35,6 +35,9 @@ checks all three.
     bindings. It refuses, with nothing changed, if a display would lose its place.
   - A list card whose list was removed says so instead of showing an empty list.
   - `--fixture` given to an install that's already set up logs that it is ignored and what to run instead.
+- Pairing feedback on **Settings → Displays**: after a code is entered the page says it is accepted and waiting for
+  the screen, checks again every few seconds, and says when the screen has paired. Waiting codes show how long ago
+  they were shown.
 
 ### Changed
 
@@ -43,7 +46,9 @@ checks all three.
   the log says to run `sudo den-dash-admin setup-code`. Any install can do the same with `--setup-code-file`.
 - The installer's last lines say how to get the setup and admin codes, that the service answers on the device only,
   how to reach it over an SSH tunnel, and what `--listen 0.0.0.0:8080` opens up.
-
+- Pairing codes last 5 minutes (was 10); an entered code gives the screen 2 minutes to pick it up. A browser that
+  signs in as the admin, or the admin opening a display, drops the code that browser was shown, so none is left
+  waiting for a screen that never comes.
 - The installer says how it runs: it is POSIX `sh`, run by the `sh` in the documented one-liner, so the login shell
   (bash, zsh, fish, ...) doesn't matter. CI runs it under dash and bash, piped as documented and from a zsh prompt,
   and `--help` now works when it is piped.
