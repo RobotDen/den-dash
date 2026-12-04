@@ -3,7 +3,7 @@
 //! the remote hosts, so nothing here touches the network. They live inside the crate because the
 //! switches they need (plain HTTP, an exempt local address) exist only in test builds.
 
-use super::{self as egress, Policy, Refused, Resolve};
+use crate::egress::{self, Policy, Refused, Resolve};
 use axum::Router;
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
