@@ -10,6 +10,7 @@ pub mod integration_socket;
 pub mod intent;
 pub mod intent_web;
 pub mod pack;
+pub mod push;
 pub mod samples;
 pub mod settings;
 pub mod store;

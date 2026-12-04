@@ -55,7 +55,16 @@ pub struct IntegrationEntry {
     /// `component`: a connection the host keeps open for it (see `crate::integration_socket`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<Connection>,
+    /// `connector`: the secret setting a program pushing data proves it knows
+    /// (see `crate::push`). A connector without one can't be pushed to; other sources can't have
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_secret: Option<String>,
 }
+
+/// The fewest characters a connector's push secret may have: long enough that guessing it is
+/// hopeless, whether it is sent as a token or used as a signing key.
+pub const MIN_PUSH_SECRET: usize = 32;
 
 /// What the host polls for a component integration: every address in the named settings (each
 /// holds one or more https addresses, separated by spaces), every `every_secs` seconds.
@@ -297,7 +306,19 @@ impl IntegrationEntry {
                         "integration {id}: a connector runs elsewhere: no data, component or hosts"
                     ));
                 }
+                if let Some(secret) = &self.push_secret
+                    && self.setting(secret).map(|f| f.kind) != Some(SettingKind::Secret)
+                {
+                    return Err(format!(
+                        "integration {id}: push_secret must name a declared secret setting"
+                    ));
+                }
             }
+        }
+        if self.source != IntegrationSource::Connector && self.push_secret.is_some() {
+            return Err(format!(
+                "integration {id}: only a connector has a push_secret"
+            ));
         }
         let mut keys = HashSet::new();
         for f in &self.settings {
@@ -471,7 +492,12 @@ impl IntegrationEntry {
                 }
                 SettingKind::LocalUrl => crate::egress::LocalEndpoint::parse(v).is_ok(),
                 SettingKind::Number => v.parse::<f64>().is_ok_and(f64::is_finite),
-                SettingKind::Secret => v.len() <= 4096 && !v.contains(char::is_control),
+                SettingKind::Secret => {
+                    v.len() <= 4096
+                        && !v.contains(char::is_control)
+                        && (self.push_secret.as_deref() != Some(f.key.as_str())
+                            || v.chars().count() >= MIN_PUSH_SECRET)
+                }
                 SettingKind::Choice => f.choices.iter().any(|c| c == v),
             };
             if !ok {
@@ -479,6 +505,13 @@ impl IntegrationEntry {
                     && let Err(e) = crate::egress::LocalEndpoint::parse(v)
                 {
                     return Err(format!("{}: {e}", f.label));
+                }
+                if self.push_secret.as_deref() == Some(f.key.as_str()) {
+                    // Never echo it: it is a secret.
+                    return Err(format!(
+                        "{}: use at least {MIN_PUSH_SECRET} characters (a long random string)",
+                        f.label
+                    ));
                 }
                 return Err(format!("{}: not a valid {:?} value", f.label, f.kind).to_lowercase());
             }

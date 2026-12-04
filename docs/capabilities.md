@@ -82,7 +82,7 @@ kind = "secret"
 |---|---|---|
 | `static` | A TOML file in the pack with one table per capability it provides, exactly those, each in its shape. Nothing runs. | Works now. Installable from a Git URL like any pack. |
 | `component` | A WebAssembly component (`component = "….wasm"`, pinned by `component_sha256`) run in the sandbox. The host fetches for it (see [component integrations](#component-integrations)). | Runs for the built-in packs (`ical`). Components in installed packs come with the installer's permission screen (D6). |
-| `connector` | A program outside the portal that sends data with a token. | Checked in manifests. Comes with the API for it. |
+| `connector` | A program outside the portal that pushes data in, proving it knows the binding's `push_secret` (a declared secret setting, at least 32 characters). | Works now: `POST /api/v0/push/<binding>` ([pushing data in](push.md)). The built-in `push` pack's `webhook` connector takes any capability. |
 
 A provider's id is `pack-id/integration-id`. The built-in `sample-data` pack's `household` integration provides every
 capability but `status` with the invented sample household's data, and its `lab` integration provides `status` with

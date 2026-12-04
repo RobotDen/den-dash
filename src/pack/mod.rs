@@ -3,10 +3,12 @@
 //! (D14, [`integration`]). Nothing in a pack runs: the portal reads its files and checks every one
 //! of them before using it.
 //!
-//! First-party packs use the same format and the same checks as everyone else's (D1). Four ship
+//! First-party packs use the same format and the same checks as everyone else's (D1). Six ship
 //! inside the binary, from `packs/` in this repository: `basic-cards` (a clock, a static list, an
 //! agenda and status lists), `sample-theme`, `sample-data` (the invented sample household's data
-//! for every capability) and `ical` (calendars from iCal feeds, a component integration).
+//! for every capability), `ical` (calendars from iCal feeds) and `home-assistant` (a home's lights,
+//! sensors and more over a held connection), both component integrations, and `push` (data pushed
+//! in over HTTP, a connector).
 //! Others are installed from a Git URL pinned to a commit ([`install`]).
 
 pub mod install;
@@ -344,6 +346,7 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
     ),
     builtin_pack!("ical", ["den-pack.toml"]),
     builtin_pack!("home-assistant", ["den-pack.toml"]),
+    builtin_pack!("push", ["den-pack.toml"]),
 ];
 
 /// The prebuilt components inside the binary: (pack id, path, bytes). Each is built from

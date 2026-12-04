@@ -9,6 +9,9 @@ checks all three.
 
 ### Added
 
+- Pushing data in: `POST /api/v0/push/<binding>` takes a capability's data as JSON from any program, proven with the
+  binding's push secret as a bearer token or an HMAC signature with a timestamp. The built-in `push` pack's webhook
+  connector takes any capability, so a status script can feed the command center.
 - A `status` card in the basic cards: one group of a status list, or all of them, each entry with its state as a
   badge. The sample lab's shelf screen is now a command center built from it: cluster, running tasks, agents and
   hardware.
