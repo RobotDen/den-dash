@@ -17,6 +17,11 @@ checks all three.
 - A `local_url` setting kind: the one way an integration reaches a service on the house network. Den Dash connects
   to exactly the scheme, host and port the admin bound, follows no redirects off it, checks the address again before
   every connection, and never contacts link-local, multicast, broadcast or unspecified addresses.
+- Connections held by the host for component integrations (`connection = { kind = "websocket", ... }`): the host dials
+  the admin-bound address, signs in with a secret the component never sees, reconnects with backoff, and passes
+  each event to the component; bindings with the same settings share one connection, and actions go out on it.
+- A built-in Home Assistant pack: weather, lights and scenes, sensors, who is home, to-do lists and timers, updated
+  live, with actions for lights, scenes, to-do items and timers.
 
 ## [0.1.0-alpha.1] - 2026-12-04
 

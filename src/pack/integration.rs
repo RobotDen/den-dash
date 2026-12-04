@@ -52,6 +52,9 @@ pub struct IntegrationEntry {
     /// `component`: a secret setting the host sends as a request header with every fetch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<Auth>,
+    /// `component`: a connection the host keeps open for it (see `crate::integration_socket`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<Connection>,
 }
 
 /// What the host polls for a component integration: every address in the named settings (each
@@ -72,6 +75,41 @@ pub struct Auth {
     #[serde(default)]
     pub prefix: String,
 }
+
+/// A connection the host holds for a component integration, to the address an admin bound in a
+/// `local_url` setting. The component hears what arrives and says what to send; it never holds
+/// the socket, the address or the secret.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Connection {
+    pub kind: ConnectionKind,
+    /// The `local_url` setting that holds the service's address.
+    pub setting: String,
+    /// The path under that address, like `/api/websocket`.
+    #[serde(default)]
+    pub path: String,
+    /// How the host signs in, before the component hears of the connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<ConnectionAuth>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectionKind {
+    Websocket,
+}
+
+/// The first frame the host writes on a new connection: `first_message`, with
+/// [`SECRET_PLACEHOLDER`] replaced by the secret setting's value (escaped as JSON string text).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionAuth {
+    pub setting: String,
+    pub first_message: String,
+}
+
+/// What a connection's `first_message` holds where the secret goes.
+pub const SECRET_PLACEHOLDER: &str = "{secret}";
 
 /// The most addresses one polled setting may hold.
 pub const MAX_POLL_URLS: usize = 10;
@@ -207,6 +245,7 @@ impl IntegrationEntry {
                     || self.poll.is_some()
                     || !self.expose_secrets.is_empty()
                     || self.auth.is_some()
+                    || self.connection.is_some()
                 {
                     return Err(format!(
                         "integration {id}: a static integration has no component and reaches no hosts"
@@ -252,6 +291,7 @@ impl IntegrationEntry {
                     || self.poll.is_some()
                     || !self.expose_secrets.is_empty()
                     || self.auth.is_some()
+                    || self.connection.is_some()
                 {
                     return Err(format!(
                         "integration {id}: a connector runs elsewhere: no data, component or hosts"
@@ -350,6 +390,52 @@ impl IntegrationEntry {
             if a.prefix.len() > 32 || a.prefix.contains(char::is_control) {
                 return Err(format!(
                     "integration {id}: auth prefix must be up to 32 plain characters"
+                ));
+            }
+        }
+        if let Some(c) = &self.connection {
+            self.validate_connection(c)?;
+        }
+        Ok(())
+    }
+
+    /// A connection names a declared `local_url` setting, a plain path, and, to sign in, a secret
+    /// setting and a first frame that uses it once.
+    fn validate_connection(&self, c: &Connection) -> Result<(), String> {
+        let id = &self.id;
+        if self.poll.is_some() {
+            return Err(format!(
+                "integration {id}: an integration either polls or holds a connection, not both"
+            ));
+        }
+        if self.setting(&c.setting).map(|f| f.kind) != Some(SettingKind::LocalUrl) {
+            return Err(format!(
+                "integration {id}: connection setting {:?} must be a declared local_url setting",
+                c.setting
+            ));
+        }
+        let path_ok = (c.path.is_empty() || (c.path.starts_with('/') && !c.path.starts_with("//")))
+            && c.path.len() <= 200
+            && c.path
+                .chars()
+                .all(|ch| ch.is_ascii_graphic() && !"\\#?".contains(ch));
+        if !path_ok {
+            return Err(format!(
+                "integration {id}: connection path must be empty or a plain path starting with /"
+            ));
+        }
+        if let Some(a) = &c.auth {
+            if self.setting(&a.setting).map(|f| f.kind) != Some(SettingKind::Secret) {
+                return Err(format!(
+                    "integration {id}: connection auth setting {:?} must be a secret setting",
+                    a.setting
+                ));
+            }
+            if a.first_message.len() > 1024
+                || a.first_message.matches(SECRET_PLACEHOLDER).count() != 1
+            {
+                return Err(format!(
+                    "integration {id}: connection first_message must be up to 1024 bytes and hold {SECRET_PLACEHOLDER} once"
                 ));
             }
         }
@@ -498,6 +584,69 @@ mod tests {
         let e: IntegrationEntry = toml::from_str(toml_text).map_err(|e| e.message().to_string())?;
         e.validate()?;
         Ok(e)
+    }
+
+    #[test]
+    fn a_connection_names_a_local_address_and_signs_in_with_a_secret() {
+        let comp = |conn: &str| {
+            format!(
+                "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"component\"\ncomponent = \"hub.wasm\"\ncomponent_sha256 = \"{}\"\n{conn}\n\
+                 [[settings]]\nkey = \"address\"\nlabel = \"Address\"\nkind = \"local_url\"\n\
+                 [[settings]]\nkey = \"token\"\nlabel = \"Token\"\nkind = \"secret\"\n\
+                 [[settings]]\nkey = \"site\"\nlabel = \"Site\"\nkind = \"url\"\n",
+                "0".repeat(64)
+            )
+        };
+        let auth = r#"auth = { setting = "token", first_message = '{"type":"auth","access_token":"{secret}"}' }"#;
+        assert!(
+            entry(&comp(&format!(
+                "connection = {{ kind = \"websocket\", setting = \"address\", path = \"/api/websocket\", {auth} }}"
+            )))
+            .is_ok()
+        );
+        assert!(
+            entry(&comp(
+                "connection = { kind = \"websocket\", setting = \"address\" }"
+            ))
+            .is_ok()
+        );
+        for (conn, needle) in [
+            (
+                "connection = { kind = \"websocket\", setting = \"site\" }",
+                "local_url",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", path = \"//elsewhere.example\" }",
+                "path",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", path = \"/a?b\" }",
+                "path",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", auth = { setting = \"site\", first_message = \"{secret}\" } }",
+                "secret setting",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", auth = { setting = \"token\", first_message = \"no placeholder\" } }",
+                "{secret} once",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", auth = { setting = \"token\", first_message = \"{secret}{secret}\" } }",
+                "{secret} once",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\" }\npoll = { settings = [\"token\"], every_secs = 900 }",
+                "not both",
+            ),
+            (
+                "connection = { kind = \"tcp\", setting = \"address\" }",
+                "unknown variant",
+            ),
+        ] {
+            let e = entry(&comp(conn)).unwrap_err();
+            assert!(e.contains(needle), "{conn}: {e}");
+        }
     }
 
     #[test]

@@ -53,7 +53,7 @@ impl AppState {
             store,
             setup_code,
             packs_dir,
-            Box::new(crate::intent::Providers),
+            Box::new(crate::intent::Providers::default()),
         )
     }
 

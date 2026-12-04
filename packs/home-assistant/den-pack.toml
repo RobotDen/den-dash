@@ -1,0 +1,33 @@
+format = "den-dash/pack@0"
+id = "home-assistant"
+name = "Home Assistant"
+version = "0.1.0"
+description = "Weather, lights and scenes, sensors, who is home, to-do lists and timers from a Home Assistant on the house network, kept up to date live."
+license = "Apache-2.0"
+
+# A component integration (D3) that holds a connection: the portal keeps one WebSocket to the
+# Home Assistant the admin binds, signs in with the token, and reconnects when it drops. The
+# component, built from components/home-assistant in this repository, reads what Home Assistant
+# sends and says what to send back; it never sees the address's socket or the token.
+[[integrations]]
+id = "hub"
+name = "Home Assistant"
+provides = ["weather", "lights", "sensors", "presence", "tasks", "timers"]
+source = "component"
+component = "home-assistant.wasm"
+component_sha256 = "51ea11a4ee1e870c973972db790b315d09738942d79a14824fedc2752d710036"
+connection = { kind = "websocket", setting = "address", path = "/api/websocket", auth = { setting = "token", first_message = '{"type":"auth","access_token":"{secret}"}' } }
+
+[[integrations.settings]]
+key = "address"
+label = "Home Assistant address"
+kind = "local_url"
+required = true
+help = "Where Home Assistant answers on your network, like http://192.0.2.10:8123 (Home Assistant answers on port 8123 by default). Den Dash connects to exactly this address and nothing else on your network."
+
+[[integrations.settings]]
+key = "token"
+label = "Access token"
+kind = "secret"
+required = true
+help = "A long-lived access token: in Home Assistant, open your profile, then Security, and create one. Kept secret: Den Dash uses it to sign in and never shows it again."

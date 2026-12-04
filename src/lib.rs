@@ -6,6 +6,7 @@ pub mod egress;
 pub mod expr;
 pub mod fixture;
 pub mod integration_host;
+pub mod integration_socket;
 pub mod intent;
 pub mod intent_web;
 pub mod pack;

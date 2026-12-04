@@ -1,0 +1,70 @@
+# Home Assistant
+
+The built-in `home-assistant` pack shows what a Home Assistant on the house network knows: weather, lights and
+scenes, sensors, who is home, to-do lists and timers. Changes appear as they happen. Cards can turn lights on and
+off, activate scenes, add and complete to-do items, and start, pause or cancel timers.
+
+## Binding Home Assistant
+
+On `/settings`, choose **Home Assistant** for any of the six capabilities and fill in:
+
+| Setting | |
+|---|---|
+| Home Assistant address | Where Home Assistant answers on your network, like `http://192.0.2.10:8123` (port 8123 by default). Den Dash connects to exactly this scheme, host and port and nothing else on your network. |
+| Access token | A long-lived access token. In Home Assistant, open your profile, then **Security**, and create one. |
+
+**The token is kept as a secret.** Den Dash stores it like a password: it is never shown again, never logged and
+never given to the component. The host signs in with it on the component's behalf. Consider a Home Assistant user
+of its own for Den Dash, so you can see and revoke what it does.
+
+Bind each capability you want with the same address and token: they share one connection.
+
+With an `https` address, Home Assistant's certificate must be trusted by the machine running Den Dash. A self-signed
+certificate needs the `http` address for now.
+
+## What it reads
+
+Den Dash keeps one WebSocket open to Home Assistant's `/api/websocket`. After signing in, the component asks for the
+current states, areas, devices and entities, then subscribes to state changes. To-do items and weather forecasts are
+asked for again whenever their entity changes.
+
+| Capability | From |
+|---|---|
+| Weather | `weather.*` entities: the current condition, temperature and humidity, and the daily forecast. Home Assistant's conditions map to the capability's (`partlycloudy` to `partly_cloudy`, `rainy` and `pouring` to `rain`, and so on). |
+| Lights | `light.*` entities (on or off, brightness as a percentage) and `scene.*` entities. Unavailable lights are left out. |
+| Sensors | `sensor.*` entities with a known device class: temperature, humidity, power, energy, battery, carbon dioxide and illuminance. `binary_sensor.*` for motion, occupancy or presence, and doors, windows, openings and garage doors (as contacts). |
+| Presence | `person.*` entities: home, away (with the zone's name when in one other than home) or unknown. |
+| Tasks | `todo.*` lists and their items, with due dates; completed items are done. |
+| Timers | `timer.*` entities: running (with when it ends), paused (with the time left), or done when idle. |
+
+Each item carries its area when Home Assistant knows it, from the entity or its device.
+
+## What it does
+
+| Intent | Home Assistant service |
+|---|---|
+| `lights.turn_on`, `lights.turn_off` | `light.turn_on`, `light.turn_off` |
+| `lights.set_brightness` | `light.turn_on` with `brightness_pct` |
+| `lights.activate_scene` | `scene.turn_on` |
+| `tasks.add_item`, `tasks.complete_item` | `todo.add_item`, `todo.update_item` (status completed) |
+| `tasks.remove_item` (sensitive) | `todo.remove_item` |
+| `timers.start`, `timers.pause`, `timers.cancel` | `timer.start` with a duration, `timer.pause`, `timer.cancel` |
+
+An intent for an entity Home Assistant hasn't reported is refused. While the connection is down, intents fail rather
+than wait.
+
+## When it goes wrong
+
+- **The connection drops.** Cards keep the last data, marked stale, and Den Dash reconnects with backoff (1 second,
+  doubling to a minute).
+- **The token is refused.** Cards say "Home Assistant refused the access token", and Den Dash stops trying: each try
+  would be a failed login, and Home Assistant can ban an address after a few. Create a new token and bind again;
+  that starts a new connection.
+- **The certificate isn't trusted.** With an `https` address and a self-signed certificate, cards say "the service's
+  certificate is not trusted". Use the `http` address on your home network, or give Home Assistant a certificate the
+  machine running Den Dash trusts.
+- **The address is refused.** Link-local, multicast, broadcast and unspecified addresses are never contacted (see
+  [the local address rules](capabilities.md#binding-on-the-settings-page)).
+
+The component is built from `components/home-assistant` in this repository and runs in the sandbox like any other
+([component integrations](capabilities.md#component-integrations)).

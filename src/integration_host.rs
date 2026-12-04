@@ -26,6 +26,10 @@
 //! output: { "data"?: { "<capability id>": <its shape> }, "state"?: <opaque JSON>, "error"?: text }
 //! \`\`\`
 
+mod connections;
+
+pub use connections::{MAX_CONNECTION_STATE_BYTES, MAX_MESSAGE_BYTES};
+
 use crate::capability::{Binding, Capability, Data};
 use crate::component::{self, Limits};
 use crate::egress::{self, Policy, Refused, Resolve};
@@ -165,11 +169,23 @@ struct Runtime {
     loaded: Mutex<HashMap<String, Arc<component::Loaded>>>,
 }
 
-/// The integrations host: holds every component binding's cache and polls the ones that are due.
+/// The integrations host: holds every component binding's cache, polls the ones that are due and
+/// keeps the connections of the ones that hold one.
 pub struct Integrations {
     runtime: Option<Arc<Runtime>>,
     fetch: Arc<dyn Fetch>,
     live: Mutex<HashMap<String, Live>>,
+    /// Resolves the admin-bound addresses connections dial.
+    resolver: Arc<dyn Resolve>,
+    socket_timing: crate::integration_socket::Timing,
+    /// Held connections, by [`socket_key`]: bindings with the same provider and settings share one.
+    sockets: Mutex<HashMap<String, Held>>,
+}
+
+struct Held {
+    socket: Arc<connections::Socket>,
+    /// When a failed setup may be tried again.
+    retry: Option<Instant>,
 }
 
 impl Integrations {
@@ -182,6 +198,9 @@ impl Integrations {
                 resolver: Arc::new(egress::SystemResolver),
             }),
             live: Mutex::default(),
+            resolver: Arc::new(egress::SystemResolver),
+            socket_timing: Default::default(),
+            sockets: Mutex::default(),
         }
     }
 
@@ -195,7 +214,26 @@ impl Integrations {
             })),
             fetch,
             live: Mutex::default(),
+            resolver: Arc::new(egress::SystemResolver),
+            socket_timing: Default::default(),
+            sockets: Mutex::default(),
         })
+    }
+
+    /// Resolve connection addresses with `resolver` (tests point names at a local server).
+    pub fn with_resolver(mut self, resolver: Arc<dyn Resolve>) -> Self {
+        self.resolver = resolver;
+        self
+    }
+
+    /// Reconnect and keep-alive timings for held connections (tests shorten them).
+    pub fn with_socket_timing(mut self, timing: crate::integration_socket::Timing) -> Self {
+        self.socket_timing = timing;
+        self
+    }
+
+    fn sockets(&self) -> std::sync::MutexGuard<'_, HashMap<String, Held>> {
+        self.sockets.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     fn live(&self) -> std::sync::MutexGuard<'_, HashMap<String, Live>> {
@@ -204,6 +242,9 @@ impl Integrations {
 
     /// The cached data for a component binding, if it has been polled with its current settings.
     pub fn read(&self, b: &Binding) -> Option<Read> {
+        if let Some(h) = self.sockets().get(&socket_key(b)) {
+            return Some(h.socket.read(b.capability));
+        }
         let live = self.live();
         let l = live.get(&b.id)?;
         (l.fingerprint == fingerprint(b)).then(|| l.read.clone())
@@ -211,6 +252,7 @@ impl Integrations {
 
     /// Poll every component binding that is due. The server calls this every few seconds.
     pub async fn poll_due(&self, reg: &Registry, bindings: &[Binding]) {
+        self.hold_connections(reg, bindings);
         // A deleted binding's cache goes with it.
         self.live()
             .retain(|id, _| bindings.iter().any(|b| &b.id == id));
@@ -390,16 +432,83 @@ impl Integrations {
         Ok(loaded)
     }
 
-    /// Carry out an action through a component binding. Not yet: the integrations that act
-    /// (Music Assistant, Home Assistant) add it, host-side, with the op \`act\`.
-    pub async fn act(
+    /// Open the connections that bindings now need, and close the ones none needs any more.
+    /// Bindings with the same provider and settings share one. The server calls this with
+    /// [`Self::poll_due`].
+    pub fn hold_connections(&self, reg: &Registry, bindings: &[Binding]) {
+        let mut wanted: HashMap<String, (&Binding, &IntegrationEntry)> = HashMap::new();
+        for b in bindings {
+            if let Some(i) = reg.integration(&b.provider)
+                && i.entry.source == IntegrationSource::Component
+                && i.entry.connection.is_some()
+            {
+                wanted.entry(socket_key(b)).or_insert((b, &i.entry));
+            }
+        }
+        let now = Instant::now();
+        let mut sockets = self.sockets();
+        sockets.retain(|k, h| wanted.contains_key(k) && h.retry.is_none_or(|t| t > now));
+        for (key, (b, entry)) in wanted {
+            if sockets.contains_key(&key) {
+                continue;
+            }
+            let held = match (self.load(reg, b, entry), &self.runtime) {
+                (Ok(loaded), Some(runtime)) => Held {
+                    socket: Arc::new(connections::Socket::start(
+                        runtime.clone(),
+                        loaded,
+                        entry.connection.as_ref().expect("checked above"),
+                        entry.provides.clone(),
+                        &b.settings,
+                        visible_settings(entry, b),
+                        self.resolver.clone(),
+                        self.socket_timing,
+                    )),
+                    retry: None,
+                },
+                (Err(e), _) => Held {
+                    socket: Arc::new(connections::Socket::failed(e)),
+                    retry: Some(now + RETRY_AFTER),
+                },
+                (_, None) => Held {
+                    socket: Arc::new(connections::Socket::failed(
+                        "integrations are not running".into(),
+                    )),
+                    retry: Some(now + RETRY_AFTER),
+                },
+            };
+            sockets.insert(key, held);
+        }
+    }
+
+    /// Carry out an action through a component binding that holds a connection: the component
+    /// turns the intent into frames (op `act`), and the host writes them. The component may
+    /// refuse; while the connection is down, actions fail rather than wait.
+    ///
+    /// Synchronous, since intents are: the component call is short, and runs off the async
+    /// workers when the runtime allows it.
+    pub fn act(
         &self,
         b: &Binding,
         intent: &str,
-        _params: &serde_json::Map<String, Value>,
+        params: &serde_json::Map<String, Value>,
     ) -> Result<Value, String> {
-        Err(format!("{} takes no actions yet ({intent})", b.provider))
+        let Some(socket) = self.sockets().get(&socket_key(b)).map(|h| h.socket.clone()) else {
+            return Err(format!("{} takes no actions ({intent})", b.provider));
+        };
+        let run = || socket.act(intent, params);
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) if rt.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(run)
+            }
+            _ => run(),
+        }
     }
+}
+
+/// Which held connection a binding uses: its provider and settings.
+fn socket_key(b: &Binding) -> String {
+    format!("{}#{:016x}", b.provider, fingerprint(b))
 }
 
 /// Read a component's answer: checked data for the binding's capability, new state, an error.

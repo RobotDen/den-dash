@@ -211,10 +211,27 @@ pub trait Executor: Send + Sync {
     ) -> Result<serde_json::Value, String>;
 }
 
-/// The executor the server uses: capability intents go to the binding's provider. The providers
-/// available so far serve data only (static integrations), so they decline; integrations that act
-/// arrive with milestone 1 step 5.
-pub struct Providers;
+/// The executor the server uses: capability intents go to the binding's provider. Component
+/// integrations that hold a connection carry them out through the integrations host; static
+/// integrations serve data only, so they decline.
+pub struct Providers {
+    integrations: std::sync::Arc<crate::integration_host::Integrations>,
+}
+
+impl Providers {
+    pub fn new(integrations: std::sync::Arc<crate::integration_host::Integrations>) -> Self {
+        Self { integrations }
+    }
+}
+
+impl Default for Providers {
+    /// Providers with no running integrations: every intent is declined.
+    fn default() -> Self {
+        Self::new(std::sync::Arc::new(
+            crate::integration_host::Integrations::inert(),
+        ))
+    }
+}
 
 impl Executor for Providers {
     fn execute(
@@ -222,14 +239,17 @@ impl Executor for Providers {
         reg: &Registry,
         binding: Option<&Binding>,
         intent: &Intent,
-        _params: &serde_json::Map<String, serde_json::Value>,
+        params: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
         let Some(b) = binding else {
             return Err(format!("{} needs a binding", intent.name));
         };
         match reg.integration(&b.provider) {
             None => Err(format!("provider {} is not installed", b.provider)),
-            Some(_) => Err(format!("{} takes no actions yet", b.provider)),
+            Some(i) if i.entry.source == crate::pack::IntegrationSource::Component => {
+                self.integrations.act(b, &intent.name, params)
+            }
+            Some(_) => Err(format!("{} takes no actions", b.provider)),
         }
     }
 }

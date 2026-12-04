@@ -427,7 +427,7 @@ fn an_intent_needs_a_binding_and_the_real_providers_take_no_actions_yet() {
     let o = intent::request(
         &s,
         &Registry::builtin_only(),
-        &intent::Providers,
+        &intent::Providers::default(),
         Request {
             actor: &person("ada"),
             intent: "lights.turn_on",
