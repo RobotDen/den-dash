@@ -85,6 +85,18 @@ setup code and open the setup page with `kubectl port-forward`.
 
 `/healthz` and `/readyz` back the liveness and readiness probes.
 
+## Checking where a download came from
+
+Every release asset (the binaries, `install.sh` and the packaged chart) and every image carries a signed build
+provenance attestation: a record, signed with the release workflow's own identity, of which workflow run in this
+repository built it from which commit. `SHA256SUMS` shows that a download arrived intact; the attestation shows it
+was built here. With the GitHub CLI:
+
+```sh
+gh attestation verify den-dash-x86_64-unknown-linux-musl.tar.gz --repo RobotDen/den-dash
+gh attestation verify oci://ghcr.io/robotden/den-dash:<version> --repo RobotDen/den-dash
+```
+
 ## How releases are built
 
 `.github/workflows/release.yml` builds everything above on every pull request: static (musl) binaries for amd64
@@ -92,4 +104,5 @@ and arm64, cross-compiled from one machine with a zig-based C toolchain (the emb
 started and probed on a machine of its own architecture; the image is built for both platforms and run; the
 installer is run with and without the service and shown to refuse a tampered download; the chart is linted,
 validated and installed into a throwaway kind cluster. Only a `vX.Y.Z` tag publishes: the binaries, `install.sh`,
-the packaged chart and `SHA256SUMS` go to the GitHub release, and the image goes to `ghcr.io/robotden/den-dash`.
+the packaged chart and `SHA256SUMS` go to the GitHub release, and the image goes to `ghcr.io/robotden/den-dash`,
+each with a build provenance attestation.
