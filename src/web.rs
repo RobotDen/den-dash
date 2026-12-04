@@ -496,6 +496,14 @@ async fn display_page(
     {
         res.headers_mut().append(header::SET_COOKIE, v);
     }
+    // The admin's browser may still hold a code it was shown before signing in: drop it.
+    if matches!(access, crate::display_web::Access::Admin) {
+        for c in crate::display_web::drop_admin_pairing(&st, &headers)? {
+            if let Ok(v) = c.parse() {
+                res.headers_mut().append(header::SET_COOKIE, v);
+            }
+        }
+    }
     Ok(res)
 }
 
