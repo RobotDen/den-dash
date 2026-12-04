@@ -678,31 +678,48 @@ impl Integrations {
                 b.provider
             ));
         }
-        let _installing = runtime.installing.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(l) = runtime
-            .loaded
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(&have)
-        {
-            return Ok(l.clone());
-        }
-        let installed = runtime
-            .host
-            .install(bytes)
-            .map_err(|e| format!("{}: {e:#}", b.provider))?;
-        let loaded = Arc::new(
+        let cached = |have: &str| {
             runtime
+                .loaded
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(have)
+                .cloned()
+        };
+        if let Some(l) = cached(&have) {
+            return Ok(l);
+        }
+        // Compiling (in a separate process) and loading block. Off the async workers, so the
+        // first poll after an install or an upgrade can't stall every request; one at a time, so
+        // two bindings don't compile the same component over each other's files.
+        let compile = || {
+            let _installing = runtime.installing.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(l) = cached(&have) {
+                return Ok(l);
+            }
+            let installed = runtime
                 .host
-                .load(&installed.key)
-                .map_err(|e| format!("{}: {e:#}", b.provider))?,
-        );
-        runtime
-            .loaded
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(have, loaded.clone());
-        Ok(loaded)
+                .install(bytes)
+                .map_err(|e| format!("{}: {e:#}", b.provider))?;
+            let loaded = Arc::new(
+                runtime
+                    .host
+                    .load(&installed.key)
+                    .map_err(|e| format!("{}: {e:#}", b.provider))?,
+            );
+            runtime
+                .loaded
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(have.clone(), loaded.clone());
+            Ok(loaded)
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) if rt.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(compile)
+            }
+            _ => compile(),
+        }
     }
 
     /// Open the connections that bindings now need, and close the ones none needs any more.
