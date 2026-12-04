@@ -1,3 +1,4 @@
+import { useState } from "preact/hooks";
 import type { DisplayInfo, Scene } from "./types";
 import { ViewNode } from "./view";
 
@@ -11,14 +12,19 @@ export interface DisplayProps {
   /** Set when the last refresh failed: the board keeps showing what it had, marked stale. */
   stale: boolean;
   onScene: (id: string) => void;
+  /** Unlock with a PIN; resolves to an error message, or null when unlocked. */
+  onUnlock?: (pin: string) => Promise<string | null>;
+  onLock?: () => void;
 }
 
-export function Display({ display, scene, stale, onScene }: DisplayProps) {
+export function Display({ display, scene, stale, onScene, onUnlock, onLock }: DisplayProps) {
   return (
     <div class="dd-display">
       <nav class="dd-bar">
         <strong class="dd-name">{display.name}</strong>
-        {display.safe_mode && <span class="badge">safe mode: read-only</span>}
+        {display.safe_mode && (
+          <SafeMode locked={display.locked} onUnlock={onUnlock} onLock={onLock} />
+        )}
         {stale && <span class="badge v-warning">not updated</span>}
         <span class="dd-scenes">
           {display.scenes.map((s) => (
@@ -70,4 +76,67 @@ export function positive(n: number): number {
 /** A card kind reduced to characters safe in a class name. */
 export function cssIdent(kind: string): string {
   return kind.replace(/[^A-Za-z0-9_-]/g, "-");
+}
+
+/** Safe mode (D37): read-only until a person unlocks the screen with the display's PIN. */
+function SafeMode({
+  locked,
+  onUnlock,
+  onLock,
+}: {
+  locked: boolean;
+  onUnlock?: (pin: string) => Promise<string | null>;
+  onLock?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  if (!locked) {
+    return (
+      <button type="button" class="dd-lock" onClick={() => onLock?.()}>
+        unlocked: lock
+      </button>
+    );
+  }
+  if (!open || !onUnlock) {
+    return (
+      <button type="button" class="dd-lock badge" onClick={() => setOpen(true)}>
+        safe mode: read-only
+      </button>
+    );
+  }
+  return (
+    <form
+      class="dd-unlock"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const err = await onUnlock(pin);
+        setPin("");
+        setError(err);
+        if (!err) setOpen(false);
+      }}
+    >
+      <input
+        type="password"
+        inputMode="numeric"
+        autoComplete="off"
+        aria-label="PIN"
+        placeholder="PIN"
+        value={pin}
+        onInput={(e) => setPin((e.target as HTMLInputElement).value)}
+      />
+      <button type="submit">Unlock</button>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(false);
+          setPin("");
+          setError(null);
+        }}
+      >
+        Cancel
+      </button>
+      {error && <span class="badge v-warning">{error}</span>}
+    </form>
+  );
 }

@@ -11,6 +11,7 @@
 //! in over HTTP, a connector).
 //! Others are installed from a Git URL pinned to a commit ([`install`]).
 
+pub mod display;
 pub mod install;
 pub mod integration;
 pub mod theme;
@@ -50,6 +51,9 @@ pub struct Manifest {
     pub cards: Vec<CardEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub integrations: Vec<IntegrationEntry>,
+    /// Display templates (D36).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub displays: Vec<display::DisplayEntry>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -151,8 +155,37 @@ impl Manifest {
                 ));
             }
         }
-        if self.theme.is_none() && self.cards.is_empty() && self.integrations.is_empty() {
-            return Err("a pack provides a theme, cards, integrations, or a mix".into());
+        if self.theme.is_none()
+            && self.cards.is_empty()
+            && self.integrations.is_empty()
+            && self.displays.is_empty()
+        {
+            return Err(
+                "a pack provides a theme, cards, integrations, display templates, or a mix".into(),
+            );
+        }
+        let mut display_ids = std::collections::HashSet::new();
+        for d in &self.displays {
+            if !is_id(&d.id) {
+                return Err(format!("display template id {:?}: a-z, 0-9 and -", d.id));
+            }
+            if !display_ids.insert(d.id.as_str()) {
+                return Err(format!("display template id {} appears twice", d.id));
+            }
+            for (field, value, max) in [("name", &d.name, 80), ("description", &d.description, 300)]
+            {
+                if value.trim().is_empty()
+                    || value.chars().count() > max
+                    || value.contains(char::is_control)
+                {
+                    return Err(format!(
+                        "display template {}: {field} must be 1 to {max} characters of plain text",
+                        d.id
+                    ));
+                }
+            }
+            check_file_path(&d.template)
+                .map_err(|e| format!("display template {}: template: {e}", d.id))?;
         }
         let mut ids = std::collections::HashSet::new();
         for i in &self.integrations {
@@ -194,6 +227,11 @@ impl Manifest {
         for d in self.integrations.iter().filter_map(|i| i.data.as_deref()) {
             if !out.contains(&d) {
                 out.push(d);
+            }
+        }
+        for d in &self.displays {
+            if !out.contains(&d.template.as_str()) {
+                out.push(&d.template);
             }
         }
         out
@@ -248,6 +286,15 @@ pub struct Pack {
     pub theme: Option<Theme>,
     pub cards: BTreeMap<String, Card>,
     pub integrations: BTreeMap<String, Integration>,
+    /// Display templates (D36), by id.
+    pub displays: BTreeMap<String, DisplayTemplateEntry>,
+}
+
+/// A loaded display template.
+#[derive(Debug, Clone)]
+pub struct DisplayTemplateEntry {
+    pub entry: display::DisplayEntry,
+    pub template: display::DisplayTemplate,
 }
 
 #[derive(Debug, Clone)]
@@ -294,12 +341,25 @@ impl Pack {
             }
             integrations.insert(i.id.clone(), Integration::load(i, read)?);
         }
+        let mut displays = BTreeMap::new();
+        for d in &manifest.displays {
+            let template = display::DisplayTemplate::parse(&file(&d.template)?)
+                .map_err(|e| format!("{}: {e}", d.template))?;
+            displays.insert(
+                d.id.clone(),
+                DisplayTemplateEntry {
+                    entry: d.clone(),
+                    template,
+                },
+            );
+        }
         Ok(Self {
             manifest,
             source,
             theme,
             cards,
             integrations,
+            displays,
         })
     }
 
@@ -347,6 +407,11 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
     builtin_pack!("ical", ["den-pack.toml"]),
     builtin_pack!("home-assistant", ["den-pack.toml"]),
     builtin_pack!("push", ["den-pack.toml"]),
+    builtin_pack!("day-board", ["den-pack.toml", "displays/day-board.toml"]),
+    builtin_pack!(
+        "picture-frame",
+        ["den-pack.toml", "displays/picture-frame.toml"]
+    ),
 ];
 
 /// The prebuilt components inside the binary: (pack id, path, bytes). Each is built from
@@ -493,6 +558,24 @@ impl Registry {
             .get(&self.theme)
             .and_then(|p| p.theme.as_ref())
             .expect("the registry always holds its theme")
+    }
+
+    /// Every display template the packs in use provide: (`pack-id/template-id`, template).
+    pub fn display_templates(&self) -> Vec<(String, &DisplayTemplateEntry)> {
+        self.packs
+            .values()
+            .flat_map(|p| {
+                p.displays
+                    .iter()
+                    .map(move |(id, t)| (format!("{}/{id}", p.manifest.id), t))
+            })
+            .collect()
+    }
+
+    /// A display template by `pack-id/template-id`.
+    pub fn display_template(&self, id: &str) -> Option<&DisplayTemplateEntry> {
+        let (pack, t) = id.split_once('/')?;
+        self.packs.get(pack)?.displays.get(t)
     }
 
     /// The card for a layout's `kind`: `pack-id/card-id`, or a bare card id from `basic-cards`.

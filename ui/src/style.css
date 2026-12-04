@@ -184,3 +184,28 @@ html.dd-app .v-more {
   margin-left: -1.2em;
   color: var(--dd-muted);
 }
+
+/* Safe mode (D37): the lock is a large target; the PIN form fits in the bar. */
+.dd-lock,
+.dd-unlock button,
+.dd-unlock input {
+  min-height: 48px;
+  min-width: 48px;
+  font: inherit;
+  color: var(--dd-text);
+  background: var(--dd-surface);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+  padding: 0 0.75em;
+}
+
+.dd-unlock {
+  display: flex;
+  gap: var(--dd-gap);
+  align-items: center;
+}
+
+.dd-unlock input {
+  width: 8ch;
+  text-align: center;
+}

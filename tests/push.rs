@@ -79,9 +79,13 @@ fn lab() -> (Router, Arc<web::AppState>) {
             "test",
         )
         .unwrap();
+    // The display API answers only paired screens and the admin (D32).
+    store.add_admin_session(ADMIN, 3600).unwrap();
     let st = web::AppState::new(store, None);
     (web::router(st.clone()), st)
 }
+
+const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 const STATUS: &str = r#"{"groups":[{"id":"cluster","name":"Cluster"}],
   "items":[{"id":"elm","name":"elm","group":"cluster","state":"failing","detail":"Invented outage"}]}"#;
@@ -89,6 +93,7 @@ const STATUS: &str = r#"{"groups":[{"id":"cluster","name":"Cluster"}],
 async fn overview(app: &Router) -> String {
     let req = Request::get("/api/v0/displays/shelf-screen/scenes/overview")
         .header(header::HOST, "den.example")
+        .header(header::COOKIE, format!("dd_admin={ADMIN}"))
         .body(Body::empty())
         .unwrap();
     let (status, body) = send(app, req).await;

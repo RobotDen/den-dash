@@ -9,6 +9,15 @@ checks all three.
 
 ### Added
 
+- Displays for real (docs/displays.md):
+  - **Pairing by an on-screen code (D32).** Display pages and their API answer only paired screens and the admin.
+  - **Safe mode with a PIN (D37).** A locked display refuses every action, and an unlocked one acts with its
+    audience's grants.
+  - **Audience-bounded data.** A card whose binding a display's audience may not see is sent without its data.
+  - **Scene rules as data (D34).** For example: idle, then a picture show; a touch, then back.
+  - **Display templates in packs (D36),** with built-in "day board" and "picture frame" templates and a page to
+    start a display from one.
+  - Schema version 6.
 - A connection's `on_events` patterns: what a component may send when it hears from the service. Anything else is
   refused, logged and shown on its cards; actions stay behind intents. The Home Assistant pack declares its
   read-only requests. Only built-in packs run connection components, and none may load without this gate and a

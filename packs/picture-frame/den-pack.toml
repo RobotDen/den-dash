@@ -1,0 +1,13 @@
+# A first-party display template (D36): start a display from it on the displays settings page.
+format = "den-dash/pack@0"
+id = "picture-frame"
+name = "Picture frame"
+version = "0.1.0"
+description = "A picture frame that shows the time at night."
+license = "Apache-2.0"
+
+[[displays]]
+id = "picture-frame"
+name = "Picture frame"
+description = "Pictures all day, full screen; a big clock from 22:00 to 07:00."
+template = "displays/picture-frame.toml"

@@ -1,0 +1,100 @@
+# Displays
+
+A display (D32) is a named screen: a place, a screen profile, an audience (who may see and act there) and a purpose.
+It shows scenes (D33), full-screen layouts of cards. One Den Dash serves any number of displays, each at its own
+address, `/d/{display}`.
+
+## Starting a display
+
+On **Settings → Displays**, under **New display**, give it a name and a place and choose a template (D36). A
+template ships in a pack, like a theme or a card. Two are built in:
+
+| Template | What it is |
+|---|---|
+| Day board | The time, the calendar and a picture. After five idle minutes it shows a full-screen picture show, until someone touches it. |
+| Picture frame | Pictures all day. From 22:00 to 07:00 it shows a big clock. |
+
+Their picture show uses the photo card from the first-party card pack. Until that pack is installed, the card says it
+is not available. Writing a template of your own is covered in [packs](packs.md#display-templates).
+
+## Pairing a screen
+
+A display shows only to the screens paired with it, and to the signed-in admin (as a preview).
+
+1. On the screen, open the display's address, for example `http://192.0.2.10:8080/d/kitchen-panel`. It shows
+   **Pair this screen** and a code like `JN3ST-F454P`.
+2. On a device signed in to Den Dash, open **Settings → Displays**, find the display, and enter the code.
+3. Within a few seconds the screen shows the display. It stays paired, in a cookie, as long as it is used at least
+   once a year.
+
+**Security notes:**
+- A code works once, for 10 minutes. Codes are stored hashed and compared in constant time.
+- Only a signed-in admin can enter a code. Ten wrong codes in 10 minutes for a display pause its pairing for a
+  minute; the pause never grows.
+- A display keeps at most five codes waiting. Past that, a new screen is asked to wait until one is used or
+  expires: a waiting code is never pushed out by newer ones.
+- A screen can be paired with one display at a time.
+- **Forget its paired screens** unpairs every screen of a display.
+
+## Safe mode
+
+A display in safe mode (D37) is read-only until someone unlocks it with its PIN.
+
+- **Setting the PIN.** The admin sets the PIN on **Settings → Displays**: 4 to 12 digits, stored as an Argon2id
+  hash. Changing it ends every unlock.
+- **Unlocking.** On the screen, tap **safe mode: read-only** and enter the PIN. The unlock lasts 5 minutes on that
+  screen, or until **lock** is tapped.
+- **Wrong PINs.** A display checks one PIN at a time, and counts each try before checking it, so guesses sent in
+  parallel are held to the same limit. Five wrong PINs in 10 minutes lock out the display's unlocking for 5
+  minutes; each further lock-out lasts twice as long, up to an hour. The lock-out is per display: any one of its
+  screens, or anyone holding one, can trigger it for all of them.
+- **Acting while locked.** A locked display refuses every action. The refusal is written to the event log.
+- **Acting while unlocked.** A display acts with the grants of the roles its audience lets act there
+  (`audience.act`). A display with `act = []` can't act at all.
+- **Sensitive intents.** A display never confirms a sensitive intent: those are proposed and wait for an adult
+  (D44).
+
+## What a display may show
+
+A display's `audience.see` is who may be standing in front of it. Every binding has an audience too: the roles that
+may see its data. A card is sent to a display only when every role the display shows to may see the card's binding.
+Otherwise the card says **Not shown on this display**, and none of the binding's data leaves the server.
+
+By default:
+- lab status (the `status` capability) is for adults and service actors;
+- everything else is for everyone.
+
+So a guest-facing screen never shows lab detail.
+
+**Lists are not audience-checked.** List cards show the install's own lists (from the setup fixture), which have no
+audience. Don't put anything on a list that a display's audience shouldn't see.
+
+**Pictures and media.** Anything else a display's page fetches for a binding, such as pictures, is held to the same
+rule by `display_web::request_may_see`. The signed-in admin may fetch it, and so may a paired screen whose
+display's audience may see the binding.
+
+## Scene rules
+
+Scene rules (D34) are data on a display: while a condition holds, show another scene, and come back on a touch or
+when it stops holding.
+
+```toml
+[[rules]]
+when = "idle_seconds >= 300"   # CEL (D43)
+show = "pictures"              # one of the display's scenes
+back = "touch"                 # or "clear": back once `when` no longer holds
+```
+
+**What `when` can read:**
+- `idle_seconds`: seconds since the screen was last touched;
+- `scene`: the scene showing;
+- the screen's local time: `hour` (0 to 23), `minute`, and `weekday` (0 is Sunday).
+
+**How the rules run:**
+- Every ten seconds the screen reports these values; the server evaluates the rules, within a time limit, and says
+  which hold.
+- The first rule that holds and would show another scene moves the screen there.
+- A touch that brings a screen back from a `back = "touch"` scene does nothing else.
+- Choosing a scene by hand clears the rule.
+- A rule that can't be evaluated never holds.
+- A display has at most 16 rules.

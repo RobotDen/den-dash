@@ -95,6 +95,13 @@ cards = [
   { id = "big-clock", kind = "clock", x = 2, y = 1, w = 8, h = 6, settings = { hour_cycle = "24h", show_date = false } },
 ]
 
+# Scene rules are data (D34): in the evening the panel dims to the big clock, and goes back to the
+# day board when the rule stops holding in the morning.
+[[displays.rules]]
+when = "hour >= 21 || hour < 6"
+show = "night"
+back = "clear"
+
 [[displays]]
 id = "hall-glance"
 name = "Hallway glance"

@@ -1,0 +1,844 @@
+//! Displays for real, through the router as a screen and an admin's browser would use them:
+//! pairing by an on-screen code (D32), safe mode with a PIN (D37), and what a display's audience
+//! may see.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use den_dash::fixture::{self, Role};
+use den_dash::samples;
+use den_dash::store::Store;
+use den_dash::web::{self, AppState};
+use http_body_util::BodyExt;
+use std::sync::Arc;
+use tower::ServiceExt;
+
+const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+struct Res {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: String,
+}
+
+impl Res {
+    /// The value a `Set-Cookie` header gives `name`, if any.
+    fn cookie(&self, name: &str) -> Option<String> {
+        self.headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(|c| {
+                let (kv, _) = c.split_once(';').unwrap_or((c, ""));
+                let (k, v) = kv.split_once('=')?;
+                (k == name).then(|| v.to_string())
+            })
+    }
+}
+
+fn household() -> (Arc<AppState>, Router) {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let st = AppState::new(store, None);
+    (st.clone(), web::router(st))
+}
+
+async fn send(app: &Router, req: Request<Body>) -> Res {
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    Res {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    }
+}
+
+async fn get(app: &Router, uri: &str, cookie: Option<&str>) -> Res {
+    let mut r = Request::get(uri);
+    if let Some(c) = cookie {
+        r = r.header(header::COOKIE, c);
+    }
+    send(app, r.body(Body::empty()).unwrap()).await
+}
+
+async fn admin_form(app: &Router, uri: &str, form: &str) -> Res {
+    send(
+        app,
+        Request::post(uri)
+            .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form.to_string()))
+            .unwrap(),
+    )
+    .await
+}
+
+async fn screen_json(app: &Router, uri: &str, device: &str, body: serde_json::Value) -> Res {
+    send(
+        app,
+        Request::post(uri)
+            .header(header::COOKIE, format!("dd_display={device}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+    .await
+}
+
+/// Open a display on a new screen, have the admin enter its code, and return the device token.
+async fn pair(app: &Router, display: &str) -> String {
+    let first = get(app, &format!("/d/{display}"), None).await;
+    assert_eq!(first.status, StatusCode::OK);
+    let pairing = first.cookie("dd_pairing").expect("a pairing cookie");
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    let ok = admin_form(
+        app,
+        &format!("/settings/displays/{display}/pair"),
+        &format!("code={code}"),
+    )
+    .await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.body);
+    let claimed = get(
+        app,
+        &format!("/d/{display}"),
+        Some(&format!("dd_pairing={pairing}")),
+    )
+    .await;
+    assert_eq!(claimed.status, StatusCode::SEE_OTHER);
+    claimed.cookie("dd_display").expect("a device token")
+}
+
+#[tokio::test]
+async fn a_screen_pairs_once_by_the_code_it_shows() {
+    let (_, app) = household();
+
+    // An unpaired screen sees a code, not the display, and nothing of the display's data.
+    let first = get(&app, "/d/kitchen-panel", None).await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert!(first.body.contains("Pair this screen"));
+    assert!(
+        !first.body.contains("Feed the cat"),
+        "no data before pairing"
+    );
+    let pairing = first.cookie("dd_pairing").unwrap();
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    assert_eq!(code.len(), 10);
+    assert!(
+        first
+            .body
+            .contains(&format!("{}-{}", &code[..5], &code[5..]))
+    );
+    let set = first.headers[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(set.contains("HttpOnly") && set.contains("SameSite=Strict"));
+    assert_eq!(
+        get(&app, "/api/v0/displays/kitchen-panel", None)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        get(
+            &app,
+            "/api/v0/displays/kitchen-panel/scenes/day-board",
+            None
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // While it waits, the same screen sees the same code again.
+    let again = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_pairing={pairing}")),
+    )
+    .await;
+    assert!(again.body.contains(&code[..5]) && again.cookie("dd_pairing").is_none());
+
+    // The admin enters it, in any case and with any separators; a wrong code is refused.
+    let wrong = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        "code=AAAAA-BBBBB",
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::FORBIDDEN);
+    let typed = format!("{}+{}", code[..5].to_lowercase(), &code[5..]);
+    let ok = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={typed}"),
+    )
+    .await;
+    assert_eq!(ok.status, StatusCode::OK);
+    // A code approves once, and only for its own display.
+    let twice = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    assert_eq!(twice.status, StatusCode::FORBIDDEN);
+
+    // The screen's next look claims it: a device token, and the display.
+    let claimed = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_pairing={pairing}")),
+    )
+    .await;
+    assert_eq!(claimed.status, StatusCode::SEE_OTHER);
+    let device = claimed.cookie("dd_display").unwrap();
+    assert_eq!(claimed.cookie("dd_pairing").as_deref(), Some(""));
+    let shown = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert_eq!(shown.status, StatusCode::OK);
+    assert!(shown.body.contains("Feed the cat"));
+    assert_eq!(
+        get(
+            &app,
+            "/api/v0/displays/kitchen-panel",
+            Some(&format!("dd_display={device}"))
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+
+    // The pairing is used up: showing the old cookie again starts over with a new code.
+    let replay = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_pairing={pairing}")),
+    )
+    .await;
+    assert!(replay.body.contains("Pair this screen"));
+    assert_ne!(replay.cookie("dd_pairing").unwrap(), pairing);
+
+    // A screen paired with one display can't open another.
+    let other = get(
+        &app,
+        "/d/hall-glance",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert!(other.body.contains("Pair this screen"));
+    assert_eq!(
+        get(
+            &app,
+            "/api/v0/displays/hall-glance",
+            Some(&format!("dd_display={device}"))
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Forgetting a display's screens unpairs them.
+    admin_form(&app, "/settings/displays/kitchen-panel/unpair", "").await;
+    let gone = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert!(gone.body.contains("Pair this screen"));
+}
+
+#[tokio::test]
+async fn wrong_codes_lock_a_display_out_for_a_while() {
+    let (_, app) = household();
+    let first = get(&app, "/d/kitchen-panel", None).await;
+    let pairing = first.cookie("dd_pairing").unwrap();
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    for _ in 0..den_dash::display_web::PAIR_POLICY.max_failures {
+        let r = admin_form(
+            &app,
+            "/settings/displays/kitchen-panel/pair",
+            "code=AAAAA-BBBBB",
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+    }
+    // Locked out: even the right code is refused now, and the code is not used up.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    // Other displays are not affected.
+    let hall = get(&app, "/d/hall-glance", None).await;
+    let hall_code = hall.cookie("dd_pairing").unwrap();
+    let r = admin_form(
+        &app,
+        "/settings/displays/hall-glance/pair",
+        &format!("code={}", hall_code.split_once('.').unwrap().1),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn pairing_needs_the_admin() {
+    let (_, app) = household();
+    let first = get(&app, "/d/kitchen-panel", None).await;
+    let code = first.cookie("dd_pairing").unwrap();
+    let code = code.split_once('.').unwrap().1;
+    let r = send(
+        &app,
+        Request::post("/settings/displays/kitchen-panel/pair")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!("code={code}")))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn safe_mode_refuses_every_action_until_the_pin() {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    let act = |intent: &str| serde_json::json!({ "intent": intent, "params": { "light": "light.kitchen" } });
+
+    // Locked: every action is refused, and logged.
+    let info = get(
+        &app,
+        "/api/v0/displays/kitchen-panel",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&info.body).unwrap();
+    assert_eq!(v["locked"], true);
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        act("lights.turn_on"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("safe mode"), "{}", r.body);
+    assert!(
+        st.store
+            .recent_events(5)
+            .unwrap()
+            .iter()
+            .any(|e| e.actor == "display:kitchen-panel" && e.action == "intent.denied")
+    );
+
+    // No PIN yet: nobody can unlock it.
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+
+    // The admin sets one; it is stored hashed.
+    let set = admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    let phc = st.store.display_pin("kitchen-panel").unwrap().unwrap();
+    assert!(phc.starts_with("$argon2id$") && !phc.contains("2468"));
+    assert_eq!(
+        admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=12")
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+
+    // A wrong PIN is refused; the right one unlocks this screen.
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "1357" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let info = get(
+        &app,
+        "/api/v0/displays/kitchen-panel",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&info.body).unwrap();
+    assert_eq!(v["locked"], false);
+
+    // Unlocked, the action is no longer refused for safe mode (it goes on to grants and
+    // bindings: no lights are bound in the sample).
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        act("lights.turn_on"),
+    )
+    .await;
+    assert!(!r.body.contains("safe mode"), "{}", r.body);
+
+    // Locking it again refuses again; so does a new PIN, which ends every unlock.
+    screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/lock",
+        &device,
+        serde_json::json!({}),
+    )
+    .await;
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        act("lights.turn_on"),
+    )
+    .await;
+    assert!(r.body.contains("safe mode"));
+    screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=97531").await;
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        act("lights.turn_on"),
+    )
+    .await;
+    assert!(r.body.contains("safe mode"));
+}
+
+#[tokio::test]
+async fn wrong_pins_lock_the_screen_out() {
+    let (_, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    for _ in 0..5 {
+        let r = screen_json(
+            &app,
+            "/api/v0/displays/kitchen-panel/unlock",
+            &device,
+            serde_json::json!({ "pin": "0000" }),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+    }
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(r.headers.contains_key(header::RETRY_AFTER));
+}
+
+#[tokio::test]
+async fn a_display_acts_only_as_its_audience_may() {
+    let (_, app) = household();
+    // The hall glance lets nobody act: even unlocked, nothing is granted.
+    let device = pair(&app, "hall-glance").await;
+    admin_form(&app, "/settings/displays/hall-glance/pin", "pin=2468").await;
+    screen_json(
+        &app,
+        "/api/v0/displays/hall-glance/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/hall-glance/intents",
+        &device,
+        serde_json::json!({ "intent": "lights.turn_on", "params": { "light": "light.hall" } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("not granted"), "{}", r.body);
+    // And a display can't act on another display's behalf.
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        serde_json::json!({ "intent": "lights.turn_on" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn data_outside_a_displays_audience_is_never_sent() {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    // The sample binds the family calendar; the kitchen panel shows to adults, children and
+    // guests. Limit the calendar to adults: the panel's calendar card then carries nothing of it.
+    let calendar = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "calendar")
+        .expect("the sample binds a calendar");
+    st.store
+        .set_binding_audience(&calendar.id, Some(&[Role::Adult]), "test")
+        .unwrap();
+    let d = st.store.display("kitchen-panel").unwrap().unwrap();
+    let scene_with_agenda = d
+        .scenes
+        .iter()
+        .find(|s| s.layout.cards.iter().any(|c| c.kind == "agenda"));
+    if let Some(s) = scene_with_agenda {
+        let r = get(
+            &app,
+            &format!("/api/v0/displays/kitchen-panel/scenes/{}", s.id),
+            Some(&format!("dd_display={device}")),
+        )
+        .await;
+        assert!(r.body.contains("Not shown on this display"), "{}", r.body);
+    }
+    assert!(!web::audience_may_see(&st.store, &d, &calendar).unwrap());
+    // Back to everyone: shown.
+    st.store
+        .set_binding_audience(&calendar.id, None, "test")
+        .unwrap();
+    assert!(web::audience_may_see(&st.store, &d, &calendar).unwrap());
+    // Lab status is for adults and service actors unless an admin says otherwise.
+    assert_eq!(
+        web::default_audience(den_dash::capability::Capability::Status),
+        Some(vec![Role::Adult, Role::Service])
+    );
+}
+
+#[tokio::test]
+async fn scene_rules_are_data_and_the_server_says_which_hold() {
+    let (_, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    let ask = |q: &str| {
+        let app = app.clone();
+        let device = device.clone();
+        let q = q.to_string();
+        async move {
+            let r = get(
+                &app,
+                &format!("/api/v0/displays/kitchen-panel/rules?{q}"),
+                Some(&format!("dd_display={device}")),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+            serde_json::from_str::<serde_json::Value>(&r.body).unwrap()
+        }
+    };
+    // The sample's rule: from 21:00 to 06:00 the panel shows its night scene, until it clears.
+    let v = ask("scene=day-board&idle=0&hour=22&minute=5&weekday=3").await;
+    assert_eq!(v["holds"], serde_json::json!([true]));
+    assert_eq!(v["show"]["scene"], "night");
+    assert_eq!(v["show"]["back"], "clear");
+    // Already there: nothing to move to, but the rule still holds.
+    let v = ask("scene=night&idle=0&hour=22&minute=5&weekday=3").await;
+    assert!(v["show"].is_null() && v["holds"][0] == true);
+    // In the morning it no longer holds: the screen goes back by itself.
+    let v = ask("scene=night&idle=0&hour=7&minute=0&weekday=3").await;
+    assert_eq!(v["holds"], serde_json::json!([false]));
+    // Out-of-range times are refused; an unpaired screen gets nothing.
+    let r = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/rules?scene=night&hour=24",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/rules?scene=night",
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[test]
+fn a_rule_must_parse_and_name_a_scene_of_its_display() {
+    let base = samples::SAMPLE_HOUSEHOLD;
+    for (bad, needle) in [
+        (
+            "when = \"hour >= 21 || hour < 6\"\nshow = \"nowhere\"",
+            "unknown scene nowhere",
+        ),
+        (
+            "when = \"temperature > 20\"\nshow = \"night\"",
+            "unknown name",
+        ),
+        ("when = \"hour >=\"\nshow = \"night\"", "when"),
+    ] {
+        let text = base.replacen(
+            "when = \"hour >= 21 || hour < 6\"\nshow = \"night\"",
+            bad,
+            1,
+        );
+        let err = fixture::parse(&text).unwrap_err();
+        assert!(err.contains(needle), "{bad}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
+    let (st, app) = household();
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(page.body.contains("value=\"day-board/day-board\""));
+    assert!(page.body.contains("value=\"picture-frame/picture-frame\""));
+
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Dining+room&place=kitchen&template=day-board%2Fday-board",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let d = st.store.display("dining-room").unwrap().expect("created");
+    assert_eq!(d.place, "kitchen");
+    assert!(d.safe_mode);
+    assert_eq!(d.scenes.len(), 2);
+    let rules = st.store.display_rules("dining-room").unwrap().unwrap();
+    assert_eq!(rules[0]["show"], "pictures");
+    assert!(
+        st.store
+            .recent_events(5)
+            .unwrap()
+            .iter()
+            .any(|e| e.action == "display.created" && e.subject == "dining-room")
+    );
+
+    // A second one with the same name gets its own id; a bad place or template is refused.
+    admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Dining+room&place=kitchen&template=picture-frame%2Fpicture-frame",
+    )
+    .await;
+    assert!(st.store.display("dining-room-2").unwrap().is_some());
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Attic&place=attic&template=day-board%2Fday-board",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("unknown place"), "{}", r.body);
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Attic&place=kitchen&template=day-board%2Fnothing",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+
+    // It pairs like any display, and idling for five minutes moves it to the picture show.
+    let device = pair(&app, "dining-room").await;
+    let shown = get(
+        &app,
+        "/d/dining-room",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert_eq!(shown.status, StatusCode::OK);
+    let v = get(
+        &app,
+        "/api/v0/displays/dining-room/rules?scene=board&idle=301&hour=12&minute=0&weekday=2",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&v.body).unwrap();
+    assert_eq!(v["show"]["scene"], "pictures");
+    assert_eq!(v["show"]["back"], "touch");
+    // Creating needs the admin.
+    let r = send(
+        &app,
+        Request::post("/settings/displays/new")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(
+                "name=X&place=kitchen&template=day-board%2Fday-board",
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_display_cant_act_on_what_its_audience_may_not_see() {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    // The sample's default task list, limited to adults: the kitchen panel also shows to guests.
+    let tasks = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "tasks" && b.is_default)
+        .expect("the sample binds every capability");
+    st.store
+        .set_binding_audience(&tasks.id, Some(&[Role::Adult]), "test")
+        .unwrap();
+    let add =
+        serde_json::json!({ "intent": "tasks.add_item", "params": { "list": "x", "text": "y" } });
+    // Named, or by default: either way refused.
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        add.clone(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("not shown on this display"), "{}", r.body);
+    let mut named = add;
+    named["binding"] = tasks.id.clone().into();
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        named,
+    )
+    .await;
+    assert!(r.body.contains("not shown on this display"), "{}", r.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parallel_pin_guesses_are_held_to_the_limit() {
+    let (_, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    // 60 guesses at once, the right one among them: one check at a time, each counted first.
+    let mut tasks = Vec::new();
+    for i in 0..60 {
+        let (app, device) = (app.clone(), device.clone());
+        let pin = if i == 37 {
+            "2468".to_string()
+        } else {
+            format!("{:04}", 1000 + i)
+        };
+        tasks.push(tokio::spawn(async move {
+            screen_json(
+                &app,
+                "/api/v0/displays/kitchen-panel/unlock",
+                &device,
+                serde_json::json!({ "pin": pin }),
+            )
+            .await
+            .status
+        }));
+    }
+    let mut checked = 0;
+    let mut refused_busy = 0;
+    for t in tasks {
+        match t.await.unwrap() {
+            StatusCode::OK | StatusCode::FORBIDDEN => checked += 1,
+            StatusCode::TOO_MANY_REQUESTS => refused_busy += 1,
+            other => panic!("{other}"),
+        }
+    }
+    assert!(checked <= 5, "at most five PINs were checked: {checked}");
+    assert!(refused_busy >= 55, "{refused_busy}");
+}
+
+#[tokio::test]
+async fn a_flood_of_new_screens_cant_push_out_a_waiting_code() {
+    let (_, app) = household();
+    // The admin's screen asks first.
+    let first = get(&app, "/d/kitchen-panel", None).await;
+    let pairing = first.cookie("dd_pairing").unwrap();
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    // Twenty more cookieless requests: four more codes, then no more until one goes.
+    let mut busy = 0;
+    for _ in 0..20 {
+        let r = get(&app, "/d/kitchen-panel", None).await;
+        if r.status == StatusCode::SERVICE_UNAVAILABLE {
+            assert!(r.cookie("dd_pairing").is_none());
+            busy += 1;
+        }
+    }
+    assert_eq!(busy, 16);
+    // The first code still works.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+#[tokio::test]
+async fn the_media_guard_follows_the_screen_and_its_audience() {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    let photos = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "photos" && b.is_default)
+        .expect("the sample binds every capability");
+    let headers = |cookie: &str| {
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, cookie.parse().unwrap());
+        h
+    };
+    let screen = headers(&format!("dd_display={device}"));
+    let admin = headers(&format!("dd_admin={ADMIN}"));
+    let nobody = HeaderMap::new();
+    let guard = den_dash::display_web::request_may_see;
+    assert!(guard(&st, &screen, &photos).unwrap());
+    assert!(guard(&st, &admin, &photos).unwrap());
+    assert!(!guard(&st, &nobody, &photos).unwrap());
+    st.store
+        .set_binding_audience(&photos.id, Some(&[Role::Adult]), "test")
+        .unwrap();
+    assert!(
+        !guard(&st, &screen, &photos).unwrap(),
+        "guests may stand there"
+    );
+    assert!(guard(&st, &admin, &photos).unwrap());
+}

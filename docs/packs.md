@@ -140,6 +140,43 @@ A `when` condition is a [CEL](https://github.com/google/cel-spec) expression ove
 running out of budget counts as false. To test for a missing value, use `!has(settings.x)`. See
 [conditions](templates.md#conditions-when) and [limits](templates.md#limits).
 
+## Display templates
+
+A pack can ship a whole display to start from (D36). The manifest names each template:
+
+```toml
+[[displays]]
+id = "day-board"
+name = "Day board"
+description = "The time, the calendar and a picture; a picture show when nobody is looking."
+template = "displays/day-board.toml"
+```
+
+The template file is a display without the parts only an install knows (its id, name and place):
+
+```toml
+purpose = "The family's day: the time, the calendar and pictures."
+home_scene = "board"
+safe_mode = true
+profile = { width = 1920, height = 860, orientation = "landscape", input = "touch" }
+audience = { see = ["adult", "child", "guest"], act = ["adult", "child"] }
+
+[[scenes]]
+id = "board"
+name = "Day board"
+grid = { columns = 12, rows = 6 }
+cards = [{ id = "clock", kind = "clock", x = 0, y = 0, w = 4, h = 3 }]
+
+[[rules]]                       # optional scene rules (see displays.md)
+when = "idle_seconds >= 300"
+show = "pictures"
+```
+
+A template's cards may be any pack's (`card-id` for the basic cards, or `pack-id/card-id`). A card whose pack isn't
+installed shows as not available. List cards can't be in a template, since lists belong to an install. Templates
+are checked like any display: scenes, cards inside their grid without overlapping, and rules that parse. See
+[displays](displays.md).
+
 ## Installing from a Git URL
 
 ```sh
