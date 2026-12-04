@@ -23,7 +23,20 @@ ROLES = {"adult", "child", "guest", "service"}
 SERVICE_KINDS = {"agent", "robot"}
 INPUTS = {"touch", "remote", "none", "e-paper"}
 ORIENTATIONS = {"landscape", "portrait"}
-CARD_KINDS = {"clock", "list", "status"}
+CARD_KINDS = {
+    "clock",
+    "list",
+    "status",
+    "date",
+    "agenda",
+    "weather",
+    "tasks",
+    "groceries",
+    "dinner",
+    "timers",
+    "now-playing",
+    "photo",
+}
 DOC_NETS = [
     ipaddress.ip_network(n)
     for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
