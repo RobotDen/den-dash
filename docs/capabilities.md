@@ -68,7 +68,7 @@ data = "data/weather.toml"
 [[integrations.settings]]
 key = "address"
 label = "Address"
-kind = "url"          # text, url, number, secret or choice (with choices = [...])
+kind = "url"          # text, url, local_url, number, secret or choice (with choices = [...])
 required = true
 
 [[integrations.settings]]
@@ -99,6 +99,25 @@ capability with the invented sample household's data. An install started from a 
 - **A secret is stored, and never shown again**, not on the page, not in the API and not in the event log. Leaving a
   secret empty when editing keeps the stored one. Den Dash remembers which settings were saved as secrets, so one stays
   hidden even if a later version of the provider's manifest stops declaring it secret.
+- **A `local_url` setting is the one way to reach the house network.** Integrations otherwise reach only public
+  addresses over https. A service at home (a music server, a home-automation hub, a photo library) usually has a
+  private address, so its integration declares its address as `kind = "local_url"`, and the admin fills it in. Den
+  Dash then connects to exactly that scheme (`http`, `https`, `ws` or `wss`), host and port, and nothing else
+  private:
+  - a redirect elsewhere is refused;
+  - the name is resolved and checked again before every connection;
+  - unspecified, multicast, broadcast and link-local addresses (where cloud metadata services live) are never
+    contacted, even when bound;
+  - a user name or password in the address is refused (use a `secret` setting for the token, which the host adds to
+    each request);
+  - loopback is allowed, for a service on the same machine; it can reach anything else listening there, Den Dash
+    included, so bind only a service you mean to;
+  - with `https` or `wss`, the service's certificate must be trusted by the machine running Den Dash; a service with
+    a self-signed certificate needs plain `http` or `ws` for now;
+  - error messages name only the scheme, host and port, never a path or query.
+
+  Den Dash may poll a `local_url` service every 15 seconds, more often than the once a minute allowed for public
+  addresses.
 - Every change is a same-origin form `POST` and is written to the event log with the provider's name, never the
   settings.
 - `GET /api/v0/bindings` lists the bindings, with secrets redacted, to a signed-in admin only.

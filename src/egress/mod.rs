@@ -16,6 +16,13 @@
 //! Requests are `GET` only for now, over HTTPS (TLS with the system's certificate store, the
 //! approved name as the server name), with a time limit and a response size cap. A component
 //! reaches this through the host in milestone 1; the policy is the same.
+//!
+//! **The one exception: an admin-bound local endpoint.** A service on the house network (a music
+//! server, a home-automation hub, a photo library) usually sits at a private address. An admin
+//! binds its address in a `local_url` setting, and [`LocalEndpoint`] lets the host reach exactly
+//! that scheme, host and port, private or not, and nothing else: no redirects off it, and the name
+//! is resolved and checked again before every connection. Plain `http`/`ws` are allowed only
+//! there. Everything else, pack fetches included, stays public-only https.
 
 use http_body_util::{BodyExt, Empty, Limited};
 use hyper::body::Bytes;
@@ -104,6 +111,11 @@ pub enum Refused {
     PrivateAddress(String, IpAddr),
     Resolve(String),
     TooManyRedirects,
+    /// A local endpoint redirected (or a caller pointed) somewhere other than the bound address.
+    OffEndpoint(String),
+    /// An address Den Dash never contacts, even when an admin binds it: unspecified, multicast,
+    /// broadcast or link-local (which includes cloud metadata services).
+    NeverContacted(String, IpAddr),
     BodyTooLarge,
     Timeout,
     Connection(String),
@@ -121,6 +133,10 @@ impl std::fmt::Display for Refused {
             }
             Refused::Resolve(e) => write!(f, "could not resolve: {e}"),
             Refused::TooManyRedirects => write!(f, "too many redirects"),
+            Refused::OffEndpoint(h) => write!(f, "{h} is not the bound local address"),
+            Refused::NeverContacted(h, ip) => {
+                write!(f, "{h} is {ip}, an address Den Dash never contacts")
+            }
             Refused::BodyTooLarge => write!(f, "the response is larger than the cap"),
             Refused::Timeout => write!(f, "the request took too long"),
             Refused::Connection(e) => write!(f, "connection failed: {e}"),
@@ -158,7 +174,7 @@ async fn follow(
     for _ in 0..=policy.max_redirects {
         let target = Target::check(policy, &url)?;
         let addr = vet(policy, resolver.clone(), &target).await?;
-        let (status, location, body) = fetch(policy, &target, addr).await?;
+        let (status, location, body) = fetch(policy.max_body, &target, addr, &[]).await?;
         match location {
             Some(next) if (300..400).contains(&status) => url = target.join(&next)?,
             _ => {
@@ -213,8 +229,8 @@ impl Target {
         } else if location.starts_with('/') {
             let scheme = if self.https { "https" } else { "http" };
             Ok(format!(
-                "{scheme}://{}:{}{location}",
-                self.hostname, self.port
+                "{scheme}://{}{location}",
+                authority(&self.hostname, self.port)
             ))
         } else if location.contains("://") {
             Ok(location.to_string())
@@ -222,6 +238,282 @@ impl Target {
             Err(Refused::BadUrl(location.into()))
         }
     }
+}
+
+/// A host for a URL or a Host header: IPv6 literals in brackets.
+fn bracketed(host: &str) -> String {
+    if host.parse::<std::net::Ipv6Addr>().is_ok() {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    }
+}
+
+fn authority(host: &str, port: u16) -> String {
+    format!("{}:{port}", bracketed(host))
+}
+
+/// The shortest interval at which the host polls a `local_url` endpoint, in seconds. Public
+/// endpoints poll no faster than once a minute; a service on the house network may be asked
+/// more often.
+pub const LOCAL_MIN_POLL_SECS: u64 = 15;
+
+/// An admin-bound service on the house network: the one place the host may connect to a private
+/// address. It is exactly one scheme, host and port, taken from a `local_url` setting, with an
+/// optional base path. The admin chose it, so a pack can only choose paths under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalEndpoint {
+    tls: bool,
+    /// A name or an IP literal (IPv6 without brackets), lower-case.
+    hostname: String,
+    port: u16,
+    /// The bound path without a trailing slash; empty for the root.
+    base_path: String,
+}
+
+impl LocalEndpoint {
+    /// The largest response [`LocalEndpoint::get`] accepts unless the caller asks for less.
+    pub const MAX_BODY: usize = 1024 * 1024;
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    const MAX_REDIRECTS: usize = 5;
+
+    /// Parse the address an admin bound: `http`, `https`, `ws` or `wss`, a host and an optional
+    /// port and base path. No user name or password, query or fragment. An IP literal is checked
+    /// here; a name is checked each time it is resolved.
+    pub fn parse(url: &str) -> Result<Self, Refused> {
+        let bad = || Refused::BadUrl(origin(url));
+        if url.len() > 500 || url.contains(|c: char| c.is_whitespace() || c.is_control()) {
+            return Err(bad());
+        }
+        let uri: hyper::Uri = url.parse().map_err(|_| bad())?;
+        let tls = match uri.scheme_str() {
+            Some("https" | "wss") => true,
+            Some("http" | "ws") => false,
+            Some(s) => return Err(Refused::Scheme(s.into())),
+            None => return Err(bad()),
+        };
+        let authority = uri.authority().ok_or_else(bad)?;
+        if authority.as_str().contains('@') {
+            return Err(Refused::Credentials);
+        }
+        if uri.query().is_some() || url.contains('#') {
+            return Err(bad());
+        }
+        let host = normalize(
+            authority
+                .host()
+                .trim_start_matches('[')
+                .trim_end_matches(']'),
+        );
+        if host.is_empty() {
+            return Err(bad());
+        }
+        if let Ok(ip) = host.parse::<IpAddr>()
+            && !contactable(ip)
+        {
+            return Err(Refused::NeverContacted(host, ip));
+        }
+        Ok(Self {
+            tls,
+            port: authority.port_u16().unwrap_or(if tls { 443 } else { 80 }),
+            base_path: uri.path().trim_end_matches('/').to_string(),
+            hostname: host,
+        })
+    }
+
+    pub fn host(&self) -> &str {
+        &self.hostname
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Whether connections use TLS (`https`/`wss`).
+    pub fn tls(&self) -> bool {
+        self.tls
+    }
+
+    /// The `http(s)` URL for `path` under the bound address. `path` is empty or starts with one
+    /// `/`, and may carry a query; it can't name another scheme or host.
+    pub fn http_url(&self, path: &str) -> Result<String, Refused> {
+        self.url(if self.tls { "https" } else { "http" }, path)
+    }
+
+    /// The `ws(s)` URL for `path` under the bound address, for a WebSocket transport.
+    pub fn websocket_url(&self, path: &str) -> Result<String, Refused> {
+        self.url(if self.tls { "wss" } else { "ws" }, path)
+    }
+
+    fn url(&self, scheme: &str, path: &str) -> Result<String, Refused> {
+        let ok = (path.is_empty() || (path.starts_with('/') && !path.starts_with("//")))
+            && path.len() <= 2000
+            && !path
+                .contains(|c: char| c.is_whitespace() || c.is_control() || c == '\\' || c == '#');
+        if !ok {
+            return Err(Refused::BadUrl(
+                "a path that isn't under the bound address".into(),
+            ));
+        }
+        Ok(format!(
+            "{scheme}://{}{}{path}",
+            authority(&self.hostname, self.port),
+            self.base_path
+        ))
+    }
+
+    /// Whether `url` points at the bound scheme, host and port (any path). `http` and `ws` are
+    /// the same scheme here, as are `https` and `wss`.
+    pub fn admits(&self, url: &str) -> bool {
+        let Ok(uri) = url.parse::<hyper::Uri>() else {
+            return false;
+        };
+        let tls = match uri.scheme_str() {
+            Some("https" | "wss") => true,
+            Some("http" | "ws") => false,
+            _ => return false,
+        };
+        let Some(authority) = uri.authority() else {
+            return false;
+        };
+        let host = normalize(
+            authority
+                .host()
+                .trim_start_matches('[')
+                .trim_end_matches(']'),
+        );
+        !authority.as_str().contains('@')
+            && tls == self.tls
+            && host == self.hostname
+            && authority.port_u16().unwrap_or(if tls { 443 } else { 80 }) == self.port
+    }
+
+    /// Resolve the bound host now and check every address it returns. Call this before every
+    /// connection and connect to the address it returns, so a name that later resolves
+    /// elsewhere is checked again. Private, loopback and public addresses are all allowed; the
+    /// ones Den Dash never contacts are refused.
+    pub async fn resolve(&self, resolver: Arc<dyn Resolve>) -> Result<SocketAddr, Refused> {
+        let (host, port) = (self.hostname.clone(), self.port);
+        let addrs = tokio::task::spawn_blocking(move || resolver.resolve(&host, port))
+            .await
+            .map_err(|e| Refused::Resolve(e.to_string()))?
+            .map_err(|e| Refused::Resolve(e.to_string()))?;
+        let first = *addrs
+            .first()
+            .ok_or_else(|| Refused::Resolve(format!("{} has no addresses", self.hostname)))?;
+        if let Some(a) = addrs.iter().find(|a| !contactable(a.ip())) {
+            return Err(Refused::NeverContacted(self.hostname.clone(), a.ip()));
+        }
+        Ok(first)
+    }
+
+    /// `GET` `path` under the bound address, with headers the host adds (an access token, say;
+    /// they are marked sensitive and never logged). Redirects are followed only within the bound
+    /// scheme, host and port. The response is capped at `max_body` bytes.
+    pub async fn get(
+        &self,
+        resolver: Arc<dyn Resolve>,
+        path: &str,
+        headers: &[(hyper::header::HeaderName, hyper::header::HeaderValue)],
+        max_body: usize,
+    ) -> Result<Response, Refused> {
+        if headers.iter().any(|(n, _)| *n == hyper::header::HOST) {
+            return Err(Refused::BadUrl("a Host header".into()));
+        }
+        let url = self.http_url(path)?;
+        tokio::time::timeout(Self::TIMEOUT, self.follow(resolver, url, headers, max_body))
+            .await
+            .unwrap_or(Err(Refused::Timeout))
+    }
+
+    async fn follow(
+        &self,
+        resolver: Arc<dyn Resolve>,
+        mut url: String,
+        headers: &[(hyper::header::HeaderName, hyper::header::HeaderValue)],
+        max_body: usize,
+    ) -> Result<Response, Refused> {
+        for _ in 0..=Self::MAX_REDIRECTS {
+            if !self.admits(&url) {
+                return Err(Refused::OffEndpoint(origin(&url)));
+            }
+            let uri: hyper::Uri = url.parse().map_err(|_| Refused::BadUrl(origin(&url)))?;
+            let target = Target {
+                https: self.tls,
+                hostname: self.hostname.clone(),
+                port: self.port,
+                path: uri
+                    .path_and_query()
+                    .map(|p| p.as_str().to_string())
+                    .unwrap_or_else(|| "/".into()),
+            };
+            let addr = self.resolve(resolver.clone()).await?;
+            let (status, location, body) = fetch(max_body, &target, addr, headers).await?;
+            match location {
+                Some(next) if (300..400).contains(&status) => url = target.join(&next)?,
+                _ => return Ok(Response { status, body, url }),
+            }
+        }
+        Err(Refused::TooManyRedirects)
+    }
+}
+
+/// Whether Den Dash may ever connect to `ip`, for a local endpoint. Private, loopback and public
+/// addresses are fine; unspecified, multicast, broadcast and link-local ones (cloud metadata
+/// services live there) are not, nor are IPv6 forms of them.
+fn contactable(ip: IpAddr) -> bool {
+    let v4 = |v4: Ipv4Addr| {
+        !(v4.octets()[0] == 0 // "this network", 0.0.0.0/8
+            || v4.is_multicast()
+            || v4.is_broadcast()
+            || v4.is_link_local())
+    };
+    match ip {
+        IpAddr::V4(a) => v4(a),
+        IpAddr::V6(a) => {
+            if let Some(m) = a.to_ipv4_mapped() {
+                return v4(m);
+            }
+            let s = a.segments();
+            let embedded = |hi: u16, lo: u16| Ipv4Addr::from(((hi as u32) << 16) | lo as u32);
+            // Forms that carry an IPv4 address are judged by it, as is_public does: the
+            // well-known NAT64 prefix (64:ff9b::/96) and 6to4 (2002::/16).
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                return v4(embedded(s[6], s[7]));
+            }
+            if s[0] == 0x2002 {
+                return v4(embedded(s[1], s[2]));
+            }
+            // Local-use NAT64 (64:ff9b:1::/48): where the IPv4 address sits depends on a prefix
+            // length we can't know, so it is refused outright.
+            if s[..3] == [0x64, 0xff9b, 1] {
+                return false;
+            }
+            // IPv4-compatible (::/96, deprecated), apart from :: and ::1, which are judged below.
+            if s[..6] == [0; 6] && !(s[6] == 0 && s[7] <= 1) {
+                return v4(embedded(s[6], s[7]));
+            }
+            !(a.is_unspecified()
+                || a.is_multicast()
+                || (s[0] & 0xffc0) == 0xfe80 // link-local, fe80::/10
+                || s == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]) // a cloud metadata service
+        }
+    }
+}
+
+/// Only the scheme, host and port of a URL, for an error message: never a user name, password,
+/// path or query, where a token can ride.
+fn origin(url: &str) -> String {
+    url.parse::<hyper::Uri>()
+        .ok()
+        .and_then(|u| {
+            Some(format!(
+                "{}://{}",
+                u.scheme_str()?,
+                u.authority()?.as_str().rsplit('@').next()?
+            ))
+        })
+        .unwrap_or_else(|| "an address".into())
 }
 
 /// Resolve the target and pick an address, refusing the whole answer if any address isn't public.
@@ -297,24 +589,31 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
 }
 
 async fn fetch(
-    policy: &Policy,
+    max_body: usize,
     t: &Target,
     addr: SocketAddr,
+    extra: &[(hyper::header::HeaderName, hyper::header::HeaderValue)],
 ) -> Result<(u16, Option<String>, Bytes), Refused> {
     let conn = |e: &dyn std::fmt::Display| Refused::Connection(e.to_string());
     let tcp = tokio::net::TcpStream::connect(addr)
         .await
         .map_err(|e| conn(&e))?;
     let host_header = if (t.https && t.port == 443) || (!t.https && t.port == 80) {
-        t.hostname.clone()
+        bracketed(&t.hostname)
     } else {
-        format!("{}:{}", t.hostname, t.port)
+        authority(&t.hostname, t.port)
     };
-    let req = hyper::Request::get(t.path.as_str())
+    let mut req = hyper::Request::get(t.path.as_str())
         .header(hyper::header::HOST, host_header)
         .header(hyper::header::USER_AGENT, "den-dash")
         .body(Empty::<Bytes>::new())
         .map_err(|e| conn(&e))?;
+    for (name, value) in extra {
+        let mut value = value.clone();
+        // Headers a caller adds carry tokens: keep them out of any debug output.
+        value.set_sensitive(true);
+        req.headers_mut().insert(name.clone(), value);
+    }
     let res = if t.https {
         let tls = tls_connector()?;
         let name =
@@ -330,7 +629,7 @@ async fn fetch(
         .get(hyper::header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let body = Limited::new(res.into_body(), policy.max_body)
+    let body = Limited::new(res.into_body(), max_body)
         .collect()
         .await
         .map_err(|e| {

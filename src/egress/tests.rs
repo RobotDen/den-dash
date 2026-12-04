@@ -267,3 +267,289 @@ async fn a_response_over_the_cap_is_refused() {
     .unwrap_err();
     assert_eq!(err, Refused::BodyTooLarge);
 }
+
+// --- The admin-bound local endpoint --------------------------------------------------------------
+
+use crate::egress::LocalEndpoint;
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+/// A local server playing a music server on the house network. `/secret` counts its hits.
+async fn house_server() -> (u16, Arc<AtomicUsize>) {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let h = hits.clone();
+    let app = Router::new()
+        .route(
+            "/api/players",
+            get(|headers: axum::http::HeaderMap| async move {
+                let auth = headers
+                    .get(header::AUTHORIZATION)
+                    .map(|v| v.to_str().unwrap().to_string())
+                    .unwrap_or_default();
+                format!("players; auth={auth}")
+            }),
+        )
+        .route("/moved", get(|| async { redirect("/api/players") }))
+        .route(
+            "/to-other-host",
+            get(|| async { redirect("http://elsewhere.example:PORT/secret") }),
+        )
+        .route(
+            "/to-other-port",
+            get(|| async { redirect("http://music.example:1/secret") }),
+        )
+        .route("/big", get(|| async { "x".repeat(64 * 1024) }))
+        .route(
+            "/secret",
+            get(move || {
+                h.fetch_add(1, Ordering::SeqCst);
+                async { "the secret" }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = app.layer(axum::middleware::map_response(
+        move |mut res: axum::response::Response| async move {
+            if let Some(loc) = res.headers().get(header::LOCATION).cloned() {
+                let fixed = loc.to_str().unwrap().replace("PORT", &port.to_string());
+                res.headers_mut()
+                    .insert(header::LOCATION, fixed.parse().unwrap());
+            }
+            res
+        },
+    ));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (port, hits)
+}
+
+/// DNS in which the music server's name and every other name answer with this machine.
+fn house_dns() -> Arc<Stub> {
+    let lo = Ipv4Addr::LOCALHOST.to_string();
+    Stub::with(&[
+        ("music.example", &[lo.as_str()]),
+        ("elsewhere.example", &[lo.as_str()]),
+    ])
+}
+
+#[test]
+fn a_local_endpoint_is_one_scheme_host_and_port() {
+    let ep = LocalEndpoint::parse("http://Music.Example:8095/base/").unwrap();
+    assert_eq!(
+        (ep.host(), ep.port(), ep.tls()),
+        ("music.example", 8095, false)
+    );
+    assert_eq!(
+        ep.http_url("/api/players?limit=5").unwrap(),
+        "http://music.example:8095/base/api/players?limit=5"
+    );
+    assert_eq!(
+        ep.websocket_url("/ws").unwrap(),
+        "ws://music.example:8095/base/ws"
+    );
+    assert_eq!(ep.http_url("").unwrap(), "http://music.example:8095/base");
+
+    let tls = LocalEndpoint::parse("wss://music.example").unwrap();
+    assert_eq!((tls.port(), tls.tls()), (443, true));
+    assert_eq!(tls.http_url("/x").unwrap(), "https://music.example:443/x");
+
+    // Private and loopback addresses are what this exists for, IPv6 included.
+    let private_v4 = Ipv4Addr::new(10, 0, 0, 5);
+    let ula = Ipv6Addr::new(0xfd12, 0x3456, 0, 0, 0, 0, 0, 1);
+    for url in [
+        format!("http://{private_v4}:8095"),
+        format!("http://[{ula}]:8123/"),
+        format!("ws://{}:8095", Ipv4Addr::LOCALHOST),
+        // Loopback over IPv6, and an IPv4-compatible form of a private address.
+        "http://[::1]:8095".to_string(),
+        format!("http://[::{:x}:{:x}]", 0x0a00, 0x0005),
+    ] {
+        LocalEndpoint::parse(&url).unwrap_or_else(|e| panic!("{url}: {e}"));
+    }
+    let v6 = LocalEndpoint::parse(&format!("http://[{ula}]:8123")).unwrap();
+    assert_eq!(v6.http_url("/a").unwrap(), format!("http://[{ula}]:8123/a"));
+}
+
+#[test]
+fn a_bad_or_dangerous_local_address_is_refused() {
+    let metadata = Ipv4Addr::new(169, 254, 169, 254);
+    let link_local_v6 = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+    let mapped_metadata = metadata.to_ipv6_mapped();
+    for url in [
+        "ftp://music.example".to_string(),
+        "file:///etc/passwd".into(),
+        "music.example:8095".into(),
+        "http://user:pass@music.example".into(),
+        "http://music.example/?token=x".into(),
+        "http://music.example/#x".into(),
+        "http://music.example/a b".into(),
+        "http://".into(),
+        format!("http://{metadata}"),
+        format!("http://[{link_local_v6}]:80"),
+        format!("http://[{mapped_metadata}]"),
+        format!("http://{}", Ipv4Addr::UNSPECIFIED),
+        format!("http://{}", Ipv4Addr::BROADCAST),
+        format!("http://{}", Ipv4Addr::new(224, 0, 0, 1)),
+        format!("http://[{}]", Ipv6Addr::UNSPECIFIED),
+        format!("http://{}", Ipv4Addr::new(0, 1, 2, 3)),
+        // IPv6 forms that carry a metadata address: NAT64 and 6to4.
+        "http://[64:ff9b::a9fe:a9fe]".to_string(),
+        "http://[2002:a9fe:a9fe::1]".to_string(),
+        // IPv4-compatible (::/96) and local-use NAT64 (64:ff9b:1::/48).
+        "http://[::a9fe:a9fe]".to_string(),
+        "http://[64:ff9b:1::a9fe:a9fe]".to_string(),
+        "http://[64:ff9b:1::1]".to_string(),
+    ] {
+        assert!(LocalEndpoint::parse(&url).is_err(), "{url} must be refused");
+    }
+}
+
+#[test]
+fn a_path_cannot_leave_the_bound_address() {
+    let ep = LocalEndpoint::parse("http://music.example:8095").unwrap();
+    for path in [
+        "//elsewhere.example/x",
+        "http://elsewhere.example/x",
+        "api/players",
+        "@elsewhere.example",
+        "/a b",
+        "/a\\b",
+        "/a#b",
+        "/a\nb",
+    ] {
+        assert!(ep.http_url(path).is_err(), "{path:?} must be refused");
+    }
+    assert!(ep.admits("http://music.example:8095/anything"));
+    assert!(ep.admits("http://music.example:8095/api?limit=5"));
+    assert!(ep.admits("ws://MUSIC.example:8095/ws"));
+    assert!(!ep.admits("http://music.example:8096/"));
+    assert!(!ep.admits("http://music.example/"));
+    assert!(!ep.admits("https://music.example:8095/"));
+    assert!(!ep.admits("http://elsewhere.example:8095/"));
+    assert!(!ep.admits("http://user@music.example:8095/"));
+}
+
+#[tokio::test]
+async fn a_local_endpoint_answers_with_the_hosts_headers() {
+    let (port, _) = house_server().await;
+    let ep = LocalEndpoint::parse(&format!("http://music.example:{port}")).unwrap();
+    let auth = [(
+        header::AUTHORIZATION,
+        axum::http::HeaderValue::from_static("Bearer invented-token"),
+    )];
+    let res = ep
+        .get(house_dns(), "/api/players", &auth, LocalEndpoint::MAX_BODY)
+        .await
+        .unwrap();
+    assert_eq!(res.status, 200);
+    assert_eq!(res.body, "players; auth=Bearer invented-token");
+
+    // An IP literal works the same, without a lookup.
+    let lit = LocalEndpoint::parse(&format!("http://{}:{port}", Ipv4Addr::LOCALHOST)).unwrap();
+    let res = lit
+        .get(
+            Arc::new(egress::SystemResolver),
+            "/api/players",
+            &[],
+            LocalEndpoint::MAX_BODY,
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.body, "players; auth=");
+
+    // A caller can't change the Host header.
+    let host = [(
+        header::HOST,
+        axum::http::HeaderValue::from_static("elsewhere.example"),
+    )];
+    assert!(
+        ep.get(house_dns(), "/api/players", &host, 1024)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn redirects_stay_on_the_bound_address() {
+    let (port, hits) = house_server().await;
+    let ep = LocalEndpoint::parse(&format!("http://music.example:{port}")).unwrap();
+    let dns = house_dns();
+    let res = ep.get(dns.clone(), "/moved", &[], 1024).await.unwrap();
+    assert_eq!(res.body, "players; auth=");
+    // A query rides along on the bound address.
+    let res = ep
+        .get(dns.clone(), "/api/players?limit=5", &[], 1024)
+        .await
+        .unwrap();
+    assert_eq!(res.status, 200);
+
+    for path in ["/to-other-host", "/to-other-port"] {
+        let err = ep.get(dns.clone(), path, &[], 1024).await.unwrap_err();
+        assert!(matches!(err, Refused::OffEndpoint(_)), "{path}: {err:?}");
+    }
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "nothing off the endpoint was reached"
+    );
+
+    // Errors name only where a redirect pointed, never its path or query.
+    let err = ep
+        .get(dns.clone(), "/to-other-host", &[], 1024)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("elsewhere.example") && !err.contains("secret"),
+        "{err}"
+    );
+    let err = ep.http_url("/a b?token=invented").unwrap_err().to_string();
+    assert!(!err.contains("invented"), "{err}");
+
+    // A refused address never shows its user name, password, path or query either, even when
+    // it fails before the credentials check.
+    for bad in [
+        "http://user:invented-pass@hub.example/a b",
+        "http://user:invented-pass@hub.example/?q=invented",
+        "http://hub.example/private path?token=invented",
+        "nonsense invented-pass",
+    ] {
+        let err = LocalEndpoint::parse(bad).unwrap_err().to_string();
+        assert!(
+            !err.contains("invented") && !err.contains("user") && !err.contains("path"),
+            "{bad}: {err}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_name_is_checked_again_before_every_connection() {
+    let (port, _) = house_server().await;
+    let ep = LocalEndpoint::parse(&format!("http://music.example:{port}")).unwrap();
+    let dns = house_dns();
+    ep.get(dns.clone(), "/moved", &[], 1024).await.unwrap();
+    // One lookup for the request and one more for the redirect's connection.
+    assert_eq!(dns.asked(), ["music.example", "music.example"]);
+
+    // A name that resolves to an address Den Dash never contacts is refused at connect time.
+    let metadata = Ipv4Addr::new(169, 254, 169, 254).to_string();
+    let rebound = Stub::with(&[("music.example", &[metadata.as_str()])]);
+    let err = ep
+        .get(rebound, "/api/players", &[], 1024)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Refused::NeverContacted(..)), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_local_response_is_capped() {
+    let (port, _) = house_server().await;
+    let ep = LocalEndpoint::parse(&format!("http://music.example:{port}")).unwrap();
+    let err = ep.get(house_dns(), "/big", &[], 1024).await.unwrap_err();
+    assert_eq!(err, Refused::BodyTooLarge);
+}
+
+#[test]
+fn local_endpoints_poll_faster_than_public_ones_but_not_freely() {
+    assert_eq!(egress::LOCAL_MIN_POLL_SECS, 15);
+}
