@@ -38,6 +38,63 @@ pub struct IntegrationEntry {
     /// What an admin fills in when binding this integration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<SettingField>,
+    /// `component`: the component's SHA-256, lower-case hex (D5: prebuilt, pinned by hash). The
+    /// host refuses a component whose bytes don't match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component_sha256: Option<String>,
+    /// `component`: what the host fetches for it, and how often (see `crate::integration_host`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
+    /// `component`: secret settings the component may see. By default it sees none: the host
+    /// uses secrets (fetch addresses, `auth`) on its behalf.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expose_secrets: Vec<String>,
+    /// `component`: a secret setting the host sends as a request header with every fetch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<Auth>,
+}
+
+/// What the host polls for a component integration: every address in the named settings (each
+/// holds one or more https addresses, separated by spaces), every `every_secs` seconds.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Poll {
+    pub settings: Vec<String>,
+    pub every_secs: u64,
+}
+
+/// A header the host adds to a component integration's fetches, from a secret setting.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Auth {
+    pub setting: String,
+    pub header: String,
+    #[serde(default)]
+    pub prefix: String,
+}
+
+/// The most addresses one polled setting may hold.
+pub const MAX_POLL_URLS: usize = 10;
+/// Polling more often than this is refused.
+pub const MIN_POLL_SECS: u64 = 60;
+/// Polling less often than this is refused.
+pub const MAX_POLL_SECS: u64 = 24 * 3600;
+
+/// Whether a polled setting's value is one or more https addresses with host names, and no more
+/// than [`MAX_POLL_URLS`]. The value may be a secret, so callers never echo it.
+pub fn poll_urls_ok(v: &str) -> bool {
+    let urls: Vec<&str> = v.split_whitespace().collect();
+    !urls.is_empty()
+        && urls.len() <= MAX_POLL_URLS
+        && urls.iter().all(|u| {
+            u.len() <= 2048
+                && url::Url::parse(u).is_ok_and(|p| {
+                    p.scheme() == "https"
+                        && matches!(p.host(), Some(url::Host::Domain(_)))
+                        && p.username().is_empty()
+                        && p.password().is_none()
+                })
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -144,7 +201,13 @@ impl IntegrationEntry {
                     ));
                 };
                 super::check_file_path(d).map_err(|e| format!("integration {id}: data: {e}"))?;
-                if self.component.is_some() || !self.hosts.is_empty() {
+                if self.component.is_some()
+                    || !self.hosts.is_empty()
+                    || self.component_sha256.is_some()
+                    || self.poll.is_some()
+                    || !self.expose_secrets.is_empty()
+                    || self.auth.is_some()
+                {
                     return Err(format!(
                         "integration {id}: a static integration has no component and reaches no hosts"
                     ));
@@ -169,9 +232,27 @@ impl IntegrationEntry {
                         ));
                     }
                 }
+                let hash_ok = self.component_sha256.as_deref().is_some_and(|h| {
+                    h.len() == 64
+                        && h.chars()
+                            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+                });
+                if !hash_ok {
+                    return Err(format!(
+                        "integration {id}: component_sha256 must be the component's SHA-256 (64 lower-case hex digits)"
+                    ));
+                }
+                self.validate_runtime()?;
             }
             IntegrationSource::Connector => {
-                if self.data.is_some() || self.component.is_some() || !self.hosts.is_empty() {
+                if self.data.is_some()
+                    || self.component.is_some()
+                    || !self.hosts.is_empty()
+                    || self.component_sha256.is_some()
+                    || self.poll.is_some()
+                    || !self.expose_secrets.is_empty()
+                    || self.auth.is_some()
+                {
                     return Err(format!(
                         "integration {id}: a connector runs elsewhere: no data, component or hosts"
                     ));
@@ -199,6 +280,76 @@ impl IntegrationEntry {
                 return Err(format!(
                     "integration {id}: setting {}: choices go with kind = \"choice\", and only there",
                     f.key
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn setting(&self, key: &str) -> Option<&SettingField> {
+        self.settings.iter().find(|f| f.key == key)
+    }
+
+    /// The runtime fields of a component integration: what it polls, which secrets it sees, and
+    /// the header the host adds. Each names declared settings of the right kind.
+    fn validate_runtime(&self) -> Result<(), String> {
+        let id = &self.id;
+        if let Some(p) = &self.poll {
+            if p.settings.is_empty() {
+                return Err(format!("integration {id}: poll names no settings"));
+            }
+            for k in &p.settings {
+                match self.setting(k).map(|f| f.kind) {
+                    Some(SettingKind::Url | SettingKind::Secret) => {}
+                    _ => {
+                        return Err(format!(
+                            "integration {id}: poll setting {k:?} must be a declared url or secret setting"
+                        ));
+                    }
+                }
+            }
+            if !(MIN_POLL_SECS..=MAX_POLL_SECS).contains(&p.every_secs) {
+                return Err(format!(
+                    "integration {id}: poll every_secs must be {MIN_POLL_SECS} to {MAX_POLL_SECS}"
+                ));
+            }
+        }
+        for k in &self.expose_secrets {
+            if self.setting(k).map(|f| f.kind) != Some(SettingKind::Secret) {
+                return Err(format!(
+                    "integration {id}: expose_secrets names {k:?}, which is not a secret setting"
+                ));
+            }
+        }
+        if let Some(a) = &self.auth {
+            if self.setting(&a.setting).map(|f| f.kind) != Some(SettingKind::Secret) {
+                return Err(format!(
+                    "integration {id}: auth setting {:?} must be a secret setting",
+                    a.setting
+                ));
+            }
+            let h = a.header.to_ascii_lowercase();
+            let token = !h.is_empty()
+                && h.len() <= 64
+                && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            if !token
+                || [
+                    "host",
+                    "content-length",
+                    "transfer-encoding",
+                    "connection",
+                    "cookie",
+                ]
+                .contains(&h.as_str())
+            {
+                return Err(format!(
+                    "integration {id}: auth header {:?} is not allowed",
+                    a.header
+                ));
+            }
+            if a.prefix.len() > 32 || a.prefix.contains(char::is_control) {
+                return Err(format!(
+                    "integration {id}: auth prefix must be up to 32 plain characters"
                 ));
             }
         }
@@ -244,6 +395,17 @@ impl IntegrationEntry {
                     return Err(format!("{}: {e}", f.label));
                 }
                 return Err(format!("{}: not a valid {:?} value", f.label, f.kind).to_lowercase());
+            }
+            let polled = self
+                .poll
+                .as_ref()
+                .is_some_and(|p| p.settings.contains(&f.key));
+            if polled && !poll_urls_ok(v) {
+                // The value may be a secret (a private calendar address): never echo it.
+                return Err(format!(
+                    "{}: give one or more https:// addresses with host names, separated by spaces (at most {MAX_POLL_URLS})",
+                    f.label
+                ));
             }
             let value = match f.kind {
                 SettingKind::Number => serde_json::json!(v.parse::<f64>().unwrap_or_default()),
@@ -340,7 +502,58 @@ mod tests {
 
     #[test]
     fn integration_entries_are_checked() {
-        assert!(entry("id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"component\"\ncomponent = \"hub.wasm\"\nhosts = [\"hub.example\"]\n").is_ok());
+        const SHA: &str = "component_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\n";
+        let comp = |extra: &str| {
+            format!(
+                "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"component\"\ncomponent = \"hub.wasm\"\n{SHA}{extra}"
+            )
+        };
+        assert!(entry(&comp("hosts = [\"hub.example\"]\n")).is_ok());
+        let secret = "[[settings]]\nkey = \"feeds\"\nlabel = \"Feeds\"\nkind = \"secret\"\n[[settings]]\nkey = \"zone\"\nlabel = \"Zone\"\nkind = \"text\"\n";
+        assert!(entry(&comp(&format!("poll = {{ settings = [\"feeds\"], every_secs = 900 }}\nexpose_secrets = [\"feeds\"]\nauth = {{ setting = \"feeds\", header = \"Authorization\", prefix = \"Bearer \" }}\n{secret}"))).is_ok());
+        for (extra, needle) in [
+            (
+                "poll = { settings = [\"zone\"], every_secs = 900 }\n",
+                "url or secret",
+            ),
+            (
+                "poll = { settings = [\"missing\"], every_secs = 900 }\n",
+                "url or secret",
+            ),
+            (
+                "poll = { settings = [], every_secs = 900 }\n",
+                "names no settings",
+            ),
+            (
+                "poll = { settings = [\"feeds\"], every_secs = 5 }\n",
+                "every_secs",
+            ),
+            ("expose_secrets = [\"zone\"]\n", "not a secret"),
+            (
+                "auth = { setting = \"zone\", header = \"X-Token\" }\n",
+                "must be a secret",
+            ),
+            (
+                "auth = { setting = \"feeds\", header = \"Host\" }\n",
+                "not allowed",
+            ),
+            (
+                "auth = { setting = \"feeds\", header = \"X Token\" }\n",
+                "not allowed",
+            ),
+        ] {
+            let e = entry(&comp(&format!("{extra}{secret}"))).unwrap_err();
+            assert!(e.contains(needle), "{extra}: {e}");
+        }
+        let unpinned = "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"component\"\ncomponent = \"hub.wasm\"\n";
+        assert!(entry(unpinned).unwrap_err().contains("component_sha256"));
+        assert!(
+            entry(&format!("{unpinned}component_sha256 = \"ABC\"\n"))
+                .unwrap_err()
+                .contains("component_sha256")
+        );
+        let static_poll = "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"static\"\ndata = \"d.toml\"\npoll = { settings = [\"a\"], every_secs = 900 }\n";
+        assert!(entry(static_poll).unwrap_err().contains("reaches no hosts"));
         for (text, needle) in [
             (
                 "id = \"hub\"\nname = \"Hub\"\nprovides = []\nsource = \"connector\"\n",

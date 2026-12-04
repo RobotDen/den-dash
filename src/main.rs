@@ -170,7 +170,50 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let state = web::AppState::with_packs(store, setup_code, Some(packs_dir));
+    // Component integrations (D3): compiled once into the data directory, polled in the
+    // background. If the host can't start, the server still runs; those bindings read as
+    // unavailable.
+    let integrations = match std::env::current_exe()
+        .map_err(anyhow::Error::from)
+        .and_then(|exe| {
+            den_dash::integration_host::Integrations::new(
+                &args.data_dir.join("components"),
+                &exe,
+                std::sync::Arc::new(den_dash::integration_host::Egress {
+                    resolver: std::sync::Arc::new(den_dash::egress::SystemResolver),
+                }),
+            )
+        }) {
+        Ok(i) => std::sync::Arc::new(i),
+        Err(e) => {
+            tracing::warn!("component integrations are off: {e:#}");
+            std::sync::Arc::new(den_dash::integration_host::Integrations::inert())
+        }
+    };
+    let state = web::AppState::with_integrations(
+        store,
+        setup_code,
+        Some(packs_dir),
+        Box::new(den_dash::intent::Providers),
+        integrations,
+    );
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+            loop {
+                tick.tick().await;
+                let (reg, bindings) = match (state.registry(), state.store.bindings()) {
+                    (Ok(r), Ok(b)) => (r, b),
+                    (Err(e), _) | (_, Err(e)) => {
+                        tracing::warn!("integrations: {e}");
+                        continue;
+                    }
+                };
+                state.integrations.poll_due(&reg, &bindings).await;
+            }
+        });
+    }
     let app = web::router(state);
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await

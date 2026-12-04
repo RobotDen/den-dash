@@ -5,6 +5,7 @@ pub mod component;
 pub mod egress;
 pub mod expr;
 pub mod fixture;
+pub mod integration_host;
 pub mod intent;
 pub mod intent_web;
 pub mod pack;
