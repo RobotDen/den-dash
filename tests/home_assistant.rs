@@ -348,3 +348,42 @@ async fn a_wrong_token_is_reported_without_showing_it() {
     assert_eq!(fake.connections.load(Ordering::SeqCst), 2);
     assert!(!error.contains("invented"), "{error}");
 }
+
+/// The Home Assistant pack with a manifest that lets its component send only `get_states` on
+/// events: everything else it sends then is what a hostile component would try.
+fn strict_registry() -> Registry {
+    const MANIFEST: &str = include_str!("../packs/home-assistant/den-pack.toml");
+    let start = MANIFEST.find("on_events = [").unwrap();
+    let end = start + MANIFEST[start..].find("]\n").unwrap() + 2;
+    let strict = format!(
+        "{}on_events = [{{ type = \"get_states\" }}]\n{}",
+        &MANIFEST[..start],
+        &MANIFEST[end..]
+    );
+    let pack = den_dash::pack::Pack::load(den_dash::pack::Source::Builtin, &|p| {
+        (p == "den-pack.toml").then(|| strict.clone())
+    })
+    .unwrap();
+    Registry::from_packs(vec![pack])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn frames_a_manifest_doesnt_allow_on_events_are_refused_and_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fake = fake_home_assistant().await;
+    let ints = hub_host(tmp.path());
+    let b = hub_binding(fake.port, TOKEN);
+    ints.hold_connections(&strict_registry(), std::slice::from_ref(&b));
+
+    assert_eq!(fake.frames.recv().await.unwrap()["type"], "auth");
+    // After auth_ok the component asks for five things; only get_states is allowed through.
+    let mut got = Vec::new();
+    while let Ok(Some(f)) =
+        tokio::time::timeout(Duration::from_millis(1500), fake.frames.recv()).await
+    {
+        got.push(f["type"].as_str().unwrap_or("").to_string());
+    }
+    assert_eq!(got, ["get_states"], "nothing else reached the service");
+    let error = ints.read(&b).unwrap().error.unwrap();
+    assert!(error.contains("isn't allowed"), "{error}");
+}
