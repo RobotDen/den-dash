@@ -606,3 +606,39 @@ async fn extra_headers_stay_with_the_host_they_were_meant_for() {
     // Redirected to another approved host, the token is not sent there.
     assert_eq!(got, ["sample-token", "sample-token", "none"]);
 }
+
+#[test]
+fn an_mqtt_broker_is_a_host_and_port_with_its_own_defaults() {
+    let plain = LocalEndpoint::parse("mqtt://Broker.Example").unwrap();
+    assert_eq!(
+        (plain.host(), plain.port(), plain.tls(), plain.is_mqtt()),
+        ("broker.example", 1883, false, true)
+    );
+    let tls = LocalEndpoint::parse("mqtts://broker.example").unwrap();
+    assert_eq!((tls.port(), tls.tls()), (8883, true));
+    let private = std::net::Ipv4Addr::new(10, 0, 0, 7);
+    assert!(LocalEndpoint::parse(&format!("mqtt://{private}:1884")).is_ok());
+
+    // No path, user name, query or fragment; the never-contacted addresses stay refused.
+    let metadata = std::net::Ipv4Addr::new(169, 254, 169, 254);
+    for bad in [
+        "mqtt://broker.example/topic".to_string(),
+        "mqtt://user:pass@broker.example".into(),
+        "mqtt://broker.example?x=1".into(),
+        "mqtt://broker.example#x".into(),
+        format!("mqtt://{metadata}"),
+        "mqtp://broker.example".into(),
+    ] {
+        assert!(LocalEndpoint::parse(&bad).is_err(), "{bad}");
+    }
+
+    // A broker makes no web addresses, and admits only its own scheme family, host and port.
+    assert!(plain.http_url("/").is_err() && plain.websocket_url("/ws").is_err());
+    assert!(plain.admits("mqtt://broker.example:1883"));
+    assert!(!plain.admits("http://broker.example:1883/"));
+    assert!(!plain.admits("mqtts://broker.example:1883"));
+    assert!(!plain.admits("mqtt://broker.example:1884"));
+    // And a web endpoint never admits an MQTT address on the same host and port.
+    let web = LocalEndpoint::parse("http://broker.example:1883").unwrap();
+    assert!(!web.is_mqtt() && !web.admits("mqtt://broker.example:1883"));
+}

@@ -293,6 +293,8 @@ pub const LOCAL_MIN_POLL_SECS: u64 = 15;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalEndpoint {
     tls: bool,
+    /// An MQTT broker (`mqtt`/`mqtts`) rather than a web service (`http(s)`/`ws(s)`).
+    mqtt: bool,
     /// A name or an IP literal (IPv6 without brackets), lower-case.
     hostname: String,
     port: u16,
@@ -306,20 +308,20 @@ impl LocalEndpoint {
     const TIMEOUT: Duration = Duration::from_secs(10);
     const MAX_REDIRECTS: usize = 5;
 
-    /// Parse the address an admin bound: `http`, `https`, `ws` or `wss`, a host and an optional
-    /// port and base path. No user name or password, query or fragment. An IP literal is checked
-    /// here; a name is checked each time it is resolved.
+    /// Parse the address an admin bound: `http`, `https`, `ws` or `wss` (a web service) or
+    /// `mqtt` or `mqtts` (an MQTT broker, no path), a host and an optional port and base path. No
+    /// user name or password, query or fragment. An IP literal is checked here; a name is checked
+    /// each time it is resolved.
     pub fn parse(url: &str) -> Result<Self, Refused> {
         let bad = || Refused::BadUrl(origin(url));
         if url.len() > 500 || url.contains(|c: char| c.is_whitespace() || c.is_control()) {
             return Err(bad());
         }
         let uri: hyper::Uri = url.parse().map_err(|_| bad())?;
-        let tls = match uri.scheme_str() {
-            Some("https" | "wss") => true,
-            Some("http" | "ws") => false,
-            Some(s) => return Err(Refused::Scheme(s.into())),
-            None => return Err(bad()),
+        let (tls, mqtt) = match (uri.scheme_str(), local_scheme(uri.scheme_str())) {
+            (_, Some(k)) => k,
+            (Some(s), None) => return Err(Refused::Scheme(s.into())),
+            (None, None) => return Err(bad()),
         };
         let authority = uri.authority().ok_or_else(bad)?;
         if authority.as_str().contains('@') {
@@ -342,10 +344,16 @@ impl LocalEndpoint {
         {
             return Err(Refused::NeverContacted(host, ip));
         }
+        let base_path = uri.path().trim_end_matches('/').to_string();
+        if mqtt && !base_path.is_empty() {
+            // A broker is a host and a port; a path would mean nothing.
+            return Err(bad());
+        }
         Ok(Self {
             tls,
-            port: authority.port_u16().unwrap_or(if tls { 443 } else { 80 }),
-            base_path: uri.path().trim_end_matches('/').to_string(),
+            mqtt,
+            port: authority.port_u16().unwrap_or(default_port(tls, mqtt)),
+            base_path,
             hostname: host,
         })
     }
@@ -358,9 +366,14 @@ impl LocalEndpoint {
         self.port
     }
 
-    /// Whether connections use TLS (`https`/`wss`).
+    /// Whether connections use TLS (`https`/`wss`/`mqtts`).
     pub fn tls(&self) -> bool {
         self.tls
+    }
+
+    /// Whether this is an MQTT broker (`mqtt`/`mqtts`): no http or ws URLs are made for it.
+    pub fn is_mqtt(&self) -> bool {
+        self.mqtt
     }
 
     /// The `http(s)` URL for `path` under the bound address. `path` is empty or starts with one
@@ -375,6 +388,10 @@ impl LocalEndpoint {
     }
 
     fn url(&self, scheme: &str, path: &str) -> Result<String, Refused> {
+        if self.mqtt {
+            let _ = scheme;
+            return Err(Refused::BadUrl("an MQTT broker has no web address".into()));
+        }
         let ok = (path.is_empty() || (path.starts_with('/') && !path.starts_with("//")))
             && path.len() <= 2000
             && !path
@@ -392,15 +409,13 @@ impl LocalEndpoint {
     }
 
     /// Whether `url` points at the bound scheme, host and port (any path). `http` and `ws` are
-    /// the same scheme here, as are `https` and `wss`.
+    /// the same scheme here, as are `https` and `wss`; an MQTT broker admits only `mqtt(s)`.
     pub fn admits(&self, url: &str) -> bool {
         let Ok(uri) = url.parse::<hyper::Uri>() else {
             return false;
         };
-        let tls = match uri.scheme_str() {
-            Some("https" | "wss") => true,
-            Some("http" | "ws") => false,
-            _ => return false,
+        let Some((tls, mqtt)) = local_scheme(uri.scheme_str()) else {
+            return false;
         };
         let Some(authority) = uri.authority() else {
             return false;
@@ -413,8 +428,9 @@ impl LocalEndpoint {
         );
         !authority.as_str().contains('@')
             && tls == self.tls
+            && mqtt == self.mqtt
             && host == self.hostname
-            && authority.port_u16().unwrap_or(if tls { 443 } else { 80 }) == self.port
+            && authority.port_u16().unwrap_or(default_port(tls, mqtt)) == self.port
     }
 
     /// Resolve the bound host now and check every address it returns. Call this before every
@@ -507,6 +523,27 @@ impl LocalEndpoint {
             }
         }
         Err(Refused::TooManyRedirects)
+    }
+}
+
+/// A local endpoint's scheme: (TLS, MQTT), or `None` for any other scheme.
+fn local_scheme(s: Option<&str>) -> Option<(bool, bool)> {
+    match s {
+        Some("https" | "wss") => Some((true, false)),
+        Some("http" | "ws") => Some((false, false)),
+        Some("mqtts") => Some((true, true)),
+        Some("mqtt") => Some((false, true)),
+        _ => None,
+    }
+}
+
+/// The default port for a local endpoint's scheme.
+fn default_port(tls: bool, mqtt: bool) -> u16 {
+    match (tls, mqtt) {
+        (true, false) => 443,
+        (false, false) => 80,
+        (true, true) => 8883,
+        (false, true) => 1883,
     }
 }
 
