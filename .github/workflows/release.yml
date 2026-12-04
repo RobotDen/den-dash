@@ -156,11 +156,72 @@ jobs:
         run: |
           sudo sh packaging/install.sh --base-url "file://$PWD/rel" | tee out.txt
           if grep -qiF "$(hostname)" out.txt; then echo "installer output names the host" >&2; exit 1; fi
+          grep -q 'ssh -L 8080' out.txt
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
           curl -fsS http://127.0.0.1:8080/readyz
           systemctl is-active den-dash
-          # The one-time code is in the journal (checked, not printed).
-          sudo journalctl -u den-dash --no-pager | grep -q 'setup code'
+      # The admin path on the systemd install: codes and export/restore through den-dash-admin, as the
+      # service's own user. Codes are checked, never printed here.
+      - name: Setup code from den-dash-admin, not from the journal
+        run: |
+          code=$(sudo den-dash-admin setup-code)
+          if sudo journalctl -u den-dash --no-pager | grep -qF "$code"; then
+            echo "the setup code is in the journal" >&2; exit 1
+          fi
+          sudo journalctl -u den-dash --no-pager | grep -q 'den-dash-admin setup-code'
+          status=$(curl -s -o /dev/null -w '%{http_code}' --data-urlencode "code=$code" \
+            -d start=empty -d install_name=CI -d first_adult=Alex http://127.0.0.1:8080/setup)
+          [ "$status" = 303 ] || [ "$status" = 200 ] || { echo "setup answered $status" >&2; exit 1; }
+          sudo test ! -e /var/lib/private/den-dash/setup-code
+          if sudo den-dash-admin setup-code 2>/dev/null; then echo "a setup code after setup" >&2; exit 1; fi
+      - name: Admin code from den-dash-admin signs in, and nothing becomes root's
+        run: |
+          code=$(sudo den-dash-admin code | sed -n 's/^Admin code[^:]*: //p')
+          status=$(curl -s -o /dev/null -w '%{http_code}' -d "code=$code" http://127.0.0.1:8080/admin)
+          [ "$status" = 303 ] || { echo "admin sign-in answered $status" >&2; exit 1; }
+          if den-dash-admin code 2>/dev/null; then echo "den-dash-admin ran without root" >&2; exit 1; fi
+          # Every file belongs to the running service's (dynamic, non-root) uid.
+          pid=$(systemctl show -p MainPID --value den-dash)
+          uid=$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")
+          [ -n "$uid" ] && [ "$uid" != 0 ]
+          others=$(sudo find /var/lib/private/den-dash ! -uid "$uid")
+          test -z "$others" || { echo "not the service's: $others" >&2; exit 1; }
+      - name: Export, wipe and restore through den-dash-admin
+        run: |
+          sudo den-dash-admin export "$RUNNER_TEMP/den-export.db"
+          sudo test -s "$RUNNER_TEMP/den-export.db"
+          if sudo den-dash-admin restore "$RUNNER_TEMP/den-export.db" 2>/dev/null; then
+            echo "restored over a running service" >&2; exit 1
+          fi
+          # Never through a link left at the export's name: refused, and its target not made.
+          sudo ln -s /etc/den-dash-must-not-exist "$RUNNER_TEMP/planted.db"
+          if sudo den-dash-admin export "$RUNNER_TEMP/planted.db" 2>/dev/null; then
+            echo "exported through a symlink" >&2; exit 1
+          fi
+          test ! -e /etc/den-dash-must-not-exist
+          sudo systemctl stop den-dash
+          # A restore that fails puts the data that was there back.
+          echo "not an export" > "$RUNNER_TEMP/junk.db"
+          if sudo den-dash-admin restore "$RUNNER_TEMP/junk.db" 2>/dev/null; then
+            echo "restored junk" >&2; exit 1
+          fi
+          sudo test -s /var/lib/private/den-dash/den-dash.db
+          if sudo den-dash-admin setup-code 2>/dev/null; then echo "the data was not put back" >&2; exit 1; fi
+          sudo den-dash-admin restore "$RUNNER_TEMP/den-export.db"
+          sudo sh -c 'ls -d /var/lib/private/den-dash.before-restore-*'
+          sudo systemctl start den-dash
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:8080/readyz
+          pid=$(systemctl show -p MainPID --value den-dash)
+          uid=$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")
+          [ -n "$uid" ] && [ "$uid" != 0 ]
+          others=$(sudo find /var/lib/private/den-dash ! -uid "$uid")
+          test -z "$others" || { echo "not the service's after the restore: $others" >&2; exit 1; }
+          # Restored set up: no setup code waiting, and an admin code still signs in.
+          if sudo den-dash-admin setup-code 2>/dev/null; then echo "setup code after restore" >&2; exit 1; fi
+          code=$(sudo den-dash-admin code | sed -n 's/^Admin code[^:]*: //p')
+          status=$(curl -s -o /dev/null -w '%{http_code}' -d "code=$code" http://127.0.0.1:8080/admin)
+          [ "$status" = 303 ] || { echo "admin sign-in after restore answered $status" >&2; exit 1; }
 
   image:
     name: image

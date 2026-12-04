@@ -4,7 +4,8 @@ There are three ways in, all running the same single binary (no database or lang
 on amd64 and arm64 is supported, including a Raspberry Pi 4 or 5 with a 64-bit OS. On other systems, build from
 source as the README shows.
 
-Display pages have no sign-in yet, and the admin pages use an interim one-time code (`den-dash admin code`). Every way
+Display pages have no sign-in yet, and the admin pages use an interim one-time code ([getting an admin
+code](#getting-an-admin-code)). Every way
 below keeps Den Dash on the machine (or cluster) it runs on until you choose otherwise; open it to your network only
 if you trust everyone on it.
 
@@ -53,16 +54,30 @@ sh install.sh
 | `--no-service` | `DEN_DASH_NO_SERVICE=1` | install the binary only |
 | `--base-url URL` | `DEN_DASH_BASE_URL` | the GitHub release; for a mirror |
 
-On first start Den Dash prints a one-time setup code to its log:
+On first start Den Dash makes a one-time setup code. Get it with:
 
 ```sh
-sudo journalctl -u den-dash --no-pager | grep 'setup code'
+sudo den-dash-admin setup-code
 ```
 
 Then open `http://127.0.0.1:8080/setup` (or the address you chose) and enter it.
 
+**Reaching it from another computer.** By default the service answers on the device itself only
+(`127.0.0.1:8080`). From another computer, open an SSH tunnel and use the address it gives you:
+
+```sh
+ssh -L 8080:127.0.0.1:8080 <user>@<device>     # then open http://127.0.0.1:8080 on that computer
+```
+
+To serve the screens around the home, install again with `--listen 0.0.0.0:8080` (it keeps the data). Anyone who
+can reach that address then sees the display pages, which have no sign-in yet, so do it only on a network you trust.
+
+For the settings pages, get an admin code with `sudo den-dash-admin code` ([getting an admin
+code](#getting-an-admin-code)).
+
 To remove it: `sudo systemctl disable --now den-dash`, then delete `/etc/systemd/system/den-dash.service`,
-`/usr/local/bin/den-dash` and, if you no longer want the data, `/var/lib/den-dash`.
+`/usr/local/bin/den-dash`, `/usr/local/sbin/den-dash-admin` and, if you no longer want the data,
+`/var/lib/private/den-dash`.
 
 ## 2. Container image (amd64 and arm64)
 
@@ -108,7 +123,22 @@ setup code and open the setup page with `kubectl port-forward`.
 ## Getting an admin code
 
 The settings pages (`/admin`) open with a one-time code that only someone at the machine Den Dash runs on can get. It
-works once, for 15 minutes. Run Den Dash's `admin code` command as the user it runs as, with its data directory:
+works once, for 15 minutes.
+
+**On the one-line install:**
+
+```sh
+sudo den-dash-admin code
+```
+
+`den-dash-admin` is a small root-only script the installer puts next to the binary (`/usr/local/sbin`). It runs
+Den Dash's admin commands as the service's own user, so the database keeps its owner and the service can still
+write it, and nothing it prints goes to the system log. It also does `setup-code`, and `export` and `restore`
+(see [operations](operations.md)).
+
+**In the container image:** `docker exec den-dash /usr/local/bin/den-dash admin code`.
+
+**Anywhere else,** run Den Dash's `admin code` command as the user it runs as, with its data directory:
 
 ```sh
 den-dash --data-dir <its data directory> admin code
@@ -116,6 +146,12 @@ den-dash --data-dir <its data directory> admin code
 
 Until the install is set up (the admin has signed in, and a screen is paired or a service connected), the landing page
 lists these next steps.
+
+**Why the setup code isn't in the journal.** Members of the `adm` and `systemd-journal` groups can read the system
+journal without `sudo`. A setup code there would let any of them set up the install as its admin, so on the one-line
+install the code goes to a file only root and the service can read (`/var/lib/private/den-dash/setup-code`, removed
+once setup is done), and the log says only how to get it (`sudo den-dash-admin setup-code`). `den-dash-admin` runs
+its commands with their output connected to your terminal, not the journal.
 
 ## Checking where a download came from
 
