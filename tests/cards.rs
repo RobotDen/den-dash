@@ -264,6 +264,20 @@ fn a_picture_never_comes_from_anywhere_but_the_portals_media_route() {
         "/media/a b",
         "javascript:alert(1)",
         "data:image/png;base64,AAAA",
+        "/media/%2e%2e/api/v0/people",
+        "/media/.%2e/settings",
+        "/media/%2E./x",
+        "/media/..?x=1",
+        "/media/..#x",
+        "/media/a/.%2E",
+        "/media/photos",
+        "/media/photos/p1/x",
+        "/media/photos/p1?x=1",
+        "/media/photos/p1?size=small&x=1",
+        "/media/photos/p1#f",
+        "/media/Photos/p1",
+        "/media/photos/p1.jpg",
+        "/media/photos/p1?size=",
     ] {
         let photos =
             json!({ "albums": [], "photos": [{ "id": "p", "width": 1, "height": 1, "url": url }] });

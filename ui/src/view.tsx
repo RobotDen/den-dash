@@ -31,7 +31,13 @@ export function ViewNode({ view }: { view: View }) {
         />
       ) : null;
     case "list":
-      return <FitList items={view.items.map((item, i) => <ViewNode key={i} view={item} />)} />;
+      return (
+        <FitList
+          items={view.items.map((item, i) => (
+            <ViewNode key={i} view={item} />
+          ))}
+        />
+      );
     default:
       // A widget this build doesn't know yet (from a newer server or pack): draw nothing
       // rather than fail the whole card.
@@ -49,15 +55,11 @@ function tone(t: string): string {
 
 /** A path on the portal's media route: /media/..., nothing that could leave the portal. */
 export function mediaPath(src: string): boolean {
-  const lower = src.toLowerCase();
-  return (
-    src.startsWith("/media/") &&
-    !/[\s\\:]/.test(src) &&
-    !/[\u0000-\u001f\u007f]/.test(src) &&
-    !lower.includes("%2f") &&
-    !lower.includes("%5c") &&
-    !src.includes("/../") &&
-    !src.endsWith("/..") &&
-    src.length <= 500
-  );
+  return MEDIA_PATH.test(src);
 }
+
+/** The /media route's exact shape: `/media/<binding>/<id>`, at most `?size=<size>`. Nothing
+ * encoded, no dot segment and no other query can get through. Same rule as the server's
+ * `is_media_path`. */
+const MEDIA_PATH =
+  /^\/media\/[a-z0-9][a-z0-9-]{0,63}\/[A-Za-z0-9_-]{1,100}(\?size=[a-z0-9_-]{1,32})?$/;

@@ -56,7 +56,7 @@ A `list` widget repeats its `item` widget for every entry of the list at `each`:
 - `empty` is the text shown when there is nothing to list;
 - `plain = true` draws the entries as a column without bullets, and leaves out the "+N more" a list shows when it
   doesn't fit. Use it to pick one entry out (`limit = 1` with a `when` on `item`), or for an outer list whose entries
-  are lists themselves.
+  are lists themselves. A plain list can't say what it left out, so give it a `limit` that fits the card.
 
 ```toml
 { type = "list", each = "list.items", sort = "item.text", limit = "settings.max",

@@ -950,9 +950,29 @@ fit = "contain"
             "/media/../d/x",
             "/media/a\tb",
             "",
+            // Dot segments browsers resolve, encoded or before a query or fragment.
+            "/media/%2e%2e/api/v0/people",
+            "/media/.%2e/settings",
+            "/media/%2E./x",
+            "/media/..?x=1",
+            "/media/..#x",
+            "/media/a/.%2E",
+            // Anything but the route's own shape.
+            "/media/photos",
+            "/media/photos/p1/x",
+            "/media/photos/p1?x=1",
+            "/media/photos/p1?size=small&x=1",
+            "/media/photos/p1#f",
+            "/media/Photos/p1",
+            "/media/photos/p1.jpg",
+            "/media/photos/p1?size=",
         ] {
             let v = tpl.render(&json!({ "settings": { "src": bad } }));
             assert!(!matches!(v, View::Image { .. }), "{bad:?}");
+        }
+        for good in ["/media/photos/p1", "/media/immich-1/a_B-9?size=thumbnail"] {
+            let v = tpl.render(&json!({ "settings": { "src": good } }));
+            assert!(matches!(v, View::Image { .. }), "{good:?}");
         }
         // As JSON, for the browser renderer.
         assert_eq!(

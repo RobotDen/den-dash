@@ -105,11 +105,11 @@ Any widget can take a `when` condition, and it is left out when the condition is
 | `text` | `text`; `style`: `display`, `title`, `body` (default) or `caption` |
 | `badge` | `text`; `tone`: `neutral` (default), `accent` or `warning` |
 | `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path), `empty` (text shown when there is nothing to list) and `plain` (`true`: a column without bullets, and no "+N more" when it doesn't fit; for picking items out, or a list nested in a list) |
-| `image` | `src`: a binding that gives a path on this portal's `/media/` route; optional `alt` (text) and `fit`: `cover` (default) or `contain` |
+| `image` | `src`: a binding that gives a picture on this portal's media route, `/media/<binding>/<id>` with at most `?size=<size>`; optional `alt` (text) and `fit`: `cover` (default) or `contain` |
 
 An image comes only from the portal's own `/media/` route, which checks on every request that the display may see
 the binding the picture comes from. When `src` gives anything else (another site, another path on the portal, a
-`data:` URL), the widget is left out. Den Dash checks this where it renders the tree and again where it draws it.
+`data:` URL, a dot segment such as `..` or `%2e`, any other query), the widget is left out. Den Dash checks this where it renders the tree and again where it draws it.
 
 Charts and buttons with actions (D13) arrive with the integrations that need them.
 
