@@ -2,8 +2,10 @@
 
 use crate::expand;
 use crate::ics::{self, Comp, Prop};
-use crate::zone::{self, Custom, Zone};
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
+use crate::zone::{self, Custom, Wall, Zone, add_days, date_days, wall_from_secs, wall_secs};
+use jiff::Timestamp;
+use jiff::civil::{Date, Time};
+use jiff::tz::Offset;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -16,23 +18,24 @@ pub const MAX_EVENTS: usize = 1000;
 const MAX_DATES: usize = 1000;
 /// Titles and places are cut to this many characters.
 const MAX_TEXT: usize = 200;
+const DAY: i64 = 86_400;
 
 /// The window: from the start of 'today' in the household's zone, for 'days' days.
 pub struct Window {
     pub zone: Zone,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
-    pub first_day: NaiveDate,
-    pub last_day: NaiveDate,
+    pub start: Timestamp,
+    pub end: Timestamp,
+    pub first_day: Date,
+    pub last_day: Date,
 }
 
 impl Window {
-    pub fn new(zone: Zone, now: DateTime<Utc>, days: u32) -> Window {
+    pub fn new(zone: Zone, now: Timestamp, days: u32) -> Window {
         let first_day = zone.local(now).date();
-        let last_day = first_day + Duration::days(days as i64);
+        let last_day = add_days(first_day, days as i64).unwrap_or(first_day);
         Window {
-            start: zone.to_utc(first_day.and_hms_opt(0, 0, 0).expect("midnight")),
-            end: zone.to_utc(last_day.and_hms_opt(0, 0, 0).expect("midnight")),
+            start: zone.to_utc(first_day.to_datetime(Time::midnight())),
+            end: zone.to_utc(last_day.to_datetime(Time::midnight())),
             zone,
             first_day,
             last_day,
@@ -42,8 +45,8 @@ impl Window {
 
 #[derive(Debug, Clone)]
 enum When {
-    Date(NaiveDate),
-    Time(NaiveDateTime, Zone),
+    Date(Date),
+    Time(Wall, Zone),
 }
 
 impl When {
@@ -61,7 +64,7 @@ impl When {
             .filter_map(|v| {
                 let v = v.trim();
                 if date_only || v.len() == 8 {
-                    return NaiveDate::parse_from_str(v, "%Y%m%d").ok().map(When::Date);
+                    return zone::parse_date(v).map(When::Date);
                 }
                 let t = zone::parse_local(v)?;
                 Some(if v.ends_with('Z') {
@@ -74,9 +77,9 @@ impl When {
     }
 
     /// An instant (start of day in the household's zone for a date), for matching and sorting.
-    fn instant(&self, w: &Window) -> DateTime<Utc> {
+    fn instant(&self, w: &Window) -> Timestamp {
         match self {
-            When::Date(d) => w.zone.to_utc(d.and_hms_opt(0, 0, 0).expect("midnight")),
+            When::Date(d) => w.zone.to_utc(d.to_datetime(Time::midnight())),
             When::Time(t, z) => z.to_utc(*t),
         }
     }
@@ -89,7 +92,8 @@ struct Ev {
     cancelled: bool,
     start: When,
     end: Option<When>,
-    duration: Option<Duration>,
+    /// DURATION, in seconds.
+    duration: Option<i64>,
     rule: Option<String>,
     rdates: Vec<When>,
     exdates: Vec<When>,
@@ -106,50 +110,43 @@ fn one_line(s: &str) -> String {
 }
 
 fn read_event(c: &Comp, customs: &HashMap<String, Arc<Custom>>, floating: &Zone) -> Option<Ev> {
-    let start = c
-        .prop("DTSTART")
-        .map(|p| When::read(p, customs, floating))?
-        .into_iter()
-        .next()?;
+    let first = |name: &str| {
+        c.prop(name)
+            .and_then(|p| When::read(p, customs, floating).into_iter().next())
+    };
     let many = |name: &str| -> Vec<When> {
         c.all(name)
             .flat_map(|p| When::read(p, customs, floating))
             .take(MAX_DATES)
             .collect()
     };
-    let title = c
-        .prop("SUMMARY")
-        .map(|p| one_line(&ics::text(&p.value)))
-        .filter(|t| !t.is_empty());
+    let text = |name: &str| {
+        c.prop(name)
+            .map(|p| one_line(&ics::text(&p.value)))
+            .filter(|t| !t.is_empty())
+    };
     Some(Ev {
         uid: c
             .prop("UID")
             .map(|p| p.value.trim().to_string())
             .unwrap_or_default(),
-        title: title.unwrap_or_else(|| "(no title)".into()),
-        location: c
-            .prop("LOCATION")
-            .map(|p| one_line(&ics::text(&p.value)))
-            .filter(|t| !t.is_empty()),
+        title: text("SUMMARY").unwrap_or_else(|| "(no title)".into()),
+        location: text("LOCATION"),
         cancelled: c
             .prop("STATUS")
             .is_some_and(|p| p.value.trim().eq_ignore_ascii_case("CANCELLED")),
-        end: c
-            .prop("DTEND")
-            .and_then(|p| When::read(p, customs, floating).into_iter().next()),
+        start: first("DTSTART")?,
+        end: first("DTEND"),
         duration: c.prop("DURATION").and_then(|p| duration(&p.value)),
         rule: c.prop("RRULE").map(|p| p.value.clone()),
         rdates: many("RDATE"),
         exdates: many("EXDATE"),
-        recurrence_id: c
-            .prop("RECURRENCE-ID")
-            .and_then(|p| When::read(p, customs, floating).into_iter().next()),
-        start,
+        recurrence_id: first("RECURRENCE-ID"),
     })
 }
 
-/// A DURATION value: [+-]P[nW] or [+-]P[nD][T[nH][nM][nS]].
-fn duration(v: &str) -> Option<Duration> {
+/// A DURATION value, in seconds: [+-]P[nW] or [+-]P[nD][T[nH][nM][nS]].
+fn duration(v: &str) -> Option<i64> {
     let v = v.trim();
     let (neg, v) = match v.strip_prefix('-') {
         Some(r) => (true, r),
@@ -167,8 +164,8 @@ fn duration(v: &str) -> Option<Duration> {
                 let n: i64 = num.parse().ok()?;
                 num.clear();
                 secs += n * match (c, in_time) {
-                    ('W', false) => 7 * 86_400,
-                    ('D', false) => 86_400,
+                    ('W', false) => 7 * DAY,
+                    ('D', false) => DAY,
                     ('H', true) => 3600,
                     ('M', true) => 60,
                     ('S', true) => 1,
@@ -181,7 +178,7 @@ fn duration(v: &str) -> Option<Duration> {
     if !num.is_empty() {
         return None;
     }
-    Some(Duration::seconds(if neg { -secs } else { secs }))
+    Some(if neg { -secs } else { secs })
 }
 
 /// Read one feed into its calendar's name and its events' instances inside the window.
@@ -190,7 +187,7 @@ pub fn feed(
     cal_id: &str,
     fallback_name: &str,
     w: &Window,
-    out: &mut Vec<(DateTime<Utc>, Value)>,
+    out: &mut Vec<(Timestamp, Value)>,
 ) -> Result<String, String> {
     expand::reset_budget();
     let top = ics::parse(text)?;
@@ -208,9 +205,9 @@ pub fn feed(
         .prop("X-WR-TIMEZONE")
         .and_then(|p| Zone::named(&p.value))
         .unwrap_or_else(|| w.zone.clone());
-    let horizon = (w.last_day + Duration::days(400))
-        .and_hms_opt(0, 0, 0)
-        .expect("midnight");
+    let horizon = add_days(w.last_day, 400)
+        .unwrap_or(w.last_day)
+        .to_datetime(Time::midnight());
     let mut customs = HashMap::new();
     for vtz in cal.children.iter().filter(|c| c.name == "VTIMEZONE") {
         if let (Some(id), Some(custom)) = (vtz.prop("TZID"), Custom::from_vtimezone(vtz, horizon)) {
@@ -228,7 +225,7 @@ pub fn feed(
     let mut overridden: HashSet<(String, i64)> = HashSet::new();
     for e in &events {
         if let Some(r) = &e.recurrence_id {
-            overridden.insert((e.uid.clone(), r.instant(w).timestamp()));
+            overridden.insert((e.uid.clone(), r.instant(w).as_second()));
         }
     }
     for e in &events {
@@ -237,8 +234,11 @@ pub fn feed(
         }
         let id_of = |start: &When| -> String {
             let at = match start {
-                When::Date(d) => d.format("%Y%m%d").to_string(),
-                When::Time(..) => start.instant(w).format("%Y%m%dT%H%M%SZ").to_string(),
+                When::Date(d) => d.strftime("%Y%m%d").to_string(),
+                When::Time(..) => Offset::UTC
+                    .to_datetime(start.instant(w))
+                    .strftime("%Y%m%dT%H%M%SZ")
+                    .to_string(),
             };
             format!("{cal_id}-{:016x}-{at}", fnv(&e.uid))
         };
@@ -249,7 +249,7 @@ pub fn feed(
         }
         for start in instances(e, w) {
             if !e.uid.is_empty()
-                && overridden.contains(&(e.uid.clone(), start.instant(w).timestamp()))
+                && overridden.contains(&(e.uid.clone(), start.instant(w).as_second()))
             {
                 continue;
             }
@@ -266,27 +266,28 @@ fn instances(e: &Ev, w: &Window) -> Vec<When> {
         When::Date(_) => w.zone.clone(),
         When::Time(_, z) => z.clone(),
     };
-    let wall = |x: &When| -> NaiveDateTime {
+    let wall = |x: &When| -> Wall {
         match x {
-            When::Date(d) => d.and_hms_opt(0, 0, 0).expect("midnight"),
+            When::Date(d) => d.to_datetime(Time::midnight()),
             When::Time(t, z) => zone.local(z.to_utc(*t)),
         }
     };
     let start_wall = wall(&e.start);
     // A generous margin on both sides: long events that started before the window, and zones.
-    let span = span(e, w).max(Duration::zero());
-    let after = zone.local(w.start) - span - Duration::days(2);
-    let before = zone.local(w.end) + Duration::days(2);
-    let mut walls: Vec<NaiveDateTime> = match &e.rule {
+    let span = span(e, w).max(0);
+    let after =
+        wall_from_secs(wall_secs(zone.local(w.start)) - span - 2 * DAY).unwrap_or(start_wall);
+    let before = wall_from_secs(wall_secs(zone.local(w.end)) + 2 * DAY).unwrap_or(start_wall);
+    let mut walls: Vec<Wall> = match &e.rule {
         Some(rule) => {
             let is_date = matches!(e.start, When::Date(_));
-            let to_wall = |v: &str| -> Option<NaiveDateTime> {
+            let to_wall = |v: &str| -> Option<Wall> {
                 if is_date || v.len() == 8 {
                     return expand::default_until(v);
                 }
                 let t = zone::parse_local(v)?;
                 Some(if v.ends_with('Z') {
-                    zone.local(Utc.from_utc_datetime(&t))
+                    zone.local(Zone::Utc.to_utc(t))
                 } else {
                     t
                 })
@@ -304,7 +305,7 @@ fn instances(e: &Ev, w: &Window) -> Vec<When> {
         None => vec![start_wall],
     };
     walls.extend(e.rdates.iter().map(wall));
-    let excluded: HashSet<NaiveDateTime> = e.exdates.iter().map(wall).collect();
+    let excluded: HashSet<Wall> = e.exdates.iter().map(wall).collect();
     walls.sort();
     walls.dedup();
     walls
@@ -317,15 +318,16 @@ fn instances(e: &Ev, w: &Window) -> Vec<When> {
         .collect()
 }
 
-/// How long an event lasts: from DTEND, else DURATION, else a day (all-day) or nothing.
-fn span(e: &Ev, w: &Window) -> Duration {
+/// How long an event lasts, in seconds (whole days for an all-day event): from DTEND, else
+/// DURATION, else a day (all-day) or nothing.
+fn span(e: &Ev, w: &Window) -> i64 {
     match (&e.start, &e.end, e.duration) {
-        (When::Date(s), Some(When::Date(t)), _) => (*t - *s).max(Duration::days(1)),
-        (When::Date(_), _, Some(d)) => d.max(Duration::days(1)),
-        (When::Date(_), _, _) => Duration::days(1),
-        (start, Some(end), _) => (end.instant(w) - start.instant(w)).max(Duration::zero()),
-        (_, None, Some(d)) => d.max(Duration::zero()),
-        (_, None, None) => Duration::zero(),
+        (When::Date(s), Some(When::Date(t)), _) => ((date_days(*t) - date_days(*s)) * DAY).max(DAY),
+        (When::Date(_), _, Some(d)) => d.max(DAY),
+        (When::Date(_), _, _) => DAY,
+        (start, Some(end), _) => (end.instant(w).as_second() - start.instant(w).as_second()).max(0),
+        (_, None, Some(d)) => d.max(0),
+        (_, None, None) => 0,
     }
 }
 
@@ -335,22 +337,26 @@ fn push(
     id: String,
     cal_id: &str,
     w: &Window,
-    out: &mut Vec<(DateTime<Utc>, Value)>,
+    out: &mut Vec<(Timestamp, Value)>,
 ) {
     let span = span(e, w);
     let mut v = match start {
         When::Date(d) => {
-            let end = *d + Duration::days(span.num_days().max(1));
+            let Some(end) = add_days(*d, (span / DAY).max(1)) else {
+                return;
+            };
             if end <= w.first_day || *d >= w.last_day {
                 return;
             }
-            json!({ "id": id, "calendar": cal_id, "title": e.title, "start": d.format("%Y-%m-%d").to_string(),
-                    "end": end.format("%Y-%m-%d").to_string(), "all_day": true })
+            json!({ "id": id, "calendar": cal_id, "title": e.title, "start": d.to_string(),
+                    "end": end.to_string(), "all_day": true })
         }
         When::Time(..) => {
             let s = start.instant(w);
-            let t = s + span;
-            let touches = if span.is_zero() {
+            let Ok(t) = Timestamp::from_second(s.as_second() + span) else {
+                return;
+            };
+            let touches = if span == 0 {
                 s >= w.start && s < w.end
             } else {
                 t > w.start && s < w.end
@@ -358,7 +364,8 @@ fn push(
             if !touches {
                 return;
             }
-            json!({ "id": id, "calendar": cal_id, "title": e.title, "start": rfc3339(&w.zone, s), "end": rfc3339(&w.zone, t) })
+            json!({ "id": id, "calendar": cal_id, "title": e.title,
+                    "start": rfc3339(&w.zone, s), "end": rfc3339(&w.zone, t) })
         }
     };
     if let Some(l) = &e.location {
@@ -368,10 +375,21 @@ fn push(
 }
 
 /// A time in the household's zone, with its offset: the card shows it as the household's clock.
-fn rfc3339(z: &Zone, t: DateTime<Utc>) -> String {
-    let off = chrono::FixedOffset::east_opt(z.offset_at(t)).expect("an offset under a day");
-    off.from_utc_datetime(&t.naive_utc())
-        .to_rfc3339_opts(SecondsFormat::Secs, true)
+fn rfc3339(z: &Zone, t: Timestamp) -> String {
+    let off = z.offset_at(t);
+    let w = z.local(t);
+    let zone = if off == 0 {
+        "Z".to_string()
+    } else {
+        let a = off.unsigned_abs();
+        format!(
+            "{}{:02}:{:02}",
+            if off < 0 { '-' } else { '+' },
+            a / 3600,
+            a % 3600 / 60
+        )
+    };
+    format!("{}{zone}", w.strftime("%Y-%m-%dT%H:%M:%S"))
 }
 
 /// FNV-1a: a short, stable id for a UID of any length or content.

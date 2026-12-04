@@ -1,16 +1,22 @@
 //! Time zones: a TZID from a feed becomes an IANA zone where one can be found (by name, by the
 //! tail of a vendor-prefixed name, or by a Windows zone name), else the feed's own VTIMEZONE
-//! definition, else the household's zone.
+//! definition, else the household's zone. IANA zones come from the time zone database bundled
+//! into the component (jiff's), so the rules are the ones it was built with.
 
 use crate::ics::Comp;
-use chrono::{DateTime, Duration, LocalResult, NaiveDateTime, Offset, TimeZone, Utc};
+use jiff::Timestamp;
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::{Offset, TimeZone};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// A wall-clock time with no zone.
+pub type Wall = DateTime;
 
 #[derive(Debug, Clone)]
 pub enum Zone {
     Utc,
-    Iana(chrono_tz::Tz),
+    Iana(TimeZone),
     Custom(Arc<Custom>),
 }
 
@@ -21,53 +27,76 @@ impl Zone {
         if ["UTC", "GMT", "Z", "Etc/UTC", "Etc/GMT"].contains(&n) {
             return Some(Zone::Utc);
         }
-        n.parse::<chrono_tz::Tz>().ok().map(Zone::Iana)
+        if n.is_empty() || n.len() > 64 {
+            return None;
+        }
+        TimeZone::get(n).ok().map(Zone::Iana)
     }
 
-    /// The instant a local wall time names. In a gap (clocks going forward) the offset before the
-    /// gap applies, so 02:30 on a spring-forward night is 03:30 (RFC 5545 3.3.5); in an overlap
-    /// (clocks going back) the first of the two instants.
-    pub fn to_utc(&self, local: NaiveDateTime) -> DateTime<Utc> {
+    /// The instant a wall time names. In a gap (clocks going forward) the offset before the gap
+    /// applies, so 02:30 on a spring-forward night is 03:30 (RFC 5545 3.3.5); in an overlap (clocks
+    /// going back) the first of the two instants.
+    pub fn to_utc(&self, local: Wall) -> Timestamp {
+        let utc = || {
+            Offset::UTC
+                .to_timestamp(local)
+                .unwrap_or(Timestamp::UNIX_EPOCH)
+        };
         match self {
-            Zone::Utc => Utc.from_utc_datetime(&local),
-            Zone::Iana(tz) => match tz.from_local_datetime(&local) {
-                LocalResult::Single(d) => d.with_timezone(&Utc),
-                LocalResult::Ambiguous(a, b) => a.with_timezone(&Utc).min(b.with_timezone(&Utc)),
-                LocalResult::None => {
-                    let before = tz
-                        .offset_from_utc_datetime(&(local - Duration::days(1)))
-                        .fix()
-                        .local_minus_utc();
-                    Utc.from_utc_datetime(&(local - Duration::seconds(before as i64)))
-                }
-            },
+            Zone::Utc => utc(),
+            Zone::Iana(tz) => tz.to_timestamp(local).unwrap_or_else(|_| utc()),
             Zone::Custom(c) => c.to_utc(local),
         }
     }
 
     /// The UTC offset, in seconds, at an instant.
-    pub fn offset_at(&self, utc: DateTime<Utc>) -> i32 {
+    pub fn offset_at(&self, t: Timestamp) -> i32 {
         match self {
             Zone::Utc => 0,
-            Zone::Iana(tz) => tz
-                .offset_from_utc_datetime(&utc.naive_utc())
-                .fix()
-                .local_minus_utc(),
-            Zone::Custom(c) => c.offset_at(utc.timestamp()),
+            Zone::Iana(tz) => tz.to_offset(t).seconds(),
+            Zone::Custom(c) => c.offset_at(t.as_second()),
         }
     }
 
     /// The wall time at an instant.
-    pub fn local(&self, utc: DateTime<Utc>) -> NaiveDateTime {
-        utc.naive_utc() + Duration::seconds(self.offset_at(utc) as i64)
+    pub fn local(&self, t: Timestamp) -> Wall {
+        Offset::from_seconds(self.offset_at(t))
+            .unwrap_or(Offset::UTC)
+            .to_datetime(t)
     }
+}
+
+/// A wall time as seconds, as if it were UTC: for arithmetic on wall times.
+pub fn wall_secs(w: Wall) -> i64 {
+    Offset::UTC
+        .to_timestamp(w)
+        .map(|t| t.as_second())
+        .unwrap_or(0)
+}
+
+/// The wall time 'secs' seconds after the epoch, as if in UTC.
+pub fn wall_from_secs(secs: i64) -> Option<Wall> {
+    Timestamp::from_second(secs)
+        .ok()
+        .map(|t| Offset::UTC.to_datetime(t))
+}
+
+/// Days since the epoch.
+pub fn date_days(d: Date) -> i64 {
+    wall_secs(d.to_datetime(Time::midnight())).div_euclid(86_400)
+}
+
+/// The date 'n' days after 'd'.
+pub fn add_days(d: Date, n: i64) -> Option<Date> {
+    let secs = wall_secs(d.to_datetime(Time::midnight())).checked_add(n.checked_mul(86_400)?)?;
+    wall_from_secs(secs).map(|w| w.date())
 }
 
 /// A zone defined by a feed's VTIMEZONE: its transitions, worked out once for the years around the
 /// window.
 #[derive(Debug)]
 pub struct Custom {
-    /// (instant, UTC offset from then on), sorted.
+    /// (instant in seconds, UTC offset from then on), sorted.
     transitions: Vec<(i64, i32)>,
     initial: i32,
 }
@@ -76,10 +105,10 @@ pub struct Custom {
 const MAX_TRANSITIONS: u16 = 400;
 
 impl Custom {
-    /// Build from a VTIMEZONE, with transitions up to the year 'until'.
-    pub fn from_vtimezone(vtz: &Comp, until: NaiveDateTime) -> Option<Custom> {
+    /// Build from a VTIMEZONE, with transitions up to 'until'.
+    pub fn from_vtimezone(vtz: &Comp, until: Wall) -> Option<Custom> {
         let mut transitions = Vec::new();
-        let mut first: Option<(NaiveDateTime, i32)> = None;
+        let mut first: Option<(Wall, i32)> = None;
         for obs in vtz
             .children
             .iter()
@@ -116,12 +145,7 @@ impl Custom {
                         .take(MAX_TRANSITIONS as usize),
                 );
             }
-            transitions.extend(onsets.into_iter().map(|t| {
-                (
-                    (t - Duration::seconds(from as i64)).and_utc().timestamp(),
-                    to,
-                )
-            }));
+            transitions.extend(onsets.into_iter().map(|t| (wall_secs(t) - from as i64, to)));
         }
         transitions.sort();
         let initial = first.map(|(_, f)| f)?;
@@ -138,28 +162,24 @@ impl Custom {
         }
     }
 
-    fn to_utc(&self, local: NaiveDateTime) -> DateTime<Utc> {
-        let as_utc = local.and_utc().timestamp();
+    fn to_utc(&self, local: Wall) -> Timestamp {
+        let as_utc = wall_secs(local);
         // Try the offsets in force around that wall time; prefer one that round-trips (the first
         // instant in an overlap), else the offset before a gap.
         let before = self.offset_at(as_utc - 2 * 86_400);
-        let mut candidates = vec![
+        let mut best: Option<i64> = None;
+        for off in [
             self.offset_at(as_utc - 86_400),
             self.offset_at(as_utc),
             self.offset_at(as_utc + 86_400),
-        ];
-        candidates.dedup();
-        let mut best: Option<i64> = None;
-        for off in candidates {
+        ] {
             let ts = as_utc - off as i64;
             if self.offset_at(ts) == off {
                 best = Some(best.map_or(ts, |b| b.min(ts)));
             }
         }
-        let ts = best.unwrap_or(as_utc - before as i64);
-        Utc.timestamp_opt(ts, 0)
-            .single()
-            .unwrap_or_else(|| Utc.from_utc_datetime(&local))
+        Timestamp::from_second(best.unwrap_or(as_utc - before as i64))
+            .unwrap_or(Timestamp::UNIX_EPOCH)
     }
 }
 
@@ -235,9 +255,43 @@ fn windows(name: &str) -> Option<&'static str> {
     MAP.iter().find(|(w, _)| *w == name).map(|(_, i)| *i)
 }
 
+fn digits(v: &str, r: std::ops::Range<usize>) -> Option<i16> {
+    let s = v.get(r)?;
+    s.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| s.parse().ok())?
+}
+
+/// A DATE: YYYYMMDD.
+pub fn parse_date(v: &str) -> Option<Date> {
+    let v = v.trim();
+    if v.len() != 8 {
+        return None;
+    }
+    Date::new(
+        digits(v, 0..4)?,
+        digits(v, 4..6)? as i8,
+        digits(v, 6..8)? as i8,
+    )
+    .ok()
+}
+
 /// A local DATE-TIME without a zone: YYYYMMDDTHHMMSS (a trailing Z is ignored here).
-pub fn parse_local(v: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(v.trim().trim_end_matches('Z'), "%Y%m%dT%H%M%S").ok()
+pub fn parse_local(v: &str) -> Option<Wall> {
+    let v = v.trim().trim_end_matches('Z');
+    if v.len() != 15 || v.as_bytes()[8] != b'T' {
+        return None;
+    }
+    let d = parse_date(&v[..8])?;
+    // A leap second (60) is read as 59.
+    let t = Time::new(
+        digits(v, 9..11)? as i8,
+        digits(v, 11..13)? as i8,
+        (digits(v, 13..15)?.min(59)) as i8,
+        0,
+    )
+    .ok()?;
+    Some(d.to_datetime(t))
 }
 
 /// A UTC offset: +HHMM or +HHMMSS.
@@ -260,7 +314,7 @@ pub fn parse_offset(v: &str) -> Option<i32> {
 mod tests {
     use super::*;
 
-    fn at(s: &str) -> NaiveDateTime {
+    fn at(s: &str) -> Wall {
         parse_local(s).unwrap()
     }
 
@@ -275,7 +329,7 @@ mod tests {
         ] {
             let z = resolve(id, &none, &fb);
             assert!(
-                matches!(z, Zone::Iana(chrono_tz::Tz::Europe__Berlin)),
+                matches!(&z, Zone::Iana(tz) if tz.iana_name() == Some("Europe/Berlin")),
                 "{id}: {z:?}"
             );
         }
@@ -291,16 +345,24 @@ mod tests {
         let berlin = Zone::named("Europe/Berlin").unwrap();
         // Spring forward 2026-03-29 02:00 -> 03:00: 02:30 doesn't exist and means 03:30 CEST (01:30Z).
         assert_eq!(
-            berlin.to_utc(at("20260329T023000")).to_rfc3339(),
-            "2026-03-29T01:30:00+00:00"
+            berlin.to_utc(at("20260329T023000")).to_string(),
+            "2026-03-29T01:30:00Z"
         );
         // Fall back 2026-10-25 03:00 -> 02:00: 02:30 happens twice; the first is 00:30Z.
         assert_eq!(
-            berlin.to_utc(at("20261025T023000")).to_rfc3339(),
-            "2026-10-25T00:30:00+00:00"
+            berlin.to_utc(at("20261025T023000")).to_string(),
+            "2026-10-25T00:30:00Z"
         );
         assert_eq!(parse_offset("+0530"), Some(19_800));
         assert_eq!(parse_offset("-0800"), Some(-28_800));
         assert_eq!(parse_offset("+2500"), None);
+        assert_eq!(parse_local("20261204T090000Z"), Some(at("20261204T090000")));
+        assert!(
+            parse_local("2026120xT090000").is_none() && parse_local("20261304T090000").is_none()
+        );
+        assert_eq!(
+            add_days(parse_date("20261231").unwrap(), 1),
+            parse_date("20270101")
+        );
     }
 }

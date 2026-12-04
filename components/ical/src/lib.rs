@@ -35,11 +35,10 @@ fn cut(s: &str) -> String {
 }
 
 fn fetched(v: &Value) -> Result<Value, String> {
-    let now = v["now"]
+    let now: jiff::Timestamp = v["now"]
         .as_str()
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .ok_or("now is not an RFC 3339 time")?
-        .with_timezone(&chrono::Utc);
+        .and_then(|s| s.parse().ok())
+        .ok_or("now is not an RFC 3339 time")?;
     let s = &v["settings"];
     let zone_name = s["time_zone"]
         .as_str()

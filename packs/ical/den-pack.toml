@@ -13,7 +13,7 @@ name = "iCal feeds"
 provides = ["calendar"]
 source = "component"
 component = "ical.wasm"
-component_sha256 = "c22a353d73954be129c2ac4ba63529c2694cde61b882a356269ff107315d78f7"
+component_sha256 = "ec32a2f61a2628d59bcc774ef908438727b9763638eb7ecaf82cd60a260c762e"
 poll = { settings = ["feeds"], every_secs = 900 }
 
 [[integrations.settings]]

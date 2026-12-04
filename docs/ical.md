@@ -50,8 +50,9 @@ stalls or crashes Den Dash:
 | Components in one feed | 50 000 |
 | Properties in one component | 300 |
 | A rule's text | 500 bytes |
-| Rules more frequent than daily (`HOURLY`, `MINUTELY`, `SECONDLY`) | refused: the event shows once |
-| Steps one rule may take from its start | 50 000 (a daily rule starting before about 1890 shows nothing) |
+| Rules more frequent than daily (`HOURLY`, `MINUTELY`, `SECONDLY`), or with parts this reader doesn't know | refused: the event shows once |
+| Times of day one rule makes per day (`BYHOUR` × `BYMINUTE` × `BYSECOND`) | 100 |
+| Steps one rule may take | 50 000 (a rule without `COUNT` starts at the window, however long ago it began; one with `COUNT` is counted from its start) |
 | Steps all the rules in one feed may take | 2 000 000 |
 | Instances of one event in the window | 500 |
 | `EXDATE` and `RDATE` values per event | 1000 |
@@ -62,5 +63,5 @@ The component also runs under the sandbox's limits for each call: 5 seconds and 
 
 ## The component
 
-Its source is `components/ical` in this repository. It is built by `components/build.sh ical`, shipped prebuilt as
+Its source is `components/ical` in this repository. Recurrence rules are expanded by its own bounded reader of RFC 5545 (`FREQ` daily to yearly, `INTERVAL`, `COUNT`, `UNTIL`, `BYMONTH`, `BYWEEKNO`, `BYYEARDAY`, `BYMONTHDAY`, `BYDAY` with ordinals, `BYHOUR`, `BYMINUTE`, `BYSECOND`, `BYSETPOS`, `WKST`), and time zones come from the IANA database bundled with [jiff](https://crates.io/crates/jiff). It is built by `components/build.sh ical`, shipped prebuilt as
 `packs/ical/ical.wasm` and pinned in `packs/ical/den-pack.toml` by its SHA-256. CI rebuilds it and checks it matches.
