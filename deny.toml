@@ -6,7 +6,17 @@ all-features = true
 [advisories]
 # Any RustSec advisory that affects a dependency fails the check. An exception goes in `ignore`
 # with the advisory id, the reason it doesn't apply, and when to look again.
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0574", reason = "heapless 0.8 via faster-hex 0.10 (gix-hash); faster-hex uses it only without its alloc feature, and gix enables std, so no heapless code is compiled in (checked: no heapless symbols in the binary). Fixed in heapless 0.9.4, reached through gix 0.91, which needs Rust 1.95; revisit when the MSRV moves." },
+    { id = "RUSTSEC-2026-0575", reason = "heapless 0.8 via faster-hex 0.10 (gix-hash); faster-hex uses it only without its alloc feature, and gix enables std, so no heapless code is compiled in (checked: no heapless symbols in the binary). Fixed in heapless 0.9.4, reached through gix 0.91, which needs Rust 1.95; revisit when the MSRV moves." },
+    { id = "RUSTSEC-2026-0576", reason = "heapless 0.8 via faster-hex 0.10 (gix-hash); faster-hex uses it only without its alloc feature, and gix enables std, so no heapless code is compiled in (checked: no heapless symbols in the binary). Fixed in heapless 0.9.4, reached through gix 0.91, which needs Rust 1.95; revisit when the MSRV moves." },
+    { id = "RUSTSEC-2026-0577", reason = "heapless 0.8 via faster-hex 0.10 (gix-hash); faster-hex uses it only without its alloc feature, and gix enables std, so no heapless code is compiled in (checked: no heapless symbols in the binary). Fixed in heapless 0.9.4, reached through gix 0.91, which needs Rust 1.95; revisit when the MSRV moves." },
+    { id = "RUSTSEC-2026-0578", reason = "heapless 0.8 via faster-hex 0.10 (gix-hash); faster-hex uses it only without its alloc feature, and gix enables std, so no heapless code is compiled in (checked: no heapless symbols in the binary). Fixed in heapless 0.9.4, reached through gix 0.91, which needs Rust 1.95; revisit when the MSRV moves." },
+    { id = "RUSTSEC-2026-0579", reason = "heapless 0.8 via faster-hex 0.10 (gix-hash); faster-hex uses it only without its alloc feature, and gix enables std, so no heapless code is compiled in (checked: no heapless symbols in the binary). Fixed in heapless 0.9.4, reached through gix 0.91, which needs Rust 1.95; revisit when the MSRV moves." },
+    { id = "RUSTSEC-2026-0580", reason = "heapless 0.8 via faster-hex 0.10 (gix-hash); faster-hex uses it only without its alloc feature, and gix enables std, so no heapless code is compiled in (checked: no heapless symbols in the binary). Fixed in heapless 0.9.4, reached through gix 0.91, which needs Rust 1.95; revisit when the MSRV moves." },
+    { id = "RUSTSEC-2026-0581", reason = "heapless 0.8 via faster-hex 0.10 (gix-hash); faster-hex uses it only without its alloc feature, and gix enables std, so no heapless code is compiled in (checked: no heapless symbols in the binary). Fixed in heapless 0.9.4, reached through gix 0.91, which needs Rust 1.95; revisit when the MSRV moves." },
+    { id = "RUSTSEC-2026-0582", reason = "heapless 0.8 via faster-hex 0.10 (gix-hash); faster-hex uses it only without its alloc feature, and gix enables std, so no heapless code is compiled in (checked: no heapless symbols in the binary). Fixed in heapless 0.9.4, reached through gix 0.91, which needs Rust 1.95; revisit when the MSRV moves." },
+]
 
 [licenses]
 # Permissive licences compatible with Apache-2.0. A new one is a reviewed change to this list.
@@ -21,6 +31,12 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# Mozilla's root certificate list as data. reqwest's rustls support always pulls in
+# rustls-platform-verifier, which uses it on Android and Apple targets only; none of the Linux targets
+# Den Dash ships compile it, and Den Dash passes its own TLS configuration anyway.
+exceptions = [
+    { name = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

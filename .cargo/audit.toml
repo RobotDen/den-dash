@@ -1,0 +1,17 @@
+# cargo audit configuration (CI runs `cargo audit --deny warnings`). Every ignored advisory says why
+# it does not apply and when to look again; deny.toml carries the same list for cargo deny.
+[advisories]
+# heapless 0.8 via faster-hex 0.10 (gix-hash);
+# faster-hex uses it only without its alloc feature, and gix enables std, so no heapless code is compiled in (checked: no heapless symbols in the binary). Fixed in heapless 0.9.4, reached through gix 0.91, which needs Rust 1.95;
+# revisit when the MSRV moves.
+ignore = [
+    "RUSTSEC-2026-0574",
+    "RUSTSEC-2026-0575",
+    "RUSTSEC-2026-0576",
+    "RUSTSEC-2026-0577",
+    "RUSTSEC-2026-0578",
+    "RUSTSEC-2026-0579",
+    "RUSTSEC-2026-0580",
+    "RUSTSEC-2026-0581",
+    "RUSTSEC-2026-0582",
+]
