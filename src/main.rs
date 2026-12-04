@@ -210,7 +210,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                         continue;
                     }
                 };
-                state.integrations.poll_due(&reg, &bindings).await;
+                state.integrations.poll_due(&reg, &bindings);
             }
         });
     }

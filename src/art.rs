@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// The largest picture passed on.
 pub const MAX_ART: usize = 2 * 1024 * 1024;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Art {
     /// The media type, from the bytes.
     pub mime: &'static str,

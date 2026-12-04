@@ -152,6 +152,82 @@ async fn new_settings_start_a_fresh_cache() {
     );
 }
 
+/// Fixtures where one address answers only once released, like a slow service.
+struct Slow {
+    fixtures: Fixtures,
+    released: std::sync::atomic::AtomicBool,
+}
+
+const SLOW: &str = "https://slow.example.net/term.ics";
+
+impl Fetch for Slow {
+    fn get<'a>(
+        &'a self,
+        url: &'a str,
+        headers: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = Result<Fetched, String>> + Send + 'a>> {
+        Box::pin(async move {
+            if url == SLOW {
+                while !self.released.load(std::sync::atomic::Ordering::SeqCst) {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            }
+            self.fixtures.get(url, headers).await
+        })
+    }
+}
+
+/// Wait for `ok`, generously: the first poll compiles the component, which is slow on a busy
+/// machine. The test is about order, not speed.
+async fn until(what: &str, mut ok: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while std::time::Instant::now() < deadline {
+        if ok() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_slow_service_does_not_hold_up_the_other_bindings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fx = Fixtures::default();
+    fx.feeds.insert(FAMILY.into(), (200, feed("Family", "")));
+    fx.feeds.insert(SLOW.into(), (200, feed("Slow", "")));
+    let slow_fx = Arc::new(Slow {
+        fixtures: fx,
+        released: false.into(),
+    });
+    let ints = Arc::new(
+        Integrations::new(
+            &tmp.path().join("components"),
+            Path::new(env!("CARGO_BIN_EXE_den-dash")),
+            slow_fx.clone(),
+        )
+        .unwrap(),
+    );
+    let reg = Arc::new(Registry::builtin_only());
+    let fast = binding(FAMILY);
+    let mut slow = binding(SLOW);
+    slow.id = "slow-calendar".into();
+    let both = [slow.clone(), fast.clone()];
+
+    // Both start at once, and poll_due doesn't wait for either.
+    assert_eq!(ints.poll_due(&reg, &both), 2);
+    let has_data = |b: &Binding| ints.read(b).is_some_and(|r| r.data.is_some());
+    until("the fast binding's data", || has_data(&fast)).await;
+    assert!(!has_data(&slow), "the slow one is still being read");
+    // While it is still being read, the slow binding isn't started again (and the fast one isn't
+    // due yet).
+    assert_eq!(ints.poll_due(&reg, &both), 0);
+    slow_fx
+        .released
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    until("the slow binding's data", || has_data(&slow)).await;
+}
+
 #[test]
 fn the_ical_pack_is_built_in_and_its_component_matches_its_pin() {
     let reg = Registry::builtin_only();

@@ -199,6 +199,10 @@ async fn photos_are_listed_and_served_through_the_bound_address_only() {
         ["preview", "thumbnail"],
         "the first size is the default"
     );
+    // Asked again, a picture comes from memory: Immich isn't asked twice.
+    let (status, _, body) = get_media(&app, "/media/family-photos/p-1").await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, PNG));
+    assert_eq!(sizes.lock().unwrap().len(), 2, "served from memory");
     assert_eq!(
         get_media(&app, "/media/family-photos/p-1?size=huge")
             .await

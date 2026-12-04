@@ -39,7 +39,7 @@ use crate::component::{self, Limits};
 use crate::egress::{self, Policy, Refused, Resolve};
 use crate::pack::{self, IntegrationEntry, IntegrationSource, Registry, SettingKind};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
@@ -59,6 +59,19 @@ pub const MAX_STATE_BYTES: usize = 256 * 1024;
 pub const MAX_FETCH_ROUNDS: usize = 2;
 /// The most fetches a component may ask for in one round.
 pub const MAX_ASKED_FETCHES: usize = 32;
+
+/// The most bindings polled at the same time.
+pub const MAX_CONCURRENT_POLLS: usize = 4;
+
+/// A binding being polled: it is taken off [`Integrations::polling`] when the poll ends, however
+/// it ends.
+struct Polling(Arc<Integrations>, String);
+
+impl Drop for Polling {
+    fn drop(&mut self) {
+        self.0.polling().remove(&self.1);
+    }
+}
 
 /// How long to wait before polling again after a poll that failed to run at all.
 const RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -241,6 +254,9 @@ struct Live {
 struct Runtime {
     host: component::Host,
     loaded: Mutex<HashMap<String, Arc<component::Loaded>>>,
+    /// Held while a component is compiled, so bindings polled at the same time don't compile the
+    /// same one twice over each other's files.
+    installing: Mutex<()>,
 }
 
 /// The integrations host: holds every component binding's cache, polls the ones that are due and
@@ -249,6 +265,8 @@ pub struct Integrations {
     runtime: Option<Arc<Runtime>>,
     fetch: Arc<dyn Fetch>,
     live: Mutex<HashMap<String, Live>>,
+    /// The bindings being polled right now (see [`Self::poll_due`]).
+    polling: Mutex<HashSet<String>>,
     /// Resolves the admin-bound (local_url) addresses: connections, local polls and media.
     resolver: Arc<dyn Resolve>,
     socket_timing: crate::integration_socket::Timing,
@@ -272,6 +290,7 @@ impl Integrations {
                 resolver: Arc::new(egress::SystemResolver),
             }),
             live: Mutex::default(),
+            polling: Mutex::default(),
             resolver: Arc::new(egress::SystemResolver),
             socket_timing: Default::default(),
             sockets: Mutex::default(),
@@ -285,9 +304,11 @@ impl Integrations {
             runtime: Some(Arc::new(Runtime {
                 host: component::Host::new(cache_dir, compiler, limits())?,
                 loaded: Mutex::default(),
+                installing: Mutex::default(),
             })),
             fetch,
             live: Mutex::default(),
+            polling: Mutex::default(),
             resolver: Arc::new(egress::SystemResolver),
             socket_timing: Default::default(),
             sockets: Mutex::default(),
@@ -389,29 +410,63 @@ impl Integrations {
         );
     }
 
-    /// Poll every component binding that is due. The server calls this every few seconds.
-    pub async fn poll_due(&self, reg: &Registry, bindings: &[Binding]) {
+    /// Start polling the component bindings that are due, each in its own task, at most
+    /// [`MAX_CONCURRENT_POLLS`] at once, longest waiting first, and return how many were started
+    /// without waiting for them: a slow service delays only its own binding. A binding still being
+    /// polled isn't started again, and each keeps its own interval. The server calls this every
+    /// few seconds.
+    pub fn poll_due(self: &Arc<Self>, reg: &Arc<Registry>, bindings: &[Binding]) -> usize {
         self.hold_connections(reg, bindings);
         // A deleted binding's cache goes with it.
         self.live()
             .retain(|id, _| bindings.iter().any(|b| &b.id == id));
         let now = Instant::now();
-        for b in bindings {
-            let Some(i) = reg.integration(&b.provider) else {
-                continue;
-            };
-            if i.entry.source != IntegrationSource::Component || i.entry.poll.is_none() {
-                continue;
+        // Due bindings, longest waiting first: never polled (or with new settings), then by when
+        // they were due.
+        let mut due: Vec<(Option<Instant>, &Binding)> = {
+            let live = self.live();
+            bindings
+                .iter()
+                .filter(|b| {
+                    reg.integration(&b.provider).is_some_and(|i| {
+                        i.entry.source == IntegrationSource::Component && i.entry.poll.is_some()
+                    })
+                })
+                .filter_map(|b| match live.get(&b.id) {
+                    Some(l) if l.fingerprint == fingerprint(b) => {
+                        (l.next <= now).then_some((Some(l.next), b))
+                    }
+                    _ => Some((None, b)),
+                })
+                .collect()
+        };
+        due.sort_by_key(|(next, _)| *next);
+        let mut started = 0;
+        for (_, b) in due {
+            {
+                let mut polling = self.polling();
+                if polling.len() >= MAX_CONCURRENT_POLLS {
+                    break;
+                }
+                if !polling.insert(b.id.clone()) {
+                    continue;
+                }
             }
-            let due = {
-                let live = self.live();
-                live.get(&b.id)
-                    .is_none_or(|l| l.fingerprint != fingerprint(b) || l.next <= now)
-            };
-            if due && let Err(e) = self.poll(reg, b).await {
-                tracing::warn!("binding {}: {e}", b.id);
-            }
+            let done = Polling(self.clone(), b.id.clone());
+            let (reg, b) = (reg.clone(), b.clone());
+            tokio::spawn(async move {
+                if let Err(e) = done.0.poll(&reg, &b).await {
+                    tracing::warn!("binding {}: {e}", b.id);
+                }
+                drop(done);
+            });
+            started += 1;
         }
+        started
+    }
+
+    fn polling(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.polling.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Poll one binding now: fetch, call the component, check and cache what it returns.
@@ -591,6 +646,9 @@ impl Integrations {
 
     /// Load (compiling once, in its own process) the component a binding's integration names,
     /// after checking its bytes against the manifest's hash.
+    ///
+    /// Call it from an async task or plain sync code, never from inside `spawn_blocking` or a
+    /// `LocalSet`: a first compile runs under `block_in_place`, which panics there.
     fn load(
         &self,
         reg: &Registry,
@@ -612,6 +670,8 @@ impl Integrations {
         // connection component load without all three checks in `connections`: frames on events
         // held to `on_events`, frames from actions held to `on_act`, and action targets pinned to
         // the intent's own parameters with `{params.<name>}` (docs/capabilities.md).
+        // And before installed packs run any component, the paths it may ask the host to fetch
+        // (with the host's auth header) need a declared limit too.
         .ok_or_else(|| format!("{}: only built-in packs run components so far", b.provider))?;
         let want = entry.component_sha256.as_deref().unwrap_or("");
         let have = sha256_hex(bytes);
@@ -621,30 +681,48 @@ impl Integrations {
                 b.provider
             ));
         }
-        if let Some(l) = runtime
-            .loaded
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(&have)
-        {
-            return Ok(l.clone());
-        }
-        let installed = runtime
-            .host
-            .install(bytes)
-            .map_err(|e| format!("{}: {e:#}", b.provider))?;
-        let loaded = Arc::new(
+        let cached = |have: &str| {
             runtime
+                .loaded
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(have)
+                .cloned()
+        };
+        if let Some(l) = cached(&have) {
+            return Ok(l);
+        }
+        // Compiling (in a separate process) and loading block. Off the async workers, so the
+        // first poll after an install or an upgrade can't stall every request; one at a time, so
+        // two bindings don't compile the same component over each other's files.
+        let compile = || {
+            let _installing = runtime.installing.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(l) = cached(&have) {
+                return Ok(l);
+            }
+            let installed = runtime
                 .host
-                .load(&installed.key)
-                .map_err(|e| format!("{}: {e:#}", b.provider))?,
-        );
-        runtime
-            .loaded
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(have, loaded.clone());
-        Ok(loaded)
+                .install(bytes)
+                .map_err(|e| format!("{}: {e:#}", b.provider))?;
+            let loaded = Arc::new(
+                runtime
+                    .host
+                    .load(&installed.key)
+                    .map_err(|e| format!("{}: {e:#}", b.provider))?,
+            );
+            runtime
+                .loaded
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(have.clone(), loaded.clone());
+            Ok(loaded)
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) if rt.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(compile)
+            }
+            _ => compile(),
+        }
     }
 
     /// Open the connections that bindings now need, and close the ones none needs any more.
@@ -807,7 +885,7 @@ fn auth_headers(entry: &IntegrationEntry, b: &Binding) -> Vec<(String, String)> 
 }
 
 /// What makes a binding's cache valid: its provider and settings.
-fn fingerprint(b: &Binding) -> u64 {
+pub(crate) fn fingerprint(b: &Binding) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     b.provider.hash(&mut h);
     Value::Object(b.settings.clone()).to_string().hash(&mut h);
