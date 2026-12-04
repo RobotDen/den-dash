@@ -1,11 +1,14 @@
-use clap::Parser;
+use clap::{Parser, Subcommand};
+use den_dash::pack::{self, Registry, install};
 use den_dash::{fixture, samples, store::Store, web};
+use std::io::{BufRead, IsTerminal, Write};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Den Dash: one binary serving every display in a home or a home lab.
 ///
-/// Every setting can also come from the environment, for containers and Kubernetes.
+/// Every setting can also come from the environment, for containers and Kubernetes. With no
+/// command, Den Dash serves.
 #[derive(Parser, Debug)]
 #[command(version)]
 struct Args {
@@ -14,18 +17,75 @@ struct Args {
     #[arg(long, env = "DEN_DASH_LISTEN", default_value = "127.0.0.1:8080")]
     listen: SocketAddr,
 
-    /// Directory for the database. Created if missing.
-    #[arg(long, env = "DEN_DASH_DATA_DIR", default_value = "den-dash-data")]
+    /// Directory for the database and installed packs. Created if missing.
+    #[arg(
+        long,
+        env = "DEN_DASH_DATA_DIR",
+        default_value = "den-dash-data",
+        global = true
+    )]
     data_dir: PathBuf,
 
     /// Set up a fresh install from this fixture instead of the setup page: a path to a fixture
     /// file, or the name of a built-in sample (sample-household, sample-lab). Ignored once set up.
     #[arg(long, env = "DEN_DASH_FIXTURE")]
     fixture: Option<String>,
+
+    #[command(subcommand)]
+    command: Option<Cmd>,
+}
+
+#[derive(Subcommand, Debug)]
+enum Cmd {
+    /// Install and list packs: themes and cards. Packs are data only; nothing in a pack runs.
+    #[command(subcommand)]
+    Pack(PackCmd),
+    /// Choose the theme every display uses.
+    #[command(subcommand)]
+    Theme(ThemeCmd),
+}
+
+#[derive(Subcommand, Debug)]
+enum PackCmd {
+    /// Install a pack from a public Git repository (https only) at one exact commit.
+    Install {
+        /// The repository's https:// URL.
+        url: String,
+        /// The full 40-character commit id to install. Branch and tag names are not accepted.
+        #[arg(long)]
+        commit: String,
+        /// Install without asking for confirmation.
+        #[arg(long)]
+        yes: bool,
+        /// Replace an installed pack with the same id (for example, to move it to a newer commit).
+        #[arg(long)]
+        replace: bool,
+    },
+    /// List the packs: built in and installed.
+    List,
+}
+
+#[derive(Subcommand, Debug)]
+enum ThemeCmd {
+    /// Use the theme from this pack.
+    Use {
+        /// The id of a pack that provides a theme.
+        pack: String,
+    },
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> std::process::ExitCode {
+    match run().await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Logs go to stderr (coloured only on a terminal); stdout carries just the setup-code line.
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -40,6 +100,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_path = den_dash::store::prepare_data_dir(&args.data_dir)
         .map_err(|e| format!("preparing data directory {}: {e}", args.data_dir.display()))?;
     let store = Store::open(&db_path).map_err(|e| format!("opening {}: {e}", db_path.display()))?;
+    let packs_dir = args.data_dir.join("packs");
+
+    match args.command {
+        Some(Cmd::Pack(cmd)) => return pack_cmd(cmd, &store, &packs_dir),
+        Some(Cmd::Theme(ThemeCmd::Use { pack })) => return theme_use(&pack, &store, &packs_dir),
+        None => {}
+    }
 
     let mut setup_code = None;
     if !store.is_set_up()? {
@@ -66,7 +133,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let state = web::AppState::new(store, setup_code);
+    let state = web::AppState::with_packs(store, setup_code, Some(packs_dir));
     let app = web::router(state);
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
@@ -77,6 +144,134 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     tracing::info!("stopped");
     Ok(())
+}
+
+type CliResult = Result<(), Box<dyn std::error::Error>>;
+
+fn pack_cmd(cmd: PackCmd, store: &Store, packs_dir: &Path) -> CliResult {
+    match cmd {
+        PackCmd::List => {
+            let reg = Registry::load(
+                &store.installed_packs()?,
+                packs_dir,
+                store.active_theme()?.as_deref(),
+            );
+            for p in reg.packs() {
+                let m = &p.manifest;
+                let source = match &p.source {
+                    pack::Source::Builtin => "built in".to_string(),
+                    pack::Source::Git { url, commit } => format!("{url} at {commit}"),
+                };
+                let mut provides = Vec::new();
+                if p.theme.is_some() {
+                    provides.push(if m.id == reg.theme_id() {
+                        "theme (in use)".to_string()
+                    } else {
+                        "theme".to_string()
+                    });
+                }
+                if !p.cards.is_empty() {
+                    provides.push(format!(
+                        "cards: {}",
+                        p.cards.keys().cloned().collect::<Vec<_>>().join(", ")
+                    ));
+                }
+                println!(
+                    "{} {} ({}): {}\n    {source}",
+                    m.id,
+                    m.version,
+                    m.name,
+                    provides.join("; ")
+                );
+            }
+            let listed: Vec<String> = reg.packs().map(|p| p.manifest.id.clone()).collect();
+            for i in store.installed_packs()? {
+                if !listed.contains(&i.id) {
+                    println!(
+                        "{} {}: installed but does not load; see the log",
+                        i.id, i.version
+                    );
+                }
+            }
+            Ok(())
+        }
+        PackCmd::Install {
+            url,
+            commit,
+            yes,
+            replace,
+        } => {
+            let mut confirm = |f: &install::Fetched, previous: Option<&pack::Installed>| {
+                let m = &f.pack.manifest;
+                println!(
+                    "Pack {} ({}), version {}, licence {}",
+                    m.name, m.id, m.version, m.license
+                );
+                println!("  {}", m.description);
+                println!("  from {} at commit {}", f.url, f.commit);
+                if f.pack.theme.is_some() {
+                    println!("  provides a theme");
+                }
+                for c in f.pack.cards.values() {
+                    println!("  provides card {} ({})", c.entry.id, c.entry.name);
+                }
+                for (path, size) in f.files() {
+                    println!("  file {path} ({size} bytes)");
+                }
+                if let Some(old) = previous {
+                    println!(
+                        "  replaces version {} at commit {}",
+                        old.version, old.commit
+                    );
+                }
+                println!("Packs are data only: nothing in this pack runs.");
+                if yes {
+                    return true;
+                }
+                if !std::io::stdin().is_terminal() {
+                    eprintln!("Not installed: pass --yes to install without a terminal.");
+                    return false;
+                }
+                print!("Install it? [y/N] ");
+                let _ = std::io::stdout().flush();
+                let mut answer = String::new();
+                let _ = std::io::stdin().lock().read_line(&mut answer);
+                matches!(answer.trim(), "y" | "Y" | "yes")
+            };
+            let installed = install::install(
+                store,
+                packs_dir,
+                &url,
+                &commit,
+                replace,
+                &install::Options::default(),
+                "cli",
+                &mut confirm,
+            )?;
+            println!(
+                "Installed {} at {}. Running displays pick it up on their next refresh.",
+                installed.id, installed.commit
+            );
+            let reg = Registry::load(&store.installed_packs()?, packs_dir, None);
+            if reg.pack(&installed.id).is_some_and(|p| p.theme.is_some()) {
+                println!("To use its theme: den-dash theme use {}", installed.id);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn theme_use(id: &str, store: &Store, packs_dir: &Path) -> CliResult {
+    let reg = Registry::load(&store.installed_packs()?, packs_dir, None);
+    match reg.pack(id) {
+        Some(p) if p.theme.is_some() => {
+            store.set_active_theme(id, "cli")?;
+            println!("Displays now use the theme from {id}.");
+            Ok(())
+        }
+        Some(_) => Err(format!("pack {id} has no theme").into()),
+        None => Err(format!("there is no pack {id}; see den-dash pack list").into()),
+    }
 }
 
 /// Stop on Ctrl-C, or on SIGTERM as sent by systemd and Kubernetes.

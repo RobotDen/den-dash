@@ -1,0 +1,190 @@
+# Packs
+
+A pack is the lightest kind of Den Dash plugin: a directory of data files with a manifest. Nothing in a pack runs.
+Den Dash reads the files and checks each one before using it. A pack can carry a theme, card templates, or both.
+Logic that a pack can't express belongs in a component (sandboxed WebAssembly) or a connector, which come later.
+
+The two packs inside the binary, [`packs/basic-cards`](../packs/basic-cards) and
+[`packs/sample-theme`](../packs/sample-theme), use exactly this format and go through the same checks. They are the
+best examples to copy.
+
+## The manifest: `den-pack.toml`
+
+The manifest sits at the root of the pack's repository.
+
+```toml
+format = "den-dash/pack@0"
+id = "night"                 # 1 to 64 of a-z, 0-9 and -; unique on an install
+name = "Night"
+version = "1.0.0"
+description = "A dark theme for the hallway at night."
+license = "Apache-2.0"
+
+[theme]                      # optional: a theme
+tokens = "theme/tokens.toml"
+
+[[cards]]                    # optional, repeatable: a card
+id = "greeting"
+name = "Greeting"
+data = "time"                # what Den Dash hands the template: "time" or "list"
+template = "cards/greeting.toml"
+```
+
+- A pack provides a theme, at least one card, or both.
+- File paths are relative and made of plain names, and they end in `.toml`.
+- Unknown fields are refused. So is a `[permissions]` table, because packs have no permissions to ask for.
+- Format `den-dash/pack@0` is a draft. It will change while the project is in milestone 0.
+
+## Themes
+
+A theme is design tokens in two layers: **base** tokens hold raw values, and **semantic** tokens say what each value
+is for. The page and every card are styled through the semantic tokens only. That means a theme can restyle
+everything without touching a card, and a card works in every theme.
+
+```toml
+[base.color]                 # hex colours: #rgb, #rgba, #rrggbb or #rrggbbaa
+paper = "#f4f1ea"
+ink = "#1f2430"
+[base.font]                  # font family names; generic families (system-ui, serif, ...) as is
+body = ["Atkinson Hyperlegible", "system-ui", "sans-serif"]
+[base.spacing]                 # lengths: px, rem or em (or 0)
+s = "0.5rem"
+[base.radius]
+card = "0.6rem"
+[base.motion]                # optional; durations: ms or s
+quick = "150ms"
+
+[semantic]
+background = "color.paper"
+text = "color.ink"
+# ... and the rest of the list below
+```
+
+| Semantic token | Points at | Required |
+|---|---|---|
+| `background`, `surface`, `text`, `muted`, `accent`, `on-accent`, `warning`, `border` | a colour | yes |
+| `font-body`, `font-display` | a font | yes |
+| `gap`, `padding` | a spacing | yes |
+| `radius` | a radius | yes |
+| `motion` | a motion | no |
+
+Each token becomes a CSS custom property: `--dd-base-color-paper` for a base token, `--dd-background` for a semantic one.
+Values must match the grammar shown in the comments above, so a theme can't load anything (no `url()` or
+`@import`), and it can't break out of the style sheet. Font files, art, sounds and a vocabulary file belong to
+themes too (D11), but they come in a later format version.
+
+## Cards
+
+A card's template describes its face as a **view tree** built from Den Dash's own widgets. Den Dash renders the tree
+in the active theme. The same tree is served as JSON at `/api/v0/displays/<display>/scenes/<scene>`, so a client can
+draw it itself.
+
+```toml
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "display", text = "{{ now | time settings.hour_cycle }}" },
+  { type = "text", style = "caption", when = "settings.show_date", text = "{{ now | date }} (UTC)" },
+]
+```
+
+### Widgets
+
+Any widget can take a `when` condition, and it is left out when the condition is false.
+
+| Widget | Fields |
+|---|---|
+| `stack` | `children`; `direction`: `column` (default) or `row` |
+| `text` | `text`; `style`: `display`, `title`, `body` (default) or `caption` |
+| `badge` | `text`; `tone`: `neutral` (default), `accent` or `warning` |
+| `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path) and `empty` (text shown when there is nothing to list) |
+
+Images, charts and buttons with actions (D13) arrive with the integrations that need them.
+
+A layout names a card by its kind. A bare name (`clock`, `list`) means that card from `basic-cards`, and
+`pack-id/card-id` means a card from another pack. An installed pack's cards are loaded, checked and rendered, but
+**placing one on a display waits for the layout editor (D12)**, which arrives with sign-in and write access. Until
+then, layouts come from fixtures, and fixture format v0 names only `clock` and `list`.
+
+### Bindings
+
+Text can contain `{{ path | formatter argument ... }}`.
+
+A path starts with one of these names:
+
+| Name | What it holds |
+|---|---|
+| `card` | `card.id` |
+| `settings` | the card's settings from its layout |
+| `now` | for `data = "time"`: the time now, in UTC (RFC 3339) |
+| `list` | for `data = "list"`: the list named by `settings.list`, with `name` and `items` |
+| `item` | inside a `list` widget's `item` only: the current entry |
+
+A missing value renders as empty text, never as an error.
+
+| Formatter | Does |
+|---|---|
+| `time` | a time as `14:05`, or with the argument `"12h"`, as `2:05 PM` |
+| `date` | a date as `Thursday, 3 December 2026` |
+| `number` | a number, optionally with a number of decimal places |
+| `plural "one" "many"` | the first word for 1, the second otherwise |
+| `truncate n` | at most `n` characters, then an ellipsis |
+| `default "text"` | the text, when the value is missing or empty |
+| `count` | the length of a list |
+
+Arguments are strings in double quotes, numbers, `true`, `false`, or paths.
+
+### Conditions
+
+A `when` condition is one of: `path` (true when the value is set, non-zero and non-empty), `!path`,
+`path == value` or `path != value`. The value is a string, a number, `true` or `false`.
+
+The design decision (D43) names CEL for conditions. The two first-party cards need nothing more than these plain
+comparisons, so CEL is left until scene rules (D34) need it.
+
+### Limits
+
+| Limit | Value |
+|---|---|
+| Nesting depth of a template | 12 levels |
+| Widgets in one rendered card | 1000 |
+| Characters in one rendered text | 2000 |
+| Entries one `list` repeats, whatever its `limit` says | 200 |
+
+## Installing from a Git URL
+
+```sh
+den-dash pack install https://example.com/den-packs/night --commit 0123456789abcdef0123456789abcdef01234567
+```
+
+Den Dash shows what the pack is, what it provides and which files it will store, and asks once before installing.
+Pass `--yes` to skip the question, for example in a script. An install never changes silently. To move an installed
+pack to another commit, run the install again with `--replace`. `den-dash pack list` shows what is installed, and
+`den-dash theme use <id>` chooses the theme. A running server picks the change up on the next page it serves.
+
+A pasted link is untrusted input, so an install is deliberately narrow:
+
+- **Only `https://` URLs, without credentials.** Plain HTTP, SSH, `git://`, local paths and URLs with a user name
+  or token are refused. Redirects are not followed.
+- **One exact commit.** You give the full 40-character commit id; branch and tag names are refused, because what
+  they point to can change after you approved them. Den Dash fetches that one commit with nothing else, and checks
+  that it got exactly that commit. Git checks every object it receives against its id (`transfer.fsckObjects`, with
+  SHA-1 collision detection).
+- **Locked-down Git.** Den Dash runs the system `git` with no user or system configuration, no credential helpers
+  and no prompts. It uses a fresh bare repository and has a time limit. Nothing is checked out, so no hooks, filters,
+  submodules or symbolic links are involved.
+- **Only what the manifest names.** Den Dash reads the manifest and the files it names as plain blobs. Each must be
+  a regular file: a symbolic link or a submodule is refused. Each may be at most 1 MiB, and together at most 4 MiB.
+  Every file is checked (manifest, tokens, templates) before anything is stored.
+- **Stored privately.** The files go to `<data dir>/packs/<id>/<commit>/`, readable by Den Dash's user only. The
+  install is recorded in the database and the event log. An installed pack can't reuse the id of a built-in one.
+- **Nothing runs.** Not at install, and not later.
+
+Not yet covered, and planned for milestone 0 step 6 together with the component tier's limits (D28 to D30):
+
+- refusing a host name that resolves to a private address;
+- a cap on how much the fetch itself may download, beyond the time limit;
+- installing from the browser, which waits for sign-in.
+
+The container image has no `git`, so `den-dash pack install` doesn't work inside it. There, install packs by
+running the binary against the same data directory, until the fetch no longer needs the system `git`.

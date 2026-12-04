@@ -1,0 +1,10 @@
+# A first-party theme pack: design tokens only (D11). Nothing in it runs or loads from the network.
+format = "den-dash/pack@0"
+id = "sample-theme"
+name = "Sample theme"
+version = "0.1.0"
+description = "Warm paper, dark ink and a moss-green accent."
+license = "Apache-2.0"
+
+[theme]
+tokens = "theme/tokens.toml"

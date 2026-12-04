@@ -24,9 +24,24 @@ own page at `/d/<display>`, with its scenes one click apart.
 | Setting | Flag | Environment |
 |---|---|---|
 | Address to listen on; use `0.0.0.0:8080` to reach it from other screens | `--listen` | `DEN_DASH_LISTEN` |
-| Directory for the database | `--data-dir` | `DEN_DASH_DATA_DIR` |
+| Directory for the database and installed packs | `--data-dir` | `DEN_DASH_DATA_DIR` |
 | Set up a fresh install without the setup page, from a fixture file or `sample-household` / `sample-lab` | `--fixture` | `DEN_DASH_FIXTURE` |
 
 `/healthz` and `/readyz` are the liveness and readiness probes. Nothing can be changed after setup yet, and the
 pages and the read-only API at `/api/v0/` have no sign-in: changes arrive together with pairing codes, PINs and
 tokens. Until then, keep the default address or put it on a network you trust.
+
+## Packs
+
+Themes and cards come from packs: directories of data with a `den-pack.toml` manifest, which nothing runs. Two
+ship inside the binary: `basic-cards` (the clock and list cards) and `sample-theme`. Install more from a public Git
+repository, pinned to a full commit id, and choose a theme:
+
+```sh
+den-dash pack install https://example.com/den-packs/night --commit <40-character commit id>
+den-dash pack list
+den-dash theme use night
+```
+
+Installing needs `git` on the machine; the server itself does not. The format, the template language and what an
+install checks are in [docs/packs.md](docs/packs.md).
