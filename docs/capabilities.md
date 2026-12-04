@@ -89,6 +89,8 @@ capability but `status` with the invented sample household's data, and its `lab`
 the invented sample lab's machines, agents and jobs. An install started from a sample is bound to them from the start.
 The built-in `ical` pack's `feeds` integration provides calendars from iCal addresses ([iCal](ical.md)), and the `immich`
 pack's `photos` integration provides photos from an Immich server on the home network ([Immich](immich.md)).
+The built-in `json-feed` pack's `public` integration provides any capability from an address that answers with its data
+as JSON ([JSON feeds](json-feed.md)).
 
 ## Component integrations
 
@@ -111,7 +113,9 @@ auth = { setting = "token", header = "Authorization", prefix = "Bearer " }   # o
 - **Fetching.** Each setting `poll` names holds one or more `https://` addresses with host names, separated by spaces
   (at most 10). Every fetch goes through the egress layer: https only, **that address's own host and nothing else**
   (a redirect off it is refused), public addresses only (every resolved address is checked, in every spelling), at
-  most 8 MiB, within 20 seconds. An `auth` header goes only to the host the request started at.
+  most 8 MiB, within 20 seconds. An `auth` header goes only to the host the request started at. **An `auth` setting
+  may be optional:** when the admin leaves it empty, the host sends no header at all (not an empty one), so one
+  integration can serve addresses with and without a token.
 - **Addresses can be secrets.** A calendar's private address works like a password, so a polled setting can be
   `kind = "secret"`. Addresses are never logged, shown or passed to the component's error messages: a failure says
   which setting and position failed ("feed 2: HTTP 404"), and why, in fixed words.
