@@ -1,0 +1,22 @@
+# A first-party pack with one connector: any program that can send an HTTP request can feed a
+# capability, by pushing its data as JSON (see docs/push.md). Nothing runs inside the portal.
+format = "den-dash/pack@0"
+id = "push"
+name = "Push"
+version = "0.1.0"
+description = "Data pushed in over HTTP by a program you run: a status script, a home-automation rule, a CI job."
+license = "Apache-2.0"
+
+[[integrations]]
+id = "webhook"
+name = "Pushed data (webhook)"
+provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "calendar", "photos", "media_player", "status"]
+source = "connector"
+push_secret = "secret"
+
+[[integrations.settings]]
+key = "secret"
+label = "Push secret"
+kind = "secret"
+required = true
+help = "At least 32 characters, random (for example: openssl rand -hex 32). The program pushing data sends it as a bearer token or signs with it."

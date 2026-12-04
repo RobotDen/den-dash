@@ -179,6 +179,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v0/packs", get(api_packs))
         .merge(crate::settings::routes())
         .merge(crate::intent_web::routes())
+        .merge(crate::push::routes())
         .with_state(state)
 }
 
@@ -521,7 +522,7 @@ fn capability_data(
     };
     let (data, source) = match &binding {
         None => (serde_json::Value::Null, provider::source_json(None, None)),
-        Some(b) if is_component(reg, b) => live_data(ints, b),
+        Some(b) if is_live(reg, b) => live_data(ints, b),
         Some(b) => match provider::read(reg, b) {
             Ok(d) => (
                 serde_json::to_value(d).unwrap_or_default(),
@@ -542,9 +543,15 @@ fn capability_data(
     Ok(serde_json::Value::Object(out))
 }
 
-fn is_component(reg: &Registry, b: &crate::capability::Binding) -> bool {
-    reg.integration(&b.provider)
-        .is_some_and(|i| i.entry.source == pack::IntegrationSource::Component)
+/// Whether a binding's data comes from the integrations host's cache: a component's (polled or
+/// connected), or a connector's (pushed).
+fn is_live(reg: &Registry, b: &crate::capability::Binding) -> bool {
+    reg.integration(&b.provider).is_some_and(|i| {
+        matches!(
+            i.entry.source,
+            pack::IntegrationSource::Component | pack::IntegrationSource::Connector
+        )
+    })
 }
 
 /// A component binding's data comes from the integrations host's cache, never from a call made

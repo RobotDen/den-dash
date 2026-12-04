@@ -250,6 +250,25 @@ impl Integrations {
         (l.fingerprint == fingerprint(b)).then(|| l.read.clone())
     }
 
+    /// Keep data a connector pushed for a binding (see [`crate::push`]): already checked against
+    /// the binding's capability. It is held in memory with the binding's settings, like polled
+    /// data, so changing the push secret drops it; a restart starts empty until the next push.
+    pub fn accept_push(&self, b: &Binding, data: Data) {
+        self.live().insert(
+            b.id.clone(),
+            Live {
+                fingerprint: fingerprint(b),
+                next: Instant::now(),
+                state: Value::Null,
+                read: Read {
+                    data: Some(data),
+                    updated: Some(now_rfc3339()),
+                    error: None,
+                },
+            },
+        );
+    }
+
     /// Poll every component binding that is due. The server calls this every few seconds.
     pub async fn poll_due(&self, reg: &Registry, bindings: &[Binding]) {
         self.hold_connections(reg, bindings);
