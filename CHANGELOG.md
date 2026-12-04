@@ -9,6 +9,8 @@ checks all three.
 
 ### Added
 
+- A `local_url` setting can name an MQTT broker: `mqtt://` or `mqtts://` (ports 1883 and 8883 by default), held to the
+  same rules as any bound address.
 - JSON feeds on the house network: the `json-feed` pack's `local` integration polls a `local_url` address every 15
   seconds.
 - Displays for real (docs/displays.md):

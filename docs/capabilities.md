@@ -241,7 +241,8 @@ The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistan
 - **A `local_url` setting is the one way to reach the house network.** Integrations otherwise reach only public
   addresses over https. A service at home (a music server, a home-automation hub, a photo library) usually has a
   private address, so its integration declares its address as `kind = "local_url"`, and the admin fills it in. Den
-  Dash then connects to exactly that scheme (`http`, `https`, `ws` or `wss`), host and port, and nothing else
+  Dash then connects to exactly that scheme (`http`, `https`, `ws` or `wss`, or `mqtt` or `mqtts` for an MQTT broker,
+  which takes no path), host and port, and nothing else
   private:
   - a redirect elsewhere is refused;
   - the name is resolved and checked again before every connection;
