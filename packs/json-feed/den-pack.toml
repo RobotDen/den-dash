@@ -2,7 +2,7 @@ format = "den-dash/pack@0"
 id = "json-feed"
 name = "JSON feed"
 version = "0.1.0"
-description = "Any capability from an https address that answers with its data as JSON: a status page, a small script's HTTP server."
+description = "Any capability from an address that answers with its data as JSON: a status page, a small script's HTTP server, a service on the house network."
 license = "Apache-2.0"
 
 # A component integration (D3) that polls one address. The answer must already be the
@@ -25,6 +25,29 @@ label = "Address"
 kind = "url"
 required = true
 help = "An https:// address on the internet that answers with this capability's data as JSON."
+
+[[integrations.settings]]
+key = "token"
+label = "Token"
+kind = "secret"
+help = "Optional. Sent as a bearer token with every request; kept secret and never shown again."
+
+[[integrations]]
+id = "local"
+name = "JSON feed (house network)"
+provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "calendar", "photos", "media_player", "status"]
+source = "component"
+component = "json-feed.wasm"
+component_sha256 = "b5bc3b8bf89fbba9327e9958efcd3609590fcf18e4c2038ee35cc1fda2864253"
+poll = { settings = ["address"], every_secs = 15 }
+auth = { setting = "token", header = "authorization", prefix = "Bearer " }
+
+[[integrations.settings]]
+key = "address"
+label = "Address"
+kind = "local_url"
+required = true
+help = "Where it answers on your network, including its path but no ?query, like http://192.0.2.30:8000/status.json. Den Dash reaches exactly this scheme, host and port and nothing else on your network."
 
 [[integrations.settings]]
 key = "token"

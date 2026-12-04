@@ -103,3 +103,74 @@ async fn a_polled_feed_becomes_the_binding_s_data_and_the_token_stays_host_side(
     ints2.poll(&reg, &binding(None)).await.unwrap();
     assert!(stub2.asked.lock().unwrap()[0].1.is_empty());
 }
+
+// --- On the house network: a local_url address, through LocalEndpoint ---------------------------
+
+use den_dash::egress::Resolve;
+use std::net::SocketAddr;
+
+/// Points every name at this machine, where the test's server listens.
+struct Loopback;
+
+impl Resolve for Loopback {
+    fn resolve(&self, _host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+        Ok(vec![SocketAddr::from(([127, 0, 0, 1], port))])
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_feed_on_the_house_network_is_polled_through_the_bound_address() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let s = seen.clone();
+    let app = axum::Router::new().route(
+        "/status.json",
+        axum::routing::get(move |headers: axum::http::HeaderMap| {
+            let s = s.clone();
+            async move {
+                let auth = headers
+                    .get("authorization")
+                    .map(|v| v.to_str().unwrap().to_string())
+                    .unwrap_or_default();
+                s.lock().unwrap().push(auth);
+                STATUS
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ints = Integrations::new(
+        &tmp.path().join("components"),
+        Path::new(env!("CARGO_BIN_EXE_den-dash")),
+        Arc::new(den_dash::integration_host::Egress {
+            resolver: Arc::new(Loopback),
+        }),
+    )
+    .unwrap()
+    .with_resolver(Arc::new(Loopback));
+    let reg = Registry::builtin_only();
+    let mut settings = serde_json::Map::new();
+    settings.insert(
+        "address".into(),
+        format!("http://lab-box.example:{port}/status.json").into(),
+    );
+    settings.insert("token".into(), TOKEN.into());
+    let b = Binding {
+        id: "lab-local".into(),
+        capability: Capability::Status,
+        provider: "json-feed/local".into(),
+        label: "Lab".into(),
+        settings,
+        is_default: true,
+        secret_keys: vec!["token".into()],
+    };
+    ints.poll(&reg, &b).await.unwrap();
+    let v = serde_json::to_value(ints.read(&b).unwrap().data.unwrap()).unwrap();
+    assert_eq!(v["items"][0]["detail"], "Invented job");
+    assert_eq!(*seen.lock().unwrap(), [format!("Bearer {TOKEN}")]);
+    // A house-network feed may be polled every 15 seconds, not just every minute.
+    let entry = &reg.integration("json-feed/local").unwrap().entry;
+    assert_eq!(den_dash::integration_host::min_poll_secs(entry), 15);
+}
