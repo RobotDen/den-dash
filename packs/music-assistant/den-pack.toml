@@ -27,13 +27,15 @@ on_events = [
   { command = "players/all" },
 ]
 
-# Each action may send only the command it names. (The gate does not pin the target player yet.)
+# Each action may send only the command it names, to the player it names ({params.<name>} must equal
+# that parameter). Action patterns are closed, so every field of the frame is named here; the
+# command's message_id is the component's own counter.
 [integrations.connection.on_act]
-"media_player.play" = [{ command = "players/cmd/play" }]
-"media_player.pause" = [{ command = "players/cmd/pause" }]
-"media_player.next" = [{ command = "players/cmd/next" }]
-"media_player.previous" = [{ command = "players/cmd/previous" }]
-"media_player.set_volume" = [{ command = "players/cmd/volume_set" }]
+"media_player.play" = [{ message_id = "{any}", command = "players/cmd/play", "args.player_id" = "{params.player}" }]
+"media_player.pause" = [{ message_id = "{any}", command = "players/cmd/pause", "args.player_id" = "{params.player}" }]
+"media_player.next" = [{ message_id = "{any}", command = "players/cmd/next", "args.player_id" = "{params.player}" }]
+"media_player.previous" = [{ message_id = "{any}", command = "players/cmd/previous", "args.player_id" = "{params.player}" }]
+"media_player.set_volume" = [{ message_id = "{any}", command = "players/cmd/volume_set", "args.player_id" = "{params.player}", "args.volume_level" = "{params.volume}" }]
 
 [[integrations.settings]]
 key = "address"
