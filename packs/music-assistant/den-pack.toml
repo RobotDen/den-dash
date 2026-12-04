@@ -1,0 +1,26 @@
+format = "den-dash/pack@0"
+id = "music-assistant"
+name = "Music Assistant"
+version = "0.1.0"
+description = "What each player is playing, with play, pause, next, previous and volume, from a Music Assistant server on the house network, kept up to date live."
+license = "Apache-2.0"
+
+# A component integration (D3) that holds a connection: the portal keeps one WebSocket to the
+# Music Assistant server the admin binds and reconnects when it drops. The component, built from
+# components/music-assistant in this repository, turns the server's messages into media player
+# data and media intents into commands; it never sees the socket.
+[[integrations]]
+id = "server"
+name = "Music Assistant"
+provides = ["media_player"]
+source = "component"
+component = "music-assistant.wasm"
+component_sha256 = "a89ee99eae5b76bbc9cb7788a3557c00f45dd600d0ddaaa70020cbd401d5574a"
+connection = { kind = "websocket", setting = "address", path = "/ws" }
+
+[[integrations.settings]]
+key = "address"
+label = "Music Assistant address"
+kind = "local_url"
+required = true
+help = "Where Music Assistant answers on your network, like http://192.0.2.20:8095 (its default port is 8095). Den Dash connects to exactly this address and nothing else on your network."
