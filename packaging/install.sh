@@ -49,10 +49,7 @@ case "$(uname -m)" in
 esac
 ASSET="den-dash-${TARGET}.tar.gz"
 
-PROTO='=https'                  # the release is only ever fetched over https
-if [ -n "$BASE_URL" ]; then
-  PROTO='=https,http,file'        # an explicit --base-url may be a local mirror or test server
-else
+if [ -z "$BASE_URL" ]; then
   case "$VERSION" in
     latest) BASE_URL="${REPO_URL}/releases/latest/download" ;;
     v*) BASE_URL="${REPO_URL}/releases/download/${VERSION}" ;;
@@ -60,17 +57,19 @@ else
   esac
 fi
 
+# The protocol comes from the URL and holds for every redirect too: an https download can never be
+# redirected to plain http. Plain http or file:// only when --base-url names one explicitly.
+case "$BASE_URL" in
+  https://*) PROTO='=https' ;;
+  http://*) PROTO='=http'; say "warning: downloading over plain http from --base-url" ;;
+  file://*) PROTO='=file' ;;
+  *) die "--base-url must start with https://, http:// or file://" ;;
+esac
+
 # --- tools ------------------------------------------------------------------------------------------
-if command -v curl >/dev/null 2>&1; then
-  fetch() { curl -fsSL --proto "$PROTO" -o "$2" "$1"; }
-elif command -v wget >/dev/null 2>&1; then
-  fetch() {
-    case "$1" in https://*) ;; *) [ "$PROTO" != '=https' ] || die "refusing a non-https download: $1" ;; esac
-    wget -q -O "$2" "$1"
-  }
-else
-  die "needs curl or wget"
-fi
+# curl only: it can hold redirects to the same protocol policy (wget cannot).
+command -v curl >/dev/null 2>&1 || die "needs curl"
+fetch() { curl -fsSL --proto "$PROTO" --proto-redir "$PROTO" -o "$2" "$1"; }
 if command -v sha256sum >/dev/null 2>&1; then
   sha256() { sha256sum "$1" | cut -d' ' -f1; }
 elif command -v shasum >/dev/null 2>&1; then

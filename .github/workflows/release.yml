@@ -125,6 +125,8 @@ jobs:
           sh packaging/install.sh --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/prefix" --no-service | tee out.txt
           "$RUNNER_TEMP/prefix/bin/den-dash" --version
           if grep -qiF "$(hostname)" out.txt; then echo "installer output names the host" >&2; exit 1; fi
+      - name: An https download redirected to plain http is refused
+        run: bash .github/scripts/test-installer-tls.sh rel
       - name: A tampered download is refused
         run: |
           mkdir bad && cp rel/den-dash-*.tar.gz bad/

@@ -15,7 +15,7 @@ you choose otherwise; open it to your network only if you trust everyone on it.
 curl -fsSL https://github.com/RobotDen/den-dash/releases/latest/download/install.sh | sh
 ```
 
-It downloads the binary for this machine, checks it against the release's `SHA256SUMS`, installs it as
+It needs `curl`. It downloads the binary for this machine over https only (redirects included), checks it against the release's `SHA256SUMS`, installs it as
 `/usr/local/bin/den-dash`, and registers a `den-dash` systemd service (with `sudo` when not run as root). The
 service runs as an unprivileged dynamic user and keeps its database in `/var/lib/den-dash`.
 
