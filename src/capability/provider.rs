@@ -47,7 +47,8 @@ pub fn read(reg: &Registry, b: &Binding) -> Result<Data, String> {
     }
 }
 
-/// What a card's template sees under `source`.
+/// What a card's template sees under `source`. Display pages are public, so a failure shows as a
+/// fixed message; its detail goes to the log only.
 pub fn source_json(b: Option<&Binding>, error: Option<&str>) -> serde_json::Value {
     match (b, error) {
         (None, _) => serde_json::json!({ "connected": false }),
@@ -56,7 +57,7 @@ pub fn source_json(b: Option<&Binding>, error: Option<&str>) -> serde_json::Valu
             "binding": b.id,
             "label": b.label,
             "provider": b.provider,
-            "error": err,
+            "error": err.map(|_| "unavailable"),
         }),
     }
 }

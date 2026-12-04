@@ -222,7 +222,18 @@ fn date(what: &str, s: &str) -> Result<(), String> {
 }
 
 fn portal_path(what: &str, s: &str) -> Result<(), String> {
-    if s.starts_with('/') && !s.starts_with("//") && !s.contains(['\\', ':']) && s.len() <= 500 {
+    // Browsers drop tabs and line breaks from addresses, so "/<tab>/elsewhere.example" would turn
+    // into "//elsewhere.example": control characters and whitespace are refused, as are encoded
+    // slashes and backslashes.
+    let lower = s.to_ascii_lowercase();
+    if s.starts_with('/')
+        && !s.starts_with("//")
+        && !s.contains(['\\', ':'])
+        && !s.contains(|c: char| c.is_control() || c.is_whitespace())
+        && !lower.contains("%2f")
+        && !lower.contains("%5c")
+        && s.len() <= 500
+    {
         Ok(())
     } else {
         Err(format!(
@@ -594,6 +605,28 @@ mod tests {
             Capability::MediaPlayer,
             json!({ "players": [{ "id": "p", "name": "P", "state": "idle", "art_url": "//example.com/a.png" }] }),
             "path on the portal",
+        );
+        // Browsers drop tabs and line breaks, which would turn these into another host's address.
+        for sneaky in [
+            "/\t/x.example/a.png",
+            "/\n/x.example/a.png",
+            "/\r/x.example/a.png",
+            "/ /x.example/a.png",
+            "/%2F/x.example/a.png",
+            "/%5cx.example/a.png",
+        ] {
+            bad(
+                Capability::Photos,
+                json!({ "photos": [{ "id": "p", "width": 1, "height": 1, "url": sneaky }] }),
+                "path on the portal",
+            );
+        }
+        assert!(
+            Data::parse(
+                Capability::Photos,
+                json!({ "photos": [{ "id": "p", "width": 1, "height": 1, "url": "/media/photos/p1.jpg" }] })
+            )
+            .is_ok()
         );
         bad(
             Capability::Timers,

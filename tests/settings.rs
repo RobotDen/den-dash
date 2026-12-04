@@ -383,6 +383,18 @@ required = true
 key = "token"
 label = "Access token"
 kind = "secret"
+
+[[integrations]]
+id = "other"
+name = "Other weather"
+provides = ["weather"]
+source = "static"
+data = "data/weather.toml"
+
+[[integrations.settings]]
+key = "token"
+label = "Access token"
+kind = "secret"
 "#,
     )
     .unwrap();
@@ -462,4 +474,25 @@ kind = "secret"
     let r = send(&app, post("/settings/bind", Some(&cookie), missing, None)).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert!(r.body.contains("required"));
+
+    // An edit that names another provider (with a secret of the same key) is refused: the stored
+    // secret was typed for the first provider and is never handed to another.
+    let other = "capability=weather&provider=weather-hub%2Fother&id=hub-weather&label=Hub&editing=1&s_token=";
+    let r = send(&app, post("/settings/bind", Some(&cookie), other, None)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("keeps its provider"), "{}", r.body);
+    let still = st.store.binding("hub-weather").unwrap().unwrap();
+    assert_eq!(still.provider, "weather-hub/hub");
+    assert_eq!(still.settings["token"].as_str(), Some(TOKEN));
+    // A new binding for the other provider starts without any secret.
+    let fresh =
+        "capability=weather&provider=weather-hub%2Fother&id=other-weather&label=Other&s_token=";
+    assert_eq!(
+        send(&app, post("/settings/bind", Some(&cookie), fresh, None))
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+    let o = st.store.binding("other-weather").unwrap().unwrap();
+    assert!(o.settings.get("token").is_none());
 }

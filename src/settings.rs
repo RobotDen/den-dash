@@ -70,7 +70,9 @@ fn signed_in(st: &AppState, headers: &HeaderMap) -> Result<bool, StoreError> {
 }
 
 /// A change must come from this site: if the browser says where the form came from, it must be
-/// this host. (The session cookie is `SameSite=Strict` as well.)
+/// this host. A request that names no origin at all is accepted on purpose: browsers send `Origin`
+/// on every form `POST`, so such a request comes from a non-browser client, and the session cookie
+/// is `SameSite=Strict`, so a cross-site page can't make a browser send it anyway.
 fn same_origin(headers: &HeaderMap) -> bool {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
     let origin = headers
@@ -496,8 +498,11 @@ async fn bind_save(
         .iter()
         .filter_map(|(k, v)| k.strip_prefix("s_").map(|k| (k.to_string(), v.clone())))
         .collect();
-    // An empty secret on an edit keeps the stored one.
-    if let Some(old) = existing.as_ref().filter(|_| editing) {
+    // An empty secret on an edit keeps the stored one, from the same provider only.
+    if let Some(old) = existing
+        .as_ref()
+        .filter(|b| editing && b.provider == provider)
+    {
         for f in i
             .entry
             .settings
@@ -519,6 +524,12 @@ async fn bind_save(
         Some(format!("There is already a binding {id}."))
     } else if existing.as_ref().is_some_and(|b| b.capability != cap) {
         Some(format!("Binding {id} is for another capability."))
+    } else if editing && existing.as_ref().is_some_and(|b| b.provider != provider) {
+        // A binding keeps its provider, so a secret typed for one provider is never handed to
+        // another by an edit that leaves it empty.
+        Some(format!(
+            "Binding {id} keeps its provider; remove it and bind the capability again to change provider."
+        ))
     } else {
         None
     };
