@@ -10,19 +10,25 @@ use tower::ServiceExt;
 
 const CODE: &str = "ABCDE-FGH23";
 
+/// An admin session the tests sign in with: display pages answer only their paired screens and
+/// the admin (D32). Pairing itself is tested in tests/displays.rs.
+const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 fn app() -> Router {
-    web::router(AppState::new(
-        Store::open_in_memory().unwrap(),
-        Some(CODE.into()),
-    ))
+    let store = Store::open_in_memory().unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    web::router(AppState::new(store, Some(CODE.into())))
+}
+
+fn request(uri: &str) -> Request<Body> {
+    Request::get(uri)
+        .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+        .body(Body::empty())
+        .unwrap()
 }
 
 async fn get(app: &Router, uri: &str) -> (StatusCode, String, Option<String>) {
-    let res = app
-        .clone()
-        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
+    let res = app.clone().oneshot(request(uri)).await.unwrap();
     let status = res.status();
     let location = res
         .headers()
@@ -198,11 +204,7 @@ async fn an_empty_setup_needs_both_names() {
 
 /// Headers and body of a GET.
 async fn get_full(app: &Router, uri: &str) -> (StatusCode, axum::http::HeaderMap, String) {
-    let res = app
-        .clone()
-        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
+    let res = app.clone().oneshot(request(uri)).await.unwrap();
     let status = res.status();
     let headers = res.headers().clone();
     let body = res.into_body().collect().await.unwrap().to_bytes();

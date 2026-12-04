@@ -522,10 +522,19 @@ children = [
     );
 }
 
+/// The admin session the display tests use: display pages answer only paired screens and the
+/// admin (D32). Each test's store gets it with `store.add_admin_session(ADMIN, 3600)`.
+const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 async fn get(app: &axum::Router, uri: &str) -> (StatusCode, String) {
     let res = app
         .clone()
-        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        .oneshot(
+            Request::get(uri)
+                .header(axum::http::header::COOKIE, format!("dd_admin={ADMIN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     let status = res.status();
@@ -541,6 +550,7 @@ async fn a_display_switches_to_an_installed_theme_without_a_restart() {
     store
         .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
         .unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
     let state = web::AppState::with_packs(store, None, Some(packs.clone()));
     let app = web::router(state.clone());
 
@@ -617,6 +627,7 @@ async fn the_scene_api_serves_view_trees_and_theme_tokens() {
     store
         .install_fixture(&fixture::parse(samples::SAMPLE_LAB).unwrap(), "test")
         .unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
     let app = web::router(web::AppState::new(store, None));
     let lab = fixture::parse(samples::SAMPLE_LAB).unwrap();
     let d = &lab.displays[0];

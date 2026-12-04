@@ -50,7 +50,7 @@ pub fn routes() -> Router<Arc<AppState>> {
 
 // --- the session ----------------------------------------------------------------------------------
 
-fn session_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn session_token(headers: &HeaderMap) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -71,7 +71,7 @@ pub(crate) fn signed_in(st: &AppState, headers: &HeaderMap) -> Result<bool, Stor
 
 /// Whether the browser reached Den Dash over https. Den Dash serves plain HTTP itself, so https
 /// means a proxy in front that says so. A forged header can only make the cookie stricter.
-fn over_https(headers: &HeaderMap) -> bool {
+pub(crate) fn over_https(headers: &HeaderMap) -> bool {
     let h = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).unwrap_or("");
     h("x-forwarded-proto")
         .split(',')

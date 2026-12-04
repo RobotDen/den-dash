@@ -213,7 +213,41 @@ CREATE TABLE proposals (
 );
 "#;
 
-const MIGRATIONS: [&str; 5] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
+/// Version 6: displays for real (D32 to D37).
+/// - `display_pairings`: codes shown on unpaired screens, stored hashed with the hash of the
+///   browser's pairing token; an admin's approval marks one, and the screen claims it once.
+/// - `display_devices`: paired screens, by the hash of their device token, with how long an
+///   unlock by PIN lasts.
+/// - `displays.pin`: the safe-mode PIN as an Argon2id PHC string; `displays.rules`: the scene
+///   rules (D34) as JSON.
+/// - `bindings.audience`: the roles that may see a binding's data (D37), as a JSON list; NULL
+///   means the capability's default.
+const SCHEMA_V6: &str = r#"
+CREATE TABLE display_pairings (
+    code_hash    TEXT PRIMARY KEY,
+    request_hash TEXT NOT NULL UNIQUE,
+    display      TEXT NOT NULL REFERENCES displays (id),
+    created_at   INTEGER NOT NULL,
+    expires_at   INTEGER NOT NULL,
+    approved_at  INTEGER
+);
+CREATE TABLE display_devices (
+    token_hash     TEXT PRIMARY KEY,
+    display        TEXT NOT NULL REFERENCES displays (id),
+    paired_at      INTEGER NOT NULL,
+    unlocked_until INTEGER NOT NULL DEFAULT 0
+);
+ALTER TABLE displays ADD COLUMN pin TEXT;
+ALTER TABLE displays ADD COLUMN rules TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE bindings ADD COLUMN audience TEXT;
+"#;
+
+const MIGRATIONS: [&str; 6] = [
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
+];
+
+/// The most pairing codes one display may have waiting at once; asking for more drops the oldest.
+pub const MAX_PAIRINGS_PER_DISPLAY: i64 = 5;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -252,6 +286,24 @@ impl From<serde_json::Error> for StoreError {
 }
 
 type Result<T> = std::result::Result<T, StoreError>;
+
+/// Where a screen's pairing stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pairing {
+    /// No waiting pairing matches this screen's token and code (or it expired).
+    Unknown,
+    Waiting,
+    /// An admin approved it; the screen may claim it.
+    Approved,
+}
+
+/// A paired screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    pub display: String,
+    /// Unlocked by PIN right now (D37).
+    pub unlocked: bool,
+}
 
 #[derive(Debug, Serialize)]
 pub struct PersonRow {
@@ -1152,6 +1204,303 @@ impl Store {
         Ok(())
     }
 
+    // --- pairing and paired screens (D32) ------------------------------------------------------
+
+    /// Remember a pairing code shown on an unpaired screen of `display`, by its hash and the hash
+    /// of the browser's pairing token. Expired codes go, and a display keeps at most
+    /// [`MAX_PAIRINGS_PER_DISPLAY`] waiting: the oldest is dropped.
+    pub fn add_pairing(
+        &self,
+        display: &str,
+        code: &str,
+        request: &str,
+        ttl_secs: i64,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let now = now_unix();
+        tx.execute("DELETE FROM display_pairings WHERE expires_at <= ?1", [now])?;
+        tx.execute(
+            "DELETE FROM display_pairings WHERE display = ?1 AND code_hash NOT IN \
+             (SELECT code_hash FROM display_pairings WHERE display = ?1 \
+              ORDER BY created_at DESC, rowid DESC LIMIT ?2)",
+            params![display, MAX_PAIRINGS_PER_DISPLAY - 1],
+        )?;
+        tx.execute(
+            "INSERT INTO display_pairings (code_hash, request_hash, display, created_at, expires_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                sha256_hex(code),
+                sha256_hex(request),
+                display,
+                now,
+                now + ttl_secs
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Where a screen's pairing stands, by its pairing token and the code it was shown.
+    pub fn pairing(&self, display: &str, request: &str, code: &str) -> Result<Pairing> {
+        let row = self
+            .conn()
+            .query_row(
+                "SELECT code_hash, approved_at FROM display_pairings \
+                 WHERE request_hash = ?1 AND display = ?2 AND expires_at > ?3",
+                params![sha256_hex(request), display, now_unix()],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)),
+            )
+            .optional()?;
+        Ok(match row {
+            Some((hash, approved))
+                if constant_time_eq(hash.as_bytes(), sha256_hex(code).as_bytes()) =>
+            {
+                if approved.is_some() {
+                    Pairing::Approved
+                } else {
+                    Pairing::Waiting
+                }
+            }
+            _ => Pairing::Unknown,
+        })
+    }
+
+    /// An admin entered `code` for `display`: approve the waiting pairing it belongs to, if any.
+    /// Each waiting code's hash is compared in constant time. A code approves once.
+    pub fn approve_pairing(&self, display: &str, code: &str, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let want = sha256_hex(code);
+        let waiting: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT code_hash FROM display_pairings \
+                 WHERE display = ?1 AND expires_at > ?2 AND approved_at IS NULL",
+            )?;
+            stmt.query_map(params![display, now_unix()], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        let mut found = None;
+        for h in &waiting {
+            if constant_time_eq(h.as_bytes(), want.as_bytes()) {
+                found = Some(h.clone());
+            }
+        }
+        let Some(hash) = found else {
+            return Ok(false);
+        };
+        tx.execute(
+            "UPDATE display_pairings SET approved_at = ?1 WHERE code_hash = ?2",
+            params![now_unix(), hash],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "display.pairing_approved",
+            display,
+            &serde_json::json!({}),
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// The screen claims an approved pairing: the pairing is used up, and `token` becomes the
+    /// screen's device token. False if there was nothing approved to claim.
+    pub fn claim_pairing(&self, display: &str, request: &str, token: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let used = tx.execute(
+            "DELETE FROM display_pairings WHERE request_hash = ?1 AND display = ?2 \
+             AND approved_at IS NOT NULL AND expires_at > ?3",
+            params![sha256_hex(request), display, now_unix()],
+        )? == 1;
+        if used {
+            tx.execute(
+                "INSERT INTO display_devices (token_hash, display, paired_at) VALUES (?1, ?2, ?3)",
+                params![sha256_hex(token), display, now_unix()],
+            )?;
+            log_event(
+                &tx,
+                "display",
+                "display.paired",
+                display,
+                &serde_json::json!({}),
+            )?;
+        }
+        tx.commit()?;
+        Ok(used)
+    }
+
+    /// The display a device token belongs to, and whether it is unlocked (by PIN) right now.
+    pub fn device(&self, token: &str) -> Result<Option<Device>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT display, unlocked_until FROM display_devices WHERE token_hash = ?1",
+                [sha256_hex(token)],
+                |r| {
+                    Ok(Device {
+                        display: r.get(0)?,
+                        unlocked: r.get::<_, i64>(1)? > now_unix(),
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// How many screens are paired with `display`.
+    pub fn paired_devices(&self, display: &str) -> Result<i64> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM display_devices WHERE display = ?1",
+            [display],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Forget every screen paired with `display` (and its waiting codes).
+    pub fn unpair_display(&self, display: &str, actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM display_devices WHERE display = ?1", [display])?;
+        tx.execute("DELETE FROM display_pairings WHERE display = ?1", [display])?;
+        log_event(
+            &tx,
+            actor,
+            "display.unpaired",
+            display,
+            &serde_json::json!({}),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // --- safe mode (D37) ----------------------------------------------------------------------
+
+    /// Store a display's PIN, already hashed (an Argon2id PHC string); `None` removes it.
+    pub fn set_display_pin(&self, display: &str, phc: Option<&str>, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE displays SET pin = ?1 WHERE id = ?2",
+            params![phc, display],
+        )?;
+        if n == 1 {
+            // A new PIN ends every unlock made with the old one.
+            tx.execute(
+                "UPDATE display_devices SET unlocked_until = 0 WHERE display = ?1",
+                [display],
+            )?;
+            log_event(
+                &tx,
+                actor,
+                if phc.is_some() {
+                    "display.pin_set"
+                } else {
+                    "display.pin_removed"
+                },
+                display,
+                &serde_json::json!({}),
+            )?;
+        }
+        tx.commit()?;
+        Ok(n == 1)
+    }
+
+    /// A display's PIN hash, if it has one.
+    pub fn display_pin(&self, display: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT pin FROM displays WHERE id = ?1", [display], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .flatten())
+    }
+
+    /// Unlock (for `secs` seconds) or lock (`secs = 0`) the screen with this device token.
+    pub fn set_unlocked(&self, token: &str, secs: i64) -> Result<()> {
+        let until = if secs > 0 { now_unix() + secs } else { 0 };
+        let conn = self.conn();
+        let display: Option<String> = conn
+            .query_row(
+                "UPDATE display_devices SET unlocked_until = ?1 WHERE token_hash = ?2 RETURNING display",
+                params![until, sha256_hex(token)],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(d) = display {
+            log_event(
+                &conn,
+                "display",
+                if secs > 0 {
+                    "display.unlocked"
+                } else {
+                    "display.locked"
+                },
+                &d,
+                &serde_json::json!({}),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The roles an admin let see a binding's data, or `None` for the capability's default (D37).
+    pub fn binding_audience(&self, id: &str) -> Result<Option<Vec<Role>>> {
+        let raw: Option<Option<String>> = self
+            .conn()
+            .query_row("SELECT audience FROM bindings WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(match raw.flatten() {
+            Some(r) => Some(serde_json::from_str(&r)?),
+            None => None,
+        })
+    }
+
+    /// Set (or, with `None`, reset to the default) the roles that may see a binding's data.
+    pub fn set_binding_audience(
+        &self,
+        id: &str,
+        roles: Option<&[Role]>,
+        actor: &str,
+    ) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let json = roles.map(serde_json::to_string).transpose()?;
+        let n = tx.execute(
+            "UPDATE bindings SET audience = ?1 WHERE id = ?2",
+            params![json, id],
+        )?;
+        if n == 1 {
+            log_event(
+                &tx,
+                actor,
+                "binding.audience_set",
+                id,
+                &serde_json::json!({ "roles": roles }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(n == 1)
+    }
+
+    // --- scene rules (D34) ----------------------------------------------------------------------
+
+    /// A display's scene rules, as stored (JSON).
+    pub fn display_rules(&self, display: &str) -> Result<Option<serde_json::Value>> {
+        let raw: Option<String> = self
+            .conn()
+            .query_row("SELECT rules FROM displays WHERE id = ?1", [display], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(match raw {
+            Some(r) => Some(serde_json::from_str(&r)?),
+            None => None,
+        })
+    }
+
     pub fn recent_events(&self, limit: u32) -> Result<Vec<EventRow>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
@@ -1243,6 +1592,10 @@ fn proposal_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Proposal>> {
             status: r.get(6)?,
         })
     })())
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn sha256_hex(s: &str) -> String {

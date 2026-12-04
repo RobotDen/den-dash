@@ -35,6 +35,8 @@ pub struct AppState {
     pub executor: Box<dyn crate::intent::Executor>,
     /// Runs component integrations and caches what they read.
     pub integrations: Arc<crate::integration_host::Integrations>,
+    /// Wrong pairing codes and PINs, per display (D32, D37).
+    pub(crate) limits: crate::display_web::Limiter,
 }
 
 impl AppState {
@@ -88,6 +90,7 @@ impl AppState {
             registry: Mutex::new(None),
             executor,
             integrations,
+            limits: Default::default(),
         })
     }
 
@@ -146,7 +149,7 @@ pub fn new_setup_code() -> String {
     out
 }
 
-fn normalize_code(code: &str) -> String {
+pub(crate) fn normalize_code(code: &str) -> String {
     code.chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_uppercase())
@@ -178,6 +181,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v0/displays/{display}/scenes/{scene}", get(api_scene))
         .route("/api/v0/packs", get(api_packs))
         .merge(crate::settings::routes())
+        .merge(crate::display_web::routes())
         .merge(crate::intent_web::routes())
         .merge(crate::push::routes())
         .with_state(state)
@@ -362,6 +366,8 @@ async fn display_page(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
     Query(q): Query<SceneQuery>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
 ) -> Result<Response, AppError> {
     let reg = st.registry()?;
     let Some(d) = st.store.display(&id)? else {
@@ -370,6 +376,14 @@ async fn display_page(
             Html(page(&reg, "Not found", "<p>No such display.</p>")),
         )
             .into_response());
+    };
+    // Only this display's paired screens and the admin see it; anyone else is shown a code (D32).
+    let Some(access) = crate::display_web::access(&st, &headers, &id)? else {
+        let back = uri
+            .path_and_query()
+            .map(|p| p.as_str().to_string())
+            .unwrap_or_else(|| format!("/d/{id}"));
+        return Ok(crate::display_web::pair_screen(&st, &headers, &d, &back)?);
     };
     let scene_id = q.scene.unwrap_or_else(|| d.home_scene.clone());
     let Some(scene) = d.scenes.iter().find(|s| s.id == scene_id) else {
@@ -391,9 +405,13 @@ async fn display_page(
         &scene.id,
         &scene.layout,
     )?;
-    Ok(ui::with_display_csp(
-        Html(display_doc(&d.name, &body)).into_response(),
-    ))
+    let mut res = ui::with_display_csp(Html(display_doc(&d.name, &body)).into_response());
+    if let crate::display_web::Access::Device { token, .. } = &access
+        && let Ok(v) = crate::display_web::renew_device_cookie(&headers, token).parse()
+    {
+        res.headers_mut().append(header::SET_COOKIE, v);
+    }
+    Ok(res)
 }
 
 async fn ui_js() -> Response {
@@ -464,7 +482,7 @@ fn render_scene(
             y = card.y + 1,
             h = card.h,
         );
-        match card_view(store, reg, ints, card)? {
+        match card_view(store, reg, ints, card, Some(d))? {
             Some(view) => draw(&view, &mut out),
             None => out.push_str("<p class=\"v-text v-caption\">This card is not available.</p>"),
         }
@@ -481,6 +499,7 @@ fn card_view(
     reg: &Registry,
     ints: &crate::integration_host::Integrations,
     card: &fixture::Card,
+    display: Option<&DisplayView>,
 ) -> Result<Option<View>, StoreError> {
     let Some(c) = reg.card(&card.kind) else {
         return Ok(None);
@@ -499,7 +518,13 @@ fn card_view(
             };
             serde_json::json!({ "list": list })
         }
-        DataSource::Capability(cap) => capability_data(store, reg, ints, cap, &card.settings)?,
+        DataSource::Capability(cap) => {
+            match capability_data(store, reg, ints, cap, &card.settings, display)? {
+                Some(d) => d,
+                // Outside the display's audience: nothing of it is read or sent (D37).
+                None => return Ok(Some(not_shown_here())),
+            }
+        }
     };
     let data = pack::card_data(&card.id, &card.settings, extra);
     Ok(Some(c.template.render(&data)))
@@ -515,11 +540,17 @@ fn capability_data(
     ints: &crate::integration_host::Integrations,
     cap: Capability,
     settings: &serde_json::Value,
-) -> Result<serde_json::Value, StoreError> {
+    display: Option<&DisplayView>,
+) -> Result<Option<serde_json::Value>, StoreError> {
     let binding = match settings.get("binding").and_then(|v| v.as_str()) {
         Some(id) => store.binding(id)?.filter(|b| b.capability == cap),
         None => store.default_binding(cap)?,
     };
+    if let (Some(d), Some(b)) = (display, &binding)
+        && !audience_may_see(store, d, b)?
+    {
+        return Ok(None);
+    }
     let (data, source) = match &binding {
         None => (serde_json::Value::Null, provider::source_json(None, None)),
         Some(b) if is_live(reg, b) => live_data(ints, b),
@@ -540,7 +571,41 @@ fn capability_data(
     let mut out = serde_json::Map::new();
     out.insert(cap.id().into(), data);
     out.insert("source".into(), source);
-    Ok(serde_json::Value::Object(out))
+    Ok(Some(serde_json::Value::Object(out)))
+}
+
+/// Who may see a capability's data when an admin hasn't said (D37): lab status only adults and
+/// service actors; everything else, anyone the display shows to.
+pub fn default_audience(cap: Capability) -> Option<Vec<fixture::Role>> {
+    match cap {
+        Capability::Status => Some(vec![fixture::Role::Adult, fixture::Role::Service]),
+        _ => None,
+    }
+}
+
+/// Whether a display may show a binding's data: every role the display shows to must be one the
+/// binding's audience allows (D37). A display's audience is who may be standing in front of it.
+pub fn audience_may_see(
+    store: &Store,
+    d: &DisplayView,
+    b: &crate::capability::Binding,
+) -> Result<bool, StoreError> {
+    let allowed = match store.binding_audience(&b.id)? {
+        Some(roles) => Some(roles),
+        None => default_audience(b.capability),
+    };
+    Ok(match allowed {
+        None => true,
+        Some(roles) => d.audience.see.iter().all(|r| roles.contains(r)),
+    })
+}
+
+/// The face of a card whose data this display's audience may not see.
+fn not_shown_here() -> View {
+    View::Text {
+        text: "Not shown on this display.".into(),
+        style: crate::pack::view::TextStyle::Caption,
+    }
 }
 
 /// Whether a binding's data comes from the integrations host's cache: a component's (polled or
@@ -647,15 +712,25 @@ async fn api_displays(State(st): State<Arc<AppState>>) -> Result<Response, AppEr
 async fn api_display(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response, AppError> {
-    match st.store.display(&id)? {
-        Some(d) => Ok(Json(d).into_response()),
-        None => Ok((
+    let Some(d) = st.store.display(&id)? else {
+        return Ok((
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": "no such display" })),
         )
-            .into_response()),
-    }
+            .into_response());
+    };
+    let Some(access) = crate::display_web::access(&st, &headers, &id)? else {
+        return Ok(crate::display_web::not_paired());
+    };
+    let mut v = serde_json::to_value(&d).map_err(|e| AppError(e.into()))?;
+    v["locked"] = access.locked(&d).into();
+    v["rules"] = st
+        .store
+        .display_rules(&id)?
+        .unwrap_or(serde_json::json!([]));
+    Ok(Json(v).into_response())
 }
 
 /// One scene with every card's view tree rendered, and the theme's semantic tokens: what a client
@@ -663,6 +738,7 @@ async fn api_display(
 async fn api_scene(
     State(st): State<Arc<AppState>>,
     Path((display, scene)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response, AppError> {
     let not_found = |what: &str| {
         (
@@ -674,6 +750,9 @@ async fn api_scene(
     let Some(d) = st.store.display(&display)? else {
         return Ok(not_found("display"));
     };
+    if crate::display_web::access(&st, &headers, &display)?.is_none() {
+        return Ok(crate::display_web::not_paired());
+    }
     let Some(s) = d.scenes.iter().find(|s| s.id == scene) else {
         return Ok(not_found("scene"));
     };
@@ -682,7 +761,7 @@ async fn api_scene(
     for c in &s.layout.cards {
         cards.push(serde_json::json!({
             "id": c.id, "kind": c.kind, "x": c.x, "y": c.y, "w": c.w, "h": c.h,
-            "view": card_view(&st.store, &reg, &st.integrations, c)?,
+            "view": card_view(&st.store, &reg, &st.integrations, c, Some(&d))?,
         }));
     }
     Ok(Json(serde_json::json!({
@@ -905,6 +984,65 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_card_outside_the_displays_audience_carries_none_of_its_data() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+            .unwrap();
+        crate::settings::bind_samples(&store, "test").unwrap();
+        let reg = Registry::builtin_only();
+        // The kitchen panel shows to adults, children and guests.
+        let panel = store.display("kitchen-panel").unwrap().unwrap();
+        let calendar = store
+            .default_binding(Capability::Calendar)
+            .unwrap()
+            .unwrap();
+        let shown = card_view(
+            &store,
+            &reg,
+            &crate::integration_host::Integrations::inert(),
+            &agenda(serde_json::json!({})),
+            Some(&panel),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(texts(&shown).contains("Swimming lesson"));
+
+        // Limited to adults, the calendar is not shown there: not one event in the view.
+        store
+            .set_binding_audience(&calendar.id, Some(&[fixture::Role::Adult]), "test")
+            .unwrap();
+        let hidden = card_view(
+            &store,
+            &reg,
+            &crate::integration_host::Integrations::inert(),
+            &agenda(serde_json::json!({})),
+            Some(&panel),
+        )
+        .unwrap()
+        .unwrap();
+        let t = texts(&hidden);
+        assert!(t.contains("Not shown on this display"), "{t}");
+        assert!(
+            !t.contains("Swimming lesson") && !t.contains("Sample calendar"),
+            "{t}"
+        );
+        // A display for adults only still shows it.
+        let mut adults = store.display("kitchen-panel").unwrap().unwrap();
+        adults.audience.see = vec![fixture::Role::Adult];
+        let v = card_view(
+            &store,
+            &reg,
+            &crate::integration_host::Integrations::inert(),
+            &agenda(serde_json::json!({})),
+            Some(&adults),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(texts(&v).contains("Swimming lesson"));
+    }
+
     fn texts(v: &View) -> String {
         serde_json::to_string(v).unwrap()
     }
@@ -920,6 +1058,7 @@ mod tests {
             &reg,
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
+            None,
         )
         .unwrap()
         .unwrap();
@@ -936,6 +1075,7 @@ mod tests {
             &reg,
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({ "max_items": 2 })),
+            None,
         )
         .unwrap()
         .unwrap();
@@ -970,6 +1110,7 @@ mod tests {
             &reg,
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({ "binding": "school" })),
+            None,
         )
         .unwrap()
         .unwrap();
@@ -980,6 +1121,7 @@ mod tests {
             &reg,
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({ "binding": "sample-weather" })),
+            None,
         )
         .unwrap()
         .unwrap();
@@ -1005,6 +1147,7 @@ mod tests {
             &reg,
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
+            None,
         )
         .unwrap()
         .unwrap();

@@ -109,6 +109,9 @@ pub enum Actor {
     Person(String),
     /// The admin, signed in on the settings pages: an adult on their own device.
     Admin,
+    /// A paired display, by id (D32). It acts with the grants of the roles its audience lets act
+    /// there, never confirms a sensitive intent, and acts at all only when not locked (D37).
+    Display(String),
 }
 
 impl Actor {
@@ -117,6 +120,7 @@ impl Actor {
         match self {
             Actor::Person(id) => format!("person:{id}"),
             Actor::Admin => "admin".into(),
+            Actor::Display(id) => format!("display:{id}"),
         }
     }
 }
@@ -163,11 +167,23 @@ pub fn valid_pattern(p: &str) -> bool {
         })
 }
 
-/// The role of an actor, or `None` when Den Dash doesn't know them (which denies everything).
+/// The role of an actor, or `None` when Den Dash doesn't know them (which denies everything). A
+/// display has no role of its own.
 fn role(store: &Store, actor: &Actor) -> Result<Option<String>, StoreError> {
     Ok(match actor {
         Actor::Admin => Some("adult".into()),
         Actor::Person(id) => store.person(id)?.map(|p| p.role),
+        Actor::Display(_) => None,
+    })
+}
+
+/// The patterns a role may request: its stored grants, or its defaults if an admin never set them.
+fn role_patterns(store: &Store, role: &str) -> Result<Vec<String>, StoreError> {
+    let stored = store.grants(&format!("role:{role}"))?;
+    Ok(if stored.is_empty() && !store.role_grants_set(role)? {
+        default_grants(role).iter().map(|s| s.to_string()).collect()
+    } else {
+        stored
     })
 }
 
@@ -177,18 +193,21 @@ pub fn allowed(store: &Store, actor: &Actor, intent: &str) -> Result<bool, Store
     if find(intent).is_none() {
         return Ok(false);
     }
+    if let Actor::Display(id) = actor {
+        // What the roles that may act there may do (D32, D37).
+        let Some(d) = store.display(id)? else {
+            return Ok(false);
+        };
+        let mut patterns = Vec::new();
+        for r in &d.audience.act {
+            patterns.extend(role_patterns(store, r.as_str())?);
+        }
+        return Ok(patterns.iter().any(|p| pattern_matches(p, intent)));
+    }
     let Some(role) = role(store, actor)? else {
         return Ok(false);
     };
-    let stored_role = store.grants(&format!("role:{role}"))?;
-    let mut patterns: Vec<String> = if stored_role.is_empty() && !store.role_grants_set(&role)? {
-        default_grants(&role)
-            .iter()
-            .map(|s| s.to_string())
-            .collect()
-    } else {
-        stored_role
-    };
+    let mut patterns = role_patterns(store, &role)?;
     if let Actor::Person(id) = actor {
         patterns.extend(store.grants(&format!("person:{id}"))?);
     }

@@ -2,6 +2,7 @@
 
 pub mod capability;
 pub mod component;
+pub mod display_web;
 pub mod egress;
 pub mod expr;
 pub mod fixture;

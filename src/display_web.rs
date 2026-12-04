@@ -1,0 +1,699 @@
+//! Displays for real: pairing by an on-screen code (D32), safe mode with a PIN (D37), and the
+//! settings page an admin manages displays on.
+//!
+//! - **Pairing.** A browser that opens `/d/{display}` without being paired is shown a code (10
+//!   characters, 10 minutes, one use). The code's hash and the hash of a random pairing token are
+//!   stored; the browser keeps both in an `HttpOnly` cookie, so the page can show the code again
+//!   while it waits. An admin enters the code on `/settings/displays` (compared in constant time,
+//!   5 wrong codes per display lock it for a while). The screen's next refresh claims the pairing:
+//!   the pairing is used up and the screen gets a device token (a cookie, stored hashed).
+//! - **Access.** A display's page and its API answer only that display's paired screens and the
+//!   signed-in admin.
+//! - **Safe mode.** A display in safe mode refuses every action until someone unlocks it with its
+//!   PIN (an Argon2id hash; 5 wrong tries lock it out for 5 minutes, doubling to an hour). An
+//!   unlock lasts 5 minutes on that screen. A display acts with the grants of the roles its
+//!   audience lets act there, and never confirms a sensitive intent.
+
+use crate::intent::{self, Actor, Outcome, Request};
+use crate::settings::{admin, over_https, same_origin, session_token};
+use crate::store::{DisplayView, Pairing, StoreError};
+use crate::web::{AppError, AppState, esc, normalize_code, page};
+use axum::Router;
+use axum::extract::{Form, Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{Html, IntoResponse, Json, Redirect, Response};
+use axum::routing::{get, post};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How long a pairing code shown on a screen lasts.
+pub const PAIRING_TTL_SECS: i64 = 10 * 60;
+/// How long an unlock by PIN lasts on a screen.
+pub const UNLOCK_SECS: i64 = 5 * 60;
+/// The device token's cookie. A browser is paired with one display at a time.
+pub const DEVICE_COOKIE: &str = "dd_display";
+const PAIRING_COOKIE: &str = "dd_pairing";
+/// Browsers keep a cookie for at most 400 days; the display page renews it.
+const DEVICE_MAX_AGE: i64 = 400 * 24 * 60 * 60;
+
+/// Wrong tries allowed before a lock-out, and the window they are counted in.
+const MAX_FAILURES: u32 = 5;
+const FAILURE_WINDOW: Duration = Duration::from_secs(10 * 60);
+const FIRST_LOCKOUT: Duration = Duration::from_secs(5 * 60);
+const MAX_LOCKOUT: Duration = Duration::from_secs(60 * 60);
+
+/// Counts wrong codes and PINs per key ("pair:{display}", "pin:{display}"). After
+/// [`MAX_FAILURES`] in [`FAILURE_WINDOW`], the key is locked out, for 5 minutes the first time and
+/// twice as long each time after, up to an hour. In memory: a restart forgets it, which an
+/// attacker on the network can't cause.
+#[derive(Default)]
+pub struct Limiter {
+    keys: Mutex<HashMap<String, Window>>,
+}
+
+struct Window {
+    failures: u32,
+    since: Instant,
+    locked_until: Option<Instant>,
+    lockouts: u32,
+}
+
+impl Limiter {
+    /// `Err(seconds)` while `key` is locked out.
+    pub fn check(&self, key: &str) -> Result<(), u64> {
+        let keys = self.keys.lock().unwrap_or_else(|p| p.into_inner());
+        match keys.get(key).and_then(|w| w.locked_until) {
+            Some(t) if t > Instant::now() => Err((t - Instant::now()).as_secs().max(1)),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn failed(&self, key: &str) {
+        let mut keys = self.keys.lock().unwrap_or_else(|p| p.into_inner());
+        let now = Instant::now();
+        let w = keys.entry(key.to_string()).or_insert(Window {
+            failures: 0,
+            since: now,
+            locked_until: None,
+            lockouts: 0,
+        });
+        if now.duration_since(w.since) > FAILURE_WINDOW {
+            w.failures = 0;
+            w.since = now;
+        }
+        w.failures += 1;
+        if w.failures >= MAX_FAILURES {
+            let lock = FIRST_LOCKOUT
+                .saturating_mul(1 << w.lockouts.min(8))
+                .min(MAX_LOCKOUT);
+            w.locked_until = Some(now + lock);
+            w.lockouts += 1;
+            w.failures = 0;
+            w.since = now;
+        }
+    }
+
+    /// A right answer clears the count (not the lock-out history).
+    pub fn succeeded(&self, key: &str) {
+        let mut keys = self.keys.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(w) = keys.get_mut(key) {
+            w.failures = 0;
+        }
+    }
+}
+
+pub fn routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/settings/displays", get(displays_page))
+        .route("/settings/displays/{id}/pair", post(pair_submit))
+        .route("/settings/displays/{id}/unpair", post(unpair_submit))
+        .route("/settings/displays/{id}/pin", post(pin_submit))
+        .route("/api/v0/displays/{id}/unlock", post(unlock))
+        .route("/api/v0/displays/{id}/lock", post(lock))
+        .route("/api/v0/displays/{id}/intents", post(display_intent))
+}
+
+// --- access ---------------------------------------------------------------------------------------
+
+/// Who may see a display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Access {
+    /// The signed-in admin, previewing.
+    Admin,
+    /// One of the display's paired screens.
+    Device { token: String, unlocked: bool },
+}
+
+impl Access {
+    /// Whether actions are refused right now: safe mode, and not unlocked (D37).
+    pub fn locked(&self, d: &DisplayView) -> bool {
+        match self {
+            Access::Admin => false,
+            Access::Device { unlocked, .. } => d.safe_mode && !unlocked,
+        }
+    }
+}
+
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|c| c.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v.to_string())
+}
+
+fn device_token(headers: &HeaderMap) -> Option<String> {
+    cookie_value(headers, DEVICE_COOKIE)
+        .filter(|v| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// The admin, a paired screen of `display`, or nobody.
+pub fn access(
+    st: &AppState,
+    headers: &HeaderMap,
+    display: &str,
+) -> Result<Option<Access>, StoreError> {
+    if session_token(headers).is_some() && crate::settings::signed_in(st, headers)? {
+        return Ok(Some(Access::Admin));
+    }
+    let Some(token) = device_token(headers) else {
+        return Ok(None);
+    };
+    Ok(match st.store.device(&token)? {
+        Some(d) if d.display == display => Some(Access::Device {
+            token,
+            unlocked: d.unlocked,
+        }),
+        _ => None,
+    })
+}
+
+fn cookie(headers: &HeaderMap, name: &str, value: &str, path: &str, max_age: i64) -> String {
+    format!(
+        "{name}={value}; HttpOnly; SameSite=Strict; Path={path}; Max-Age={max_age}{}",
+        if over_https(headers) { "; Secure" } else { "" }
+    )
+}
+
+/// The device cookie again, so a screen that is used stays paired past the cookie's lifetime.
+pub fn renew_device_cookie(headers: &HeaderMap, token: &str) -> String {
+    cookie(headers, DEVICE_COOKIE, token, "/", DEVICE_MAX_AGE)
+}
+
+/// A JSON refusal for the display API.
+pub fn not_paired() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(serde_json::json!({ "error": "this screen is not paired with this display" })),
+    )
+        .into_response()
+}
+
+// --- pairing --------------------------------------------------------------------------------------
+
+/// What an unpaired browser at `/d/{display}` gets: its code while it waits, or, once an admin
+/// has entered the code, its device token and the display.
+pub fn pair_screen(
+    st: &AppState,
+    headers: &HeaderMap,
+    d: &DisplayView,
+    path_and_query: &str,
+) -> Result<Response, StoreError> {
+    let reg = st.registry()?;
+    let held = cookie_value(headers, PAIRING_COOKIE).and_then(|v| {
+        let (req, code) = v.split_once('.')?;
+        (req.len() == 64 && req.chars().all(|c| c.is_ascii_hexdigit()) && !code.is_empty())
+            .then(|| (req.to_string(), normalize_code(code)))
+    });
+    if let Some((req, code)) = &held {
+        match st.store.pairing(&d.id, req, code)? {
+            Pairing::Approved => {
+                let token = crate::settings::new_token();
+                if st.store.claim_pairing(&d.id, req, &token)? {
+                    tracing::info!("display {} paired a screen", d.id);
+                    let mut res = Redirect::to(path_and_query).into_response();
+                    let h = res.headers_mut();
+                    for c in [
+                        renew_device_cookie(headers, &token),
+                        cookie(headers, PAIRING_COOKIE, "", "/d/", 0),
+                    ] {
+                        if let Ok(v) = c.parse() {
+                            h.append(header::SET_COOKIE, v);
+                        }
+                    }
+                    return Ok(res);
+                }
+            }
+            Pairing::Waiting => return Ok(pairing_page(&reg, d, code, None)),
+            Pairing::Unknown => {}
+        }
+    }
+    // A new code for this screen.
+    let code = normalize_code(&crate::web::new_setup_code());
+    let req = crate::settings::new_token();
+    st.store.add_pairing(&d.id, &code, &req, PAIRING_TTL_SECS)?;
+    let set = cookie(
+        headers,
+        PAIRING_COOKIE,
+        &format!("{req}.{code}"),
+        "/d/",
+        PAIRING_TTL_SECS,
+    );
+    Ok(pairing_page(&reg, d, &code, Some(set)))
+}
+
+fn pairing_page(
+    reg: &crate::pack::Registry,
+    d: &DisplayView,
+    code: &str,
+    set_cookie: Option<String>,
+) -> Response {
+    let shown = if code.len() == 10 {
+        format!("{}-{}", &code[..5], &code[5..])
+    } else {
+        code.to_string()
+    };
+    let body = format!(
+        "<h1>Pair this screen</h1>\
+         <p>This screen will show <strong>{name}</strong>. On a device signed in to Den Dash, open \
+         <strong>Settings → Displays</strong>, find {name}, and enter this code:</p>\
+         <p class=\"pair-code\">{code}</p>\
+         <p class=\"muted\">The code works once, for 10 minutes. This page checks every few \
+         seconds and shows the display once it is paired.</p>",
+        name = esc(&d.name),
+        code = esc(&shown),
+    );
+    let html = page(reg, &format!("Pair: {}", d.name), &body).replacen(
+        "<head>",
+        "<head><meta http-equiv=\"refresh\" content=\"4\">",
+        1,
+    );
+    let mut res = (StatusCode::OK, Html(html)).into_response();
+    let h = res.headers_mut();
+    h.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    if let Some(c) = set_cookie.and_then(|c| c.parse().ok()) {
+        h.append(header::SET_COOKIE, c);
+    }
+    res
+}
+
+// --- the settings page ----------------------------------------------------------------------------
+
+async fn displays_page(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, false) {
+        return Ok(r);
+    }
+    Ok(Html(displays_html(&st, None)?).into_response())
+}
+
+fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, StoreError> {
+    let reg = st.registry()?;
+    let mut body = String::from("<h1>Displays</h1><p><a href=\"/settings\">Settings</a></p>");
+    if let Some((class, msg)) = notice {
+        let _ = write!(body, "<p class=\"{class}\">{}</p>", esc(msg));
+    }
+    for s in st.store.displays()? {
+        let Some(d) = st.store.display(&s.id)? else {
+            continue;
+        };
+        let paired = st.store.paired_devices(&d.id)?;
+        let has_pin = st.store.display_pin(&d.id)?.is_some();
+        let id = esc(&d.id);
+        let _ = write!(
+            body,
+            "<section><h2>{name}</h2><p class=\"muted\">{purpose} · <a href=\"/d/{id}\">open</a> · \
+             {paired} paired screen{s}{safe}</p>",
+            name = esc(&d.name),
+            purpose = esc(&d.purpose),
+            s = if paired == 1 { "" } else { "s" },
+            safe = if d.safe_mode {
+                if has_pin {
+                    " · safe mode, PIN set"
+                } else {
+                    " · safe mode, no PIN yet: nobody can unlock it"
+                }
+            } else {
+                ""
+            },
+        );
+        let _ = write!(
+            body,
+            "<form method=\"post\" action=\"/settings/displays/{id}/pair\"><label>Code shown on the \
+             screen <input name=\"code\" autocomplete=\"off\" required></label> \
+             <button type=\"submit\">Pair</button></form>"
+        );
+        if paired > 0 {
+            let _ = write!(
+                body,
+                "<form method=\"post\" action=\"/settings/displays/{id}/unpair\">\
+                 <button type=\"submit\">Forget its paired screens</button></form>"
+            );
+        }
+        let _ = write!(
+            body,
+            "<form method=\"post\" action=\"/settings/displays/{id}/pin\"><label>Safe-mode PIN \
+             (4 to 12 digits) <input name=\"pin\" inputmode=\"numeric\" autocomplete=\"off\" \
+             pattern=\"[0-9]{{4,12}}\"></label> <button type=\"submit\">{}</button>{}</form></section>",
+            if has_pin { "Change PIN" } else { "Set PIN" },
+            if has_pin {
+                " <button type=\"submit\" name=\"remove\" value=\"1\">Remove PIN</button>"
+            } else {
+                ""
+            },
+        );
+    }
+    Ok(page(&reg, "Displays", &body))
+}
+
+#[derive(Deserialize)]
+struct CodeForm {
+    code: String,
+}
+
+async fn pair_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<CodeForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    if st.store.display(&id)?.is_none() {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    let key = format!("pair:{id}");
+    if let Err(secs) = st.limits.check(&key) {
+        let msg = format!(
+            "Too many wrong codes for this display. Try again in {} minutes.",
+            secs.div_ceil(60)
+        );
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            Html(displays_html(&st, Some(("error", &msg)))?),
+        )
+            .into_response());
+    }
+    let code = normalize_code(&form.code);
+    if code.len() > 32 || !st.store.approve_pairing(&id, &code, "admin")? {
+        st.limits.failed(&key);
+        tracing::warn!("display {id}: a pairing code was refused");
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Html(displays_html(
+                &st,
+                Some(("error", "That code is wrong, used or expired.")),
+            )?),
+        )
+            .into_response());
+    }
+    st.limits.succeeded(&key);
+    Ok(Html(displays_html(
+        &st,
+        Some((
+            "muted",
+            "Paired. The screen shows the display within a few seconds.",
+        )),
+    )?)
+    .into_response())
+}
+
+async fn unpair_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    if st.store.display(&id)?.is_none() {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    st.store.unpair_display(&id, "admin")?;
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
+#[derive(Deserialize)]
+struct PinForm {
+    #[serde(default)]
+    pin: String,
+    #[serde(default)]
+    remove: Option<String>,
+}
+
+/// Whether `pin` is 4 to 12 digits.
+pub fn pin_ok(pin: &str) -> bool {
+    (4..=12).contains(&pin.len()) && pin.chars().all(|c| c.is_ascii_digit())
+}
+
+/// An Argon2id PHC string for a PIN, with a random salt.
+pub fn hash_pin(pin: &str) -> Result<String, String> {
+    use argon2::password_hash::{PasswordHasher, SaltString};
+    let mut salt = [0u8; 16];
+    getrandom::fill(&mut salt).map_err(|e| e.to_string())?;
+    let salt = SaltString::encode_b64(&salt).map_err(|e| e.to_string())?;
+    argon2::Argon2::default()
+        .hash_password(pin.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| e.to_string())
+}
+
+/// Whether `pin` matches a stored PHC string (compared in constant time by the library).
+pub fn verify_pin(pin: &str, phc: &str) -> bool {
+    use argon2::password_hash::{PasswordHash, PasswordVerifier};
+    PasswordHash::new(phc).is_ok_and(|h| {
+        argon2::Argon2::default()
+            .verify_password(pin.as_bytes(), &h)
+            .is_ok()
+    })
+}
+
+async fn pin_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<PinForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    if st.store.display(&id)?.is_none() {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    if form.remove.is_some() {
+        st.store.set_display_pin(&id, None, "admin")?;
+        return Ok(Html(displays_html(&st, Some(("muted", "PIN removed.")))?).into_response());
+    }
+    if !pin_ok(&form.pin) {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            Html(displays_html(
+                &st,
+                Some(("error", "A PIN is 4 to 12 digits.")),
+            )?),
+        )
+            .into_response());
+    }
+    let pin = form.pin.clone();
+    let phc = tokio::task::spawn_blocking(move || hash_pin(&pin))
+        .await
+        .map_err(|e| AppError(StoreError::Invalid(e.to_string())))?
+        .map_err(|e| AppError(StoreError::Invalid(e)))?;
+    st.store.set_display_pin(&id, Some(&phc), "admin")?;
+    Ok(Html(displays_html(&st, Some(("muted", "PIN set.")))?).into_response())
+}
+
+// --- on the screen: unlock, lock, act ---------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct UnlockBody {
+    pin: String,
+}
+
+fn json_error(status: StatusCode, msg: &str) -> Response {
+    (status, Json(serde_json::json!({ "error": msg }))).into_response()
+}
+
+async fn unlock(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<UnlockBody>,
+) -> Result<Response, AppError> {
+    if !same_origin(&headers) {
+        return Ok(json_error(
+            StatusCode::FORBIDDEN,
+            "cross-site request refused",
+        ));
+    }
+    let Some(Access::Device { token, .. }) = access(&st, &headers, &id)? else {
+        return Ok(not_paired());
+    };
+    let key = format!("pin:{id}");
+    if let Err(secs) = st.limits.check(&key) {
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, secs.to_string())],
+            Json(serde_json::json!({ "error": "too many wrong PINs", "retry_after": secs })),
+        )
+            .into_response());
+    }
+    let Some(phc) = st.store.display_pin(&id)? else {
+        return Ok(json_error(
+            StatusCode::CONFLICT,
+            "this display has no PIN: an admin sets one in Settings",
+        ));
+    };
+    let pin = body.pin;
+    let ok = pin_ok(&pin)
+        && tokio::task::spawn_blocking(move || verify_pin(&pin, &phc))
+            .await
+            .unwrap_or(false);
+    if !ok {
+        st.limits.failed(&key);
+        tracing::warn!("display {id}: a wrong PIN");
+        st.store.log(
+            "display",
+            "display.unlock_refused",
+            &id,
+            &serde_json::json!({}),
+        )?;
+        return Ok(json_error(StatusCode::FORBIDDEN, "wrong PIN"));
+    }
+    st.limits.succeeded(&key);
+    st.store.set_unlocked(&token, UNLOCK_SECS)?;
+    Ok(Json(serde_json::json!({ "unlocked_for": UNLOCK_SECS })).into_response())
+}
+
+async fn lock(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    if !same_origin(&headers) {
+        return Ok(json_error(
+            StatusCode::FORBIDDEN,
+            "cross-site request refused",
+        ));
+    }
+    let Some(Access::Device { token, .. }) = access(&st, &headers, &id)? else {
+        return Ok(not_paired());
+    };
+    st.store.set_unlocked(&token, 0)?;
+    Ok(Json(serde_json::json!({ "locked": true })).into_response())
+}
+
+#[derive(Deserialize)]
+struct IntentBody {
+    intent: String,
+    #[serde(default)]
+    binding: Option<String>,
+    #[serde(default)]
+    params: serde_json::Map<String, serde_json::Value>,
+}
+
+/// An action from a paired screen, as the display (D32). Refused outright while the display is in
+/// safe mode and locked (D37), and for a binding the display's audience may not see.
+async fn display_intent(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<IntentBody>,
+) -> Result<Response, AppError> {
+    if !same_origin(&headers) {
+        return Ok(json_error(
+            StatusCode::FORBIDDEN,
+            "cross-site request refused",
+        ));
+    }
+    let Some(d) = st.store.display(&id)? else {
+        return Ok(json_error(StatusCode::NOT_FOUND, "no such display"));
+    };
+    let Some(acc @ Access::Device { .. }) = access(&st, &headers, &id)? else {
+        return Ok(not_paired());
+    };
+    let actor = Actor::Display(id.clone());
+    let deny = |reason: &str| -> Result<Response, AppError> {
+        st.store.log(
+            &actor.log_name(),
+            "intent.denied",
+            &body.intent.chars().take(100).collect::<String>(),
+            &serde_json::json!({ "reason": reason }),
+        )?;
+        Ok((
+            StatusCode::FORBIDDEN,
+            Json(Outcome::Denied {
+                reason: reason.into(),
+            }),
+        )
+            .into_response())
+    };
+    if acc.locked(&d) {
+        return deny("this display is in safe mode: unlock it with its PIN first");
+    }
+    if let Some(b) = body
+        .binding
+        .as_deref()
+        .map(|b| st.store.binding(b))
+        .transpose()?
+        .flatten()
+        && !crate::web::audience_may_see(&st.store, &d, &b)?
+    {
+        return deny("that is not shown on this display");
+    }
+    let reg = st.registry()?;
+    let o = intent::request(
+        &st.store,
+        &reg,
+        st.executor.as_ref(),
+        Request {
+            actor: &actor,
+            intent: &body.intent,
+            binding: body.binding.as_deref(),
+            params: body.params,
+        },
+    )?;
+    let status = match &o {
+        Outcome::Executed { .. } => StatusCode::OK,
+        Outcome::Proposed { .. } => StatusCode::ACCEPTED,
+        Outcome::Failed { .. } => StatusCode::BAD_GATEWAY,
+        Outcome::Denied { .. } => StatusCode::FORBIDDEN,
+    };
+    Ok((status, Json(o)).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn five_wrong_tries_lock_a_key_out_and_others_are_untouched() {
+        let l = Limiter::default();
+        for _ in 0..4 {
+            l.failed("pin:hall");
+            assert!(l.check("pin:hall").is_ok());
+        }
+        l.failed("pin:hall");
+        let secs = l.check("pin:hall").unwrap_err();
+        assert!((290..=300).contains(&secs), "{secs}");
+        assert!(l.check("pin:kitchen").is_ok());
+    }
+
+    #[test]
+    fn a_right_answer_resets_the_count() {
+        let l = Limiter::default();
+        for _ in 0..4 {
+            l.failed("pair:hall");
+        }
+        l.succeeded("pair:hall");
+        for _ in 0..4 {
+            l.failed("pair:hall");
+        }
+        assert!(l.check("pair:hall").is_ok());
+    }
+
+    #[test]
+    fn pins_are_hashed_with_a_salt_and_verify() {
+        let a = hash_pin("2468").unwrap();
+        let b = hash_pin("2468").unwrap();
+        assert!(a.starts_with("$argon2id$") && !a.contains("2468"));
+        assert_ne!(a, b, "salted");
+        assert!(verify_pin("2468", &a));
+        assert!(!verify_pin("2469", &a));
+        assert!(!verify_pin("2468", "not a hash"));
+        assert!(pin_ok("0000") && pin_ok("123456789012"));
+        assert!(!pin_ok("123") && !pin_ok("12a4") && !pin_ok("1234567890123"));
+    }
+}
