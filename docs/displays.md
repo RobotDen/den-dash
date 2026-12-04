@@ -36,6 +36,8 @@ A display shows only to the screens paired with it, and to the signed-in admin (
 - A browser that signs in as the admin drops the code it was shown, if it opened a display first, and so does the
   admin opening a display with a browser that still holds one. A code is never left waiting for a screen that is
   really the admin's own browser.
+- So a screen is paired from another device (a phone, a laptop) signed in as the admin. On a machine that is both
+  the screen and the admin's only device, sign in from a second browser profile.
 - Only a signed-in admin can enter a code. Ten wrong codes in 10 minutes for a display pause its pairing for a
   minute; the pause never grows.
 - A display keeps at most five codes waiting. Past that, a new screen is asked to wait until one is used or

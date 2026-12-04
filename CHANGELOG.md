@@ -31,9 +31,6 @@ checks all three.
 
 ### Changed
 
-
-### Changed
-
 - The first-run setup code no longer goes to the journal on the one-line install (members of `adm` and
   `systemd-journal` can read it): it is kept in a file only root and the service can read, removed after setup, and
   the log says to run `sudo den-dash-admin setup-code`. Any install can do the same with `--setup-code-file`.

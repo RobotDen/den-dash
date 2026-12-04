@@ -2,7 +2,8 @@
 //! settings page an admin manages displays on.
 //!
 //! - **Pairing.** A browser that opens `/d/{display}` without being paired is shown a code (10
-//!   characters, 5 minutes, one use; once entered, 2 minutes for the screen to pick it up). The code's hash and the hash of a random pairing token are
+//!   characters, 5 minutes, one use; once entered, 2 minutes for the screen to pick it
+//!   up). The code's hash and the hash of a random pairing token are
 //!   stored; the browser keeps both in an `HttpOnly` cookie, so the page can show the code again
 //!   while it waits. An admin enters the code on `/settings/displays` (compared in constant time,
 //!   5 wrong codes per display lock it for a while). The screen's next refresh claims the pairing:
@@ -449,16 +450,23 @@ fn pairing_page(
 struct DisplaysQuery {
     /// The display a code was just entered for: the page says when its screen has paired.
     waiting: Option<String>,
+    /// How many screens it had paired when the code was entered.
+    had: Option<i64>,
 }
 
 async fn displays_page(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
-    Query(q): Query<DisplaysQuery>,
+    q: Result<Query<DisplaysQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Response, AppError> {
     if let Err(r) = admin(&st, &headers, false) {
         return Ok(r);
     }
+    // A malformed query is ignored, after the guard (not refused before it).
+    let q = q.map(|Query(q)| q).unwrap_or(DisplaysQuery {
+        waiting: None,
+        had: None,
+    });
     // After a code was entered: once no accepted code is left for that display, its screen has
     // picked it up (or, rarely, let it expire).
     let mut notice = None;
@@ -466,7 +474,8 @@ async fn displays_page(
         && let Some(d) = st.store.display(id)?
         && !st.store.pairing_codes(id)?.iter().any(|c| c.accepted)
     {
-        notice = Some(if st.store.paired_devices(id)? > 0 {
+        // Paired: it has more screens than when the code was entered.
+        notice = Some(if st.store.paired_devices(id)? > q.had.unwrap_or(0) {
             format!("{}: the screen is paired.", d.name)
         } else {
             format!(
@@ -739,8 +748,13 @@ async fn pair_submit(
     }
     attempt.succeeded();
     // The code is accepted; the screen picks it up on its next check. The Displays page shows
-    // that in-between state and says when the screen has paired.
-    Ok(Redirect::to(&format!("/settings/displays?waiting={id}")).into_response())
+    // that in-between state and says when the screen has paired (it has one more than now).
+    let had = st.store.paired_devices(&id)?;
+    let to = format!(
+        "/settings/displays?waiting={}&had={had}",
+        url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()
+    );
+    Ok(Redirect::to(&to).into_response())
 }
 
 /// Drop a display's waiting pairing codes (paired screens stay paired): for when screens nobody

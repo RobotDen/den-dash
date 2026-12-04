@@ -935,7 +935,7 @@ async fn the_displays_page_shows_a_code_accepted_then_the_screen_paired() {
     .await;
     assert_eq!(ok.status, StatusCode::SEE_OTHER);
     let to = ok.headers[header::LOCATION].to_str().unwrap().to_string();
-    assert_eq!(to, "/settings/displays?waiting=kitchen-panel");
+    assert_eq!(to, "/settings/displays?waiting=kitchen-panel&had=0");
     let page = get(&app, &to, Some(&admin)).await;
     assert!(
         page.body
@@ -1024,4 +1024,35 @@ async fn the_admin_opening_a_display_drops_a_code_its_browser_still_holds() {
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.cookie("dd_pairing").as_deref(), Some(""));
     assert_eq!(st.store.waiting_pairings("hall-glance").unwrap(), 1);
+}
+
+#[tokio::test]
+async fn an_expired_code_on_a_display_with_a_screen_is_not_reported_as_paired() {
+    let (st, app) = household();
+    pair(&app, "kitchen-panel").await;
+    // A second screen's code is entered, then left to expire unclaimed.
+    let other = get(&app, "/d/kitchen-panel", None).await;
+    let code = other
+        .cookie("dd_pairing")
+        .unwrap()
+        .split_once('.')
+        .unwrap()
+        .1
+        .to_string();
+    let ok = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    let to = ok.headers[header::LOCATION].to_str().unwrap().to_string();
+    assert!(to.ends_with("&had=1"), "{to}");
+    st.store.clear_pairings("kitchen-panel", "test").unwrap();
+    let page = get(&app, &to, Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(!page.body.contains("the screen is paired"), "{}", page.body);
+    assert!(
+        page.body.contains("didn&#39;t pick its code up in time"),
+        "{}",
+        page.body
+    );
 }
