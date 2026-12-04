@@ -7,6 +7,16 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.1] - 2026-12-04
+
+The first milestone-1 pre-release: Den Dash reads real household services, pairs real screens, and can be exported,
+restored and upgraded in place. The Raspberry Pi memory number is still to be measured (docs/operations.md).
+
+**Upgrading from 0.1.0-alpha.1.** Stop it, copy its data directory as a backup (0.1.0-alpha.1 has no `export`),
+then start this version on the same directory: the database is brought up to date in place, and nothing it holds is
+lost (CI upgrades a real 0.1.0-alpha.1 install on every pull request). Displays now need pairing: each screen shows a
+code the first time, to enter on `/settings`. From this version on, take a backup with `den-dash export`.
+
 ### Added
 
 - Export and restore (docs/operations.md): `den-dash export` writes an install's data, with its installed packs, to one
