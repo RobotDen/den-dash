@@ -81,13 +81,14 @@ kind = "secret"
 | `source` | Where the data comes from | Status |
 |---|---|---|
 | `static` | A TOML file in the pack with one table per capability it provides, exactly those, each in its shape. Nothing runs. | Works now. Installable from a Git URL like any pack. |
-| `component` | A WebAssembly component (`component = "….wasm"`, pinned by `component_sha256`) run in the sandbox. The host fetches for it (see [component integrations](#component-integrations)). | Runs for the built-in packs (`ical`). Components in installed packs come with the installer's permission screen (D6). |
+| `component` | A WebAssembly component (`component = "….wasm"`, pinned by `component_sha256`) run in the sandbox. The host fetches for it (see [component integrations](#component-integrations)). | Runs for the built-in packs (`ical`, `home-assistant`, `immich`). Components in installed packs come with the installer's permission screen (D6). |
 | `connector` | A program outside the portal that pushes data in, proving it knows the binding's `push_secret` (a declared secret setting, at least 32 characters). | Works now: `POST /api/v0/push/<binding>` ([pushing data in](push.md)). The built-in `push` pack's `webhook` connector takes any capability. |
 
 A provider's id is `pack-id/integration-id`. The built-in `sample-data` pack's `household` integration provides every
 capability but `status` with the invented sample household's data, and its `lab` integration provides `status` with
 the invented sample lab's machines, agents and jobs. An install started from a sample is bound to them from the start.
-The built-in `ical` pack's `feeds` integration provides calendars from iCal addresses ([iCal](ical.md)).
+The built-in `ical` pack's `feeds` integration provides calendars from iCal addresses ([iCal](ical.md)), and the `immich`
+pack's `photos` integration provides photos from an Immich server on the home network ([Immich](immich.md)).
 
 ## Component integrations
 
@@ -128,6 +129,19 @@ auth = { setting = "token", header = "Authorization", prefix = "Bearer " }   # o
 - **Prebuilt (D5).** First-party components are built from `components/` in this repository by
   `components/build.sh`, with the compiler version pinned and paths remapped, and CI checks that each committed `.wasm`
   is byte for byte what its source builds to and what its manifest pins.
+
+- **A service on the house network.** A polled setting of kind `local_url` is one admin-bound address: the host
+  fetches `poll.paths` under it (`poll = { settings = ["address"], paths = ["/api/albums"], every_secs = 900 }`)
+  through the local-endpoint rules (exactly that scheme, host and port; no redirect off it; checked before every
+  connection), and such a poll may run as often as every 15 seconds.
+- **Asking for more.** A component may answer `"fetch": [{ "setting", "path" }]` for paths it only knows once it has
+  read the first answers (an album's id, today's date). The host fetches them under that `local_url` setting's
+  address (only there) and calls it again with `round` 2, then 3 at most, each with at most 32 fetches. Responses
+  carry the `path` they answer.
+- **Pictures** (`media = { setting, path, sizes }`). The host serves the pictures a component lists at
+  `/media/<binding>/<id>` (and fills in each photo's `url`): when a display asks, it fetches `path` with `{id}` and
+  `{size}` filled in under the `local_url` address, with the `auth` header, and passes on only PNG, JPEG, GIF or WebP
+  images, recognised by their bytes, of at most 2 MiB. Only ids the binding currently lists are fetched.
 
 ### Holding a connection
 

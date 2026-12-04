@@ -455,6 +455,29 @@ impl LocalEndpoint {
             .unwrap_or(Err(Refused::Timeout))
     }
 
+    /// `GET` an absolute URL the service itself handed out (an album cover, say), which must be on
+    /// the bound scheme, host and port; otherwise as [`LocalEndpoint::get`].
+    pub async fn get_url(
+        &self,
+        resolver: Arc<dyn Resolve>,
+        url: &str,
+        headers: &[(hyper::header::HeaderName, hyper::header::HeaderValue)],
+        max_body: usize,
+    ) -> Result<Response, Refused> {
+        if headers.iter().any(|(n, _)| *n == hyper::header::HOST) {
+            return Err(Refused::BadUrl("a Host header".into()));
+        }
+        if !self.admits(url) {
+            return Err(Refused::OffEndpoint(origin(url)));
+        }
+        let url = url
+            .replacen("ws://", "http://", 1)
+            .replacen("wss://", "https://", 1);
+        tokio::time::timeout(Self::TIMEOUT, self.follow(resolver, url, headers, max_body))
+            .await
+            .unwrap_or(Err(Refused::Timeout))
+    }
+
     async fn follow(
         &self,
         resolver: Arc<dyn Resolve>,

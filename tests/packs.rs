@@ -614,6 +614,7 @@ async fn a_display_switches_to_an_installed_theme_without_a_restart() {
             "day-board",
             "home-assistant",
             "ical",
+            "immich",
             "night",
             "picture-frame",
             "push",

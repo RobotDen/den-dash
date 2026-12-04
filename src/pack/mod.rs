@@ -3,12 +3,12 @@
 //! (D14, [`integration`]). Nothing in a pack runs: the portal reads its files and checks every one
 //! of them before using it.
 //!
-//! First-party packs use the same format and the same checks as everyone else's (D1). Six ship
+//! First-party packs use the same format and the same checks as everyone else's (D1). Nine ship
 //! inside the binary, from `packs/` in this repository: `basic-cards` (a clock, a static list, an
 //! agenda and status lists), `sample-theme`, `sample-data` (the invented sample household's data
-//! for every capability), `ical` (calendars from iCal feeds) and `home-assistant` (a home's lights,
-//! sensors and more over a held connection), both component integrations, and `push` (data pushed
-//! in over HTTP, a connector).
+//! for every capability), `day-board` and `picture-frame` (ready-made displays), `ical` (calendars from iCal feeds), `home-assistant` (a home's lights,
+//! sensors and more over a held connection) and `immich` (photos from a home Immich server), all
+//! three component integrations, and `push` (data pushed in over HTTP, a connector).
 //! Others are installed from a Git URL pinned to a commit ([`install`]).
 
 pub mod display;
@@ -412,6 +412,7 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
         "picture-frame",
         ["den-pack.toml", "displays/picture-frame.toml"]
     ),
+    builtin_pack!("immich", ["den-pack.toml"]),
 ];
 
 /// The prebuilt components inside the binary: (pack id, path, bytes). Each is built from
@@ -427,6 +428,11 @@ const BUILTIN_COMPONENTS: &[(&str, &str, &[u8])] = &[
         "home-assistant",
         "home-assistant.wasm",
         include_bytes!("../../packs/home-assistant/home-assistant.wasm"),
+    ),
+    (
+        "immich",
+        "immich.wasm",
+        include_bytes!("../../packs/immich/immich.wasm"),
     ),
 ];
 

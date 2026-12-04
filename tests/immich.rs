@@ -1,0 +1,240 @@
+//! Immich end to end: the built-in pack's real component, run by the host against a fake Immich on
+//! a local server (invented data, no network beyond this machine), and its pictures served by the
+//! portal through the bound address only.
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Path, Query};
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use axum::routing::get;
+use den_dash::capability::{Binding, Capability, Data};
+use den_dash::egress::{Resolve, SystemResolver};
+use den_dash::integration_host::{Egress, Integrations};
+use den_dash::pack::Registry;
+use den_dash::store::Store;
+use den_dash::web::{self, AppState};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path as FsPath;
+use std::sync::{Arc, Mutex};
+use tower::ServiceExt;
+
+const KEY: &str = "invented-key";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n-invented-picture";
+
+/// Every name resolves to this machine, where the fake Immich listens.
+struct Here;
+impl Resolve for Here {
+    fn resolve(&self, _: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+        Ok(vec![SocketAddr::from((Ipv4Addr::LOCALHOST, port))])
+    }
+}
+
+/// A fake Immich: wants the API key, lists one album with a picture and an SVG, no memories.
+async fn immich(sizes: Arc<Mutex<Vec<String>>>) -> u16 {
+    fn authed(h: &HeaderMap) -> bool {
+        h.get("x-api-key").and_then(|v| v.to_str().ok()) == Some(KEY)
+    }
+    let app = Router::new()
+        .route(
+            "/api/albums",
+            get(|h: HeaderMap| async move {
+                if !authed(&h) {
+                    return (StatusCode::UNAUTHORIZED, String::new());
+                }
+                (StatusCode::OK, json!([{ "id": "a-1", "albumName": "Garden" }]).to_string())
+            }),
+        )
+        .route(
+            "/api/albums/{id}",
+            get(|h: HeaderMap| async move {
+                if !authed(&h) {
+                    return (StatusCode::UNAUTHORIZED, String::new());
+                }
+                let asset = |id: &str| json!({ "id": id, "type": "IMAGE", "fileCreatedAt": "2026-08-02T09:05:00.000Z",
+                    "exifInfo": { "exifImageWidth": 1200, "exifImageHeight": 1600, "description": "First tomatoes" } });
+                (StatusCode::OK, json!({ "assets": [asset("p-1"), asset("p-svg")] }).to_string())
+            }),
+        )
+        .route("/api/memories", get(|| async { "[]" }))
+        .route(
+            "/api/assets/{id}/thumbnail",
+            get(move |h: HeaderMap, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>| {
+                let sizes = sizes.clone();
+                async move {
+                    sizes.lock().unwrap().push(q.get("size").cloned().unwrap_or_default());
+                    match (authed(&h), id.as_str()) {
+                        (false, _) => (StatusCode::UNAUTHORIZED, Vec::new()),
+                        (true, "p-svg") => (StatusCode::OK, b"<svg xmlns='http://www.w3.org/2000/svg'><script>x</script></svg>".to_vec()),
+                        (true, _) => (StatusCode::OK, PNG.to_vec()),
+                    }
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    port
+}
+
+fn binding(port: u16, key: &str) -> Binding {
+    let mut settings = serde_json::Map::new();
+    settings.insert(
+        "address".into(),
+        format!("http://photos.example:{port}").into(),
+    );
+    settings.insert("api_key".into(), key.into());
+    Binding {
+        id: "family-photos".into(),
+        capability: Capability::Photos,
+        provider: "immich/photos".into(),
+        label: "Family photos".into(),
+        settings,
+        is_default: true,
+        secret_keys: vec!["api_key".into()],
+    }
+}
+
+fn host(dir: &FsPath) -> Integrations {
+    Integrations::new(
+        &dir.join("components"),
+        FsPath::new(env!("CARGO_BIN_EXE_den-dash")),
+        Arc::new(Egress {
+            resolver: Arc::new(SystemResolver),
+        }),
+    )
+    .unwrap()
+    .with_resolver(Arc::new(Here))
+}
+
+async fn get_media(app: &Router, uri: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let res = app
+        .clone()
+        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let (status, headers) = (res.status(), res.headers().clone());
+    (
+        status,
+        headers,
+        res.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
+}
+
+#[tokio::test]
+async fn photos_are_listed_and_served_through_the_bound_address_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sizes = Arc::new(Mutex::new(Vec::new()));
+    let port = immich(sizes.clone()).await;
+    let ints = Arc::new(host(tmp.path()));
+    let reg = Registry::builtin_only();
+    let b = binding(port, KEY);
+
+    ints.poll(&reg, &b).await.unwrap();
+    let read = ints.read(&b).unwrap();
+    let Some(Data::Photos(p)) = read.data else {
+        panic!("{:?}", read.error)
+    };
+    let urls: Vec<Option<&str>> = p.photos.iter().map(|x| x.url.as_deref()).collect();
+    assert_eq!(
+        urls,
+        [
+            Some("/media/family-photos/p-1"),
+            Some("/media/family-photos/p-svg")
+        ]
+    );
+    assert_eq!(p.photos[0].caption.as_deref(), Some("First tomatoes"));
+    assert_eq!(
+        serde_json::to_value(&p.albums).unwrap(),
+        json!([{ "id": "a-1", "name": "Garden" }])
+    );
+
+    // The portal serves the pictures it lists, and nothing else.
+    let store = Store::open_in_memory().unwrap();
+    store.save_binding(&b, "test").unwrap();
+    let app = web::router(AppState::with_integrations(
+        store,
+        None,
+        None,
+        Box::new(den_dash::intent::Providers::new(ints.clone())),
+        ints,
+    ));
+    let (status, headers, body) = get_media(&app, "/media/family-photos/p-1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, PNG);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(
+        headers[header::CONTENT_SECURITY_POLICY],
+        "default-src 'none'"
+    );
+    assert_eq!(
+        get_media(&app, "/media/family-photos/p-1?size=thumbnail")
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        *sizes.lock().unwrap(),
+        ["preview", "thumbnail"],
+        "the first size is the default"
+    );
+    assert_eq!(
+        get_media(&app, "/media/family-photos/p-1?size=huge")
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    // An SVG is not passed on, an id the binding doesn't list is not fetched at all, and neither
+    // is one from a binding that doesn't exist or an id that couldn't be a path.
+    assert_eq!(
+        get_media(&app, "/media/family-photos/p-svg").await.0,
+        StatusCode::BAD_GATEWAY
+    );
+    let before = sizes.lock().unwrap().len();
+    for uri in [
+        "/media/family-photos/p-2",
+        "/media/elsewhere/p-1",
+        "/media/family-photos/..%2Fapi%2Falbums",
+    ] {
+        assert_eq!(get_media(&app, uri).await.0, StatusCode::NOT_FOUND, "{uri}");
+    }
+    assert_eq!(
+        sizes.lock().unwrap().len(),
+        before,
+        "nothing was fetched for them"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_key_is_reported_without_showing_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = immich(Arc::default()).await;
+    let ints = host(tmp.path());
+    let b = binding(port, "wrong-invented-key");
+    let err = ints.poll(&Registry::builtin_only(), &b).await.unwrap_err();
+    assert_eq!(err, "Immich refused the API key (listing albums)");
+    let read: Value = serde_json::to_value(ints.read(&b).unwrap().error).unwrap();
+    assert!(!read.to_string().contains("invented-key"));
+}
+
+#[test]
+fn the_immich_pack_is_built_in_and_pinned() {
+    let reg = Registry::builtin_only();
+    let i = reg.integration("immich/photos").expect("built in");
+    let bytes = den_dash::pack::builtin_component("immich", "immich.wasm").unwrap();
+    use sha2::Digest;
+    let sum: String = sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(Some(sum.as_str()), i.entry.component_sha256.as_deref());
+    assert_eq!(
+        den_dash::integration_host::min_poll_secs(&i.entry),
+        den_dash::egress::LOCAL_MIN_POLL_SECS
+    );
+}

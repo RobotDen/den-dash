@@ -51,6 +51,11 @@ pub const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 pub const MAX_INPUT_BYTES: usize = 24 * 1024 * 1024;
 /// The most state a component may keep between calls.
 pub const MAX_STATE_BYTES: usize = 256 * 1024;
+/// How many more rounds of fetches a component may ask for after a poll.
+pub const MAX_FETCH_ROUNDS: usize = 2;
+/// The most fetches a component may ask for in one round.
+pub const MAX_ASKED_FETCHES: usize = 32;
+
 /// How long to wait before polling again after a poll that failed to run at all.
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
@@ -68,8 +73,73 @@ pub fn limits() -> Limits {
 /// The shortest poll interval an integration may use: its manifest's, but never under
 /// [\`pack::integration::MIN_POLL_SECS\`]. (The local-endpoint exception lowers this for
 /// admin-bound local addresses.)
-pub fn min_poll_secs(_entry: &IntegrationEntry) -> u64 {
-    pack::integration::MIN_POLL_SECS
+pub fn min_poll_secs(entry: &IntegrationEntry) -> u64 {
+    let local = entry.poll.as_ref().is_some_and(|p| {
+        p.settings
+            .iter()
+            .all(|k| setting_kind(entry, k) == Some(SettingKind::LocalUrl))
+    });
+    if local {
+        egress::LOCAL_MIN_POLL_SECS
+    } else {
+        pack::integration::MIN_POLL_SECS
+    }
+}
+
+fn setting_kind(entry: &IntegrationEntry, key: &str) -> Option<SettingKind> {
+    entry.settings.iter().find(|f| f.key == key).map(|f| f.kind)
+}
+
+/// The fetches a component asks for: `"fetch": [{ "setting", "path" }]`, at most
+/// [`MAX_ASKED_FETCHES`], each a plain path.
+fn asked_fetches(text: &str) -> Result<Vec<(String, String)>, String> {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return Ok(vec![]);
+    };
+    match v.get("fetch") {
+        None | Some(Value::Null) => Ok(vec![]),
+        Some(Value::Array(a)) if a.len() <= MAX_ASKED_FETCHES => a
+            .iter()
+            .map(|f| {
+                let setting = f.get("setting").and_then(Value::as_str);
+                let path = f.get("path").and_then(Value::as_str);
+                match (setting, path) {
+                    (Some(s), Some(p)) if asked_path_ok(p) => Ok((s.to_string(), p.to_string())),
+                    _ => Err(
+                        "the component asked for a fetch that isn't a setting and a plain path"
+                            .to_string(),
+                    ),
+                }
+            })
+            .collect(),
+        Some(_) => Err(format!(
+            "the component may ask for at most {MAX_ASKED_FETCHES} fetches at a time"
+        )),
+    }
+}
+
+/// A path a component may ask for under a local_url address: one leading `/`, at most 2000
+/// bytes, and nothing that could leave the path (whitespace, control characters, `#`, `\\`).
+fn asked_path_ok(p: &str) -> bool {
+    p.starts_with('/')
+        && !p.starts_with("//")
+        && p.len() <= 2000
+        && !p.contains(|c: char| c.is_whitespace() || c.is_control() || c == '#' || c == '\\')
+}
+
+/// Host-added headers in the form egress takes; ones that aren't valid are left out.
+pub fn header_pairs(
+    headers: &[(String, String)],
+) -> Vec<(hyper::header::HeaderName, hyper::header::HeaderValue)> {
+    headers
+        .iter()
+        .filter_map(|(k, v)| {
+            Some((
+                hyper::header::HeaderName::from_bytes(k.as_bytes()).ok()?,
+                hyper::header::HeaderValue::from_str(v).ok()?,
+            ))
+        })
+        .collect()
 }
 
 /// A fetched address: its status and body.
@@ -175,7 +245,7 @@ pub struct Integrations {
     runtime: Option<Arc<Runtime>>,
     fetch: Arc<dyn Fetch>,
     live: Mutex<HashMap<String, Live>>,
-    /// Resolves the admin-bound addresses connections dial.
+    /// Resolves the admin-bound (local_url) addresses: connections, local polls and media.
     resolver: Arc<dyn Resolve>,
     socket_timing: crate::integration_socket::Timing,
     /// Held connections, by [`socket_key`]: bindings with the same provider and settings share one.
@@ -234,6 +304,52 @@ impl Integrations {
 
     fn sockets(&self) -> std::sync::MutexGuard<'_, HashMap<String, Held>> {
         self.sockets.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The resolver for admin-bound addresses (the media route uses it too).
+    pub fn resolver(&self) -> Arc<dyn Resolve> {
+        self.resolver.clone()
+    }
+
+    /// GET `path` under a local_url setting's address, as a response for the component. The
+    /// address itself is not echoed; the path is (the pack or the component chose it).
+    async fn fetch_local(
+        &self,
+        key: &str,
+        address: &str,
+        index: Option<usize>,
+        path: &str,
+        headers: &[(String, String)],
+        size: &mut usize,
+    ) -> Value {
+        let mut r = json!({ "setting": key, "path": path });
+        if let Some(i) = index {
+            r["index"] = json!(i);
+        }
+        let got = match egress::LocalEndpoint::parse(address) {
+            Ok(ep) => ep
+                .get(
+                    self.resolver.clone(),
+                    path,
+                    &header_pairs(headers),
+                    MAX_FETCH_BYTES,
+                )
+                .await
+                .map_err(|e| refused(&e)),
+            Err(e) => Err(refused(&e)),
+        };
+        match got {
+            Ok(res) if *size + res.body.len() > MAX_INPUT_BYTES => {
+                r["error"] = json!("too much to read at once");
+            }
+            Ok(res) => {
+                *size += res.body.len();
+                r["status"] = json!(res.status);
+                r["body"] = json!(String::from_utf8_lossy(&res.body));
+            }
+            Err(e) => r["error"] = json!(e),
+        }
+        r
     }
 
     fn live(&self) -> std::sync::MutexGuard<'_, HashMap<String, Live>> {
@@ -337,11 +453,26 @@ impl Integrations {
         let loaded = self.load(reg, b, entry)?;
 
         let headers = auth_headers(entry, b);
-        let mut responses = Vec::new();
         let mut size = 0usize;
+        let mut responses = Vec::new();
         for key in &poll.settings {
-            let urls = b.settings.get(key).and_then(Value::as_str).unwrap_or("");
-            for (index, url) in urls
+            let value = b.settings.get(key).and_then(Value::as_str).unwrap_or("");
+            if setting_kind(entry, key) == Some(SettingKind::LocalUrl) {
+                // An admin-bound address on the house network: the manifest's paths under it.
+                let paths: Vec<&str> = if poll.paths.is_empty() {
+                    vec![""]
+                } else {
+                    poll.paths.iter().map(String::as_str).collect()
+                };
+                for (index, path) in paths.into_iter().enumerate() {
+                    responses.push(
+                        self.fetch_local(key, value, Some(index), path, &headers, &mut size)
+                            .await,
+                    );
+                }
+                continue;
+            }
+            for (index, url) in value
                 .split_whitespace()
                 .take(pack::integration::MAX_POLL_URLS)
                 .enumerate()
@@ -360,23 +491,79 @@ impl Integrations {
                 responses.push(r);
             }
         }
-        let input = json!({
-            "op": "fetched",
-            "now": now_rfc3339(),
-            "settings": visible_settings(entry, b),
-            "state": state,
-            "responses": responses,
-        })
-        .to_string();
         let runtime = self.runtime.clone().ok_or("integrations are not running")?;
-        let out = tokio::task::spawn_blocking(move || runtime.host.render(&loaded, &input))
-            .await
-            .map_err(|e| format!("the component call failed: {e}"))?
-            .map_err(|e| e.to_string());
-        let (data, state, error) = match out {
-            Ok(text) => interpret(&text, b.capability),
-            Err(e) => (None, None, Some(e)),
-        };
+        let visible = visible_settings(entry, b);
+        let mut state = state;
+        let (mut data, mut new_state, mut error) = (None, None, None);
+        // The component may ask for more under a local_url address (paths it only knows once it
+        // has read the first answers): a few more rounds, each bounded.
+        for round in 1..=1 + MAX_FETCH_ROUNDS {
+            let input = json!({
+                "op": "fetched",
+                "round": round,
+                "now": now_rfc3339(),
+                "settings": visible,
+                "state": state,
+                "responses": responses,
+            })
+            .to_string();
+            let (rt, ld) = (runtime.clone(), loaded.clone());
+            let out = tokio::task::spawn_blocking(move || rt.host.render(&ld, &input))
+                .await
+                .map_err(|e| format!("the component call failed: {e}"))?
+                .map_err(|e| e.to_string());
+            let text = match out {
+                Ok(t) => t,
+                Err(e) => {
+                    error = Some(e);
+                    break;
+                }
+            };
+            let (d, s, e) = interpret(&text, b.capability);
+            if d.is_some() {
+                data = d;
+            }
+            if let Some(s) = s {
+                state = s.clone();
+                new_state = Some(s);
+            }
+            error = e;
+            let asked = match asked_fetches(&text) {
+                Ok(a) => a,
+                Err(e) => {
+                    error.get_or_insert(e);
+                    break;
+                }
+            };
+            if asked.is_empty() || error.is_some() {
+                break;
+            }
+            if round > MAX_FETCH_ROUNDS {
+                error = Some("the component asked for more fetches than allowed".into());
+                break;
+            }
+            responses = Vec::new();
+            for (key, path) in asked {
+                if setting_kind(entry, &key) != Some(SettingKind::LocalUrl) {
+                    responses.push(json!({ "setting": key, "path": path,
+                        "error": "only a local_url setting's address can be fetched on request" }));
+                    continue;
+                }
+                let value = b.settings.get(&key).and_then(Value::as_str).unwrap_or("");
+                responses.push(
+                    self.fetch_local(&key, value, None, &path, &headers, &mut size)
+                        .await,
+                );
+            }
+        }
+        // Pictures are served by the portal: each listed photo gets its address there.
+        if let (Some(_), Some(Data::Photos(p))) = (&entry.media, data.as_mut()) {
+            for ph in &mut p.photos {
+                ph.url = pack::integration::media_id_ok(&ph.id)
+                    .then(|| format!("/media/{}/{}", b.id, ph.id));
+            }
+        }
+        let state = new_state;
         let mut live = self.live();
         let l = live.get_mut(&b.id).expect("inserted above");
         if l.fingerprint != fp {
@@ -591,6 +778,12 @@ fn visible_settings(entry: &IntegrationEntry, b: &Binding) -> Value {
     )
 }
 
+/// The headers the host adds for a binding's integration (its `auth`), for other host-side
+/// fetches such as pictures.
+pub fn auth_headers_for(entry: &IntegrationEntry, b: &Binding) -> Vec<(String, String)> {
+    auth_headers(entry, b)
+}
+
 fn auth_headers(entry: &IntegrationEntry, b: &Binding) -> Vec<(String, String)> {
     entry
         .auth
@@ -661,6 +854,33 @@ mod tests {
             let m = refused(&e);
             assert!(!m.contains("token") && !m.contains("example"), "{m}");
         }
+    }
+
+    #[test]
+    fn a_component_asks_only_for_plain_paths_and_not_too_many() {
+        let ok = asked_fetches(
+            r#"{"fetch":[{"setting":"address","path":"/api/albums/a-1?withoutAssets=false"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            ok,
+            [(
+                "address".to_string(),
+                "/api/albums/a-1?withoutAssets=false".to_string()
+            )]
+        );
+        assert!(asked_fetches(r#"{"data":{}}"#).unwrap().is_empty());
+        for bad in [
+            r#"{"fetch":[{"setting":"address","path":"//elsewhere.example/x"}]}"#,
+            r#"{"fetch":[{"setting":"address","path":"http://elsewhere.example/x"}]}"#,
+            r#"{"fetch":[{"setting":"address","path":"/a b"}]}"#,
+            r#"{"fetch":[{"setting":"address"}]}"#,
+            r#"{"fetch":"all"}"#,
+        ] {
+            assert!(asked_fetches(bad).is_err(), "{bad}");
+        }
+        let many = serde_json::json!({ "fetch": vec![serde_json::json!({"setting":"a","path":"/x"}); MAX_ASKED_FETCHES + 1] });
+        assert!(asked_fetches(&many.to_string()).is_err());
     }
 
     #[test]
