@@ -16,6 +16,15 @@ checks all three.
   user (`code`, `setup-code`, `export FILE`, `restore FILE`), so the database keeps its owner and nothing goes to the
   journal. `den-dash export --to -` and `den-dash restore -` stream through standard output and input. CI runs each
   of them against a real systemd install.
+- The household can change after setup (docs/household.md):
+  - **Settings → Household** adds, renames and removes people (with their role), places and lists, and edits list
+    items. At least one adult always remains. A place with a display in it stays. A removed person's own grants go
+    with them. Each change is logged.
+  - **`den-dash admin household replace FILE`** (`--dry-run` first; `-` reads standard input) starts over from a
+    household file of your own. It replaces people, places, lists and machines, and keeps displays, pairings and
+    bindings. It refuses, with nothing changed, if a display would lose its place.
+  - A list card whose list was removed says so instead of showing an empty list.
+  - `--fixture` given to an install that's already set up logs that it is ignored and what to run instead.
 
 ### Changed
 

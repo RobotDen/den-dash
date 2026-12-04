@@ -37,3 +37,6 @@ Rules the tests enforce (`.github/scripts/test_fixtures.py`):
 
 Keep them invented. A new person, place or machine gets a made-up name; a new address comes from a documentation
 range. Never copy anything from a real installation, even with the names changed.
+
+A real household file in this format (to replace an install's household, see `docs/household.md`) belongs in a
+private place, never in this repository.

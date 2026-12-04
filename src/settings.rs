@@ -242,7 +242,7 @@ async fn settings_page(
     let reg = st.registry()?;
     let bindings = st.store.bindings()?;
     let mut body = String::from(
-        "<h1>Settings</h1><p><a href=\"/settings/displays\">Displays: pair screens, PINs, new displays from templates</a></p><p><a href=\"/settings/intents\">Intents: proposals, grants and sensitivity</a></p>\
+        "<h1>Settings</h1><p><a href=\"/settings/displays\">Displays: pair screens, PINs, new displays from templates</a></p><p><a href=\"/settings/household\">Household: people, places and lists</a></p><p><a href=\"/settings/intents\">Intents: proposals, grants and sensitivity</a></p>\
          <form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>\
          <h2>Capabilities</h2><p class=\"muted\">A card asks for a capability, such as a calendar. \
          Bind each capability to a provider here; a card uses the default binding unless its \
