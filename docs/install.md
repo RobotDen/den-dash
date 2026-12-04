@@ -105,6 +105,18 @@ setup code and open the setup page with `kubectl port-forward`.
 
 `/healthz` and `/readyz` back the liveness and readiness probes.
 
+## Getting an admin code
+
+The settings pages (`/admin`) open with a one-time code that only someone at the machine Den Dash runs on can get. It
+works once, for 15 minutes. Run Den Dash's `admin code` command as the user it runs as, with its data directory:
+
+```sh
+den-dash --data-dir <its data directory> admin code
+```
+
+Until the install is set up (the admin has signed in, and a screen is paired or a service connected), the landing page
+lists these next steps.
+
 ## Checking where a download came from
 
 Every release asset (the binaries, `install.sh` and the packaged chart) and every image carries a signed build

@@ -7,6 +7,12 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- The landing page says what to do next on a new install: get an admin code, sign in and pair the screen, connect
+  Home Assistant and other services. It goes once the admin has signed in and a screen is paired or a service is
+  connected.
+
 ### Changed
 
 - The installer says how it runs: it is POSIX `sh`, run by the `sh` in the documented one-liner, so the login shell
