@@ -7,6 +7,21 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-alpha.1] - 2026-12-04
+
+The first pre-release, so the installer, the image and the Helm chart can be tried and the signed release
+provenance gets exercised. It is not ready for a household yet:
+
+- **Works:** one binary on Linux amd64 and arm64 with its SQLite database, the setup page, displays drawn in the
+  browser, installing pinned theme and card packs, card templates with CEL conditions, typed capabilities and
+  admin-made bindings, remembered secret settings, and intents with sensitive ones held for an adult to confirm.
+- **Not yet:**
+  - No proof on a Raspberry Pi yet; arm64 is tested on CI's arm64 runners only.
+  - Milestone 1 is in progress; the rest of it lands in later pre-releases.
+  - Admin access uses an interim one-time code (`den-dash admin code`) until accounts and sign-in arrive.
+  - `pack install` fetches only from public hosts, over https; packs on a local network can't be installed yet.
+- Pre-releases are not GitHub's "latest" release, so install this one by its version (see docs/install.md).
+
 ### Added
 
 - The display renderer: a Preact and TypeScript app built with Vite and embedded in the binary. It draws each
@@ -14,10 +29,22 @@ checks all three.
   board it could not refresh, and never scrolls at any screen size: type scales with its card and a list that
   doesn't fit ends in "+N more". Display pages are served under a strict Content-Security-Policy, with the
   server-drawn page as the first paint and the fallback without scripts.
-
+- The template language: a card's face is a tree of widgets whose text binds the card's data through lookups,
+  a fixed set of formatters and `each`, with conditions written in CEL and held to a cost limit. Hostile
+  expressions are refused at load or stopped at the budget. See docs/templates.md.
 - Release tooling: static Linux binaries for amd64 and arm64, a multi-arch container image, a one-line installer
   with a systemd service, and a Helm chart, all built and tested on every pull request.
 - The core skeleton: one binary with an embedded SQLite database, a first-run setup page, displays with scenes, and
   a read-only API.
+- The pack tier: a pack manifest, installing a pack pinned to a Git commit, and theme and card packs.
+- A WebAssembly component host with time, memory and call limits and an approved-host list, proven on arm64;
+  packs start using it later in milestone 1.
+- Signed build provenance for every release asset and for the image.
+- Pack fetching with Git built into the binary, from public hosts only, with a cap on how much a fetch may
+  download.
+- Typed capabilities, integrations and bindings made by an admin, with a settings page.
+- Secret settings are remembered and kept out of pages and logs; the session cookie is Secure behind https.
+- Intents: named actions that need a grant, with sensitive ones held as proposals until an adult confirms them,
+  and every attempt logged.
 - Invented sample household and sample lab fixtures.
 - Privacy and secret-scanning gates for the public repository.

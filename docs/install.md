@@ -4,10 +4,22 @@ There are three ways in, all running the same single binary (no database or lang
 on amd64 and arm64 is supported, including a Raspberry Pi 4 or 5 with a 64-bit OS. On other systems, build from
 source as the README shows.
 
-Nothing in this version has sign-in yet. Every way below keeps Den Dash on the machine (or cluster) it runs on until
-you choose otherwise; open it to your network only if you trust everyone on it.
+Display pages have no sign-in yet, and the admin pages use an interim one-time code (`den-dash admin code`). Every way
+below keeps Den Dash on the machine (or cluster) it runs on until you choose otherwise; open it to your network only
+if you trust everyone on it.
 
-> The release artifacts below are published when the first version is tagged. Until then, build from source.
+> **Pre-releases.** The only release so far is the pre-release `v0.1.0-alpha.1`. GitHub never counts a pre-release
+> as the "latest" release, so the `releases/latest/...` links below, the installer's default version and the image's
+> `latest` tag don't find it yet. Name the version instead:
+>
+> ```sh
+> curl -fsSL https://github.com/RobotDen/den-dash/releases/download/v0.1.0-alpha.1/install.sh | sh -s -- --version v0.1.0-alpha.1
+> docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr.io/robotden/den-dash:0.1.0-alpha.1
+> helm install den-dash https://github.com/RobotDen/den-dash/releases/download/v0.1.0-alpha.1/den-dash-0.1.0-alpha.1.tgz
+> ```
+>
+> The same pattern works for any version: `releases/download/vX.Y.Z/` for files, `--version vX.Y.Z` for the
+> installer, and the `X.Y.Z` image tag (without the `v`). Only versions without a `-` get the image's `latest` tag.
 
 ## 1. One-line installer (a Pi or any Linux machine with systemd)
 
@@ -51,9 +63,12 @@ To remove it: `sudo systemctl disable --now den-dash`, then delete `/etc/systemd
 ## 2. Container image (amd64 and arm64)
 
 ```sh
-docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr.io/robotden/den-dash
+docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr.io/robotden/den-dash:<version>
 docker logs den-dash | grep 'setup code'
 ```
+
+`<version>` is a release version without the `v`, such as `0.1.0-alpha.1`; `latest` names the newest full release once
+there is one.
 
 The image holds only the static binary on a distroless base. It runs as user 65532, keeps its database in `/data/den-dash` (mount a volume at `/data`),
 and listens on port 8080 inside the container. `-p 127.0.0.1:8080:8080` keeps it on this machine; publish it more
@@ -106,4 +121,5 @@ started and probed on a machine of its own architecture; the image is built for 
 installer is run with and without the service and shown to refuse a tampered download; the chart is linted,
 validated and installed into a throwaway kind cluster. Only a `vX.Y.Z` tag publishes: the binaries, `install.sh`,
 the packaged chart and `SHA256SUMS` go to the GitHub release, and the image goes to `ghcr.io/robotden/den-dash`,
-each with a build provenance attestation.
+each with a build provenance attestation. Before tagging a new pre-release, update the version in the pre-release box at the top of this
+page (or remove the box once a full release exists).
