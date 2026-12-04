@@ -40,7 +40,7 @@ tokens. Until then, keep the default address or put it on a network you trust.
 ## Packs
 
 Themes and cards come from packs: directories of data with a `den-pack.toml` manifest, which nothing runs. Two
-ship inside the binary: `basic-cards` (the clock and list cards) and `sample-theme`. Install more from a public Git
+ship inside the binary: `basic-cards` (clock, date, weather, agenda, tasks, groceries, dinner, timers, now playing, photo, list and status cards) and `sample-theme`. Install more from a public Git
 repository, pinned to a full commit id, and choose a theme:
 
 ```sh

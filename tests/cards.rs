@@ -155,6 +155,37 @@ fn dinner_binds_to_a_calendar() {
 }
 
 #[test]
+fn agenda() {
+    let t = texts(&on("agenda", "calendar", json!({})));
+    assert!(
+        t.contains("Fri 4 Dec | 16:00 | Swimming lesson | Sat 5 Dec | Grandpa Teo visits"),
+        "an all-day event has no time: {t}"
+    );
+    assert_eq!(
+        unbound("agenda", "calendar", json!({})),
+        "Calendar | No calendar is connected."
+    );
+    assert!(stale("agenda", "calendar", json!({})).contains("not updated since 17:30"));
+}
+
+#[test]
+fn status_marks_stale_data() {
+    let mut source = connected();
+    source["stale"] = json!(true);
+    source["updated"] = json!("2026-12-03T17:30:00Z");
+    let v = render(
+        "status",
+        json!({}),
+        json!({ "status": { "groups": [], "items": [] }, "source": source }),
+    );
+    assert!(
+        texts(&v).contains("not updated since 17:30"),
+        "{}",
+        texts(&v)
+    );
+}
+
+#[test]
 fn timers() {
     let t = texts(&on("timers", "timers", json!({})));
     assert_eq!(

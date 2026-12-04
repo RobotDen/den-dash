@@ -35,7 +35,8 @@ An argument is one of:
 | Formatter | Does |
 |---|---|
 | `time` | a time as `14:05`, or with the argument `"12h"`, as `2:05 PM` |
-| `date` | a date as `Thursday, 3 December 2026` |
+| `date` | a time or a plain date (`2026-12-03`) as `Thursday, 3 December 2026`; with `"short"` as `Thu 3 Dec`, with `"weekday"` as `Thursday` |
+| `duration` | a number of seconds as `4:05`, or `1:02:05` from an hour up |
 | `number` | a number, optionally with a number of decimal places |
 | `plural "one" "many"` | the first word for 1, the second otherwise |
 | `truncate n` | at most `n` characters, then an ellipsis |
@@ -52,7 +53,10 @@ A `list` widget repeats its `item` widget for every entry of the list at `each`:
 - `sort` takes a path starting with `item`;
 - `limit` takes a number or a path, and counts the entries shown: an entry whose `item` has a `when` that is false
   is skipped first;
-- `empty` is the text shown when there is nothing to list.
+- `empty` is the text shown when there is nothing to list;
+- `plain = true` draws the entries as a column without bullets, and leaves out the "+N more" a list shows when it
+  doesn't fit. Use it to pick one entry out (`limit = 1` with a `when` on `item`), or for an outer list whose entries
+  are lists themselves.
 
 ```toml
 { type = "list", each = "list.items", sort = "item.text", limit = "settings.max",
