@@ -1,12 +1,13 @@
 //! Den Dash's Music Assistant integration, as a component. The host holds the WebSocket to the
-//! server the admin bound (a `local_url` setting), sends the first, authenticating message itself,
-//! and hands this component each event. The component never sees the network or the token, and
+//! server the admin bound (a `local_url` setting) and hands this component each event; the server's
+//! local API needs no sign-in. The component never sees the network, and
 //! treats everything the server sends as untrusted: names and titles are cut and cleaned, the
 //! number of players is capped, and anything it doesn't recognise is ignored.
 //!
 //! Input (JSON), one of:
 //!   { "op": "open", "state": … }                      the connection is up
 //!   { "op": "message", "text": "<frame>", "state": … } a frame from the server
+//!   { "op": "messages", "texts": ["<frame>", …], "state": … }  frames that arrived together
 //!   { "op": "closed", "state": … }                    the connection dropped
 //!   { "op": "act", "intent": "media_player.<action>", "params": {…}, "state": … }
 //! Output: { "state"?, "data"?, "send"?: [frames], "error"? }.
@@ -34,6 +35,14 @@ pub fn handle(input: &str) -> String {
             match v["op"].as_str() {
                 Some("open") => open(),
                 Some("message") => message(state, v["text"].as_str().unwrap_or("")),
+                // Frames that arrived together while the last call ran: one answer for all.
+                Some("messages") => {
+                    let texts: Vec<&str> = v["texts"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    messages(state, &texts)
+                }
                 Some("closed") => closed(state),
                 Some("act") => act(state, &v),
                 Some(_) => json!({}),
@@ -47,7 +56,7 @@ pub fn handle(input: &str) -> String {
 
 /// What the component remembers between calls: the players it knows, as the capability shows
 /// them, in the server's order, and the next command number.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct State {
     players: Vec<Value>,
     next: u64,
@@ -86,6 +95,26 @@ impl State {
     }
 }
 
+/// Several frames in order, as if each came alone: one answer, with the data once.
+fn messages(mut state: State, texts: &[&str]) -> Value {
+    let (mut changed, mut error) = (false, None);
+    for t in texts {
+        let out = message(state.clone(), t);
+        if let Some(s) = out.get("state") {
+            state = State::from(s);
+            changed = true;
+        }
+        if let Some(e) = out.get("error") {
+            error = Some(e.clone());
+        }
+    }
+    let mut out = if changed { state.changed() } else { json!({}) };
+    if let Some(e) = error {
+        out["error"] = e;
+    }
+    out
+}
+
 /// The connection is up: ask for every player.
 fn open() -> Value {
     json!({
@@ -122,7 +151,13 @@ fn message(mut state: State, text: &str) -> Value {
         return state.changed();
     }
     if m.get("error_code").is_some() {
-        // A command we sent failed; the next player_updated event shows the real state.
+        // A command we sent failed. Say so; the next player_updated event shows the real state.
+        if m["message_id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("act-"))
+        {
+            return json!({ "error": "the server refused a command" });
+        }
         return json!({});
     }
     match m["event"].as_str() {

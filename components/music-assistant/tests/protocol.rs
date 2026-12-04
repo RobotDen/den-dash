@@ -191,3 +191,35 @@ fn hostile_frames_are_cut_cleaned_or_ignored() {
     );
     assert!(serde_json::from_str::<Value>(&handle("nonsense")).unwrap()["error"].is_string());
 }
+
+#[test]
+fn frames_that_arrive_together_are_all_handled() {
+    let list = json!({ "message_id": "players", "result": [
+        { "player_id": "kitchen", "display_name": "Kitchen speaker", "state": "paused" } ] });
+    let playing = json!({ "event": "player_updated", "object_id": "kitchen",
+        "data": { "player_id": "kitchen", "display_name": "Kitchen speaker", "state": "playing" } });
+    let added = json!({ "event": "player_added", "object_id": "patio",
+        "data": { "player_id": "patio", "display_name": "Patio", "state": "idle" } });
+    let out = call(json!({ "op": "messages", "state": null,
+        "texts": [list.to_string(), "not json", playing.to_string(), added.to_string()] }));
+    let players = out["data"]["media_player"]["players"].as_array().unwrap();
+    assert_eq!(players.len(), 2);
+    assert_eq!(players[0]["state"], "playing");
+    // The state carries all of it to the next call.
+    let next = call(
+        json!({ "op": "act", "intent": "media_player.play", "params": { "player": "patio" }, "state": out["state"] }),
+    );
+    assert!(next["send"].is_array(), "{next}");
+    // Nothing recognisable: no data, no error.
+    assert_eq!(
+        call(json!({ "op": "messages", "state": null, "texts": ["{}", "x"] })),
+        json!({})
+    );
+}
+
+#[test]
+fn a_refused_command_is_reported() {
+    let out = call(json!({ "op": "message", "state": null,
+        "text": json!({ "message_id": "act-3", "error_code": 1, "details": "invented" }).to_string() }));
+    assert_eq!(out["error"], "the server refused a command");
+}
