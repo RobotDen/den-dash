@@ -211,6 +211,9 @@ impl Integrations {
 
     /// Poll every component binding that is due. The server calls this every few seconds.
     pub async fn poll_due(&self, reg: &Registry, bindings: &[Binding]) {
+        // A deleted binding's cache goes with it.
+        self.live()
+            .retain(|id, _| bindings.iter().any(|b| &b.id == id));
         let now = Instant::now();
         for b in bindings {
             let Some(i) = reg.integration(&b.provider) else {

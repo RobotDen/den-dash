@@ -10,22 +10,54 @@ use std::cell::Cell;
 
 /// The longest RRULE value accepted.
 pub const MAX_RULE: usize = 500;
-/// Steps (periods and candidates) one rule may take.
-pub const MAX_STEPS: u32 = 50_000;
-/// Steps every rule in one feed may take together.
-pub const FEED_STEPS: u32 = 2_000_000;
+/// Steps (periods, days scanned and candidates) one rule may take.
+pub const MAX_STEPS: u32 = 200_000;
+/// Steps every rule in one call may take together, all feeds included.
+pub const CALL_STEPS: u32 = 2_000_000;
 /// The most times of day one rule may produce per day (BYHOUR x BYMINUTE x BYSECOND).
 const MAX_TIMES: usize = 100;
 /// The most values one BYxxx list may hold.
 const MAX_LIST: usize = 64;
 
+/// The fewest steps a rule is allowed while the budget lasts, however many rules share it.
+pub const MIN_SHARE: u32 = 5_000;
+
 thread_local! {
-    static BUDGET: Cell<u32> = const { Cell::new(FEED_STEPS) };
+    static BUDGET: Cell<u32> = const { Cell::new(CALL_STEPS) };
+    static CUT: Cell<bool> = const { Cell::new(false) };
+    static RULE_CAP: Cell<u32> = const { Cell::new(MAX_STEPS) };
 }
 
-/// Reset the shared budget (once per feed).
+/// Share what is left of the budget fairly before each rule: 'rules_left' rules (this one
+/// included) are still to be expanded, so a few costly rules early in a feed can't starve the
+/// ones after them.
+pub fn share_for(rules_left: usize) {
+    let left = BUDGET.with(|b| b.get());
+    let share = left / rules_left.max(1) as u32;
+    RULE_CAP.with(|c| c.set(share.clamp(MIN_SHARE, MAX_STEPS)));
+}
+
+/// Reset the shared budget to a whole call's and clear the cut-short flag.
 pub fn reset_budget() {
-    BUDGET.with(|b| b.set(FEED_STEPS));
+    set_budget(CALL_STEPS);
+}
+
+/// Give the rules that follow 'steps' steps in all (a feed's share of the call), and clear the
+/// cut-short flag.
+pub fn set_budget(steps: u32) {
+    BUDGET.with(|b| b.set(steps));
+    CUT.with(|c| c.set(false));
+    RULE_CAP.with(|c| c.set(MAX_STEPS));
+}
+
+/// Whether a rule was cut short by a limit since the last call to this (or to [`reset_budget`]):
+/// some of its instances may be missing.
+pub fn take_cut_short() -> bool {
+    CUT.with(|c| c.replace(false))
+}
+
+fn cut_short() {
+    CUT.with(|c| c.set(true));
 }
 
 /// Whether the shared budget ran out.
@@ -176,6 +208,8 @@ fn parse(text: &str, start: Wall, until: Option<UntilToWall<'_>>) -> Option<Rule
         }
     }
     r.freq = freq?;
+    r.by_month.sort_unstable();
+    r.by_month.dedup();
     // The rule's defaults come from its start (RFC 5545 3.3.10, as python-dateutil reads it).
     if r.by_week_no.is_empty()
         && r.by_year_day.is_empty()
@@ -245,13 +279,26 @@ fn periods_between(r: &Rule, from: Date, to: Date) -> i64 {
 }
 
 fn days_in_period(r: &Rule, p: Date) -> Vec<Date> {
-    let n = match r.freq {
-        Freq::Daily => 1,
-        Freq::Weekly => 7,
-        Freq::Monthly => p.days_in_month() as i64,
-        Freq::Yearly => p.days_in_year() as i64,
-    };
-    (0..n).filter_map(|i| add_days(p, i)).collect()
+    let span = |from: Date, n: i64| (0..n).filter_map(move |i| add_days(from, i));
+    match r.freq {
+        Freq::Daily => vec![p],
+        Freq::Weekly => span(p, 7).collect(),
+        // A month the rule leaves out has nothing to scan.
+        Freq::Monthly if !r.by_month.is_empty() && !r.by_month.contains(&p.month()) => vec![],
+        Freq::Monthly => span(p, p.days_in_month() as i64).collect(),
+        // A yearly rule limited to some months (a birthday, say) scans only those, unless week
+        // numbers or days of the year cut across months.
+        Freq::Yearly
+            if !r.by_month.is_empty() && r.by_week_no.is_empty() && r.by_year_day.is_empty() =>
+        {
+            r.by_month
+                .iter()
+                .filter_map(|m| Date::new(p.year(), *m, 1).ok())
+                .flat_map(|first| span(first, first.days_in_month() as i64))
+                .collect()
+        }
+        Freq::Yearly => span(p, p.days_in_year() as i64).collect(),
+    }
 }
 
 fn matches(r: &Rule, d: Date) -> bool {
@@ -310,7 +357,7 @@ fn step(steps: &mut u32) -> bool {
         b.set(left.saturating_sub(1));
         left == 0
     });
-    !spent && *steps <= MAX_STEPS
+    !spent && *steps <= RULE_CAP.with(|c| c.get()).min(MAX_STEPS)
 }
 
 /// The instances of 'rule' starting at 'start', from 'after' to 'before' inclusive, all in wall
@@ -343,32 +390,56 @@ pub fn wall_instances(
         k = (periods_between(&r, first, target) / r.interval - 1).max(0);
     }
     let mut out = Vec::new();
-    let mut seen: u64 = 0;
+    // DTSTART is always the first instance, whether or not the rule matches it (RFC 5545 3.8.5.3),
+    // and it counts toward COUNT.
+    let mut seen: u64 = 1;
+    if start >= after && start <= before {
+        out.push(start);
+    }
+    if r.count == Some(1) {
+        return Some(out);
+    }
     let mut steps = 0u32;
     loop {
         if !step(&mut steps) {
+            cut_short();
             break;
         }
         let Some(p) = advance(&r, first, k * r.interval) else {
             break;
         };
         k += 1;
+        // Every day scanned and every candidate made is a step, so a rule that matches little, or
+        // makes many times a day, costs what it does.
         let mut candidates: Vec<Wall> = Vec::new();
         for d in days_in_period(&r, p) {
+            if !step(&mut steps) {
+                cut_short();
+                return Some(out);
+            }
             if matches(&r, d) {
                 for t in &times {
+                    if !step(&mut steps) {
+                        cut_short();
+                        return Some(out);
+                    }
                     candidates.push(d.to_datetime(*t));
                 }
             }
         }
         if !r.by_set_pos.is_empty() {
-            let n = candidates.len() as i16;
+            let n = candidates.len();
             let mut picked: Vec<Wall> = r
                 .by_set_pos
                 .iter()
                 .filter_map(|pos| {
-                    let i = if *pos > 0 { pos - 1 } else { n + pos };
-                    (0..n).contains(&i).then(|| candidates[i as usize])
+                    let back = pos.unsigned_abs() as usize;
+                    let i = if *pos > 0 {
+                        back.checked_sub(1)?
+                    } else {
+                        n.checked_sub(back)?
+                    };
+                    candidates.get(i).copied()
                 })
                 .collect();
             picked.sort();
@@ -376,10 +447,7 @@ pub fn wall_instances(
             candidates = picked;
         }
         for c in candidates {
-            if !step(&mut steps) {
-                return Some(out);
-            }
-            if c < start {
+            if c <= start {
                 continue;
             }
             if r.until.is_some_and(|u| c > u) || c > before {
@@ -392,6 +460,7 @@ pub fn wall_instances(
             if c >= after {
                 out.push(c);
                 if out.len() >= limit as usize {
+                    cut_short();
                     return Some(out);
                 }
             }
@@ -459,7 +528,14 @@ mod tests {
                 "20260101T000000",
                 "20260430T000000"
             )),
-            ["2026-01-13", "2026-02-10", "2026-03-10", "2026-04-14"]
+            // DTSTART (a Thursday) is the first instance even though the rule doesn't match it.
+            [
+                "2026-01-01",
+                "2026-01-13",
+                "2026-02-10",
+                "2026-03-10",
+                "2026-04-14"
+            ]
         );
         assert_eq!(
             days(&all(
@@ -468,7 +544,8 @@ mod tests {
                 "20260101T000000",
                 "20261231T000000"
             )),
-            ["2026-01-30", "2026-02-27", "2026-03-27"]
+            // DTSTART counts toward COUNT.
+            ["2026-01-01", "2026-01-30", "2026-02-27"]
         );
         // The last weekday of the month (BYSETPOS).
         assert_eq!(
@@ -478,7 +555,7 @@ mod tests {
                 "20260101T000000",
                 "20260331T235959"
             )),
-            ["2026-01-30", "2026-02-27", "2026-03-31"]
+            ["2026-01-01", "2026-01-30", "2026-02-27", "2026-03-31"]
         );
         // The 31st skips short months; a yearly birthday; every other week.
         assert_eq!(
@@ -527,6 +604,44 @@ mod tests {
                 "20261231T000000"
             )),
             ["2026-12-04", "2026-12-05"]
+        );
+    }
+
+    #[test]
+    fn an_old_birthday_with_a_count_fits_a_small_share() {
+        reset_budget();
+        share_for(1000); // many rules in the feed: the floor applies
+        let got = wall_instances(
+            at("19500314T000000"),
+            "FREQ=YEARLY;COUNT=200",
+            None,
+            at("20260101T000000"),
+            at("20261231T235959"),
+            10,
+        )
+        .unwrap();
+        assert_eq!(got, vec![at("20260314T000000")]);
+        assert!(!take_cut_short());
+        reset_budget();
+    }
+
+    #[test]
+    fn bysetpos_over_a_huge_candidate_set_is_exact() {
+        // 365 days x 100 times is 36 500 candidates a year: more than an i16 counts.
+        let got = all(
+            "20260101T090000",
+            "FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR=0,1,2,3,4,5,6,7,8,9;BYMINUTE=0,1,2,3,4,5,6,7,8,9;BYSETPOS=1,-1",
+            "20260101T000000",
+            "20271231T235959",
+        );
+        assert_eq!(
+            got,
+            vec![
+                at("20260101T090000"),
+                at("20261231T090900"),
+                at("20270101T000000"),
+                at("20271231T090900")
+            ]
         );
     }
 
@@ -601,24 +716,28 @@ mod tests {
         )
         .unwrap();
         assert!(far.is_empty());
+        assert!(take_cut_short(), "a rule stopped by its cap says so");
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
-        // A rule that matches nothing (Feb 30) still stops.
+        // A rule that matches nothing (Feb 30) still stops: every day it scans is a step.
         reset_budget();
-        assert!(
+        let started = std::time::Instant::now();
+        assert_eq!(
             wall_instances(
                 at("20260101T090000"),
-                "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30",
+                "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;COUNT=999999999",
                 None,
                 at("20260101T000000"),
                 at("99991231T000000"),
                 100
             )
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+            vec![at("20260101T090000")]
         );
-        // The feed's shared budget runs out across many such rules.
+        assert!(take_cut_short());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        // The call's shared budget runs out across many such rules.
         reset_budget();
-        for _ in 0..(FEED_STEPS / MAX_STEPS + 1) {
+        for _ in 0..(CALL_STEPS / MAX_STEPS + 1) {
             let _ = wall_instances(
                 at("00010101T090000"),
                 "FREQ=DAILY;COUNT=1000000000",

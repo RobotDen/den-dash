@@ -48,16 +48,25 @@ stalls or crashes Den Dash:
 | One unfolded line | 64 KiB |
 | Nesting of `BEGIN` blocks | 6 |
 | Components in one feed | 50 000 |
-| Properties in one component | 300 |
+| Properties in one component, and in one feed | 300, and 200 000 |
+| `EXDATE` and `RDATE` values per event, and per feed | 1000, and 100 000 |
 | A rule's text | 500 bytes |
 | Rules more frequent than daily (`HOURLY`, `MINUTELY`, `SECONDLY`), or with parts this reader doesn't know | refused: the event shows once |
 | Times of day one rule makes per day (`BYHOUR` × `BYMINUTE` × `BYSECOND`) | 100 |
-| Steps one rule may take | 50 000 (a rule without `COUNT` starts at the window, however long ago it began; one with `COUNT` is counted from its start) |
-| Steps all the rules in one feed may take | 2 000 000 |
+| Work per poll, all feeds together (each period, day scanned and candidate is a step) | 2 000 000 steps, shared equally by the feeds |
+| Work one rule may do | its fair share of what is left of its feed's steps (at least 5000, at most 200 000) |
 | Instances of one event in the window | 500 |
-| `EXDATE` and `RDATE` values per event | 1000 |
-| Events in one answer, all feeds together | 1000, earliest first |
+| Events in one answer, all feeds together | the 1000 soonest |
 | Titles and places | 200 characters |
+
+A rule without `COUNT` starts at the window, however long ago it began; one with `COUNT` is counted from its start,
+so a daily `COUNT` rule that began decades ago can reach its limit. **When a limit cuts a rule short, the card still
+shows what was read, marked as stale, and the log names the feed** ("feed 2: some repeating events were too complex
+to show in full"), rather than show a calendar that silently lacks events.
+
+Two readings of RFC 5545 worth knowing: `DTSTART` is always the first instance and counts toward `COUNT`, even when
+the rule doesn't match it (as RFC 5545 3.8.5.3 says, and as Google Calendar and libical do); and `BYWEEKNO` uses ISO
+weeks, whatever `WKST` says.
 
 The component also runs under the sandbox's limits for each call: 5 seconds and 256 MiB.
 

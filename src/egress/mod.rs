@@ -192,16 +192,14 @@ async fn follow(
         parsed.push((name, value));
     }
     let mut url = url.to_string();
-    let mut first_host: Option<String> = None;
+    // Headers stay with the exact origin they were given for: scheme, host and port.
+    let mut first_origin: Option<(bool, String, u16)> = None;
     for _ in 0..=policy.max_redirects {
         let target = Target::check(policy, &url)?;
-        let first_host = first_host.get_or_insert_with(|| target.hostname.clone());
+        let here = (target.https, target.hostname.clone(), target.port);
+        let first_origin = first_origin.get_or_insert_with(|| here.clone());
         let extra: &[(hyper::header::HeaderName, hyper::header::HeaderValue)] =
-            if *first_host == target.hostname {
-                &parsed
-            } else {
-                &[]
-            };
+            if *first_origin == here { &parsed } else { &[] };
         let addr = vet(policy, resolver.clone(), &target).await?;
         let (status, location, body) = fetch(policy.max_body, &target, addr, extra).await?;
         match location {

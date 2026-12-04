@@ -11,6 +11,8 @@ pub const MAX_DEPTH: usize = 6;
 pub const MAX_COMPONENTS: usize = 50_000;
 /// The most properties one component may have.
 pub const MAX_PROPS: usize = 300;
+/// The most properties in one feed, all components together.
+pub const MAX_TOTAL_PROPS: usize = 200_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Prop {
@@ -56,6 +58,7 @@ pub fn parse(text: &str) -> Result<Vec<Comp>, String> {
     let mut top: Vec<Comp> = Vec::new();
     let mut stack: Vec<Comp> = Vec::new();
     let mut count = 0usize;
+    let mut props = 0usize;
     let mut handle = |line: &str,
                       stack: &mut Vec<Comp>,
                       top: &mut Vec<Comp>|
@@ -90,6 +93,10 @@ pub fn parse(text: &str) -> Result<Vec<Comp>, String> {
             }
             _ => {
                 if let Some(c) = stack.last_mut() {
+                    props += 1;
+                    if props > MAX_TOTAL_PROPS {
+                        return Err(format!("more than {MAX_TOTAL_PROPS} properties"));
+                    }
                     if c.props.len() >= MAX_PROPS {
                         return Err(format!("a {} has more than {MAX_PROPS} properties", c.name));
                     }

@@ -215,3 +215,116 @@ fn hostile_feeds_are_bounded() {
     }
     assert!(den_ical::handle("not json").contains("error"));
 }
+
+fn many(n: usize, body: impl Fn(usize) -> String) -> String {
+    cal(&(0..n).map(body).collect::<String>())
+}
+
+#[test]
+fn rules_that_match_rarely_or_never_are_bounded_by_the_work_they_do() {
+    // A yearly rule that never matches (30 February), from the year 0, with a huge COUNT, about
+    // 40 000 times over: every day scanned is charged, so this stops at the budget.
+    let feed = many(40_000, |i| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{i}@example.com\r\nSUMMARY:Never\r\nDTSTART:00000101T000000Z\r\nRRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;COUNT=999999999\r\nEND:VEVENT\r\n"
+        )
+    });
+    assert!(feed.len() < den_ical::ics::MAX_BYTES);
+    let started = std::time::Instant::now();
+    let v = run("2026-12-04T00:00:00Z", "UTC", 30, &[&feed]);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        v["data"]["calendar"]["events"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(v["error"].as_str().unwrap().contains("too complex"), "{v}");
+}
+
+#[test]
+fn a_huge_number_of_instances_keeps_only_the_soonest() {
+    // About 40 000 daily rules from the year 0, in a 366-day window: millions of instances if
+    // nothing stopped them. Only the soonest 1000 are kept, and the cut is reported.
+    let feed = many(40_000, |i| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{i}@example.com\r\nSUMMARY:Daily {i}\r\nDTSTART:00000101T000000Z\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n"
+        )
+    });
+    let started = std::time::Instant::now();
+    let v = run("2026-12-04T00:00:00Z", "UTC", 366, &[&feed]);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "{:?}",
+        started.elapsed()
+    );
+    let events = v["data"]["calendar"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), den_ical::calendar::MAX_EVENTS);
+    assert!(
+        events
+            .iter()
+            .all(|e| e["start"].as_str().unwrap().starts_with("2026-12-04"))
+    );
+    assert!(v["error"].as_str().unwrap().contains("too complex"));
+}
+
+#[test]
+fn costly_rules_early_in_a_feed_do_not_starve_the_ones_after_them() {
+    let mut body: String = (0..45)
+        .map(|i| format!("BEGIN:VEVENT\r\nUID:{i}@example.com\r\nSUMMARY:Old\r\nDTSTART:00000101T000000Z\r\nRRULE:FREQ=DAILY;COUNT=999999999\r\nEND:VEVENT\r\n"))
+        .collect();
+    body.push_str("BEGIN:VEVENT\r\nUID:swim@example.com\r\nSUMMARY:Swimming\r\nDTSTART:20261201T160000Z\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\n");
+    let v = run("2026-12-04T00:00:00Z", "UTC", 366, &[&cal(&body)]);
+    let swims = events(&v).into_iter().filter(|e| e.0 == "Swimming").count();
+    assert_eq!(swims, 52, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("too complex"));
+}
+
+#[test]
+fn a_hostile_feed_does_not_starve_the_others() {
+    let hostile = many(45, |i| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{i}@example.com\r\nSUMMARY:Old\r\nDTSTART:00000101T000000Z\r\nRRULE:FREQ=DAILY;COUNT=999999999\r\nEND:VEVENT\r\n"
+        )
+    });
+    let real = cal(
+        "BEGIN:VEVENT\r\nUID:swim@example.com\r\nSUMMARY:Swimming\r\nDTSTART:20261201T160000Z\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\n",
+    );
+    let v = run("2026-12-04T00:00:00Z", "UTC", 30, &[&hostile, &real]);
+    let swims = events(&v).into_iter().filter(|e| e.0 == "Swimming").count();
+    assert_eq!(swims, 4, "{v}");
+    assert_eq!(
+        v["error"],
+        "feed 1: some repeating events were too complex to show in full"
+    );
+}
+
+#[test]
+fn too_many_properties_or_dates_are_refused() {
+    let props = cal(&"X-PAD:x\r\n".repeat(den_ical::ics::MAX_TOTAL_PROPS + 1));
+    assert!(
+        run("2026-12-04T00:00:00Z", "UTC", 30, &[&props])["error"]
+            .as_str()
+            .unwrap()
+            .contains("properties")
+    );
+    let exdates = (0..1000)
+        .map(|d| format!("2026{:02}{:02}T090000Z", d % 12 + 1, d % 28 + 1))
+        .collect::<Vec<_>>()
+        .join(",");
+    let dates = many(den_ical::calendar::MAX_FEED_DATES / 1000 + 1, |i| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{i}@example.com\r\nSUMMARY:X\r\nDTSTART:20261201T090000Z\r\nEXDATE:{exdates}\r\nEND:VEVENT\r\n"
+        )
+    });
+    assert!(
+        run("2026-12-04T00:00:00Z", "UTC", 30, &[&dates])["error"]
+            .as_str()
+            .unwrap()
+            .contains("EXDATE")
+    );
+}

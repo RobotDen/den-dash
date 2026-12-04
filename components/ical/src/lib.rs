@@ -64,8 +64,11 @@ fn fetched(v: &Value) -> Result<Value, String> {
         return Err("no feed address is set".into());
     }
     let mut calendars = Vec::new();
-    let mut events = Vec::new();
+    let mut events = calendar::Collector::default();
     let mut failed = Vec::new();
+    let mut partial = Vec::new();
+    // The call's budget, shared equally by its feeds, so one feed can't starve the others.
+    let share = expand::CALL_STEPS / responses.len().max(1) as u32;
     for (n, r) in responses.iter().enumerate() {
         let n = n + 1;
         let id = format!("feed-{n}");
@@ -83,9 +86,13 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 continue;
             }
         };
+        expand::set_budget(share);
         match calendar::feed(body, &id, &format!("Calendar {n}"), &window, &mut events) {
             Ok(name) => calendars.push(json!({ "id": id, "name": name })),
             Err(e) => failed.push(format!("feed {n}: {e}")),
+        }
+        if expand::take_cut_short() {
+            partial.push(n.to_string());
         }
     }
     // All or nothing: a feed that fails this time must not make its events vanish from the board.
@@ -93,10 +100,17 @@ fn fetched(v: &Value) -> Result<Value, String> {
     if !failed.is_empty() {
         return Err(failed.join("; "));
     }
-    events.sort_by_key(|e| e.0);
-    events.truncate(calendar::MAX_EVENTS);
-    let events: Vec<Value> = events.into_iter().map(|(_, e)| e).collect();
-    Ok(json!({ "data": { "calendar": { "calendars": calendars, "events": events } } }))
+    let events = events.into_sorted();
+    let mut out = json!({ "data": { "calendar": { "calendars": calendars, "events": events } } });
+    // Data that a limit cut short is still shown, with a note: the card marks it stale rather
+    // than show a calendar that silently lacks events.
+    if !partial.is_empty() {
+        out["error"] = json!(format!(
+            "feed {}: some repeating events were too complex to show in full",
+            partial.join(", ")
+        ));
+    }
+    Ok(out)
 }
 
 #[cfg(target_arch = "wasm32")]

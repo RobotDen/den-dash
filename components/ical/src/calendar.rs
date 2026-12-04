@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use jiff::civil::{Date, Time};
 use jiff::tz::Offset;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Instances one recurring event may contribute to a window.
@@ -16,9 +16,71 @@ pub const MAX_INSTANCES: u16 = 500;
 pub const MAX_EVENTS: usize = 1000;
 /// The most RDATE and EXDATE values one event may list.
 const MAX_DATES: usize = 1000;
+/// The most RDATE and EXDATE values one feed may list, all events together.
+pub const MAX_FEED_DATES: usize = 100_000;
 /// Titles and places are cut to this many characters.
 const MAX_TEXT: usize = 200;
 const DAY: i64 = 86_400;
+
+/// The soonest [`MAX_EVENTS`] instances of every feed in one call, held in a bounded heap: an
+/// instance that can't make the cut is dropped before its JSON is built, so memory stays bounded
+/// however many instances the feeds expand to.
+#[derive(Default)]
+pub struct Collector {
+    heap: BinaryHeap<Kept>,
+    seq: u64,
+}
+
+struct Kept {
+    when: Timestamp,
+    seq: u64,
+    value: Value,
+}
+
+impl PartialEq for Kept {
+    fn eq(&self, o: &Self) -> bool {
+        (self.when, self.seq) == (o.when, o.seq)
+    }
+}
+impl Eq for Kept {}
+impl PartialOrd for Kept {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Kept {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        (self.when, self.seq).cmp(&(o.when, o.seq))
+    }
+}
+
+impl Collector {
+    /// Whether an instance starting at 'at' would be kept.
+    fn wants(&self, at: Timestamp) -> bool {
+        self.heap.len() < MAX_EVENTS || self.heap.peek().is_some_and(|k| at < k.when)
+    }
+
+    fn add(&mut self, at: Timestamp, value: Value) {
+        self.seq += 1;
+        self.heap.push(Kept {
+            when: at,
+            seq: self.seq,
+            value,
+        });
+        if self.heap.len() > MAX_EVENTS {
+            self.heap.pop();
+        }
+    }
+
+    /// The kept instances, earliest first.
+    pub fn into_sorted(self) -> Vec<Value> {
+        self.heap
+            .into_sorted_vec()
+            .into_iter()
+            .map(|k| k.value)
+            .collect()
+    }
+}
 
 /// The window: from the start of 'today' in the household's zone, for 'days' days.
 pub struct Window {
@@ -187,9 +249,8 @@ pub fn feed(
     cal_id: &str,
     fallback_name: &str,
     w: &Window,
-    out: &mut Vec<(Timestamp, Value)>,
+    out: &mut Collector,
 ) -> Result<String, String> {
-    expand::reset_budget();
     let top = ics::parse(text)?;
     let cal = top
         .iter()
@@ -220,6 +281,15 @@ pub fn feed(
         .filter(|c| c.name == "VEVENT")
         .filter_map(|c| read_event(c, &customs, &floating))
         .collect();
+    let dates: usize = events
+        .iter()
+        .map(|e| e.rdates.len() + e.exdates.len())
+        .sum();
+    if dates > MAX_FEED_DATES {
+        return Err(format!(
+            "more than {MAX_FEED_DATES} RDATE and EXDATE values"
+        ));
+    }
 
     // Instances replaced by an override (RECURRENCE-ID), by UID and original start.
     let mut overridden: HashSet<(String, i64)> = HashSet::new();
@@ -228,9 +298,18 @@ pub fn feed(
             overridden.insert((e.uid.clone(), r.instant(w).as_second()));
         }
     }
+    // Rules still to expand, for a fair share of the budget each.
+    let mut rules_left = events
+        .iter()
+        .filter(|e| !e.cancelled && e.recurrence_id.is_none() && e.rule.is_some())
+        .count();
     for e in &events {
         if e.cancelled {
             continue;
+        }
+        if e.recurrence_id.is_none() && e.rule.is_some() {
+            expand::share_for(rules_left);
+            rules_left -= 1;
         }
         let id_of = |start: &When| -> String {
             let at = match start {
@@ -244,13 +323,18 @@ pub fn feed(
         };
         if let Some(r) = &e.recurrence_id {
             // An override is its own single instance, named after the one it replaces.
-            push(e, &e.start, id_of(r), cal_id, w, out);
+            if out.wants(e.start.instant(w)) {
+                push(e, &e.start, id_of(r), cal_id, w, out);
+            }
             continue;
         }
         for start in instances(e, w) {
             if !e.uid.is_empty()
                 && overridden.contains(&(e.uid.clone(), start.instant(w).as_second()))
             {
+                continue;
+            }
+            if !out.wants(start.instant(w)) {
                 continue;
             }
             let id = id_of(&start);
@@ -331,14 +415,11 @@ fn span(e: &Ev, w: &Window) -> i64 {
     }
 }
 
-fn push(
-    e: &Ev,
-    start: &When,
-    id: String,
-    cal_id: &str,
-    w: &Window,
-    out: &mut Vec<(Timestamp, Value)>,
-) {
+fn push(e: &Ev, start: &When, id: String, cal_id: &str, w: &Window, out: &mut Collector) {
+    // Dropped before any JSON is made if it can't be among the soonest kept.
+    if !out.wants(start.instant(w)) {
+        return;
+    }
     let span = span(e, w);
     let mut v = match start {
         When::Date(d) => {
@@ -371,7 +452,7 @@ fn push(
     if let Some(l) = &e.location {
         v["location"] = json!(l);
     }
-    out.push((start.instant(w), v));
+    out.add(start.instant(w), v);
 }
 
 /// A time in the household's zone, with its offset: the card shows it as the household's clock.
