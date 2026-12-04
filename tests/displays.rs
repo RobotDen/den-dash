@@ -103,7 +103,7 @@ async fn pair(app: &Router, display: &str) -> String {
         &format!("code={code}"),
     )
     .await;
-    assert_eq!(ok.status, StatusCode::OK, "{}", ok.body);
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
     let claimed = get(
         app,
         &format!("/d/{display}"),
@@ -180,7 +180,7 @@ async fn a_screen_pairs_once_by_the_code_it_shows() {
         &format!("code={typed}"),
     )
     .await;
-    assert_eq!(ok.status, StatusCode::OK);
+    assert_eq!(ok.status, StatusCode::SEE_OTHER);
     // A code approves once, and only for its own display.
     let twice = admin_form(
         &app,
@@ -291,7 +291,7 @@ async fn wrong_codes_lock_a_display_out_for_a_while() {
         &format!("code={}", hall_code.split_once('.').unwrap().1),
     )
     .await;
-    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
 }
 
 #[tokio::test]
@@ -807,7 +807,7 @@ async fn a_flood_of_new_screens_cant_push_out_a_waiting_code() {
         &format!("code={code}"),
     )
     .await;
-    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
 }
 
 #[tokio::test]
@@ -858,7 +858,11 @@ async fn the_admin_clears_waiting_codes_so_new_screens_can_pair() {
         Some(&format!("dd_admin={ADMIN}")),
     )
     .await;
-    assert!(page.body.contains("5 codes waiting"), "{}", page.body);
+    assert!(
+        page.body.contains("5 codes waiting, shown just now"),
+        "{}",
+        page.body
+    );
 
     // Only the admin, from this site.
     let r = send(
@@ -903,4 +907,152 @@ async fn the_admin_clears_waiting_codes_so_new_screens_can_pair() {
     )
     .await;
     assert!(shown.body.contains("Feed the cat"));
+}
+
+#[tokio::test]
+async fn the_displays_page_shows_a_code_accepted_then_the_screen_paired() {
+    let (_, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    let first = get(&app, "/d/kitchen-panel", None).await;
+    let pairing = first.cookie("dd_pairing").unwrap();
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    // A waiting code, with its age and how long codes last.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        page.body
+            .contains("1 code waiting, shown just now; codes expire after 5 minutes"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("http-equiv=\"refresh\""));
+
+    // Entered: back to the Displays page, which says the code is accepted and checks again.
+    let ok = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER);
+    let to = ok.headers[header::LOCATION].to_str().unwrap().to_string();
+    assert_eq!(to, "/settings/displays?waiting=kitchen-panel&had=0");
+    let page = get(&app, &to, Some(&admin)).await;
+    assert!(
+        page.body
+            .contains("Code accepted: waiting for the screen to pick it up"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("http-equiv=\"refresh\" content=\"3\""));
+    assert!(page.body.contains("0 paired screens"));
+    assert!(
+        !page.body.contains("code waiting"),
+        "an accepted code is not listed as waiting"
+    );
+
+    // The screen picks it up; the page says so and stops checking.
+    let claimed = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_pairing={pairing}")),
+    )
+    .await;
+    assert_eq!(claimed.status, StatusCode::SEE_OTHER);
+    let page = get(&app, &to, Some(&admin)).await;
+    assert!(
+        page.body.contains("Kitchen panel: the screen is paired."),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("1 paired screen"));
+    assert!(!page.body.contains("http-equiv=\"refresh\""));
+    assert!(!page.body.contains("Code accepted"));
+}
+
+#[tokio::test]
+async fn a_browser_that_signs_in_as_the_admin_leaves_no_code_behind() {
+    let (st, app) = household();
+    // The admin's browser opens a display before signing in, and is shown a code.
+    let first = get(&app, "/d/kitchen-panel", None).await;
+    let set = first
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .find(|c| c.starts_with("dd_pairing="))
+        .unwrap();
+    assert!(
+        set.contains("Path=/;"),
+        "the sign-in page must see it: {set}"
+    );
+    let pairing = first.cookie("dd_pairing").unwrap();
+    assert_eq!(st.store.waiting_pairings("kitchen-panel").unwrap(), 1);
+
+    // It signs in: its code goes, and so does the cookie.
+    let code = den_dash::settings::new_token();
+    st.store.add_admin_code(&code, 900).unwrap();
+    let r = send(
+        &app,
+        Request::post("/admin")
+            .header(header::COOKIE, format!("dd_pairing={pairing}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!("code={code}")))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(r.cookie("dd_admin").is_some());
+    assert_eq!(r.cookie("dd_pairing").as_deref(), Some(""));
+    assert_eq!(st.store.waiting_pairings("kitchen-panel").unwrap(), 0);
+}
+
+#[tokio::test]
+async fn the_admin_opening_a_display_drops_a_code_its_browser_still_holds() {
+    let (st, app) = household();
+    let first = get(&app, "/d/hall-glance", None).await;
+    let pairing = first.cookie("dd_pairing").unwrap();
+    // A screen elsewhere is waiting too: its code stays.
+    get(&app, "/d/hall-glance", None).await;
+    assert_eq!(st.store.waiting_pairings("hall-glance").unwrap(), 2);
+
+    let r = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_admin={ADMIN}; dd_pairing={pairing}")),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.cookie("dd_pairing").as_deref(), Some(""));
+    assert_eq!(st.store.waiting_pairings("hall-glance").unwrap(), 1);
+}
+
+#[tokio::test]
+async fn an_expired_code_on_a_display_with_a_screen_is_not_reported_as_paired() {
+    let (st, app) = household();
+    pair(&app, "kitchen-panel").await;
+    // A second screen's code is entered, then left to expire unclaimed.
+    let other = get(&app, "/d/kitchen-panel", None).await;
+    let code = other
+        .cookie("dd_pairing")
+        .unwrap()
+        .split_once('.')
+        .unwrap()
+        .1
+        .to_string();
+    let ok = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    let to = ok.headers[header::LOCATION].to_str().unwrap().to_string();
+    assert!(to.ends_with("&had=1"), "{to}");
+    st.store.clear_pairings("kitchen-panel", "test").unwrap();
+    let page = get(&app, &to, Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(!page.body.contains("the screen is paired"), "{}", page.body);
+    assert!(
+        page.body.contains("didn&#39;t pick its code up in time"),
+        "{}",
+        page.body
+    );
 }

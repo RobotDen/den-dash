@@ -1364,9 +1364,11 @@ impl Store {
         let Some(hash) = found else {
             return Ok(false);
         };
+        // The screen picks an accepted code up on its next check (every few seconds); it has
+        // [`CLAIM_SECS`] from now to do so, however old the code was.
         tx.execute(
-            "UPDATE display_pairings SET approved_at = ?1 WHERE code_hash = ?2",
-            params![now_unix(), hash],
+            "UPDATE display_pairings SET approved_at = ?1, expires_at = ?2 WHERE code_hash = ?3",
+            params![now_unix(), now_unix() + CLAIM_SECS, hash],
         )?;
         log_event(
             &tx,
@@ -1463,6 +1465,51 @@ impl Store {
             params![display, now_unix()],
             |r| r.get(0),
         )?)
+    }
+
+    /// The pairing codes `display` has now (not expired), oldest first: when each was shown, and
+    /// whether the admin has accepted it (then the screen has yet to pick it up).
+    pub fn pairing_codes(&self, display: &str) -> Result<Vec<PairingCode>> {
+        let conn = self.conn();
+        let mut q = conn.prepare(
+            "SELECT created_at, approved_at IS NOT NULL FROM display_pairings \
+             WHERE display = ?1 AND expires_at > ?2 ORDER BY created_at",
+        )?;
+        let now = now_unix();
+        let rows = q
+            .query_map(params![display, now], |r| {
+                Ok(PairingCode {
+                    age_secs: (now - r.get::<_, i64>(0)?).max(0),
+                    accepted: r.get(1)?,
+                })
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Drop the pairing code a browser holds (by its pairing token), whatever display it is for
+    /// and whether or not it was accepted: for when that browser turns out to be the admin's.
+    pub fn drop_pairing_request(&self, request: &str, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let display: Option<String> = tx
+            .query_row(
+                "DELETE FROM display_pairings WHERE request_hash = ?1 RETURNING display",
+                [sha256_hex(request)],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(d) = &display {
+            log_event(
+                &tx,
+                actor,
+                "display.pairing_dropped",
+                d,
+                &serde_json::json!({ "reason": "the admin's own browser" }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(display.is_some())
     }
 
     /// Drop every pairing code `display` has waiting, so new screens can ask for one again.
@@ -1783,6 +1830,18 @@ impl FirstSteps {
     pub fn done(&self) -> bool {
         self.admin && (self.paired > 0 || self.bound > 0)
     }
+}
+
+/// How long a screen has to pick up a code once the admin has accepted it.
+pub const CLAIM_SECS: i64 = 2 * 60;
+
+/// A pairing code waiting on a display ([`Store::pairing_codes`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairingCode {
+    /// Seconds since the screen showed it.
+    pub age_secs: i64,
+    /// The admin entered it; the screen hasn't picked it up yet.
+    pub accepted: bool,
 }
 
 fn now_unix() -> i64 {
@@ -2249,5 +2308,62 @@ mod tests {
         // The sample data the setup page binds is not a service.
         crate::settings::bind_samples(&s, "test").unwrap();
         assert_eq!(s.first_steps().unwrap().bound, 0);
+    }
+
+    #[test]
+    fn pairing_codes_say_their_age_and_an_accepted_one_gets_time_to_be_picked_up() {
+        let s = Store::open_in_memory().unwrap();
+        s.install_fixture(
+            &crate::fixture::parse(crate::samples::SAMPLE_HOUSEHOLD).unwrap(),
+            "test",
+        )
+        .unwrap();
+        assert!(
+            s.add_pairing("kitchen-panel", "CODE1", "req-1", 300)
+                .unwrap()
+        );
+        assert!(
+            s.add_pairing("kitchen-panel", "CODE2", "req-2", 300)
+                .unwrap()
+        );
+        s.conn()
+            .execute(
+                "UPDATE display_pairings SET created_at = created_at - 250, expires_at = expires_at - 250 \
+                 WHERE request_hash = ?1",
+                [sha256_hex("req-1")],
+            )
+            .unwrap();
+        let codes = s.pairing_codes("kitchen-panel").unwrap();
+        assert_eq!(codes.len(), 2);
+        assert!(codes[0].age_secs >= 250 && !codes[0].accepted);
+        // Accepted with 50 s left: it now has CLAIM_SECS for the screen to pick it up.
+        assert!(
+            s.approve_pairing("kitchen-panel", "CODE1", "admin")
+                .unwrap()
+        );
+        let left: i64 = s
+            .conn()
+            .query_row(
+                "SELECT expires_at - ?1 FROM display_pairings WHERE request_hash = ?2",
+                params![now_unix(), sha256_hex("req-1")],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(left > CLAIM_SECS - 5, "{left}");
+        assert!(s.pairing_codes("kitchen-panel").unwrap()[0].accepted);
+
+        // Dropping a browser's code takes only that one, and says why in the log.
+        assert!(s.drop_pairing_request("req-2", "admin").unwrap());
+        assert!(!s.drop_pairing_request("req-2", "admin").unwrap());
+        assert_eq!(s.pairing_codes("kitchen-panel").unwrap().len(), 1);
+        let n: i64 = s
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE action = 'display.pairing_dropped'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
     }
 }
