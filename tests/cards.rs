@@ -209,7 +209,8 @@ fn timers() {
         "Timers | No timers are connected."
     );
     assert!(stale("timers", "timers", json!({})).contains("not updated since 17:30"));
-    // A timer that is done says so and chimes once, keyed by the timer and when it ended.
+    // A timer that is done says so, with a chime keyed by the timer: the screen plays it when the key
+    // appears between two refreshes.
     let mut done = sample("timers");
     done["timers"][0]["state"] = json!("done");
     let v = render(
@@ -218,7 +219,7 @@ fn timers() {
         json!({ "timers": done, "source": connected() }),
     );
     assert!(
-        texts(&v).contains("Pasta | done | [chime timer:pasta:2026-12-03T18:12:00Z]"),
+        texts(&v).contains("Pasta | done | [chime timer:pasta]"),
         "{}",
         texts(&v)
     );

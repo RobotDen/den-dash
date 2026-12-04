@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
 import { afterAnswer, afterTouch, ruleQuery, type RuleAnswer, type Ruled } from "./rules";
 import type { DisplayInfo, Scene } from "./types";
+import { chimeKeys, chimesToPlay, playChime } from "./view";
 import "./style.css";
 
 // Boots on /d/{display}: reads the display and the scene in the address, draws them, and polls
@@ -38,6 +39,15 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   const [data, setData] = useState(initial);
   const [sceneId, setSceneId] = useState(initial.scene.scene);
   const [stale, setStale] = useState(false);
+  // The chime keys each scene had at its last refresh: a chime plays when its key appears (a timer
+  // just finished), not when the screen merely switches scenes.
+  const chimes = useRef(new Map<string, Set<string>>());
+  useEffect(() => {
+    const scene = data.scene.scene;
+    const keys = chimeKeys(data.scene.cards.map((c) => c.view));
+    if (chimesToPlay(chimes.current.get(scene) ?? null, keys).length > 0) playChime();
+    chimes.current.set(scene, new Set(keys));
+  }, [data]);
 
   const refresh = useCallback(async () => {
     try {

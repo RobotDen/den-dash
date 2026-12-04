@@ -19,7 +19,7 @@ export function ViewNode({ view }: { view: View }) {
     case "badge":
       return <span class={`v-badge v-${tone(view.tone)}`}>{view.text}</span>;
     case "chime":
-      chime(view.key);
+      // Played by the screen when the key appears between two refreshes (chimesToPlay), not here.
       return null;
     case "image":
       // Only the portal's own media route, whatever the server sent (the page's policy allows
@@ -67,17 +67,34 @@ export function mediaPath(src: string): boolean {
 const MEDIA_PATH =
   /^\/media\/[a-z0-9][a-z0-9-]{0,63}\/[A-Za-z0-9_-]{1,100}(\?size=[a-z0-9_-]{1,32})?$/;
 
-/** The chimes this screen has played, by key: each plays once, however often the card redraws. */
-const chimed = new Set<string>();
+/** The chime keys in a set of card views, in order. */
+export function chimeKeys(views: (View | null)[]): string[] {
+  const out: string[] = [];
+  const walk = (v: View) => {
+    if (v.type === "chime") out.push(v.key);
+    else if (v.type === "stack") v.children.forEach(walk);
+    else if (v.type === "list") v.items.forEach(walk);
+  };
+  views.forEach((v) => v && walk(v));
+  return out;
+}
 
 /**
- * Play a short two-note tone once for `key` (a timer that is done). Made with WebAudio, so there is
- * no sound file to fetch. A browser that blocks sound until someone touches the page plays nothing:
- * a kiosk needs sound allowed without a gesture (docs/displays.md).
+ * Which chimes to play after a refresh: the keys that weren't there the refresh before. Nothing on
+ * the first load (a timer that was already done, or one a provider reports as done while idle,
+ * stays quiet), and a key that went away (the timer started again) plays again when it comes back.
  */
-export function chime(key: string): void {
-  if (chimed.has(key)) return;
-  chimed.add(key);
+export function chimesToPlay(before: Set<string> | null, now: string[]): string[] {
+  if (before === null) return [];
+  return [...new Set(now)].filter((k) => !before.has(k));
+}
+
+/**
+ * Play a short two-note tone, made with WebAudio, so there is no sound file to fetch. A browser that
+ * blocks sound until someone touches the page plays nothing: a kiosk needs sound allowed without a
+ * gesture (docs/displays.md).
+ */
+export function playChime(): void {
   if (typeof window === "undefined") return;
   const Ctx = window.AudioContext;
   if (!Ctx) return;
@@ -100,9 +117,4 @@ export function chime(key: string): void {
   } catch {
     // No sound on this screen: the "done" badge still shows.
   }
-}
-
-/** For tests: whether a key has chimed. */
-export function hasChimed(key: string): boolean {
-  return chimed.has(key);
 }

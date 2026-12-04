@@ -89,8 +89,9 @@ enum RawNode {
         #[serde(default)]
         fit: Fit,
     },
-    /// A short tone the screen plays once per `key` (a timer that is done, say). It shows
-    /// nothing; screens without sound ignore it.
+    /// A short tone the screen plays when `key` appears between two refreshes (a timer just
+    /// became done): not on the first load, and again after the key went away and came back. It
+    /// shows nothing; screens without sound ignore it.
     Chime {
         #[serde(default)]
         when: Option<String>,
