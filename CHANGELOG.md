@@ -9,6 +9,8 @@ checks all three.
 
 ### Added
 
+- JSON feeds on the house network: the `json-feed` pack's `local` integration polls a `local_url` address every 15
+  seconds.
 - Displays for real (docs/displays.md):
   - **Pairing by an on-screen code (D32).** Display pages and their API answer only paired screens and the admin.
   - **Safe mode with a PIN (D37).** A locked display refuses every action, and an unlocked one acts with its

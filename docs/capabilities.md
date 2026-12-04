@@ -89,8 +89,8 @@ capability but `status` with the invented sample household's data, and its `lab`
 the invented sample lab's machines, agents and jobs. An install started from a sample is bound to them from the start.
 The built-in `ical` pack's `feeds` integration provides calendars from iCal addresses ([iCal](ical.md)), and the `immich`
 pack's `photos` integration provides photos from an Immich server on the home network ([Immich](immich.md)).
-The built-in `json-feed` pack's `public` integration provides any capability from an address that answers with its data
-as JSON ([JSON feeds](json-feed.md)).
+The built-in `json-feed` pack's `public` and `local` integrations provide any capability from an internet address or an
+address on the house network that answers with its data as JSON ([JSON feeds](json-feed.md)).
 
 ## Component integrations
 

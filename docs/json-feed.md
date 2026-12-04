@@ -18,6 +18,9 @@ any card sees it. When a request fails or the answer isn't the right shape, card
 stale. As with every polled address, only that address's own host is reached, redirects stay on it, and its host must
 be on the public internet.
 
-## Not yet
+## On the house network
 
-An address on the house network (a `local_url` one) comes once local polling lands with the Immich integration.
+For a service on your own network (a script on a lab machine, a home server), choose **JSON feed (house network)**
+instead. Its **Address** is a `local_url`: `http` or `https`, any host on your network, a port and a path, like
+`http://192.0.2.30:8000/status.json`. Den Dash reaches exactly that scheme, host and port and nothing else on your
+network, follows no redirects off it, and asks every 15 seconds. The token works the same way.
