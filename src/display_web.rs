@@ -731,12 +731,15 @@ async fn display_intent(
     if acc.locked(&d) {
         return deny("this display is in safe mode: unlock it with its PIN first");
     }
-    if let Some(b) = body
-        .binding
-        .as_deref()
-        .map(|b| st.store.binding(b))
-        .transpose()?
-        .flatten()
+    // The binding it would act on: the one named, or the capability's default.
+    let target = match body.binding.as_deref() {
+        Some(b) => st.store.binding(b)?,
+        None => match intent::find(&body.intent).and_then(|i| i.capability) {
+            Some(cap) => st.store.default_binding(cap)?,
+            None => None,
+        },
+    };
+    if let Some(b) = target
         && !crate::web::audience_may_see(&st.store, &d, &b)?
     {
         return deny("that is not shown on this display");

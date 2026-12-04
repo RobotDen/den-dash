@@ -697,3 +697,50 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn a_display_cant_act_on_what_its_audience_may_not_see() {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    // The sample's default task list, limited to adults: the kitchen panel also shows to guests.
+    let tasks = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "tasks" && b.is_default)
+        .expect("the sample binds every capability");
+    st.store
+        .set_binding_audience(&tasks.id, Some(&[Role::Adult]), "test")
+        .unwrap();
+    let add =
+        serde_json::json!({ "intent": "tasks.add_item", "params": { "list": "x", "text": "y" } });
+    // Named, or by default: either way refused.
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        add.clone(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("not shown on this display"), "{}", r.body);
+    let mut named = add;
+    named["binding"] = tasks.id.clone().into();
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        named,
+    )
+    .await;
+    assert!(r.body.contains("not shown on this display"), "{}", r.body);
+}
