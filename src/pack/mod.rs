@@ -1,12 +1,15 @@
 //! Packs: the data-only plugin tier (D3, section 5). A pack is a directory of files with a manifest,
-//! `den-pack.toml`, at its root. It can carry a theme (D11) and card templates (D13). Nothing in a
-//! pack runs: the portal reads its files and checks every one of them before using it.
+//! `den-pack.toml`, at its root. It can carry a theme (D11), card templates (D13) and integrations
+//! (D14, [`integration`]). Nothing in a pack runs: the portal reads its files and checks every one
+//! of them before using it.
 //!
-//! First-party packs use the same format and the same checks as everyone else's (D1). Two ship
-//! inside the binary, from `packs/` in this repository: `basic-cards` (a clock and a static list)
-//! and `sample-theme`. Others are installed from a Git URL pinned to a commit ([`install`]).
+//! First-party packs use the same format and the same checks as everyone else's (D1). Three ship
+//! inside the binary, from `packs/` in this repository: `basic-cards` (a clock and a static list),
+//! `sample-theme`, and `sample-data` (the invented sample household's data for every capability).
+//! Others are installed from a Git URL pinned to a commit ([`install`]).
 
 pub mod install;
+pub mod integration;
 pub mod theme;
 pub mod view;
 
@@ -15,6 +18,9 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use integration::{
+    Integration, IntegrationEntry, IntegrationSource, SettingField, SettingKind,
+};
 pub use theme::Theme;
 pub use view::{Template, View};
 
@@ -39,6 +45,8 @@ pub struct Manifest {
     pub theme: Option<ThemeEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<CardEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub integrations: Vec<IntegrationEntry>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -59,14 +67,50 @@ pub struct CardEntry {
     pub template: String,
 }
 
-/// The data a card can ask the portal for. Integrations (D14) add more in milestone 1.
+/// The data a card asks the portal for: written in a manifest as `"time"`, `"list"` or a
+/// capability's id (`"calendar"`, `"weather"`, ...).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String", into = "String")]
 pub enum DataSource {
     /// `now`: the current time (RFC 3339, UTC).
     Time,
-    /// `list`: the list the card's `settings.list` names, with its items.
+    /// `list`: the install's list the card's `settings.list` names, with its items.
     List,
+    /// A capability (D14): the card asks for "a calendar", and an admin's binding decides whose.
+    /// The template reads it under the capability's id, and `source` says where it came from.
+    Capability(crate::capability::Capability),
+}
+
+impl TryFrom<String> for DataSource {
+    type Error = String;
+    fn try_from(s: String) -> Result<Self, String> {
+        match s.as_str() {
+            "time" => Ok(DataSource::Time),
+            "list" => Ok(DataSource::List),
+            other => crate::capability::Capability::from_id(other)
+                .map(DataSource::Capability)
+                .ok_or_else(|| {
+                    format!(
+                        "unknown data {other:?}: time, list or a capability ({})",
+                        crate::capability::Capability::ALL
+                            .iter()
+                            .map(|c| c.id())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }),
+        }
+    }
+}
+
+impl From<DataSource> for String {
+    fn from(d: DataSource) -> String {
+        match d {
+            DataSource::Time => "time".into(),
+            DataSource::List => "list".into(),
+            DataSource::Capability(c) => c.id().into(),
+        }
+    }
 }
 
 impl Manifest {
@@ -104,8 +148,15 @@ impl Manifest {
                 ));
             }
         }
-        if self.theme.is_none() && self.cards.is_empty() {
-            return Err("a pack provides a theme, cards, or both".into());
+        if self.theme.is_none() && self.cards.is_empty() && self.integrations.is_empty() {
+            return Err("a pack provides a theme, cards, integrations, or a mix".into());
+        }
+        let mut ids = std::collections::HashSet::new();
+        for i in &self.integrations {
+            i.validate()?;
+            if !ids.insert(i.id.as_str()) {
+                return Err(format!("integration id {} appears twice", i.id));
+            }
         }
         if let Some(t) = &self.theme {
             check_file_path(&t.tokens).map_err(|e| format!("theme.tokens: {e}"))?;
@@ -135,6 +186,11 @@ impl Manifest {
         for c in &self.cards {
             if !out.contains(&c.template.as_str()) {
                 out.push(&c.template);
+            }
+        }
+        for d in self.integrations.iter().filter_map(|i| i.data.as_deref()) {
+            if !out.contains(&d) {
+                out.push(d);
             }
         }
         out
@@ -188,6 +244,7 @@ pub struct Pack {
     pub source: Source,
     pub theme: Option<Theme>,
     pub cards: BTreeMap<String, Card>,
+    pub integrations: BTreeMap<String, Integration>,
 }
 
 #[derive(Debug, Clone)]
@@ -221,11 +278,25 @@ impl Pack {
                 },
             );
         }
+        let mut integrations = BTreeMap::new();
+        for i in &manifest.integrations {
+            // Installing integrations that run code arrives with the component tier's
+            // integrations (milestone 1 step 5) and the connector API; until then only data.
+            if source != Source::Builtin && i.source != IntegrationSource::Static {
+                return Err(format!(
+                    "integration {}: installing {:?} integrations is not supported yet; only static ones",
+                    i.id, i.source
+                )
+                .to_lowercase());
+            }
+            integrations.insert(i.id.clone(), Integration::load(i, read)?);
+        }
         Ok(Self {
             manifest,
             source,
             theme,
             cards,
+            integrations,
         })
     }
 
@@ -257,9 +328,15 @@ macro_rules! builtin_pack {
 const BUILTIN: &[(&str, &[(&str, &str)])] = &[
     builtin_pack!(
         "basic-cards",
-        ["den-pack.toml", "cards/clock.toml", "cards/list.toml"]
+        [
+            "den-pack.toml",
+            "cards/clock.toml",
+            "cards/list.toml",
+            "cards/agenda.toml"
+        ]
     ),
     builtin_pack!("sample-theme", ["den-pack.toml", "theme/tokens.toml"]),
+    builtin_pack!("sample-data", ["den-pack.toml", "data/household.toml"]),
 ];
 
 /// The ids of the packs inside the binary; an installed pack can't take one of these ids.
@@ -382,6 +459,25 @@ impl Registry {
         let (pack, card) = kind.split_once('/').unwrap_or((DEFAULT_CARDS, kind));
         self.packs.get(pack)?.cards.get(card)
     }
+
+    /// An integration by its provider id, `pack-id/integration-id`.
+    pub fn integration(&self, provider: &str) -> Option<&Integration> {
+        let (pack, id) = provider.split_once('/')?;
+        self.packs.get(pack)?.integrations.get(id)
+    }
+
+    /// Every provider of a capability: (provider id, integration).
+    pub fn providers(&self, cap: crate::capability::Capability) -> Vec<(String, &Integration)> {
+        self.packs
+            .values()
+            .flat_map(|p| {
+                p.integrations
+                    .values()
+                    .filter(move |i| i.entry.provides.contains(&cap))
+                    .map(move |i| (format!("{}/{}", p.manifest.id, i.entry.id), i))
+            })
+            .collect()
+    }
 }
 
 /// What a card's template sees: its settings and id, plus the data its source supplies.
@@ -448,7 +544,7 @@ mod tests {
             ("cards/clock.toml", "../clock.toml", "relative path"),
             ("cards/clock.toml", "/etc/clock.toml", "relative path"),
             ("cards/clock.toml", "cards/clock.js", "relative path"),
-            ("data = \"time\"", "data = \"shell\"", "unknown variant"),
+            ("data = \"time\"", "data = \"shell\"", "unknown data"),
             ("license = \"Apache-2.0\"", "license = \"\"", "license"),
         ] {
             let text = good.replacen(from, to, 1);
@@ -461,6 +557,60 @@ mod tests {
         ))
         .unwrap_err();
         assert!(e.contains("permissions"), "{e}");
+    }
+
+    fn load_git(files: &[(&str, &str)]) -> Result<Pack, String> {
+        Pack::load(
+            Source::Git {
+                url: "https://example.com/p".into(),
+                commit: "0".repeat(40),
+            },
+            &|p| {
+                files
+                    .iter()
+                    .find(|(n, _)| *n == p)
+                    .map(|(_, t)| t.to_string())
+            },
+        )
+    }
+
+    const HEAD: &str = "format = \"den-dash/pack@0\"\nid = \"p\"\nname = \"P\"\nversion = \"1\"\ndescription = \"D\"\nlicense = \"MIT\"\n";
+
+    #[test]
+    fn an_installed_pack_may_bring_data_integrations_but_nothing_that_runs_yet() {
+        let component = format!(
+            "{HEAD}[[integrations]]\nid = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"component\"\ncomponent = \"hub.wasm\"\nhosts = [\"hub.example\"]\n"
+        );
+        let e = load_git(&[("den-pack.toml", &component)]).unwrap_err();
+        assert!(e.contains("not supported yet"), "{e}");
+
+        let fixed = format!(
+            "{HEAD}[[integrations]]\nid = \"d\"\nname = \"D\"\nprovides = [\"presence\"]\nsource = \"static\"\ndata = \"d.toml\"\n"
+        );
+        let ok = "[presence]\npeople = [{ person = \"ada\", name = \"Ada\", state = \"home\" }]\n";
+        let p = load_git(&[("den-pack.toml", &fixed), ("d.toml", ok)]).unwrap();
+        assert!(
+            p.integrations["d"]
+                .static_data
+                .contains_key(&crate::capability::Capability::Presence)
+        );
+        // The data file must hold exactly what the integration says it provides, in shape.
+        let extra = format!("{ok}[weather]\nlocation = \"X\"\n");
+        assert!(
+            load_git(&[("den-pack.toml", &fixed), ("d.toml", &extra)])
+                .unwrap_err()
+                .contains("not a capability")
+        );
+        assert!(
+            load_git(&[("den-pack.toml", &fixed), ("d.toml", "")])
+                .unwrap_err()
+                .contains("no [presence]")
+        );
+        let wrong =
+            "[presence]\npeople = [{ person = \"ada\", name = \"Ada\", state = \"asleep\" }]\n";
+        assert!(load_git(&[("den-pack.toml", &fixed), ("d.toml", wrong)]).is_err());
+        // Data files are fetched with the rest of the pack.
+        assert!(Manifest::parse(&fixed).unwrap().files().contains(&"d.toml"));
     }
 
     #[test]

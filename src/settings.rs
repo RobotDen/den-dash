@@ -1,0 +1,657 @@
+//! The settings pages, where an admin binds capabilities to providers (D14), and the admin sign-in
+//! they sit behind.
+//!
+//! People, roles and grants arrive with intents (milestone 1 step 2), and pairing and PINs with
+//! displays (step 10). Until then, settings are reached with a one-time code that only someone on
+//! the machine can get: `den-dash admin code` prints one, valid for 15 minutes. Entering it starts
+//! an admin session (a random token in an `HttpOnly`, `SameSite=Strict` cookie, stored hashed, 12
+//! hours). Every change is a form `POST` that needs the session and a same-origin request, and is
+//! written to the event log. Secret settings (tokens) are stored but never shown again.
+
+use crate::capability::{Binding, Capability};
+use crate::pack::{Integration, Registry, SettingKind};
+use crate::store::StoreError;
+use crate::web::{AppError, AppState, esc, page};
+use axum::Router;
+use axum::extract::{Form, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{Html, IntoResponse, Json, Redirect, Response};
+use axum::routing::{get, post};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+/// How long a one-time admin code lasts.
+pub const CODE_TTL_SECS: i64 = 15 * 60;
+/// How long an admin session lasts.
+pub const SESSION_TTL_SECS: i64 = 12 * 60 * 60;
+const COOKIE: &str = "dd_admin";
+const ACTOR: &str = "admin";
+
+/// A new random token: 32 bytes as hex.
+pub fn new_token() -> String {
+    let mut b = [0u8; 32];
+    getrandom::fill(&mut b).expect("the operating system's random source is available");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/admin", get(admin_page).post(admin_enter))
+        .route("/admin/sign-out", post(admin_sign_out))
+        .route("/settings", get(settings_page))
+        .route("/settings/bind", get(bind_form).post(bind_save))
+        .route("/settings/bindings/{id}/default", post(binding_default))
+        .route("/settings/bindings/{id}/delete", post(binding_delete))
+        .route("/api/v0/capabilities", get(api_capabilities))
+        .route("/api/v0/bindings", get(api_bindings))
+}
+
+// --- the session ----------------------------------------------------------------------------------
+
+fn session_token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|c| c.trim().split_once('='))
+        .find(|(k, _)| *k == COOKIE)
+        .map(|(_, v)| v.to_string())
+        .filter(|v| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn signed_in(st: &AppState, headers: &HeaderMap) -> Result<bool, StoreError> {
+    match session_token(headers) {
+        Some(t) => st.store.admin_session_valid(&t),
+        None => Ok(false),
+    }
+}
+
+/// A change must come from this site: if the browser says where the form came from, it must be
+/// this host. (The session cookie is `SameSite=Strict` as well.)
+fn same_origin(headers: &HeaderMap) -> bool {
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    let origin = headers
+        .get(header::ORIGIN)
+        .or_else(|| headers.get(header::REFERER))
+        .and_then(|v| v.to_str().ok());
+    match (host, origin) {
+        (_, None) => true,
+        (Some(h), Some(o)) => {
+            let rest = o.split_once("://").map(|(_, r)| r).unwrap_or("");
+            rest.split('/').next() == Some(h)
+        }
+        (None, Some(_)) => false,
+    }
+}
+
+/// The guard every settings handler starts with: `Err` is the response to send instead.
+fn admin(st: &AppState, headers: &HeaderMap, change: bool) -> Result<(), Response> {
+    if change && !same_origin(headers) {
+        return Err((StatusCode::FORBIDDEN, "cross-site request refused\n").into_response());
+    }
+    match signed_in(st, headers) {
+        Ok(true) => Ok(()),
+        Ok(false) if change => Err((StatusCode::FORBIDDEN, "sign in first\n").into_response()),
+        Ok(false) => Err(Redirect::to("/admin").into_response()),
+        Err(e) => Err(AppError(e).into_response()),
+    }
+}
+
+macro_rules! guard {
+    ($st:expr, $headers:expr, $change:expr) => {
+        if let Err(r) = admin(&$st, &$headers, $change) {
+            return Ok(r);
+        }
+    };
+}
+
+async fn admin_page(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    if signed_in(&st, &headers)? {
+        return Ok(Redirect::to("/settings").into_response());
+    }
+    Ok(Html(admin_form(st.registry()?.as_ref(), None)).into_response())
+}
+
+fn admin_form(reg: &Registry, error: Option<&str>) -> String {
+    let mut body = String::from("<h1>Settings</h1>");
+    if let Some(e) = error {
+        let _ = write!(body, "<p class=\"error\">{}</p>", esc(e));
+    }
+    body.push_str(
+        "<form method=\"post\" action=\"/admin\"><p><label>Admin code \
+         <input name=\"code\" autocomplete=\"off\" required></label><br>\
+         <span class=\"muted\">On the machine running Den Dash, run <code>den-dash admin code</code>. \
+         A code works once, for 15 minutes.</span></p>\
+         <p><button type=\"submit\">Sign in</button></p></form>",
+    );
+    page(reg, "Settings", &body)
+}
+
+#[derive(Deserialize)]
+struct CodeForm {
+    code: String,
+}
+
+async fn admin_enter(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<CodeForm>,
+) -> Result<Response, AppError> {
+    if !same_origin(&headers) {
+        return Ok((StatusCode::FORBIDDEN, "cross-site request refused\n").into_response());
+    }
+    let code: String = form
+        .code
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect();
+    if code.is_empty() || !st.store.use_admin_code(&code.to_ascii_lowercase())? {
+        tracing::warn!("admin sign-in refused: wrong or expired code");
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Html(admin_form(
+                st.registry()?.as_ref(),
+                Some("That code is wrong, used or expired."),
+            )),
+        )
+            .into_response());
+    }
+    let token = new_token();
+    st.store.add_admin_session(&token, SESSION_TTL_SECS)?;
+    tracing::info!("admin signed in");
+    Ok((
+        StatusCode::SEE_OTHER,
+        [
+            (header::LOCATION, "/settings".to_string()),
+            (
+                header::SET_COOKIE,
+                format!("{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECS}"),
+            ),
+        ],
+    )
+        .into_response())
+}
+
+async fn admin_sign_out(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    guard!(st, headers, true);
+    if let Some(t) = session_token(&headers) {
+        st.store.end_admin_session(&t)?;
+    }
+    Ok((
+        StatusCode::SEE_OTHER,
+        [
+            (header::LOCATION, "/".to_string()),
+            (
+                header::SET_COOKIE,
+                format!("{COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
+            ),
+        ],
+    )
+        .into_response())
+}
+
+// --- the bindings page ----------------------------------------------------------------------------
+
+fn provider_name(reg: &Registry, provider: &str) -> String {
+    reg.integration(provider)
+        .map(|i| format!("{} ({provider})", i.entry.name))
+        .unwrap_or_else(|| format!("{provider} (not installed)"))
+}
+
+fn redacted(reg: &Registry, b: &Binding) -> serde_json::Map<String, serde_json::Value> {
+    match reg.integration(&b.provider) {
+        Some(i) => i.entry.redact(&b.settings),
+        // Without the manifest there's no telling which settings are secret: show none.
+        None => serde_json::Map::new(),
+    }
+}
+
+async fn settings_page(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    guard!(st, headers, false);
+    let reg = st.registry()?;
+    let bindings = st.store.bindings()?;
+    let mut body = String::from(
+        "<h1>Settings</h1><form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>\
+         <h2>Capabilities</h2><p class=\"muted\">A card asks for a capability, such as a calendar. \
+         Bind each capability to a provider here; a card uses the default binding unless its \
+         settings name another.</p>",
+    );
+    for cap in Capability::ALL {
+        let _ = write!(body, "<h3>{}</h3>", esc(cap.label()));
+        let mine: Vec<&Binding> = bindings.iter().filter(|b| b.capability == cap).collect();
+        if mine.is_empty() {
+            body.push_str("<p class=\"muted\">Not bound: cards on it show their empty state.</p>");
+        } else {
+            body.push_str("<ul>");
+            for b in mine {
+                let settings: Vec<String> = redacted(&reg, b)
+                    .iter()
+                    .map(|(k, v)| {
+                        format!(
+                            "{k}: {}",
+                            v.as_str()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| v.to_string())
+                        )
+                    })
+                    .collect();
+                let _ = write!(
+                    body,
+                    "<li><strong>{label}</strong> <span class=\"muted\">({id})</span>{def} from {prov}\
+                     {settings} <a href=\"/settings/bind?binding={id}\">Edit</a>",
+                    label = esc(&b.label),
+                    id = esc(&b.id),
+                    def = if b.is_default {
+                        " <span class=\"badge\">default</span>"
+                    } else {
+                        ""
+                    },
+                    prov = esc(&provider_name(&reg, &b.provider)),
+                    settings = if settings.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " <span class=\"muted\">[{}]</span>",
+                            esc(&settings.join(", "))
+                        )
+                    },
+                );
+                if !b.is_default {
+                    let _ = write!(
+                        body,
+                        " <form method=\"post\" action=\"/settings/bindings/{id}/default\" style=\"display:inline\"><button>Make default</button></form>",
+                        id = esc(&b.id)
+                    );
+                }
+                let _ = write!(
+                    body,
+                    " <form method=\"post\" action=\"/settings/bindings/{id}/delete\" style=\"display:inline\"><button>Remove</button></form></li>",
+                    id = esc(&b.id)
+                );
+            }
+            body.push_str("</ul>");
+        }
+        let providers = reg.providers(cap);
+        if providers.is_empty() {
+            body.push_str("<p class=\"muted\">No installed integration provides this yet.</p>");
+        } else {
+            let _ = write!(
+                body,
+                "<form method=\"get\" action=\"/settings/bind\"><input type=\"hidden\" name=\"capability\" value=\"{}\">\
+                 <label>Bind to <select name=\"provider\">",
+                cap.id()
+            );
+            for (id, i) in providers {
+                let _ = write!(
+                    body,
+                    "<option value=\"{id}\">{name}</option>",
+                    id = esc(&id),
+                    name = esc(&format!("{} ({id})", i.entry.name))
+                );
+            }
+            body.push_str("</select></label> <button>Next</button></form>");
+        }
+    }
+    Ok(Html(page(&reg, "Settings", &body)).into_response())
+}
+
+#[derive(Deserialize)]
+struct BindQuery {
+    capability: Option<String>,
+    provider: Option<String>,
+    binding: Option<String>,
+}
+
+async fn bind_form(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<BindQuery>,
+) -> Result<Response, AppError> {
+    guard!(st, headers, false);
+    let reg = st.registry()?;
+    let existing = match &q.binding {
+        Some(id) => match st.store.binding(id)? {
+            Some(b) => Some(b),
+            None => return Ok(not_found(&reg, "No such binding.")),
+        },
+        None => None,
+    };
+    let cap = existing
+        .as_ref()
+        .map(|b| b.capability)
+        .or_else(|| q.capability.as_deref().and_then(Capability::from_id));
+    let provider = existing
+        .as_ref()
+        .map(|b| b.provider.clone())
+        .or(q.provider.clone());
+    let (Some(cap), Some(provider)) = (cap, provider) else {
+        return Ok(not_found(&reg, "Choose a capability and a provider."));
+    };
+    let Some(i) = reg
+        .integration(&provider)
+        .filter(|i| i.entry.provides.contains(&cap))
+    else {
+        return Ok(not_found(
+            &reg,
+            "That provider is not installed or does not provide this.",
+        ));
+    };
+    Ok(Html(page(
+        &reg,
+        "Bind",
+        &bind_form_html(cap, &provider, i, existing.as_ref(), None),
+    ))
+    .into_response())
+}
+
+fn not_found(reg: &Registry, msg: &str) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Html(page(
+            reg,
+            "Not found",
+            &format!("<p>{}</p><p><a href=\"/settings\">Back</a></p>", esc(msg)),
+        )),
+    )
+        .into_response()
+}
+
+fn bind_form_html(
+    cap: Capability,
+    provider: &str,
+    i: &Integration,
+    existing: Option<&Binding>,
+    error: Option<&str>,
+) -> String {
+    let mut body = format!("<h1>{} from {}</h1>", esc(cap.label()), esc(&i.entry.name));
+    if let Some(e) = error {
+        let _ = write!(body, "<p class=\"error\">{}</p>", esc(e));
+    }
+    let id = existing
+        .map(|b| b.id.clone())
+        .unwrap_or_else(|| format!("{}-{}", cap.id().replace('_', "-"), i.entry.id));
+    let _ = write!(
+        body,
+        "<form method=\"post\" action=\"/settings/bind\">\
+         <input type=\"hidden\" name=\"capability\" value=\"{cap}\">\
+         <input type=\"hidden\" name=\"provider\" value=\"{prov}\">\
+         <input type=\"hidden\" name=\"editing\" value=\"{editing}\">\
+         <p><label>Id <input name=\"id\" value=\"{id}\" pattern=\"[a-z0-9][a-z0-9-]*\" maxlength=\"64\" required {ro}></label></p>\
+         <p><label>Name <input name=\"label\" value=\"{label}\" maxlength=\"80\" required></label></p>",
+        cap = cap.id(),
+        prov = esc(provider),
+        editing = if existing.is_some() { "1" } else { "" },
+        id = esc(&id),
+        ro = if existing.is_some() { "readonly" } else { "" },
+        label = esc(existing.map(|b| b.label.as_str()).unwrap_or(&i.entry.name)),
+    );
+    for f in &i.entry.settings {
+        let current = existing
+            .and_then(|b| b.settings.get(&f.key))
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| v.to_string())
+            })
+            .unwrap_or_default();
+        let field = format!("s_{}", f.key);
+        let _ = write!(
+            body,
+            "<p><label>{}{} ",
+            esc(&f.label),
+            if f.required { " *" } else { "" }
+        );
+        match f.kind {
+            SettingKind::Choice => {
+                let _ = write!(
+                    body,
+                    "<select name=\"{field}\"><option value=\"\"></option>"
+                );
+                for c in &f.choices {
+                    let _ = write!(
+                        body,
+                        "<option value=\"{c}\" {sel}>{c}</option>",
+                        c = esc(c),
+                        sel = if *c == current { "selected" } else { "" }
+                    );
+                }
+                body.push_str("</select>");
+            }
+            SettingKind::Secret => {
+                // A secret is never sent back to the browser.
+                let _ = write!(
+                    body,
+                    "<input type=\"password\" name=\"{field}\" autocomplete=\"off\" placeholder=\"{}\">",
+                    if current.is_empty() {
+                        ""
+                    } else {
+                        "set; leave empty to keep"
+                    }
+                );
+            }
+            _ => {
+                let _ = write!(body, "<input name=\"{field}\" value=\"{}\">", esc(&current));
+            }
+        }
+        body.push_str("</label>");
+        if let Some(h) = &f.help {
+            let _ = write!(body, "<br><span class=\"muted\">{}</span>", esc(h));
+        }
+        body.push_str("</p>");
+    }
+    let checked = existing.is_none_or(|b| b.is_default);
+    let _ = write!(
+        body,
+        "<p><label><input type=\"checkbox\" name=\"default\" value=\"1\" {}> The default for {}</label></p>\
+         <p><button type=\"submit\">Save</button> <a href=\"/settings\">Cancel</a></p></form>",
+        if checked { "checked" } else { "" },
+        esc(cap.label())
+    );
+    body
+}
+
+async fn bind_save(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<BTreeMap<String, String>>,
+) -> Result<Response, AppError> {
+    guard!(st, headers, true);
+    let reg = st.registry()?;
+    let get = |k: &str| {
+        form.get(k)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
+    let Some(cap) = Capability::from_id(&get("capability")) else {
+        return Ok((StatusCode::BAD_REQUEST, "unknown capability\n").into_response());
+    };
+    let provider = get("provider");
+    let Some(i) = reg
+        .integration(&provider)
+        .filter(|i| i.entry.provides.contains(&cap))
+    else {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            "unknown provider for this capability\n",
+        )
+            .into_response());
+    };
+    let id = get("id");
+    let label = get("label");
+    let existing = st.store.binding(&id)?;
+    let editing = get("editing") == "1";
+    let mut settings: BTreeMap<String, String> = form
+        .iter()
+        .filter_map(|(k, v)| k.strip_prefix("s_").map(|k| (k.to_string(), v.clone())))
+        .collect();
+    // An empty secret on an edit keeps the stored one.
+    if let Some(old) = existing.as_ref().filter(|_| editing) {
+        for f in i
+            .entry
+            .settings
+            .iter()
+            .filter(|f| f.kind == SettingKind::Secret)
+        {
+            if settings.get(&f.key).is_none_or(|v| v.trim().is_empty())
+                && let Some(v) = old.settings.get(&f.key).and_then(|v| v.as_str())
+            {
+                settings.insert(f.key.clone(), v.to_string());
+            }
+        }
+    }
+    let problem = if !crate::capability::provider::is_binding_id(&id) {
+        Some("An id is a-z, 0-9 and -, up to 64 characters.".to_string())
+    } else if label.is_empty() || label.chars().count() > 80 {
+        Some("A name is 1 to 80 characters.".to_string())
+    } else if existing.is_some() && !editing {
+        Some(format!("There is already a binding {id}."))
+    } else if existing.as_ref().is_some_and(|b| b.capability != cap) {
+        Some(format!("Binding {id} is for another capability."))
+    } else {
+        None
+    };
+    let checked = match problem {
+        Some(p) => Err(p),
+        None => i.entry.check_settings(&settings),
+    };
+    let settings = match checked {
+        Ok(s) => s,
+        Err(e) => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Html(page(
+                    &reg,
+                    "Bind",
+                    &bind_form_html(cap, &provider, i, existing.as_ref(), Some(&e)),
+                )),
+            )
+                .into_response());
+        }
+    };
+    st.store.save_binding(
+        &Binding {
+            id,
+            capability: cap,
+            provider,
+            label,
+            settings,
+            is_default: get("default") == "1",
+        },
+        ACTOR,
+    )?;
+    Ok(Redirect::to("/settings").into_response())
+}
+
+async fn binding_default(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    guard!(st, headers, true);
+    let Some(mut b) = st.store.binding(&id)? else {
+        return Ok(not_found(st.registry()?.as_ref(), "No such binding."));
+    };
+    b.is_default = true;
+    st.store.save_binding(&b, ACTOR)?;
+    Ok(Redirect::to("/settings").into_response())
+}
+
+async fn binding_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    guard!(st, headers, true);
+    if !st.store.delete_binding(&id, ACTOR)? {
+        return Ok(not_found(st.registry()?.as_ref(), "No such binding."));
+    }
+    Ok(Redirect::to("/settings").into_response())
+}
+
+// --- the API --------------------------------------------------------------------------------------
+
+/// The capabilities, their actions, and who provides each: public, as it says nothing about the
+/// house.
+async fn api_capabilities(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
+    let reg = st.registry()?;
+    let caps: Vec<_> = Capability::ALL
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "id": c.id(),
+                "label": c.label(),
+                "version": crate::capability::INTERFACE_VERSION,
+                "actions": c.actions(),
+                "providers": reg.providers(*c).into_iter().map(|(id, i)| serde_json::json!({
+                    "id": id,
+                    "name": i.entry.name,
+                    "source": i.entry.source,
+                    "settings": i.entry.settings,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(Json(caps).into_response())
+}
+
+/// The bindings, for an admin only (their settings can name the house's services), with secrets
+/// redacted.
+async fn api_bindings(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    match signed_in(&st, &headers)? {
+        true => {}
+        false => {
+            return Ok((
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "error": "sign in first" })),
+            )
+                .into_response());
+        }
+    }
+    let reg = st.registry()?;
+    let out: Vec<_> = st
+        .store
+        .bindings()?
+        .into_iter()
+        .map(|b| {
+            let settings = redacted(&reg, &b);
+            serde_json::json!({
+                "id": b.id, "capability": b.capability, "provider": b.provider,
+                "label": b.label, "default": b.is_default, "settings": settings,
+            })
+        })
+        .collect();
+    Ok(Json(out).into_response())
+}
+
+/// Bind every capability to the built-in sample data, for an install started from a sample.
+pub fn bind_samples(store: &crate::store::Store, actor: &str) -> Result<(), StoreError> {
+    for cap in Capability::ALL {
+        store.save_binding(
+            &Binding {
+                id: format!("sample-{}", cap.id().replace('_', "-")),
+                capability: cap,
+                provider: "sample-data/household".into(),
+                label: format!("Sample {}", cap.label().to_lowercase()),
+                settings: Default::default(),
+                is_default: true,
+            },
+            actor,
+        )?;
+    }
+    Ok(())
+}

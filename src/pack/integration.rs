@@ -1,0 +1,415 @@
+//! The integration plugin kind (D2, D14): a plugin that provides capabilities.
+//!
+//! A manifest lists integrations under `[[integrations]]`, each with the capabilities it provides,
+//! the settings an admin fills in when binding it, and where its data comes from:
+//!
+//! - `source = "static"`: data in a file of the pack, checked against each capability's shape.
+//!   Nothing runs, so this fits the pack tier; the sample household's data comes this way.
+//! - `source = "component"`: a WebAssembly component (`component = "…wasm"`) with the network hosts
+//!   it may reach (`hosts`, its permission list, D4). Runs in the component host from milestone 1
+//!   step 5 on.
+//! - `source = "connector"`: a program outside the portal that pushes data with a token. Comes with
+//!   the API for it.
+//!
+//! Until their steps land, the portal reads and checks component and connector entries but does
+//! not install or run them.
+
+use crate::capability::{Capability, Data};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntegrationEntry {
+    pub id: String,
+    pub name: String,
+    /// The capabilities this integration provides.
+    pub provides: Vec<Capability>,
+    pub source: IntegrationSource,
+    /// `static`: the data file, relative to the pack's root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    /// `component`: the component file, relative to the pack's root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
+    /// `component`: the host names it may reach, exactly (D4). Shown to the admin before install.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+    /// What an admin fills in when binding this integration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<SettingField>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IntegrationSource {
+    Static,
+    Component,
+    Connector,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingField {
+    pub key: String,
+    pub label: String,
+    pub kind: SettingKind,
+    #[serde(default)]
+    pub required: bool,
+    /// `choice`: the allowed values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingKind {
+    Text,
+    /// An http or https address.
+    Url,
+    Number,
+    /// A token or password: stored, never shown again.
+    Secret,
+    Choice,
+}
+
+/// A loaded integration. Static data is parsed and checked at load.
+#[derive(Debug, Clone)]
+pub struct Integration {
+    pub entry: IntegrationEntry,
+    pub static_data: BTreeMap<Capability, Data>,
+}
+
+fn is_setting_key(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_lowercase())
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// An exact host name: lower-case labels of letters, digits and hyphens. No wildcards, ports or
+/// IP addresses.
+fn is_host(s: &str) -> bool {
+    s.len() <= 253
+        && s.contains('.')
+        && s.parse::<std::net::IpAddr>().is_err()
+        && s.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        })
+}
+
+/// A component file: a relative path of plain names ending in `.wasm`.
+fn check_component_path(p: &str) -> Result<(), String> {
+    let toml = format!("{}.toml", p.strip_suffix(".wasm").unwrap_or("not-wasm/.."));
+    super::check_file_path(&toml)
+        .map_err(|_| format!("{p:?}: a component is a relative path of names ending in .wasm"))
+}
+
+impl IntegrationEntry {
+    pub fn validate(&self) -> Result<(), String> {
+        let id = &self.id;
+        if !super::is_id(id) {
+            return Err(format!("integration id {id:?}: a-z, 0-9 and -"));
+        }
+        if self.name.trim().is_empty() || self.name.chars().count() > 80 {
+            return Err(format!("integration {id}: name must be 1 to 80 characters"));
+        }
+        if self.provides.is_empty() {
+            return Err(format!("integration {id}: provides no capability"));
+        }
+        let mut caps = HashSet::new();
+        for c in &self.provides {
+            if !caps.insert(c) {
+                return Err(format!("integration {id}: {c} appears twice in provides"));
+            }
+        }
+        match self.source {
+            IntegrationSource::Static => {
+                let Some(d) = &self.data else {
+                    return Err(format!(
+                        "integration {id}: a static integration names its data file"
+                    ));
+                };
+                super::check_file_path(d).map_err(|e| format!("integration {id}: data: {e}"))?;
+                if self.component.is_some() || !self.hosts.is_empty() {
+                    return Err(format!(
+                        "integration {id}: a static integration has no component and reaches no hosts"
+                    ));
+                }
+            }
+            IntegrationSource::Component => {
+                let Some(c) = &self.component else {
+                    return Err(format!(
+                        "integration {id}: a component integration names its component"
+                    ));
+                };
+                check_component_path(c).map_err(|e| format!("integration {id}: {e}"))?;
+                if self.data.is_some() {
+                    return Err(format!(
+                        "integration {id}: only a static integration has a data file"
+                    ));
+                }
+                for h in &self.hosts {
+                    if !is_host(h) {
+                        return Err(format!(
+                            "integration {id}: host {h:?} must be an exact lower-case host name"
+                        ));
+                    }
+                }
+            }
+            IntegrationSource::Connector => {
+                if self.data.is_some() || self.component.is_some() || !self.hosts.is_empty() {
+                    return Err(format!(
+                        "integration {id}: a connector runs elsewhere: no data, component or hosts"
+                    ));
+                }
+            }
+        }
+        let mut keys = HashSet::new();
+        for f in &self.settings {
+            if !is_setting_key(&f.key) {
+                return Err(format!(
+                    "integration {id}: setting key {:?}: a-z, 0-9 and _",
+                    f.key
+                ));
+            }
+            if !keys.insert(f.key.as_str()) {
+                return Err(format!("integration {id}: setting {} appears twice", f.key));
+            }
+            if f.label.trim().is_empty() || f.label.chars().count() > 80 {
+                return Err(format!(
+                    "integration {id}: setting {}: label must be 1 to 80 characters",
+                    f.key
+                ));
+            }
+            if (f.kind == SettingKind::Choice) == f.choices.is_empty() {
+                return Err(format!(
+                    "integration {id}: setting {}: choices go with kind = \"choice\", and only there",
+                    f.key
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check settings an admin gave for a binding, and return them normalized: only declared
+    /// keys, required ones present, each value of its kind.
+    pub fn check_settings(
+        &self,
+        given: &BTreeMap<String, String>,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+        for k in given.keys() {
+            if !self.settings.iter().any(|f| &f.key == k) {
+                return Err(format!("{} has no setting {k}", self.name));
+            }
+        }
+        let mut out = serde_json::Map::new();
+        for f in &self.settings {
+            let v = given.get(&f.key).map(|s| s.trim()).unwrap_or("");
+            if v.is_empty() {
+                if f.required {
+                    return Err(format!("{} is required", f.label));
+                }
+                continue;
+            }
+            let ok = match f.kind {
+                SettingKind::Text => v.chars().count() <= 500 && !v.contains(char::is_control),
+                SettingKind::Url => {
+                    v.len() <= 500
+                        && (v.starts_with("https://") || v.starts_with("http://"))
+                        && !v.contains(char::is_whitespace)
+                }
+                SettingKind::Number => v.parse::<f64>().is_ok_and(f64::is_finite),
+                SettingKind::Secret => v.len() <= 4096 && !v.contains(char::is_control),
+                SettingKind::Choice => f.choices.iter().any(|c| c == v),
+            };
+            if !ok {
+                return Err(format!("{}: not a valid {:?} value", f.label, f.kind).to_lowercase());
+            }
+            let value = match f.kind {
+                SettingKind::Number => serde_json::json!(v.parse::<f64>().unwrap_or_default()),
+                _ => serde_json::Value::String(v.to_string()),
+            };
+            out.insert(f.key.clone(), value);
+        }
+        Ok(out)
+    }
+
+    /// The settings with secrets replaced by a marker, for showing.
+    pub fn redact(
+        &self,
+        settings: &serde_json::Map<String, serde_json::Value>,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        settings
+            .iter()
+            .map(|(k, v)| {
+                let secret = self
+                    .settings
+                    .iter()
+                    .any(|f| &f.key == k && f.kind == SettingKind::Secret);
+                (
+                    k.clone(),
+                    if secret {
+                        serde_json::Value::String("(set)".into())
+                    } else {
+                        v.clone()
+                    },
+                )
+            })
+            .collect()
+    }
+}
+
+impl Integration {
+    /// Load an integration; a static one's data file is parsed and checked against each
+    /// capability it provides, and must provide exactly those.
+    pub fn load(
+        entry: &IntegrationEntry,
+        read: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self, String> {
+        let mut static_data = BTreeMap::new();
+        if entry.source == IntegrationSource::Static {
+            let path = entry.data.as_deref().unwrap_or_default();
+            let text = read(path).ok_or(format!("{path} is missing"))?;
+            let table: BTreeMap<String, toml::Value> =
+                toml::from_str(&text).map_err(|e| format!("{path}: {}", e.message()))?;
+            for key in table.keys() {
+                let known = Capability::from_id(key).is_some_and(|c| entry.provides.contains(&c));
+                if !known {
+                    return Err(format!(
+                        "{path}: [{key}] is not a capability integration {} provides",
+                        entry.id
+                    ));
+                }
+            }
+            for cap in &entry.provides {
+                let raw = table
+                    .get(cap.id())
+                    .ok_or(format!("{path}: there is no [{}] table", cap.id()))?;
+                let json = serde_json::to_value(raw).map_err(|e| e.to_string())?;
+                let data = Data::parse(*cap, json).map_err(|e| format!("{path}: {e}"))?;
+                static_data.insert(*cap, data);
+            }
+        }
+        Ok(Self {
+            entry: entry.clone(),
+            static_data,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(toml_text: &str) -> Result<IntegrationEntry, String> {
+        let e: IntegrationEntry = toml::from_str(toml_text).map_err(|e| e.message().to_string())?;
+        e.validate()?;
+        Ok(e)
+    }
+
+    #[test]
+    fn integration_entries_are_checked() {
+        assert!(entry("id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"component\"\ncomponent = \"hub.wasm\"\nhosts = [\"hub.example\"]\n").is_ok());
+        for (text, needle) in [
+            (
+                "id = \"hub\"\nname = \"Hub\"\nprovides = []\nsource = \"connector\"\n",
+                "provides no capability",
+            ),
+            (
+                "id = \"hub\"\nname = \"Hub\"\nprovides = [\"cameras\"]\nsource = \"connector\"\n",
+                "unknown variant",
+            ),
+            (
+                "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"static\"\n",
+                "names its data file",
+            ),
+            (
+                "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"static\"\ndata = \"d.toml\"\nhosts = [\"hub.example\"]\n",
+                "reaches no hosts",
+            ),
+            (
+                "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"component\"\ncomponent = \"../hub.wasm\"\n",
+                "ending in .wasm",
+            ),
+            (
+                "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"component\"\ncomponent = \"hub.wasm\"\nhosts = [\"*.example.com\"]\n",
+                "exact lower-case host",
+            ),
+            (
+                "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"component\"\ncomponent = \"hub.wasm\"\nhosts = [\"192.0.2.1\"]\n",
+                "exact lower-case host",
+            ),
+            (
+                "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"connector\"\nhosts = [\"hub.example\"]\n",
+                "runs elsewhere",
+            ),
+            (
+                "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"connector\"\n[[settings]]\nkey = \"Address\"\nlabel = \"A\"\nkind = \"url\"\n",
+                "setting key",
+            ),
+            (
+                "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"connector\"\n[[settings]]\nkey = \"mode\"\nlabel = \"Mode\"\nkind = \"text\"\nchoices = [\"a\"]\n",
+                "choices go with",
+            ),
+        ] {
+            let e = entry(text).expect_err(text);
+            assert!(e.contains(needle), "{text}: {e}");
+        }
+    }
+
+    #[test]
+    fn binding_settings_are_checked_and_secrets_redacted() {
+        let e = entry(
+            "id = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"connector\"\n\
+             [[settings]]\nkey = \"address\"\nlabel = \"Address\"\nkind = \"url\"\nrequired = true\n\
+             [[settings]]\nkey = \"token\"\nlabel = \"Token\"\nkind = \"secret\"\n\
+             [[settings]]\nkey = \"poll\"\nlabel = \"Poll seconds\"\nkind = \"number\"\n\
+             [[settings]]\nkey = \"unit\"\nlabel = \"Unit\"\nkind = \"choice\"\nchoices = [\"c\", \"f\"]\n",
+        )
+        .unwrap();
+        let s = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let ok = e
+            .check_settings(&s(&[
+                ("address", "https://hub.example"),
+                ("token", "t0k3n"),
+                ("poll", "30"),
+                ("unit", "c"),
+            ]))
+            .unwrap();
+        assert_eq!(ok["poll"], 30.0);
+        assert_eq!(e.redact(&ok)["token"], "(set)");
+        assert_eq!(e.redact(&ok)["address"], "https://hub.example");
+        assert!(e.check_settings(&s(&[])).unwrap_err().contains("required"));
+        assert!(
+            e.check_settings(&s(&[("address", "ftp://hub.example")]))
+                .is_err()
+        );
+        assert!(
+            e.check_settings(&s(&[("address", "https://hub.example"), ("unit", "k")]))
+                .is_err()
+        );
+        assert!(
+            e.check_settings(&s(&[("address", "https://hub.example"), ("poll", "soon")]))
+                .is_err()
+        );
+        assert!(
+            e.check_settings(&s(&[("address", "https://hub.example"), ("extra", "x")]))
+                .unwrap_err()
+                .contains("no setting")
+        );
+    }
+}

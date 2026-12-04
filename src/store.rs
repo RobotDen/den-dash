@@ -5,6 +5,7 @@
 //! leaves a row in the append-only `events` table, the event log that later rules, engagement and
 //! agents read (D22).
 
+use crate::capability::{Binding, Capability};
 use crate::fixture::{self, Fixture, Role};
 use crate::pack::Installed;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -12,7 +13,8 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-const SCHEMA_VERSION: i64 = 2;
+/// The schema version this build writes: the number of migrations in [`MIGRATIONS`].
+const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// The database file's name inside the data directory.
 pub const DB_FILE: &str = "den-dash.db";
@@ -152,6 +154,31 @@ CREATE TABLE packs (
 );
 "#;
 
+/// Version 3: capability bindings (D14), and the admin's sign-in codes and sessions. Codes and
+/// session tokens are stored only as SHA-256 hashes.
+const SCHEMA_V3: &str = r#"
+CREATE TABLE bindings (
+    id         TEXT PRIMARY KEY,
+    capability TEXT NOT NULL,
+    provider   TEXT NOT NULL,
+    label      TEXT NOT NULL,
+    settings   TEXT NOT NULL DEFAULT '{}',
+    is_default INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX bindings_one_default ON bindings (capability) WHERE is_default = 1;
+CREATE TABLE admin_codes (
+    hash       TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE admin_sessions (
+    hash       TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
+);
+"#;
+
+/// The numbered schema migrations, applied in order from a database's `user_version`.
+const MIGRATIONS: [&str; 3] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -275,24 +302,19 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        match version {
-            0 => {
-                conn.execute_batch(&format!(
-                    "BEGIN; {SCHEMA_V1} {SCHEMA_V2} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
-                ))?;
-            }
-            1 => {
-                conn.execute_batch(&format!(
-                    "BEGIN; {SCHEMA_V2} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
-                ))?;
-            }
-            SCHEMA_VERSION => {}
-            newer => {
-                return Err(StoreError::Invalid(format!(
-                    "the database has schema version {newer}, newer than this build understands \
-                     ({SCHEMA_VERSION}); use a newer Den Dash"
-                )));
-            }
+        if !(0..=SCHEMA_VERSION).contains(&version) {
+            return Err(StoreError::Invalid(format!(
+                "the database has schema version {version}, newer than this build understands \
+                 ({SCHEMA_VERSION}); use a newer Den Dash"
+            )));
+        }
+        if version < SCHEMA_VERSION {
+            // All pending migrations in one transaction: an upgrade either completes or leaves
+            // the database as it was.
+            let pending: String = MIGRATIONS[version as usize..].concat();
+            conn.execute_batch(&format!(
+                "BEGIN; {pending} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))?;
         }
         Ok(Self {
             conn: Mutex::new(conn),
@@ -678,6 +700,211 @@ impl Store {
             .unwrap_or(0))
     }
 
+    // --- capability bindings (D14) ----------------------------------------------------------------
+
+    pub fn bindings(&self) -> Result<Vec<Binding>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, capability, provider, label, settings, is_default FROM bindings \
+             ORDER BY capability, is_default DESC, id",
+        )?;
+        let rows = stmt.query_map([], binding_row)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()?
+            .into_iter()
+            .collect()
+    }
+
+    pub fn binding(&self, id: &str) -> Result<Option<Binding>> {
+        self.conn()
+            .query_row(
+                "SELECT id, capability, provider, label, settings, is_default FROM bindings WHERE id = ?1",
+                [id],
+                binding_row,
+            )
+            .optional()?
+            .transpose()
+    }
+
+    pub fn default_binding(&self, cap: Capability) -> Result<Option<Binding>> {
+        self.conn()
+            .query_row(
+                "SELECT id, capability, provider, label, settings, is_default FROM bindings \
+                 WHERE capability = ?1 AND is_default = 1",
+                [cap.id()],
+                binding_row,
+            )
+            .optional()?
+            .transpose()
+    }
+
+    /// Create or replace a binding, and log it. Making it the default takes that from any other
+    /// binding of the same capability; the first binding of a capability becomes its default.
+    pub fn save_binding(&self, b: &Binding, actor: &str) -> Result<()> {
+        if !crate::capability::provider::is_binding_id(&b.id) {
+            return Err(StoreError::Invalid("a binding id is a-z, 0-9 and -".into()));
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT capability FROM bindings WHERE id = ?1",
+                [&b.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if existing.as_deref().is_some_and(|c| c != b.capability.id()) {
+            return Err(StoreError::Invalid(format!(
+                "binding {} is for another capability",
+                b.id
+            )));
+        }
+        let has_default: bool = tx
+            .query_row(
+                "SELECT 1 FROM bindings WHERE capability = ?1 AND is_default = 1 AND id != ?2",
+                params![b.capability.id(), b.id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        let make_default = b.is_default || !has_default;
+        if make_default {
+            tx.execute(
+                "UPDATE bindings SET is_default = 0 WHERE capability = ?1",
+                [b.capability.id()],
+            )?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO bindings (id, capability, provider, label, settings, is_default) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                b.id,
+                b.capability.id(),
+                b.provider,
+                b.label,
+                serde_json::Value::Object(b.settings.clone()).to_string(),
+                make_default,
+            ],
+        )?;
+        // The log names the provider, never the settings: they may hold a token.
+        log_event(
+            &tx,
+            actor,
+            if existing.is_some() {
+                "binding.updated"
+            } else {
+                "binding.created"
+            },
+            &b.id,
+            &serde_json::json!({ "capability": b.capability.id(), "provider": b.provider, "default": make_default }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remove a binding. If it was the default, another binding of the capability (if any)
+    /// becomes the default.
+    pub fn delete_binding(&self, id: &str, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let row: Option<(String, bool)> = tx
+            .query_row(
+                "SELECT capability, is_default FROM bindings WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((cap, was_default)) = row else {
+            return Ok(false);
+        };
+        tx.execute("DELETE FROM bindings WHERE id = ?1", [id])?;
+        if was_default {
+            tx.execute(
+                "UPDATE bindings SET is_default = 1 WHERE id = \
+                 (SELECT id FROM bindings WHERE capability = ?1 ORDER BY id LIMIT 1)",
+                [&cap],
+            )?;
+        }
+        log_event(
+            &tx,
+            actor,
+            "binding.deleted",
+            id,
+            &serde_json::json!({ "capability": cap }),
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    // --- admin sign-in (until people sign in, milestone 1 step 2 and later) -----------------------
+
+    /// Store a new one-time admin code (its hash) that expires after `ttl_secs`.
+    pub fn add_admin_code(&self, code: &str, ttl_secs: i64) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "DELETE FROM admin_codes WHERE expires_at <= ?1",
+            [now_unix()],
+        )?;
+        conn.execute(
+            "INSERT INTO admin_codes (hash, expires_at) VALUES (?1, ?2)",
+            params![sha256_hex(code), now_unix() + ttl_secs],
+        )?;
+        Ok(())
+    }
+
+    /// Use a one-time admin code: true if it was valid. It can't be used again either way.
+    pub fn use_admin_code(&self, code: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let found = tx.execute(
+            "DELETE FROM admin_codes WHERE hash = ?1 AND expires_at > ?2",
+            params![sha256_hex(code), now_unix()],
+        )? == 1;
+        if found {
+            log_event(
+                &tx,
+                "admin",
+                "admin.signed_in",
+                "admin",
+                &serde_json::json!({}),
+            )?;
+        }
+        tx.commit()?;
+        Ok(found)
+    }
+
+    pub fn add_admin_session(&self, token: &str, ttl_secs: i64) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "DELETE FROM admin_sessions WHERE expires_at <= ?1",
+            [now_unix()],
+        )?;
+        conn.execute(
+            "INSERT INTO admin_sessions (hash, expires_at) VALUES (?1, ?2)",
+            params![sha256_hex(token), now_unix() + ttl_secs],
+        )?;
+        Ok(())
+    }
+
+    pub fn admin_session_valid(&self, token: &str) -> Result<bool> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT 1 FROM admin_sessions WHERE hash = ?1 AND expires_at > ?2",
+                params![sha256_hex(token), now_unix()],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    pub fn end_admin_session(&self, token: &str) -> Result<()> {
+        self.conn().execute(
+            "DELETE FROM admin_sessions WHERE hash = ?1",
+            [sha256_hex(token)],
+        )?;
+        Ok(())
+    }
+
     pub fn recent_events(&self, limit: u32) -> Result<Vec<EventRow>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
@@ -705,6 +932,45 @@ fn setup_done(conn: &Connection) -> Result<bool> {
         )
         .optional()?
         .is_some())
+}
+
+fn binding_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Binding>> {
+    let cap: String = r.get(1)?;
+    let settings: String = r.get(4)?;
+    let id: String = r.get(0)?;
+    Ok((|| {
+        let capability = Capability::from_id(&cap).ok_or_else(|| {
+            StoreError::Invalid(format!("binding {id}: unknown capability {cap}"))
+        })?;
+        let settings = match serde_json::from_str(&settings)? {
+            serde_json::Value::Object(m) => m,
+            _ => {
+                return Err(StoreError::Invalid(format!(
+                    "binding {id}: settings are not an object"
+                )));
+            }
+        };
+        Ok(Binding {
+            id: id.clone(),
+            capability,
+            provider: r.get(2)?,
+            label: r.get(3)?,
+            settings,
+            is_default: r.get(5)?,
+        })
+    })())
+}
+
+fn sha256_hex(s: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(s.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn now_unix() -> i64 {
+    time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
 fn installed_row(r: &rusqlite::Row) -> rusqlite::Result<Installed> {
@@ -917,6 +1183,105 @@ mod tests {
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&db), 0o600);
         assert_eq!(mode(&dir.join(format!("{DB_FILE}-wal"))), 0o600);
+    }
+
+    fn calendar_binding(id: &str, default: bool) -> Binding {
+        Binding {
+            id: id.into(),
+            capability: Capability::Calendar,
+            provider: "sample-data/household".into(),
+            label: id.into(),
+            settings: Default::default(),
+            is_default: default,
+        }
+    }
+
+    #[test]
+    fn one_default_per_capability_and_it_passes_on() {
+        let s = Store::open_in_memory().unwrap();
+        // The first binding of a capability is its default even when not asked.
+        s.save_binding(&calendar_binding("a", false), "test")
+            .unwrap();
+        assert_eq!(
+            s.default_binding(Capability::Calendar).unwrap().unwrap().id,
+            "a"
+        );
+        s.save_binding(&calendar_binding("b", false), "test")
+            .unwrap();
+        assert_eq!(
+            s.default_binding(Capability::Calendar).unwrap().unwrap().id,
+            "a"
+        );
+        s.save_binding(&calendar_binding("b", true), "test")
+            .unwrap();
+        assert_eq!(
+            s.default_binding(Capability::Calendar).unwrap().unwrap().id,
+            "b"
+        );
+        assert!(!s.binding("a").unwrap().unwrap().is_default);
+        // Removing the default passes it to another binding of the capability.
+        assert!(s.delete_binding("b", "test").unwrap());
+        assert_eq!(
+            s.default_binding(Capability::Calendar).unwrap().unwrap().id,
+            "a"
+        );
+        assert!(!s.delete_binding("b", "test").unwrap());
+        // An id can't move to another capability, and must be a plain id.
+        let mut moved = calendar_binding("a", true);
+        moved.capability = Capability::Weather;
+        assert!(s.save_binding(&moved, "test").is_err());
+        assert!(
+            s.save_binding(&calendar_binding("Not An Id", true), "test")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_version_2_database_gains_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("den-dash.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!(
+                "{SCHEMA_V1} {SCHEMA_V2} PRAGMA user_version = 2; INSERT INTO places (id, name) VALUES ('den', 'Den');"
+            ))
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.places().unwrap()[0].name, "Den");
+        s.save_binding(&calendar_binding("a", true), "test")
+            .unwrap();
+        let v: i64 = s
+            .conn()
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 3);
+    }
+
+    #[test]
+    fn admin_codes_and_sessions_are_kept_as_hashes() {
+        let s = Store::open_in_memory().unwrap();
+        s.add_admin_code("0123abcd", 60).unwrap();
+        s.add_admin_session("feedbeef", 60).unwrap();
+        let stored: Vec<String> = s
+            .conn()
+            .prepare("SELECT hash FROM admin_codes UNION ALL SELECT hash FROM admin_sessions")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(stored.len(), 2);
+        assert!(
+            stored
+                .iter()
+                .all(|h| h.len() == 64 && h != "0123abcd" && h != "feedbeef")
+        );
+        assert!(s.use_admin_code("0123abcd").unwrap());
+        assert!(!s.use_admin_code("0123abcd").unwrap());
+        assert!(s.admin_session_valid("feedbeef").unwrap());
+        s.end_admin_session("feedbeef").unwrap();
+        assert!(!s.admin_session_valid("feedbeef").unwrap());
     }
 
     #[test]

@@ -26,11 +26,18 @@ tokens = "theme/tokens.toml"
 [[cards]]                    # optional, repeatable: a card
 id = "greeting"
 name = "Greeting"
-data = "time"                # what Den Dash hands the template: "time" or "list"
+data = "time"                # what Den Dash hands the template: "time", "list" or a capability
 template = "cards/greeting.toml"
+
+[[integrations]]             # optional, repeatable: an integration (see docs/capabilities.md)
+id = "household"
+name = "Sample household"
+provides = ["weather", "calendar"]
+source = "static"            # data from a file in the pack; "component" and "connector" come later
+data = "data/household.toml"
 ```
 
-- A pack provides a theme, at least one card, or both.
+- A pack provides a theme, cards, integrations, or a mix.
 - File paths are relative and made of plain names, and they end in `.toml`.
 - Unknown fields are refused. So is a `[permissions]` table, because packs have no permissions to ask for.
 - Format `den-dash/pack@0` is a draft. It will change while the project is in milestone 0.
@@ -118,6 +125,8 @@ A path starts with one of these names:
 | `settings` | the card's settings from its layout |
 | `now` | for `data = "time"`: the time now, in UTC (RFC 3339) |
 | `list` | for `data = "list"`: the list named by `settings.list`, with `name` and `items` |
+| a capability's id (`calendar`, `weather`, …) | for `data = "<capability>"`: the data of the card's binding, in that capability's shape, or null when nothing is bound ([capabilities](capabilities.md)) |
+| `source` | for a capability card: `connected`, and the binding's `label`, `binding` id and `provider` |
 | `item` | inside a `list` widget's `item` only: the current entry |
 
 A missing value renders as empty text, never as an error.

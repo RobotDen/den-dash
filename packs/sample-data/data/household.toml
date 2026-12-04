@@ -1,0 +1,85 @@
+# The sample household's data, one table per capability, in the shapes the capabilities define
+# (src/capability/model.rs). Invented throughout.
+
+[weather]
+location = "Sample Town"
+unit = "c"
+current = { condition = "partly_cloudy", temperature = 7.5, feels_like = 5.0, humidity = 72 }
+forecast = [
+  { day = "2026-12-04", condition = "showers", high = 9.0, low = 3.0, precipitation_chance = 60 },
+  { day = "2026-12-05", condition = "cloudy", high = 8.0, low = 2.0, precipitation_chance = 20 },
+  { day = "2026-12-06", condition = "clear", high = 6.0, low = -1.0 },
+]
+
+[lights]
+lights = [
+  { id = "kitchen-ceiling", name = "Kitchen ceiling", area = "kitchen", on = true, brightness = 80 },
+  { id = "hallway-lamp", name = "Hallway lamp", area = "hallway", on = false },
+  { id = "sofa-lamp", name = "Sofa lamp", area = "living-room", on = true, brightness = 35 },
+]
+scenes = [
+  { id = "dinner", name = "Dinner", area = "kitchen" },
+  { id = "movie-night", name = "Movie night", area = "living-room" },
+  { id = "all-off", name = "All off" },
+]
+
+[sensors]
+sensors = [
+  { id = "kitchen-temperature", name = "Kitchen temperature", kind = "temperature", area = "kitchen", value = 20.5, unit = "°C", updated = "2026-12-03T17:55:00Z" },
+  { id = "front-door", name = "Front door", kind = "contact", area = "hallway", value = false, updated = "2026-12-03T17:40:00Z" },
+  { id = "washing-machine-power", name = "Washing machine", kind = "power", value = 3.1, unit = "W" },
+]
+
+[presence]
+people = [
+  { person = "ada", name = "Ada", state = "home", since = "2026-12-03T16:10:00Z" },
+  { person = "rowan", name = "Rowan", state = "away", place = "Work" },
+  { person = "juniper", name = "Juniper", state = "home" },
+  { person = "pip", name = "Pip", state = "home" },
+]
+
+[tasks]
+lists = [
+  { id = "groceries", name = "Groceries", items = [
+    { id = "g1", text = "Oats" },
+    { id = "g2", text = "Lemons" },
+    { id = "g3", text = "Bread", done = true },
+  ] },
+  { id = "chores", name = "Chores", items = [
+    { id = "c1", text = "Feed the cat", assignee = "juniper", due = "2026-12-03" },
+    { id = "c2", text = "Water the plants", assignee = "pip" },
+  ] },
+]
+
+[timers]
+timers = [
+  { id = "pasta", name = "Pasta", state = "running", duration_seconds = 600, ends_at = "2026-12-03T18:12:00Z" },
+  { id = "bread", name = "Bread proving", state = "paused", duration_seconds = 3600, remaining_seconds = 1200 },
+]
+
+[calendar]
+calendars = [
+  { id = "family", name = "Family" },
+  { id = "school", name = "School" },
+]
+events = [
+  { id = "e1", calendar = "school", title = "Swimming lesson", start = "2026-12-04T16:00:00Z", end = "2026-12-04T17:00:00Z", location = "Sample Town pool" },
+  { id = "e2", calendar = "family", title = "Grandpa Teo visits", start = "2026-12-05", end = "2026-12-06", all_day = true },
+  { id = "e3", calendar = "family", title = "Bike repair", start = "2026-12-06T10:00:00Z", end = "2026-12-06T11:00:00Z" },
+]
+
+[photos]
+albums = [
+  { id = "summer", name = "Summer" },
+  { id = "garden", name = "Garden" },
+]
+photos = [
+  { id = "p1", album = "summer", caption = "The sandcastle", taken_at = "2026-07-14T11:20:00Z", width = 1600, height = 1200 },
+  { id = "p2", album = "garden", caption = "First tomatoes", taken_at = "2026-08-02T09:05:00Z", width = 1200, height = 1600 },
+]
+
+[media_player]
+players = [
+  { id = "kitchen-speaker", name = "Kitchen speaker", area = "kitchen", state = "playing", title = "Rainy Day Waltz", artist = "The Sample Quartet", album = "Indoor Weather", volume = 30 },
+  { id = "living-room-tv", name = "Living room", area = "living-room", state = "off" },
+]

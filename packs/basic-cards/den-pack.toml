@@ -18,3 +18,9 @@ id = "list"
 name = "List"
 data = "list"
 template = "cards/list.toml"
+
+[[cards]]
+id = "agenda"
+name = "Agenda"
+data = "calendar"
+template = "cards/agenda.toml"

@@ -1,0 +1,619 @@
+//! The typed shape of each capability's data. A provider's data is parsed into these types
+//! (unknown fields refused) and checked before a card sees it; cards bind to the same shapes
+//! whoever provides them.
+//!
+//! Times are RFC 3339 strings with an offset (`2026-12-03T18:30:00Z`), dates are `YYYY-MM-DD`.
+//! Image addresses are paths on the portal (starting with `/`), never addresses elsewhere: the
+//! page loads nothing from the network (D11, D42).
+
+use super::Capability;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+/// One capability's data, checked.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Data {
+    Weather(Weather),
+    Lights(Lights),
+    Sensors(Sensors),
+    Presence(Presence),
+    Tasks(Tasks),
+    Timers(Timers),
+    Calendar(Calendar),
+    Photos(Photos),
+    MediaPlayer(MediaPlayer),
+}
+
+impl Data {
+    /// Parse and check data for `cap`.
+    pub fn parse(cap: Capability, value: serde_json::Value) -> Result<Data, String> {
+        fn typed<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> Result<T, String> {
+            serde_json::from_value(v).map_err(|e| e.to_string())
+        }
+        let data = match cap {
+            Capability::Weather => Data::Weather(typed(value)?),
+            Capability::Lights => Data::Lights(typed(value)?),
+            Capability::Sensors => Data::Sensors(typed(value)?),
+            Capability::Presence => Data::Presence(typed(value)?),
+            Capability::Tasks => Data::Tasks(typed(value)?),
+            Capability::Timers => Data::Timers(typed(value)?),
+            Capability::Calendar => Data::Calendar(typed(value)?),
+            Capability::Photos => Data::Photos(typed(value)?),
+            Capability::MediaPlayer => Data::MediaPlayer(typed(value)?),
+        };
+        data.check().map_err(|e| format!("{cap}: {e}"))?;
+        Ok(data)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        match self {
+            Data::Weather(w) => {
+                text("location", &w.location)?;
+                for d in &w.forecast {
+                    date("forecast day", &d.day)?;
+                    if d.low > d.high {
+                        return Err(format!("forecast {}: low above high", d.day));
+                    }
+                    if d.precipitation_chance.is_some_and(|p| p > 100) {
+                        return Err(format!("forecast {}: chance above 100", d.day));
+                    }
+                }
+                if w.current.humidity.is_some_and(|h| h > 100) {
+                    return Err("humidity above 100".into());
+                }
+                Ok(())
+            }
+            Data::Lights(l) => {
+                unique("light", l.lights.iter().map(|x| &x.id))?;
+                unique("scene", l.scenes.iter().map(|x| &x.id))?;
+                for x in &l.lights {
+                    text("light name", &x.name)?;
+                    if x.brightness.is_some_and(|b| b > 100) {
+                        return Err(format!("light {}: brightness above 100", x.id));
+                    }
+                }
+                for s in &l.scenes {
+                    text("scene name", &s.name)?;
+                }
+                Ok(())
+            }
+            Data::Sensors(s) => {
+                unique("sensor", s.sensors.iter().map(|x| &x.id))?;
+                for x in &s.sensors {
+                    text("sensor name", &x.name)?;
+                    if !(x.value.is_number() || x.value.is_boolean() || x.value.is_string()) {
+                        return Err(format!(
+                            "sensor {}: a value is a number, true/false or text",
+                            x.id
+                        ));
+                    }
+                    if let Some(t) = &x.updated {
+                        instant("sensor updated", t)?;
+                    }
+                }
+                Ok(())
+            }
+            Data::Presence(p) => {
+                unique("person", p.people.iter().map(|x| &x.person))?;
+                for x in &p.people {
+                    text("person name", &x.name)?;
+                    if let Some(t) = &x.since {
+                        instant("since", t)?;
+                    }
+                }
+                Ok(())
+            }
+            Data::Tasks(t) => {
+                unique("list", t.lists.iter().map(|x| &x.id))?;
+                for l in &t.lists {
+                    text("list name", &l.name)?;
+                    unique(
+                        &format!("item in list {}", l.id),
+                        l.items.iter().map(|x| &x.id),
+                    )?;
+                    for i in &l.items {
+                        text("item text", &i.text)?;
+                        if let Some(d) = &i.due {
+                            date("due", d)?;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Data::Timers(t) => {
+                unique("timer", t.timers.iter().map(|x| &x.id))?;
+                for x in &t.timers {
+                    text("timer name", &x.name)?;
+                    if let Some(e) = &x.ends_at {
+                        instant("ends_at", e)?;
+                    }
+                    if x.state == TimerState::Running && x.ends_at.is_none() {
+                        return Err(format!("timer {}: a running timer has ends_at", x.id));
+                    }
+                }
+                Ok(())
+            }
+            Data::Calendar(c) => {
+                unique("calendar", c.calendars.iter().map(|x| &x.id))?;
+                let ids: HashSet<&str> = c.calendars.iter().map(|x| x.id.as_str()).collect();
+                unique("event", c.events.iter().map(|x| &x.id))?;
+                for e in &c.events {
+                    text("event title", &e.title)?;
+                    if !ids.contains(e.calendar.as_str()) {
+                        return Err(format!("event {}: unknown calendar {}", e.id, e.calendar));
+                    }
+                    if e.all_day {
+                        date("start", &e.start)?;
+                        date("end", &e.end)?;
+                    } else {
+                        instant("start", &e.start)?;
+                        instant("end", &e.end)?;
+                    }
+                }
+                Ok(())
+            }
+            Data::Photos(p) => {
+                unique("album", p.albums.iter().map(|x| &x.id))?;
+                let albums: HashSet<&str> = p.albums.iter().map(|x| x.id.as_str()).collect();
+                unique("photo", p.photos.iter().map(|x| &x.id))?;
+                for x in &p.photos {
+                    if let Some(a) = &x.album
+                        && !albums.contains(a.as_str())
+                    {
+                        return Err(format!("photo {}: unknown album {a}", x.id));
+                    }
+                    if let Some(t) = &x.taken_at {
+                        instant("taken_at", t)?;
+                    }
+                    if let Some(u) = &x.url {
+                        portal_path("url", u)?;
+                    }
+                }
+                Ok(())
+            }
+            Data::MediaPlayer(m) => {
+                unique("player", m.players.iter().map(|x| &x.id))?;
+                for x in &m.players {
+                    text("player name", &x.name)?;
+                    if x.volume.is_some_and(|v| v > 100) {
+                        return Err(format!("player {}: volume above 100", x.id));
+                    }
+                    if let Some(u) = &x.art_url {
+                        portal_path("art_url", u)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+fn text(what: &str, s: &str) -> Result<(), String> {
+    if s.trim().is_empty() || s.chars().count() > 500 {
+        return Err(format!("{what} must be 1 to 500 characters"));
+    }
+    Ok(())
+}
+
+fn unique<'a>(what: &str, ids: impl Iterator<Item = &'a String>) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    for id in ids {
+        if id.is_empty() || id.len() > 200 {
+            return Err(format!("{what} id must be 1 to 200 characters"));
+        }
+        if !seen.insert(id) {
+            return Err(format!("{what} {id} appears twice"));
+        }
+    }
+    Ok(())
+}
+
+fn instant(what: &str, s: &str) -> Result<(), String> {
+    time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
+        .map(|_| ())
+        .map_err(|_| format!("{what} {s:?} is not an RFC 3339 time"))
+}
+
+fn date(what: &str, s: &str) -> Result<(), String> {
+    time::Date::parse(s, time::macros::format_description!("[year]-[month]-[day]"))
+        .map(|_| ())
+        .map_err(|_| format!("{what} {s:?} is not a date (YYYY-MM-DD)"))
+}
+
+fn portal_path(what: &str, s: &str) -> Result<(), String> {
+    if s.starts_with('/') && !s.starts_with("//") && !s.contains(['\\', ':']) && s.len() <= 500 {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what} must be a path on the portal (starting with /), not {s:?}"
+        ))
+    }
+}
+
+// --- the shapes ---------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Weather {
+    pub location: String,
+    pub unit: TemperatureUnit,
+    pub current: CurrentWeather,
+    #[serde(default)]
+    pub forecast: Vec<ForecastDay>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TemperatureUnit {
+    C,
+    F,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Condition {
+    Clear,
+    PartlyCloudy,
+    Cloudy,
+    Fog,
+    Rain,
+    Showers,
+    Thunderstorm,
+    Snow,
+    Sleet,
+    Wind,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CurrentWeather {
+    pub condition: Condition,
+    pub temperature: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feels_like: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub humidity: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForecastDay {
+    pub day: String,
+    pub condition: Condition,
+    pub high: f64,
+    pub low: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precipitation_chance: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lights {
+    #[serde(default)]
+    pub lights: Vec<Light>,
+    #[serde(default)]
+    pub scenes: Vec<Scene>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Light {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<String>,
+    pub on: bool,
+    /// 0 to 100, for dimmable lights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brightness: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scene {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sensors {
+    #[serde(default)]
+    pub sensors: Vec<Sensor>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SensorKind {
+    Temperature,
+    Humidity,
+    Power,
+    Energy,
+    Battery,
+    Co2,
+    Illuminance,
+    Motion,
+    Occupancy,
+    Contact,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sensor {
+    pub id: String,
+    pub name: String,
+    pub kind: SensorKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<String>,
+    /// A number, true/false or text.
+    pub value: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Presence {
+    #[serde(default)]
+    pub people: Vec<PersonPresence>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PresenceState {
+    Home,
+    Away,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PersonPresence {
+    /// The person's id on this install, when the provider's person is mapped to one.
+    pub person: String,
+    pub name: String,
+    pub state: PresenceState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tasks {
+    #[serde(default)]
+    pub lists: Vec<TaskList>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskList {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub items: Vec<Task>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Task {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Timers {
+    #[serde(default)]
+    pub timers: Vec<Timer>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimerState {
+    Running,
+    Paused,
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Timer {
+    pub id: String,
+    pub name: String,
+    pub state: TimerState,
+    pub duration_seconds: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Calendar {
+    #[serde(default)]
+    pub calendars: Vec<CalendarInfo>,
+    #[serde(default)]
+    pub events: Vec<Event>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalendarInfo {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    pub id: String,
+    pub calendar: String,
+    pub title: String,
+    /// A time, or a date for an all-day event.
+    pub start: String,
+    pub end: String,
+    #[serde(default)]
+    pub all_day: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Photos {
+    #[serde(default)]
+    pub albums: Vec<Album>,
+    #[serde(default)]
+    pub photos: Vec<Photo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Album {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Photo {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_at: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    /// Where the portal serves the image; `None` until a photo integration serves images.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaPlayer {
+    #[serde(default)]
+    pub players: Vec<Player>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlayerState {
+    Playing,
+    Paused,
+    Idle,
+    Off,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Player {
+    pub id: String,
+    pub name: String,
+    pub state: PlayerState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u8>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn bad(cap: Capability, v: serde_json::Value, needle: &str) {
+        let e = Data::parse(cap, v).expect_err("must be refused");
+        assert!(e.contains(needle), "{e}");
+    }
+
+    #[test]
+    fn a_provider_must_match_the_shape() {
+        bad(
+            Capability::Weather,
+            json!({ "location": "Home", "unit": "c", "current": { "condition": "sunny", "temperature": 3 } }),
+            "unknown variant",
+        );
+        bad(
+            Capability::Lights,
+            json!({ "lights": [{ "id": "a", "name": "A", "on": true, "colour": "red" }] }),
+            "unknown field",
+        );
+        bad(
+            Capability::Lights,
+            json!({ "lights": [{ "id": "a", "name": "A", "on": true, "brightness": 140 }] }),
+            "above 100",
+        );
+        bad(
+            Capability::Tasks,
+            json!({ "lists": [{ "id": "l", "name": "L", "items": [{ "id": "1", "text": "x" }, { "id": "1", "text": "y" }] }] }),
+            "appears twice",
+        );
+        bad(
+            Capability::Calendar,
+            json!({ "calendars": [{ "id": "c", "name": "C" }], "events": [{ "id": "e", "calendar": "c", "title": "T", "start": "tomorrow", "end": "later" }] }),
+            "RFC 3339",
+        );
+        bad(
+            Capability::Calendar,
+            json!({ "calendars": [], "events": [{ "id": "e", "calendar": "x", "title": "T", "start": "2026-12-04", "end": "2026-12-05", "all_day": true }] }),
+            "unknown calendar",
+        );
+        bad(
+            Capability::Photos,
+            json!({ "photos": [{ "id": "p", "width": 1, "height": 1, "url": "https://example.com/p.jpg" }] }),
+            "path on the portal",
+        );
+        bad(
+            Capability::MediaPlayer,
+            json!({ "players": [{ "id": "p", "name": "P", "state": "idle", "art_url": "//example.com/a.png" }] }),
+            "path on the portal",
+        );
+        bad(
+            Capability::Timers,
+            json!({ "timers": [{ "id": "t", "name": "Pasta", "state": "running", "duration_seconds": 600 }] }),
+            "ends_at",
+        );
+        bad(
+            Capability::Sensors,
+            json!({ "sensors": [{ "id": "s", "name": "S", "kind": "power", "value": [1] }] }),
+            "a value is",
+        );
+    }
+
+    #[test]
+    fn checked_data_keeps_its_shape_for_templates() {
+        let v = json!({ "calendars": [{ "id": "family", "name": "Family" }],
+                        "events": [{ "id": "e1", "calendar": "family", "title": "Swimming", "start": "2026-12-04T16:00:00Z", "end": "2026-12-04T17:00:00Z" }] });
+        let d = Data::parse(Capability::Calendar, v).unwrap();
+        let out = serde_json::to_value(&d).unwrap();
+        assert_eq!(out["events"][0]["title"], "Swimming");
+        assert_eq!(out["events"][0]["all_day"], false);
+    }
+}

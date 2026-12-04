@@ -43,6 +43,16 @@ enum Cmd {
     /// Choose the theme every display uses.
     #[command(subcommand)]
     Theme(ThemeCmd),
+    /// Reach the settings pages.
+    #[command(subcommand)]
+    Admin(AdminCmd),
+}
+
+#[derive(Subcommand, Debug)]
+enum AdminCmd {
+    /// Print a one-time code for the settings pages (valid for 15 minutes). Only someone who can
+    /// run Den Dash on this machine, with its data directory, can get one.
+    Code,
 }
 
 #[derive(Subcommand, Debug)]
@@ -119,6 +129,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     match args.command {
         Some(Cmd::Pack(cmd)) => return pack_cmd(cmd, &store, &packs_dir),
         Some(Cmd::Theme(ThemeCmd::Use { pack })) => return theme_use(&pack, &store, &packs_dir),
+        Some(Cmd::Admin(AdminCmd::Code)) => {
+            let code = den_dash::settings::new_token();
+            store.add_admin_code(&code, den_dash::settings::CODE_TTL_SECS)?;
+            println!("Admin code (works once, for 15 minutes): {code}");
+            println!("Enter it at /admin on Den Dash to open the settings.");
+            return Ok(());
+        }
         None => {}
     }
 
@@ -133,6 +150,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let f = fixture::parse(&text).map_err(|e| format!("fixture {source}: {e}"))?;
                 store.install_fixture(&f, "setup")?;
+                if samples::by_id(source).is_some() {
+                    den_dash::settings::bind_samples(&store, "setup")?;
+                }
                 tracing::info!("set up from fixture {} ({})", f.id, f.name);
             }
             None => {

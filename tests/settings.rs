@@ -1,0 +1,465 @@
+//! The settings pages: admin sign-in, binding capabilities to providers, and what stays private.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use den_dash::capability::Capability;
+use den_dash::pack::install::{self, Options};
+use den_dash::store::Store;
+use den_dash::{fixture, samples, web};
+use http_body_util::BodyExt;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+use tower::ServiceExt;
+
+struct Resp {
+    status: StatusCode,
+    body: String,
+    location: Option<String>,
+    cookie: Option<String>,
+}
+
+async fn send(app: &Router, req: Request<Body>) -> Resp {
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let h = |n| {
+        res.headers()
+            .get(n)
+            .map(|v: &header::HeaderValue| v.to_str().unwrap().to_string())
+    };
+    let location = h(header::LOCATION);
+    let cookie = h(header::SET_COOKIE);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    Resp {
+        status,
+        body: String::from_utf8_lossy(&body).into_owned(),
+        location,
+        cookie,
+    }
+}
+
+fn get(uri: &str, cookie: Option<&str>) -> Request<Body> {
+    let mut r = Request::get(uri).header(header::HOST, "den.example");
+    if let Some(c) = cookie {
+        r = r.header(header::COOKIE, c);
+    }
+    r.body(Body::empty()).unwrap()
+}
+
+fn post(uri: &str, cookie: Option<&str>, form: &str, origin: Option<&str>) -> Request<Body> {
+    let mut r = Request::post(uri)
+        .header(header::HOST, "den.example")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    if let Some(c) = cookie {
+        r = r.header(header::COOKIE, c);
+    }
+    if let Some(o) = origin {
+        r = r.header(header::ORIGIN, o);
+    }
+    r.body(Body::from(form.to_string())).unwrap()
+}
+
+fn sample_app() -> (Router, Arc<web::AppState>) {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    let st = web::AppState::new(store, None);
+    (web::router(st.clone()), st)
+}
+
+/// Sign in with a fresh code; returns the session cookie (`dd_admin=…`).
+async fn sign_in(app: &Router, st: &web::AppState) -> String {
+    let code = den_dash::settings::new_token();
+    st.store.add_admin_code(&code, 900).unwrap();
+    let r = send(
+        app,
+        post(
+            "/admin",
+            None,
+            &format!("code={code}"),
+            Some("http://den.example"),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(r.location.as_deref(), Some("/settings"));
+    let set = r.cookie.expect("a session cookie");
+    assert!(
+        set.contains("HttpOnly") && set.contains("SameSite=Strict"),
+        "{set}"
+    );
+    set.split(';').next().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn settings_need_an_admin_session() {
+    let (app, st) = sample_app();
+    let r = send(&app, get("/settings", None)).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(r.location.as_deref(), Some("/admin"));
+    let form = "capability=calendar&provider=sample-data%2Fhousehold&id=cal&label=Cal&default=1";
+    assert_eq!(
+        send(&app, post("/settings/bind", None, form, None))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(&app, get("/api/v0/bindings", None)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // A made-up session is no session.
+    let fake = format!("dd_admin={}", "a".repeat(64));
+    assert_eq!(
+        send(&app, post("/settings/bind", Some(&fake), form, None))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert!(st.store.bindings().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_code_works_once_and_only_until_it_expires() {
+    let (app, st) = sample_app();
+    let code = den_dash::settings::new_token();
+    st.store.add_admin_code(&code, 900).unwrap();
+    assert_eq!(
+        send(&app, post("/admin", None, &format!("code={code}"), None))
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        send(&app, post("/admin", None, &format!("code={code}"), None))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+
+    let old = den_dash::settings::new_token();
+    st.store.add_admin_code(&old, -1).unwrap();
+    assert_eq!(
+        send(&app, post("/admin", None, &format!("code={old}"), None))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(&app, post("/admin", None, "code=", None)).await.status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn an_admin_binds_a_capability_and_cards_follow() {
+    let (app, st) = sample_app();
+    let cookie = sign_in(&app, &st).await;
+
+    let page = send(&app, get("/settings", Some(&cookie))).await;
+    assert_eq!(page.status, StatusCode::OK);
+    for cap in Capability::ALL {
+        assert!(page.body.contains(cap.label()), "{cap} listed");
+    }
+    assert!(page.body.contains("Not bound"));
+
+    let form = send(
+        &app,
+        get(
+            "/settings/bind?capability=calendar&provider=sample-data%2Fhousehold",
+            Some(&cookie),
+        ),
+    )
+    .await;
+    assert_eq!(form.status, StatusCode::OK);
+    assert!(form.body.contains("name=\"id\""));
+
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            "capability=calendar&provider=sample-data%2Fhousehold&id=family-calendar&label=Family+calendar&default=1",
+            Some("http://den.example"),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let b = st
+        .store
+        .default_binding(Capability::Calendar)
+        .unwrap()
+        .expect("bound");
+    assert_eq!(
+        (b.id.as_str(), b.provider.as_str()),
+        ("family-calendar", "sample-data/household")
+    );
+    let actions: Vec<String> = st
+        .store
+        .recent_events(2)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.action)
+        .collect();
+    assert_eq!(actions[0], "binding.created");
+
+    // Creating a second binding with the same id is refused, not an overwrite.
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            "capability=calendar&provider=sample-data%2Fhousehold&id=family-calendar&label=Other",
+            Some("http://den.example"),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("already a binding"));
+
+    // A provider that doesn't provide the capability is refused.
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            "capability=calendar&provider=basic-cards%2Fx&id=x&label=X",
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+
+    // The bindings API, for the admin.
+    let r = send(&app, get("/api/v0/bindings", Some(&cookie))).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.body.contains("family-calendar"));
+
+    // Removing it leaves the calendar unbound.
+    let r = send(
+        &app,
+        post(
+            "/settings/bindings/family-calendar/delete",
+            Some(&cookie),
+            "",
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(
+        st.store
+            .default_binding(Capability::Calendar)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_change_from_another_site_is_refused() {
+    let (app, st) = sample_app();
+    let cookie = sign_in(&app, &st).await;
+    let form = "capability=calendar&provider=sample-data%2Fhousehold&id=evil&label=Evil&default=1";
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            form,
+            Some("https://evil.example"),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let code = den_dash::settings::new_token();
+    st.store.add_admin_code(&code, 900).unwrap();
+    let r = send(
+        &app,
+        post(
+            "/admin",
+            None,
+            &format!("code={code}"),
+            Some("https://evil.example"),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(st.store.bindings().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn signing_out_ends_the_session() {
+    let (app, st) = sample_app();
+    let cookie = sign_in(&app, &st).await;
+    let r = send(&app, post("/admin/sign-out", Some(&cookie), "", None)).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        send(&app, get("/settings", Some(&cookie))).await.status,
+        StatusCode::SEE_OTHER
+    );
+}
+
+#[tokio::test]
+async fn the_capabilities_api_lists_interfaces_actions_and_providers() {
+    let (app, _) = sample_app();
+    let r = send(&app, get("/api/v0/capabilities", None)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    let caps = v.as_array().unwrap();
+    assert_eq!(caps.len(), 9);
+    let tasks = caps.iter().find(|c| c["id"] == "tasks").unwrap();
+    let remove = tasks["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "remove_item")
+        .unwrap();
+    assert_eq!(remove["sensitive"], true);
+    assert!(caps.iter().all(|c| {
+        c["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "sample-data/household")
+    }));
+}
+
+// --- secrets, through an installed pack with a static integration that declares settings --------
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Sample Author",
+            "-c",
+            "user.email=author@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[tokio::test]
+async fn a_secret_setting_is_stored_but_never_shown_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(repo.join("data")).unwrap();
+    std::fs::write(
+        repo.join("den-pack.toml"),
+        r#"format = "den-dash/pack@0"
+id = "weather-hub"
+name = "Weather hub"
+version = "0.1.0"
+description = "Invented weather for a test."
+license = "Apache-2.0"
+
+[[integrations]]
+id = "hub"
+name = "Weather hub"
+provides = ["weather"]
+source = "static"
+data = "data/weather.toml"
+
+[[integrations.settings]]
+key = "address"
+label = "Address"
+kind = "url"
+required = true
+
+[[integrations.settings]]
+key = "token"
+label = "Access token"
+kind = "secret"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("data/weather.toml"),
+        "[weather]\nlocation = \"Test Town\"\nunit = \"c\"\ncurrent = { condition = \"fog\", temperature = 4.0 }\n",
+    )
+    .unwrap();
+    git(&repo, &["init", "--quiet"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "--quiet", "-m", "pack"]);
+    let sha = git(&repo, &["rev-parse", "HEAD"]);
+
+    let packs = tmp.path().join("packs");
+    let store = Store::open(&tmp.path().join("den-dash.db")).unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    let opts = Options {
+        allow_file_urls: true,
+        ..Options::default()
+    };
+    install::install(
+        &store,
+        &packs,
+        &format!("file://{}", repo.display()),
+        &sha,
+        false,
+        &opts,
+        "test",
+        &mut |_, _| true,
+    )
+    .unwrap();
+    let st = web::AppState::with_packs(store, None, Some(packs));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+
+    const TOKEN: &str = "not-a-real-token-123";
+    let form = format!(
+        "capability=weather&provider=weather-hub%2Fhub&id=hub-weather&label=Hub&default=1&s_address=https%3A%2F%2Fweather.example&s_token={TOKEN}"
+    );
+    let r = send(&app, post("/settings/bind", Some(&cookie), &form, None)).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let stored = st.store.binding("hub-weather").unwrap().unwrap();
+    assert_eq!(stored.settings["token"], TOKEN);
+
+    for uri in [
+        "/settings",
+        "/settings/bind?binding=hub-weather",
+        "/api/v0/bindings",
+    ] {
+        let r = send(&app, get(uri, Some(&cookie))).await;
+        assert_eq!(r.status, StatusCode::OK, "{uri}");
+        assert!(!r.body.contains(TOKEN), "{uri} shows the secret");
+        assert!(
+            r.body.contains("weather.example"),
+            "{uri} shows the address"
+        );
+    }
+    let events = st.store.recent_events(5).unwrap();
+    assert!(events.iter().all(|e| !e.subject.contains(TOKEN)));
+
+    // Editing with the secret left empty keeps it; a missing required setting is refused.
+    let edit = "capability=weather&provider=weather-hub%2Fhub&id=hub-weather&label=Hub+renamed&editing=1&s_address=https%3A%2F%2Fweather.example&s_token=";
+    assert_eq!(
+        send(&app, post("/settings/bind", Some(&cookie), edit, None))
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+    let after = st.store.binding("hub-weather").unwrap().unwrap();
+    assert_eq!(
+        (after.label.as_str(), after.settings["token"].as_str()),
+        ("Hub renamed", Some(TOKEN))
+    );
+    let missing = "capability=weather&provider=weather-hub%2Fhub&id=hub-weather&label=Hub&editing=1&s_address=";
+    let r = send(&app, post("/settings/bind", Some(&cookie), missing, None)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("required"));
+}
