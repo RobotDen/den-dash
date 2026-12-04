@@ -18,8 +18,10 @@
 //!   checked before it is stored.
 //! - Files land under the data directory, owner-only, at `packs/<id>/<commit>/`.
 //!
-//! Left for later: a cap on what the fetch itself may download (beyond the time limit), and the same
-//! rules for the component tier's `.wasm` files.
+//! - The fetch itself is capped too: it stops once the download passes
+//!   [`Options::max_download_bytes`] (32 MiB unless set), as well as at the time limit.
+//!
+//! Left for later: the same rules for the component tier's `.wasm` files.
 
 use super::{Installed, MANIFEST_FILE, Pack, Source, builtin_ids, install_dir};
 use crate::store::{Store, StoreError};
@@ -37,10 +39,15 @@ pub const MAX_PACK_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_TREE_ENTRIES: usize = 10_000;
 /// How long a fetch may take, all told.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
+/// How much a fetch may download by default. A pack's own files are capped at
+/// [`MAX_PACK_BYTES`], but the fetched commit carries the repository's whole tree.
+pub const DEFAULT_MAX_DOWNLOAD_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Options {
     pub timeout: Duration,
+    /// The most a fetch may download. Exceeding it stops the fetch and stores nothing.
+    pub max_download_bytes: u64,
     /// Accept `file://` URLs too. For tests only, which must not use the network; the command
     /// line never sets it.
     pub allow_file_urls: bool,
@@ -50,6 +57,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             timeout: DEFAULT_TIMEOUT,
+            max_download_bytes: DEFAULT_MAX_DOWNLOAD_BYTES,
             allow_file_urls: false,
         }
     }
@@ -115,7 +123,13 @@ pub fn fetch(url: &str, commit: &str, work_dir: &Path, opts: &Options) -> Result
     let commit = check_commit(commit)?;
     let scratch = Scratch::new(work_dir)?;
     let deadline = Instant::now() + opts.timeout;
-    let repo = fetch_commit(url, &commit, &scratch.0.join("repo.git"), deadline)?;
+    let repo = fetch_commit(
+        url,
+        &commit,
+        &scratch.0.join("repo.git"),
+        deadline,
+        opts.max_download_bytes,
+    )?;
     let id = gix::ObjectId::from_hex(commit.as_bytes()).map_err(|e| e.to_string())?;
     let tree = list_tree(&repo, id)?;
     let mut total = 0u64;
@@ -313,6 +327,7 @@ fn fetch_commit(
     commit: &str,
     dir: &Path,
     deadline: Instant,
+    max_bytes: u64,
 ) -> Result<gix::Repository, String> {
     use gix::remote::Direction;
     // Isolated: no system, user or environment configuration, so nothing on the machine (URL
@@ -321,7 +336,11 @@ fn fetch_commit(
         dir,
         gix::create::Kind::Bare,
         gix::create::Options::default(),
-        gix::open::Options::isolated(),
+        // The cap holds for what objects inflate to as well: a tiny download can expand to a huge
+        // object in memory when the pack is indexed (a compression bomb), which the on-disk check
+        // below never sees.
+        gix::open::Options::isolated()
+            .config_overrides([format!("gitoxide.objects.allocLimit={max_bytes}")]),
     )
     .map_err(|e| format!("preparing a scratch repository: {e}"))?
     .to_thread_local();
@@ -333,14 +352,21 @@ fn fetch_commit(
         .with_refspecs([spec.as_str()], Direction::Fetch)
         .map_err(|e| e.to_string())?;
 
-    // Give up at the deadline: the fetch checks this flag as it reads, and every HTTP request has
-    // the same time limit.
+    // Give up at the deadline or once the download passes `max_bytes`: the fetch checks this flag
+    // as it reads, and every HTTP request has the same time limit. The pack streams into the
+    // scratch repository as it arrives, so its size on disk is what has been downloaded.
     let interrupt = Arc::new(AtomicBool::new(false));
+    let too_big = Arc::new(AtomicBool::new(false));
     let timer = {
-        let interrupt = interrupt.clone();
+        let (interrupt, too_big, dir) = (interrupt.clone(), too_big.clone(), dir.to_path_buf());
         std::thread::spawn(move || {
-            let step = Duration::from_millis(100);
+            let step = Duration::from_millis(50);
             while !interrupt.load(Ordering::Relaxed) {
+                if size_on_disk(&dir) > max_bytes {
+                    too_big.store(true, Ordering::Relaxed);
+                    interrupt.store(true, Ordering::Relaxed);
+                    break;
+                }
                 if Instant::now() >= deadline {
                     interrupt.store(true, Ordering::Relaxed);
                     break;
@@ -371,10 +397,20 @@ fn fetch_commit(
             .map(drop)
             .map_err(|e| chain(&e))
     })();
-    let timed_out = interrupt.swap(true, Ordering::Relaxed);
+    let stopped = interrupt.swap(true, Ordering::Relaxed);
     let _ = timer.join();
+    // Checked again after the fetch, so a fast one that finished between two looks is held to the
+    // same limit.
+    let inflated_too_big = result
+        .as_ref()
+        .is_err_and(|e| e.contains("too large to fit in memory"));
+    if inflated_too_big || too_big.load(Ordering::Relaxed) || size_on_disk(dir) > max_bytes {
+        return Err(format!(
+            "the repository download is larger than {max_bytes} bytes; nothing was installed"
+        ));
+    }
     if let Err(e) = result {
-        return Err(if timed_out {
+        return Err(if stopped {
             "the fetch took too long".into()
         } else {
             format!("fetching {commit}: {e}")
@@ -387,6 +423,27 @@ fn fetch_commit(
         return Err(format!("the repository did not give commit {commit}"));
     }
     Ok(repo)
+}
+
+/// The total size of the files under `dir` (the scratch repository), without following links.
+fn size_on_disk(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => stack.push(e.path()),
+                Ok(t) if t.is_file() => {
+                    total = total.saturating_add(e.metadata().map(|m| m.len()).unwrap_or(0))
+                }
+                _ => {}
+            }
+        }
+    }
+    total
 }
 
 /// HTTP settings for an https fetch: no redirects, no proxy, https only, a time limit, rustls with
