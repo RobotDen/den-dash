@@ -1,0 +1,21 @@
+{
+  "name": "den-dash-ui",
+  "private": true,
+  "description": "The display renderer: draws a scene's view trees in the browser (Preact, built with Vite).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "preact": "11.2.0"
+  },
+  "devDependencies": {
+    "preact-render-to-string": "6.8.3",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}

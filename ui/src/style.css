@@ -1,0 +1,186 @@
+/*
+ * The display renderer's styles. Colours, type, spacing and radius come only from the active
+ * theme pack's semantic tokens (--dd-*, served at /theme.css). Rules:
+ *   - one screen, nothing scrolls, at any geometry (R8): the board is exactly the viewport,
+ *     cards clip, and type scales with each card (container query units);
+ *   - touch-first: targets at least 48px, no hover styles, no tap highlight or long-press menus.
+ */
+
+html.dd-app,
+html.dd-app body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+html.dd-app body {
+  background: var(--dd-background);
+  color: var(--dd-text);
+  font-family: var(--dd-font-body);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+#app {
+  height: 100%;
+}
+
+.dd-display {
+  box-sizing: border-box;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dd-gap);
+  padding: var(--dd-gap);
+}
+
+.dd-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--dd-gap);
+  min-height: 48px;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.dd-bar,
+.dd-bar .badge {
+  font-size: clamp(0.9rem, 2.2vmin, 1.25rem);
+}
+
+.dd-name {
+  font-family: var(--dd-font-display);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dd-scenes {
+  display: flex;
+  gap: var(--dd-gap);
+  margin-left: auto;
+}
+
+.dd-scene {
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 1rem;
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+  background: var(--dd-surface);
+  color: var(--dd-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.dd-scene.current {
+  background: var(--dd-accent);
+  color: var(--dd-on-accent);
+  border-color: var(--dd-accent);
+  font-weight: 600;
+}
+
+.dd-scene:active {
+  filter: brightness(0.9);
+}
+
+html.dd-app .grid {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  display: grid;
+  gap: var(--dd-gap);
+}
+
+html.dd-app .card {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  container-type: size;
+  background: var(--dd-surface);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+  padding: var(--dd-padding);
+}
+
+/* Type that scales with the card it sits in, within readable bounds. */
+html.dd-app .v-text {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.dd-app .v-display {
+  font-family: var(--dd-font-display);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  font-size: clamp(1.5rem, 30cqmin, 14rem);
+}
+html.dd-app .v-title {
+  font-family: var(--dd-font-display);
+  font-weight: 600;
+  white-space: nowrap;
+  font-size: clamp(1rem, 9cqmin, 2.5rem);
+}
+html.dd-app .v-body {
+  font-size: clamp(0.95rem, 6cqmin, 1.6rem);
+}
+html.dd-app .v-caption {
+  color: var(--dd-muted);
+  font-size: clamp(0.85rem, 4.5cqmin, 1.2rem);
+}
+
+html.dd-app .v-stack {
+  display: flex;
+  gap: var(--dd-gap);
+  min-width: 0;
+}
+html.dd-app .v-column {
+  flex-direction: column;
+}
+html.dd-app .v-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+html.dd-app .badge,
+html.dd-app .v-badge {
+  display: inline-block;
+  border-radius: var(--dd-radius);
+  padding: 0.15rem 0.5rem;
+  background: var(--dd-border);
+  color: var(--dd-text);
+  font-size: clamp(0.8rem, 4cqmin, 1.1rem);
+}
+html.dd-app .v-accent {
+  background: var(--dd-accent);
+  color: var(--dd-on-accent);
+}
+html.dd-app .v-warning {
+  background: var(--dd-warning);
+  color: var(--dd-on-accent);
+}
+
+html.dd-app .v-list {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: clamp(0.95rem, 6cqmin, 1.6rem);
+}
+html.dd-app .v-list > li {
+  margin: 0.15em 0;
+}
+html.dd-app .v-list > li[hidden] {
+  display: none;
+}
+html.dd-app .v-more {
+  list-style: none;
+  margin-left: -1.2em;
+  color: var(--dd-muted);
+}

@@ -18,3 +18,10 @@ semver.org
 # Kubernetes label prefixes and API groups (app.kubernetes.io/name, networking.k8s.io/v1) in the Helm chart.
 .kubernetes.io
 .k8s.io
+# The display UI's npm lockfile (ui/package-lock.json): the registry its packages resolve from, and the
+# funding links npm records for them.
+registry.npmjs.org
+opencollective.com
+tidelift.com
+# XML namespace names (not network addresses) inside the bundled Preact runtime in ui/dist/app.js.
+www.w3.org

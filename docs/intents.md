@@ -1,0 +1,77 @@
+# Intents
+
+Everything anyone does through Den Dash is an **intent**: a named action with a sensitivity flag (D44). That holds
+whether it's a finger on a card, an agent, a robot or an automation. Each request is checked against the actor's
+**grants**. A **sensitive** intent never runs on request: it becomes a **proposal** and waits for an adult. Everything
+is written to the event log with the actor. Milestone 2's agent surface (MCP) exposes this same list unchanged.
+
+## The intents
+
+- Every capability action is an intent named `<capability>.<action>`: `lights.turn_on`, `tasks.remove_item`,
+  `media_player.set_volume`, and so on (see [capabilities](capabilities.md)).
+- The core's own changes are intents too: `settings.bind`, `settings.unbind`, `grants.change`,
+  `intents.set_sensitivity`, `plugins.install` and `people.change`. They are listed and flagged so the agent surface
+  shows them, but for now they are made only on the settings pages: a request for one through `POST
+  /api/v0/intents` is refused, not proposed.
+
+`GET /api/v0/intents` lists them with their parameters and whether each is sensitive now.
+
+## Sensitive by default (D44)
+
+These are sensitive by default:
+- deletions (`tasks.remove_item`);
+- people, roles, grants, plugins and settings (every core intent).
+
+Locks, doors, garage, alarm, cameras, money and messages to anyone outside the house will be sensitive by default
+when their capabilities arrive. Lights, scenes, media, timers and lists are everyday.
+
+An admin can move any intent either way on the settings page (`/settings/intents`), or set it back to its default.
+
+## Grants
+
+A grant is an intent name, a group (`lights.*`), or `*`, given to a role or to one person. A request is allowed only if
+a grant covers it. **Anything else is denied:** an unknown actor, an unknown intent, or no matching grant.
+
+| Role | Default grants |
+|---|---|
+| adult | `*` |
+| child | `lights.*`, `media_player.*`, `timers.*`, `tasks.add_item`, `tasks.complete_item` |
+| guest | `lights.*`, `media_player.*`, `timers.*` |
+| service (agents, robots) | none, until an admin grants them |
+
+- Setting a role's grants replaces its defaults, and an empty set means nothing at all.
+- A person's own grants add to their role's.
+- Being granted a sensitive intent means you can *propose* it, not run it.
+
+## Proposals
+
+When a sensitive intent is requested:
+
+1. Den Dash records a proposal with the intent, its parameters, the binding and who asked, and logs
+   `intent.proposed`. Nothing runs.
+2. An **adult** (an adult person, or the signed-in admin) who is also granted the intent confirms or declines it, in a
+   separate request. The proposal is claimed atomically, so it is decided once. Children, guests, agents and unknown
+   actors can't confirm, not even their own proposals.
+3. The proposer's grant was checked when they proposed it and isn't checked again; the adult's confirmation is what
+   lets it run. If the proposal's binding has gone, confirming is refused and the proposal keeps waiting.
+4. On confirmation it runs once and is logged (`intent.confirmed`, then `intent.executed` or `intent.failed`). A
+   declined, already decided or expired proposal can't be confirmed later. Proposals expire after 15 minutes.
+
+## Who can ask, for now
+
+People sign in on paired displays and their own devices from milestone 1 step 10. Until then the only actor reaching
+intents over HTTP is the signed-in admin. `POST /api/v0/intents` takes `{"intent", "params", "binding"?}` and answers:
+
+| Status | Meaning |
+|---|---|
+| 200 | executed |
+| 202 | proposed, with the proposal's `id` |
+| 403 | denied, with the reason |
+| 502 | the provider failed |
+
+The admin confirms proposals on `/settings/intents`. The admin's own changes on the settings pages are done there as an
+adult on their own device: that act is the confirmation.
+
+The integrations that carry intents out (Home Assistant, Music Assistant and the rest) arrive with later steps. Until
+then the built-in sample provider serves data only and declines actions, so a request that may run is logged as
+`intent.failed` with that reason.
