@@ -235,6 +235,13 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:18080/setup
           helm uninstall dd --wait
           kubectl get pvc dd-den-dash  # kept on uninstall (helm.sh/resource-policy: keep)
+      - name: Show why, on failure
+        if: failure()
+        run: |
+          kubectl get pods,pvc -o wide || true
+          kubectl describe pod -l app.kubernetes.io/name=den-dash | tail -40 || true
+          # The log tail, without the one-time setup code.
+          kubectl logs deploy/dd-den-dash --tail=40 2>&1 | grep -v 'setup code' || true
 
   # --- everything below runs only for a v* tag ----------------------------------------------------------
 

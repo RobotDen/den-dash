@@ -63,7 +63,13 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            # The root filesystem is read-only; SQLite and the runtime may still need scratch space.
+            - name: tmp
+              mountPath: /tmp
       volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
         - name: data
           {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
