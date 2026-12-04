@@ -312,3 +312,123 @@ fn an_export_from_a_newer_den_dash_is_refused_and_nothing_is_written() {
     ]);
     assert!(!ok && out.contains("not a Den Dash export"), "{out}");
 }
+
+/// Export to standard output and restore from standard input, as the root-only admin wrapper of the
+/// one-line install does through `systemd-run --pipe`.
+#[test]
+fn export_and_restore_stream_through_standard_output_and_input() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    install(&dir);
+    let out = Command::new(env!("CARGO_BIN_EXE_den-dash"))
+        .args(["--data-dir", dir.to_str().unwrap(), "export", "--to", "-"])
+        .env("DEN_DASH_LOG", "warn")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.stdout.starts_with(b"SQLite format 3\0"),
+        "the export itself, on stdout"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("left out: binding family-photos"),
+        "what it says goes to stderr"
+    );
+    let fresh = tmp.path().join("fresh");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_den-dash"))
+        .args(["--data-dir", fresh.to_str().unwrap(), "restore", "-"])
+        .env("DEN_DASH_LOG", "warn")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(&out.stdout).unwrap();
+    let done = child.wait_with_output().unwrap();
+    assert!(done.status.success());
+    assert!(String::from_utf8_lossy(&done.stdout).contains("To do now:"));
+    let s = Store::open(&fresh.join(store::DB_FILE)).unwrap();
+    assert!(s.display("kitchen-panel").unwrap().is_some());
+}
+
+/// With --setup-code-file, the first-run setup code is written to a private file, not printed
+/// (a service's output may go to a journal others can read), and the file goes once setup is done.
+#[test]
+fn the_setup_code_goes_to_a_private_file_not_the_output() {
+    use std::io::{Read, Write};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    let code_file = tmp.path().join("setup-code");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_den-dash"))
+        .args([
+            "--data-dir",
+            dir.to_str().unwrap(),
+            "--listen",
+            &format!("127.0.0.1:{port}"),
+            "--setup-code-file",
+            code_file.to_str().unwrap(),
+        ])
+        .env("DEN_DASH_LOG", "warn")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut said = Vec::new();
+    // The one line it prints, then wait for the server.
+    let mut b = [0u8; 1];
+    while stdout.read(&mut b).unwrap() == 1 && b[0] != b'\n' {
+        said.push(b[0]);
+    }
+    let said = String::from_utf8_lossy(&said).to_string();
+    let code = std::fs::read_to_string(&code_file)
+        .unwrap()
+        .trim()
+        .to_string();
+    assert_eq!(code.len(), 11, "{code}");
+    assert!(!said.contains(&code), "the code is not printed: {said}");
+    assert!(said.contains("sudo den-dash-admin setup-code"), "{said}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&code_file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    // Set it up with the code from the file: then the file is gone.
+    let body = format!(
+        "code={}&start=empty&install_name=Test&first_adult=Alex",
+        code.replace('!', "%21")
+    );
+    let mut answered = String::new();
+    for _ in 0..100 {
+        if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", port)) {
+            write!(
+                s,
+                "POST /setup HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            s.read_to_string(&mut answered).unwrap();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        answered.starts_with("HTTP/1.1 303") || answered.starts_with("HTTP/1.1 200"),
+        "{answered}"
+    );
+    assert!(
+        !code_file.exists(),
+        "the setup code file is removed once set up"
+    );
+}

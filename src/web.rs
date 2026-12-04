@@ -27,6 +27,9 @@ pub struct AppState {
     pub store: Store,
     /// The one-time code that first-run setup requires; `None` once the install is set up.
     setup_code: Mutex<Option<String>>,
+    /// Where the setup code was written instead of printed (see `keep_setup_code_in`), removed
+    /// once setup is done.
+    setup_code_file: Mutex<Option<PathBuf>>,
     /// Where installed packs live; `None` serves the built-in packs only.
     packs_dir: Option<PathBuf>,
     /// The packs in use, and the store's `packs_rev` they were loaded at.
@@ -93,6 +96,7 @@ impl AppState {
             executor,
             integrations,
             limits: Default::default(),
+            setup_code_file: Mutex::new(None),
             pictures: Default::default(),
         })
     }
@@ -128,6 +132,22 @@ impl AppState {
 
     fn clear_setup_code(&self) {
         *self.setup_code.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        if let Some(f) = self
+            .setup_code_file
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+
+    /// The setup code was written to `path` rather than printed: remove it once setup is done.
+    pub fn keep_setup_code_in(&self, path: PathBuf) {
+        *self
+            .setup_code_file
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(path);
     }
 }
 

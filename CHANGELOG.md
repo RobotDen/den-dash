@@ -12,6 +12,10 @@ checks all three.
 - The landing page says what to do next on a new install: get an admin code, sign in and pair the screen, connect
   Home Assistant and other services. It goes once the admin has signed in and a screen is paired or a service is
   connected.
+- `den-dash-admin` on the one-line install: a root-only script that runs the admin commands as the service's own
+  user (`code`, `setup-code`, `export FILE`, `restore FILE`), so the database keeps its owner and nothing goes to the
+  journal. `den-dash export --to -` and `den-dash restore -` stream through standard output and input. CI runs each
+  of them against a real systemd install.
 - The household can change after setup (docs/household.md):
   - **Settings → Household** adds, renames and removes people (with their role), places and lists, and edits list
     items. At least one adult always remains. A place with a display in it stays. A removed person's own grants go
@@ -23,6 +27,12 @@ checks all three.
   - `--fixture` given to an install that's already set up logs that it is ignored and what to run instead.
 
 ### Changed
+
+- The first-run setup code no longer goes to the journal on the one-line install (members of `adm` and
+  `systemd-journal` can read it): it is kept in a file only root and the service can read, removed after setup, and
+  the log says to run `sudo den-dash-admin setup-code`. Any install can do the same with `--setup-code-file`.
+- The installer's last lines say how to get the setup and admin codes, that the service answers on the device only,
+  how to reach it over an SSH tunnel, and what `--listen 0.0.0.0:8080` opens up.
 
 - The installer says how it runs: it is POSIX `sh`, run by the `sh` in the documented one-liner, so the login shell
   (bash, zsh, fish, ...) doesn't matter. CI runs it under dash and bash, piped as documented and from a zsh prompt,
