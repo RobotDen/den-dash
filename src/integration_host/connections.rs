@@ -24,7 +24,9 @@ use crate::egress::{self, LocalEndpoint, Resolve};
 use crate::integration_socket::{
     self as socket, BoxStream, Dial, Event, Handler, Reply, Spec, Timing,
 };
-use crate::pack::integration::{Connection, SECRET_PLACEHOLDER, allowed_frame};
+use crate::pack::integration::{
+    Connection, SECRET_PLACEHOLDER, allowed_action_frame, allowed_frame,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::future::Future;
@@ -188,7 +190,7 @@ impl Socket {
         let patterns = shared.on_act.get(intent).map(Vec::as_slice).unwrap_or(&[]);
         let mut checked = Vec::with_capacity(out.send.len());
         for frame in &out.send {
-            match allowed_frame(frame, patterns) {
+            match allowed_action_frame(frame, patterns, Some(params)) {
                 Some(c) => checked.push(c),
                 None => {
                     tracing::warn!(

@@ -203,24 +203,31 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
     the refusal is logged and shown on the cards. An intent with no entry can't send anything. Actions only run
     after the intent passed its grants, and a sensitive one only after an adult confirmed it (D44). So a component
     can't turn a granted intent into another kind of call.
-  - **The target isn't pinned yet.** `on_act` fixes which call an action makes, not what it acts on: a component
-    could answer a granted `lights.activate_scene` with `scene.turn_on` for another scene (and a scene can set a
-    lock or an alarm). Tying frames to the intent's own parameters, such as the entity it names, is still to come.
-    That's acceptable for built-in components only.
+  - **The target is pinned too.** A pattern's key may be a dotted path into the frame (`target.entity_id`), and in
+    `on_act` its value may be `{params.<name>}`: the frame's field must then equal that parameter of the intent, as
+    the intent's checks passed it. So a granted `lights.activate_scene` for one scene can't be answered with
+    another scene:
+
+    ```toml
+    "lights.activate_scene" = [{ type = "call_service", domain = "scene", service = "turn_on", "target.entity_id" = "{params.scene}" }]
+    ```
+
+    Only `on_act` patterns may name parameters, and only ones the intent declares. An action whose target is found
+    some other way (Home Assistant's `timers.start` looks its timer up by name) stays pinned to its call only.
 
     ```toml
     [integrations.connection.on_act]
     "lights.turn_on" = [{ type = "call_service", domain = "light", service = "turn_on" }]
     ```
 - **Built-in packs only, for now (a hard gate).** Only built-in packs may run connection components. Nothing may let
-  an installed pack's connection component load (an installer permission screen, D6, or anything else) until all
-  three are in place:
-  - `on_events` above;
-  - `on_act` above;
-  - frames tied to the intent's parameters (for example a target that must equal the entity the intent names), at
-    least for intents whose target matters.
+  an installed pack's connection component load (an installer permission screen, D6, or anything else) without all
+  three of the checks above:
+  - `on_events`;
+  - `on_act`;
+  - action targets pinned to the intent's parameters wherever the target matters.
 
-  Any change that loosens this must keep all three, and say so.
+  A manifest an installer accepts must declare them, and any change that loosens this must keep all three, and say
+  so.
 
 The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistant](home-assistant.md)), as does the
 `music-assistant` pack's `server` integration ([Music Assistant](music-assistant.md)).

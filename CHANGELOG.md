@@ -23,8 +23,10 @@ checks all three.
   read-only requests. Only built-in packs run connection components, and none may load without this gate and a
   constraint on the frames actions send.
 - A connection's `on_act` patterns: which call each intent may make. An action that sends anything else is refused
-  whole, logged and shown on its cards. The Home Assistant pack declares its ten actions. The call's target isn't
-  pinned yet, so installed connection components stay off.
+  whole, logged and shown on its cards. The Home Assistant pack declares its ten actions.
+- Action patterns can pin the call's target: dotted paths (`target.entity_id`) and `{params.<name>}` values that
+  must equal the intent's own parameter. Home Assistant's light, scene, to-do and timer actions are pinned to the
+  entity (and item) they name.
 - JSON feeds: the built-in `json-feed` pack polls an https address that answers with a capability's data as JSON,
   with an optional bearer token, so a status page can feed the command center.
 - Music Assistant: each player's state, title, artist, album and volume, live over a held WebSocket, with play,

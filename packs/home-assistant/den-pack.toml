@@ -35,18 +35,20 @@ on_events = [
   { type = "call_service", domain = "weather", service = "get_forecasts" },
 ]
 
-# What each action may send: one service call, in the domain and with the service the action names.
+# What each action may send: one service call, in the domain and with the service the action names,
+# on the entity the action names ({params.<name>} must equal that parameter). timers.start finds
+# its timer by name, so only its domain and service are fixed.
 [integrations.connection.on_act]
-"lights.turn_on" = [{ type = "call_service", domain = "light", service = "turn_on" }]
-"lights.turn_off" = [{ type = "call_service", domain = "light", service = "turn_off" }]
-"lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_on" }]
-"lights.activate_scene" = [{ type = "call_service", domain = "scene", service = "turn_on" }]
-"tasks.add_item" = [{ type = "call_service", domain = "todo", service = "add_item" }]
-"tasks.complete_item" = [{ type = "call_service", domain = "todo", service = "update_item" }]
-"tasks.remove_item" = [{ type = "call_service", domain = "todo", service = "remove_item" }]
+"lights.turn_on" = [{ type = "call_service", domain = "light", service = "turn_on", "target.entity_id" = "{params.light}" }]
+"lights.turn_off" = [{ type = "call_service", domain = "light", service = "turn_off", "target.entity_id" = "{params.light}" }]
+"lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_on", "target.entity_id" = "{params.light}" }]
+"lights.activate_scene" = [{ type = "call_service", domain = "scene", service = "turn_on", "target.entity_id" = "{params.scene}" }]
+"tasks.add_item" = [{ type = "call_service", domain = "todo", service = "add_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.text}" }]
+"tasks.complete_item" = [{ type = "call_service", domain = "todo", service = "update_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}" }]
+"tasks.remove_item" = [{ type = "call_service", domain = "todo", service = "remove_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}" }]
 "timers.start" = [{ type = "call_service", domain = "timer", service = "start" }]
-"timers.pause" = [{ type = "call_service", domain = "timer", service = "pause" }]
-"timers.cancel" = [{ type = "call_service", domain = "timer", service = "cancel" }]
+"timers.pause" = [{ type = "call_service", domain = "timer", service = "pause", "target.entity_id" = "{params.timer}" }]
+"timers.cancel" = [{ type = "call_service", domain = "timer", service = "cancel", "target.entity_id" = "{params.timer}" }]
 
 [[integrations.settings]]
 key = "address"
