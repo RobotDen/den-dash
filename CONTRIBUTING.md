@@ -30,6 +30,7 @@ keeping private detail out of a public repository as much as about code.
 | `fmt, clippy, test` | unformatted code, any compiler or Clippy warning, failing tests |
 | `MSRV (1.89)` | code or dependencies that need a newer Rust than the stated minimum |
 | `cargo deny`, `cargo audit` | dependencies with a RustSec advisory, a licence outside `deny.toml`'s list, or a source other than crates.io |
+| `ui: check, test, build` | type errors and failing tests in the display renderer (`ui/`), and a committed `ui/dist` that doesn't match its sources |
 
 The two privacy checks report the file and line but never echo the matched value (a file name that itself contains one is redacted
 too), so a finding does not leak into the CI log. The hostname check is a heuristic: it knows common public
@@ -81,6 +82,24 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo deny check advisories bans licenses sources   # if cargo-deny is installed; CI always runs it
 ```
+
+The display renderer is a Preact and TypeScript app in `ui/`, built with Vite (Node 22). The binary embeds its
+build from `ui/dist`, which is committed so that building the Rust core never needs Node. After changing anything
+in `ui/`, rebuild and commit `ui/dist` with your change; CI fails when the two disagree:
+
+```sh
+cd ui
+npm ci            # exact versions from package-lock.json
+npm run check     # type-check
+npm test          # unit tests
+npm run build     # type-check, then write ui/dist
+```
+
+The renderer's rules, which review checks: every string from a card is rendered as text, never as markup; class
+names come from the renderer, not from data; nothing is loaded from another server (the display page's
+Content-Security-Policy allows only this one); touch targets are at least 48px and nothing depends on hover; and a
+wall display never scrolls, at any screen size: cards clip, type scales with its card, and a list that doesn't fit
+shows "+N more".
 
 ## Reporting a security problem
 

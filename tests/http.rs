@@ -195,3 +195,61 @@ async fn an_empty_setup_needs_both_names() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body.contains("required"));
 }
+
+/// Headers and body of a GET.
+async fn get_full(app: &Router, uri: &str) -> (StatusCode, axum::http::HeaderMap, String) {
+    let res = app
+        .clone()
+        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, String::from_utf8_lossy(&body).into_owned())
+}
+
+#[tokio::test]
+async fn a_display_page_boots_the_renderer_under_a_strict_policy() {
+    let app = app();
+    post_setup(&app, "code=abcde+fgh23&start=sample-household").await;
+
+    let (status, headers, body) = get_full(&app, "/d/kitchen-panel").await;
+    assert_eq!(status, StatusCode::OK);
+    let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(csp.contains("default-src 'none'") && csp.contains("script-src 'self'"));
+    // The renderer, its styles and the theme all come from this server; nothing inline but the
+    // server-drawn scene inside #app, which the renderer replaces.
+    assert!(body.contains("<script type=\"module\" src=\"/ui/app.js\"></script>"));
+    assert!(body.contains("href=\"/ui/app.css\"") && body.contains("href=\"/theme.css\""));
+    assert!(body.contains("<div id=\"app\">"));
+    assert!(
+        !body.contains("<style>"),
+        "no inline style element under the policy"
+    );
+    assert!(
+        body.contains("Feed the cat"),
+        "the server-drawn scene is the first paint"
+    );
+
+    for (path, kind) in [
+        ("/ui/app.js", "text/javascript"),
+        ("/ui/app.css", "text/css"),
+        ("/ui/base.css", "text/css"),
+        ("/theme.css", "text/css"),
+    ] {
+        let (status, headers, body) = get_full(&app, path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(
+            headers[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with(kind),
+            "{path}"
+        );
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "{path}");
+        assert!(!body.is_empty(), "{path}");
+    }
+    let (_, _, theme) = get_full(&app, "/theme.css").await;
+    assert!(theme.contains("--dd-"), "the theme's tokens");
+}
