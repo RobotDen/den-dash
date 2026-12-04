@@ -337,8 +337,11 @@ impl Host {
             },
         );
         store.limiter(|s| &mut s.limiter);
+        // The deadline counts ticks from the current epoch, and the ticker is part-way through an
+        // interval when the call starts, so the first tick can come at once. One extra tick makes
+        // sure a call always gets at least its full time limit (and at most one tick more).
         let ticks = self.limits.time.as_nanos().div_ceil(TICK.as_nanos()) as u64;
-        store.set_epoch_deadline(ticks.max(1));
+        store.set_epoch_deadline(ticks.max(1) + 1);
         store.epoch_deadline_trap();
 
         let result = (|| {
