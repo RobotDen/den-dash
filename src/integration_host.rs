@@ -21,7 +21,8 @@
 //! The contract a component sees (shared with the WebSocket transport and with actions):
 //!
 //! \`\`\`text
-//! input:  { "op": "fetched", "round": 1 to 3, "now": RFC 3339, "settings": {...},
+//! input:  { "op": "fetched", "capability": <the binding's capability id>, "round": 1 to 3,
+//!           "now": RFC 3339, "settings": {...},
 //!           "state": <last state or null>,
 //!           "responses": [ { "setting", "index"?, "path"?, "status", "body" }
 //!                        | { "setting", "index"?, "path"?, "error" } ] }
@@ -503,6 +504,7 @@ impl Integrations {
         for round in 1..=1 + MAX_FETCH_ROUNDS {
             let input = json!({
                 "op": "fetched",
+                "capability": b.capability.id(),
                 "round": round,
                 "now": now_rfc3339(),
                 "settings": visible,

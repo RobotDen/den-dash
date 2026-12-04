@@ -414,6 +414,7 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
         ["den-pack.toml", "displays/picture-frame.toml"]
     ),
     builtin_pack!("immich", ["den-pack.toml"]),
+    builtin_pack!("json-feed", ["den-pack.toml"]),
 ];
 
 /// The prebuilt components inside the binary: (pack id, path, bytes). Each is built from
@@ -434,6 +435,11 @@ const BUILTIN_COMPONENTS: &[(&str, &str, &[u8])] = &[
         "immich",
         "immich.wasm",
         include_bytes!("../../packs/immich/immich.wasm"),
+    ),
+    (
+        "json-feed",
+        "json-feed.wasm",
+        include_bytes!("../../packs/json-feed/json-feed.wasm"),
     ),
 ];
 

@@ -1,0 +1,33 @@
+format = "den-dash/pack@0"
+id = "json-feed"
+name = "JSON feed"
+version = "0.1.0"
+description = "Any capability from an https address that answers with its data as JSON: a status page, a small script's HTTP server."
+license = "Apache-2.0"
+
+# A component integration (D3) that polls one address. The answer must already be the
+# capability's data in its shape (the same body the push API takes); the component passes it on
+# and the host checks it. With a token, the host sends it as a bearer token; the component never
+# sees it.
+[[integrations]]
+id = "public"
+name = "JSON feed (internet address)"
+provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "calendar", "photos", "media_player", "status"]
+source = "component"
+component = "json-feed.wasm"
+component_sha256 = "b5bc3b8bf89fbba9327e9958efcd3609590fcf18e4c2038ee35cc1fda2864253"
+poll = { settings = ["url"], every_secs = 60 }
+auth = { setting = "token", header = "authorization", prefix = "Bearer " }
+
+[[integrations.settings]]
+key = "url"
+label = "Address"
+kind = "url"
+required = true
+help = "An https:// address on the internet that answers with this capability's data as JSON."
+
+[[integrations.settings]]
+key = "token"
+label = "Token"
+kind = "secret"
+help = "Optional. Sent as a bearer token with every request; kept secret and never shown again."
