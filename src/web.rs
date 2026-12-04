@@ -1,8 +1,9 @@
 //! The HTTP server: health endpoints, the first-run setup page, display pages and a read-only API.
 //!
-//! Cards come from packs: each card's template renders to a view tree (D13), which this module
-//! draws as server-rendered HTML in the active theme (D11), and which the API also serves as JSON
-//! for the browser UI (D42) to draw in a later step. Nothing here writes after setup: writes,
+//! Cards come from packs: each card's template renders to a view tree (D13). A display page is
+//! the browser renderer (D42, `crate::ui`) on top of this module's server-drawn HTML: the HTML is
+//! the first paint and the fallback without scripts, then the renderer draws the same view trees
+//! from the JSON API and keeps them fresh. Nothing here writes after setup: writes,
 //! including installing packs from the browser, arrive together with authentication (pairing
 //! codes, PINs and tokens, D17 and D32). Until then packs are installed with `den-dash pack`.
 
@@ -11,6 +12,7 @@ use crate::fixture;
 use crate::pack::{self, DataSource, Registry, View};
 use crate::samples;
 use crate::store::{DisplayView, Layout, Store, StoreError};
+use crate::ui;
 use axum::Router;
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{StatusCode, header};
@@ -145,6 +147,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/", get(index))
         .route("/setup", get(setup_page).post(setup_submit))
         .route("/d/{display}", get(display_page))
+        .route("/ui/app.js", get(ui_js))
+        .route("/ui/app.css", get(ui_css))
+        .route("/ui/base.css", get(base_css))
+        .route("/theme.css", get(theme_css))
         .route("/api/v0/people", get(api_people))
         .route("/api/v0/places", get(api_places))
         .route("/api/v0/displays", get(api_displays))
@@ -357,7 +363,28 @@ async fn display_page(
             .into_response());
     };
     let body = render_scene(&st.store, &reg, &d, &scene.id, &scene.layout)?;
-    Ok(Html(display_doc(&reg, &d.name, &body)).into_response())
+    Ok(ui::with_display_csp(
+        Html(display_doc(&d.name, &body)).into_response(),
+    ))
+}
+
+async fn ui_js() -> Response {
+    ui::asset("text/javascript; charset=utf-8", ui::APP_JS)
+}
+
+async fn ui_css() -> Response {
+    ui::asset("text/css; charset=utf-8", ui::APP_CSS)
+}
+
+/// The server-drawn pages' own style sheet, for display pages (which may not carry inline styles).
+async fn base_css() -> Response {
+    ui::asset("text/css; charset=utf-8", STYLE)
+}
+
+/// The active theme's tokens as a style sheet.
+async fn theme_css(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
+    let reg = st.registry()?;
+    Ok(ui::asset("text/css; charset=utf-8", reg.theme().css()))
 }
 
 fn render_scene(
@@ -686,11 +713,21 @@ pub(crate) fn page(reg: &Registry, title: &str, body: &str) -> String {
     format!("{}<body>{body}</body></html>", head(reg, title, ""))
 }
 
-/// A display page refreshes itself, so the clock and lists stay current without any script.
-fn display_doc(reg: &Registry, title: &str, body: &str) -> String {
+/// A display page: the server-drawn scene inside `#app`, which the renderer (D42) replaces once it
+/// has loaded the same scene from the API. Style sheets and the script come from this server (the
+/// page's policy allows nothing inline); without scripts the page refreshes itself instead.
+fn display_doc(title: &str, body: &str) -> String {
     format!(
-        "{}<body>{body}</body></html>",
-        head(reg, title, "<meta http-equiv=\"refresh\" content=\"30\">")
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <noscript><meta http-equiv=\"refresh\" content=\"30\"></noscript>\
+         <title>{}</title>\
+         <link rel=\"stylesheet\" href=\"/theme.css\">\
+         <link rel=\"stylesheet\" href=\"/ui/base.css\">\
+         <link rel=\"stylesheet\" href=\"/ui/app.css\">\
+         <script type=\"module\" src=\"/ui/app.js\"></script>\
+         </head><body><div id=\"app\">{body}</div></body></html>",
+        esc(title)
     )
 }
 

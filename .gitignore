@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 /target/
 /den-dash-data/
+/ui/node_modules/

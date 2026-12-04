@@ -9,6 +9,12 @@ checks all three.
 
 ### Added
 
+- The display renderer: a Preact and TypeScript app built with Vite and embedded in the binary. It draws each
+  card's view tree from the API, switches scenes with large touch targets, refreshes every 30 seconds and marks a
+  board it could not refresh, and never scrolls at any screen size: type scales with its card and a list that
+  doesn't fit ends in "+N more". Display pages are served under a strict Content-Security-Policy, with the
+  server-drawn page as the first paint and the fallback without scripts.
+
 - Release tooling: static Linux binaries for amd64 and arm64, a multi-arch container image, a one-line installer
   with a systemd service, and a Helm chart, all built and tested on every pull request.
 - The core skeleton: one binary with an embedded SQLite database, a first-run setup page, displays with scenes, and

@@ -1,0 +1,38 @@
+// The shapes the server's read-only API returns (src/web.rs, src/store.rs, src/pack/view.rs).
+
+/** A rendered card face: the portal's widgets with every binding already resolved. */
+export type View =
+  | { type: "stack"; direction: "column" | "row"; children: View[] }
+  | { type: "text"; text: string; style: "display" | "title" | "body" | "caption" }
+  | { type: "badge"; text: string; tone: "neutral" | "accent" | "warning" }
+  | { type: "list"; items: View[] };
+
+/** GET /api/v0/displays/{display} */
+export interface DisplayInfo {
+  id: string;
+  name: string;
+  home_scene: string;
+  safe_mode: boolean;
+  profile: { width: number; height: number; orientation: "landscape" | "portrait"; input: string };
+  scenes: { id: string; name: string }[];
+}
+
+/** One card placed on the grid. `view` is null when no pack provides the card's kind. */
+export interface SceneCard {
+  id: string;
+  kind: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  view: View | null;
+}
+
+/** GET /api/v0/displays/{display}/scenes/{scene} */
+export interface Scene {
+  display: string;
+  scene: string;
+  name: string;
+  grid: { columns: number; rows: number };
+  cards: SceneCard[];
+}

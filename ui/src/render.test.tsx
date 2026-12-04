@@ -1,0 +1,144 @@
+import { describe, expect, it } from "vitest";
+import { renderToString } from "preact-render-to-string";
+import { Display, cssIdent, positive } from "./display";
+import { visibleCount } from "./fit";
+import type { DisplayInfo, Scene, View } from "./types";
+import { ViewNode } from "./view";
+
+const html = (v: View) => renderToString(<ViewNode view={v} />);
+
+describe("visibleCount", () => {
+  it("shows everything that fits", () => {
+    expect(visibleCount([20, 40, 60], 60, 15)).toBe(3);
+    expect(visibleCount([], 0, 15)).toBe(0);
+  });
+  it("leaves room for the +N more line when something is cut", () => {
+    // Items end at 20, 40, 60, 80; the card ends at 70; "+N more" needs 15.
+    expect(visibleCount([20, 40, 60, 80], 70, 15)).toBe(2);
+  });
+  it("can show nothing but the +N more line", () => {
+    expect(visibleCount([50, 100], 40, 15)).toBe(0);
+  });
+});
+
+describe("view tree", () => {
+  it("draws each widget with its own classes", () => {
+    const out = html({
+      type: "stack",
+      direction: "row",
+      children: [
+        { type: "text", text: "07:30", style: "display" },
+        { type: "badge", text: "today", tone: "accent" },
+      ],
+    });
+    expect(out).toBe(
+      '<div class="v-stack v-row"><p class="v-text v-display">07:30</p>' +
+        '<span class="v-badge v-accent">today</span></div>',
+    );
+  });
+
+  it("renders data as text, never as markup", () => {
+    const out = html({ type: "text", text: '<img src=x onerror="alert(1)">', style: "body" });
+    expect(out).not.toContain("<img");
+    expect(out).toContain("&lt;img");
+  });
+
+  it("does not let data pick class names", () => {
+    const out = html({ type: "badge", text: "x", tone: 'warning" onclick="x' as "warning" });
+    expect(out).toBe('<span class="v-badge v-neutral">x</span>');
+  });
+
+  it("skips a widget it does not know instead of failing the card", () => {
+    const out = html({
+      type: "stack",
+      direction: "column",
+      children: [
+        { type: "hologram" } as unknown as View,
+        { type: "text", text: "still here", style: "body" },
+      ],
+    });
+    expect(out).toContain("still here");
+    expect(out).not.toContain("hologram");
+  });
+
+  it("puts list items in a fitting list with a hidden +N more line", () => {
+    const out = html({
+      type: "list",
+      items: [
+        { type: "text", text: "Milk", style: "body" },
+        { type: "text", text: "Bread", style: "body" },
+      ],
+    });
+    expect(out).toContain('<ul class="v-list">');
+    expect(out).toContain("Milk");
+    expect(out).toContain('<li class="v-more" hidden>');
+  });
+});
+
+const display: DisplayInfo = {
+  id: "kitchen-panel",
+  name: "Kitchen",
+  home_scene: "day",
+  safe_mode: true,
+  profile: { width: 1920, height: 860, orientation: "landscape", input: "touch" },
+  scenes: [
+    { id: "day", name: "Day" },
+    { id: "night", name: "Night" },
+  ],
+};
+
+const scene: Scene = {
+  display: "kitchen-panel",
+  scene: "day",
+  name: "Day",
+  grid: { columns: 4, rows: 2 },
+  cards: [
+    {
+      id: "clock",
+      kind: "basic.clock",
+      x: 0,
+      y: 0,
+      w: 2,
+      h: 1,
+      view: { type: "text", text: "07:30", style: "display" },
+    },
+    { id: "gone", kind: "missing/kind", x: 2, y: 0, w: 1, h: 2, view: null },
+  ],
+};
+
+describe("display", () => {
+  const out = renderToString(
+    <Display display={display} scene={scene} stale={false} onScene={() => {}} />,
+  );
+
+  it("places cards on the scene's grid", () => {
+    expect(out).toContain("grid-template-columns:repeat(4, minmax(0, 1fr))");
+    expect(out).toContain("grid-column:1 / span 2");
+    expect(out).toContain("grid-row:1 / span 2");
+  });
+
+  it("shows safe mode and a button per scene, the current one pressed", () => {
+    expect(out).toContain("safe mode: read-only");
+    expect(out).toContain('class="dd-scene current" aria-pressed="true"');
+    expect(out).toContain(">Night</button>");
+  });
+
+  it("says when a card has no pack", () => {
+    expect(out).toContain("This card is not available.");
+    expect(out).toContain('class="card card-missing-kind"');
+  });
+
+  it("marks a board whose refresh failed", () => {
+    const staleOut = renderToString(
+      <Display display={display} scene={scene} stale={true} onScene={() => {}} />,
+    );
+    expect(staleOut).toContain("not updated");
+  });
+
+  it("keeps grid numbers and class names sane whatever the server sends", () => {
+    expect(positive(0)).toBe(1);
+    expect(positive(Number.NaN)).toBe(1);
+    expect(positive(3.7)).toBe(3);
+    expect(cssIdent('a"b c')).toBe("a-b-c");
+  });
+});

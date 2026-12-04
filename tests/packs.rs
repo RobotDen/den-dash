@@ -547,7 +547,12 @@ async fn a_display_switches_to_an_installed_theme_without_a_restart() {
     let (status, page) = get(&app, "/d/kitchen-panel").await;
     assert_eq!(status, StatusCode::OK);
     assert!(
-        page.contains("--dd-base-color-paper:#f4f1ea"),
+        page.contains("href=\"/theme.css\""),
+        "the page links the theme"
+    );
+    let (_, theme) = get(&app, "/theme.css").await;
+    assert!(
+        theme.contains("--dd-base-color-paper:#f4f1ea"),
         "the sample theme by default"
     );
     assert!(
@@ -575,7 +580,7 @@ async fn a_display_switches_to_an_installed_theme_without_a_restart() {
     .unwrap();
     state.store.set_active_theme("night", "test").unwrap();
 
-    let (_, page) = get(&app, "/d/kitchen-panel").await;
+    let (_, page) = get(&app, "/theme.css").await;
     assert!(
         page.contains("--dd-base-color-bg:#101318"),
         "the new theme is in use"
