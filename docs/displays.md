@@ -11,11 +11,19 @@ template ships in a pack, like a theme or a card. Two are built in:
 
 | Template | What it is |
 |---|---|
-| Day board | The time, the calendar and a picture. After five idle minutes it shows a full-screen picture show, until someone touches it. |
+| Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, the chores with who does each, the timers, now playing and a picture. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers. |
 | Picture frame | Pictures all day. From 22:00 to 07:00 it shows a big clock. |
 
 Their picture show uses the photo card from the first-party card pack. Until that pack is installed, the card says it
-is not available. Writing a template of your own is covered in [packs](packs.md#display-templates).
+is not available.
+
+**Chores per person.** The day board's chores card shows every open chore with who does it. For one card per
+person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
+
+**A timer that is done chimes** once, on the screen, with a short tone the page makes itself (there is no sound file).
+Browsers only play sound after someone has touched the page, unless told otherwise: on a kiosk, start Chromium with
+`--autoplay-policy=no-user-gesture-required`, and give the device a speaker or HDMI audio. Without sound, the timer
+still shows "done". Writing a template of your own is covered in [packs](packs.md#display-templates).
 
 ## Pairing a screen
 
@@ -91,7 +99,8 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 **What `when` can read:**
 - `idle_seconds`: seconds since the screen was last touched;
 - `scene`: the scene showing;
-- the screen's local time: `hour` (0 to 23), `minute`, and `weekday` (0 is Sunday).
+- the screen's local time: `hour` (0 to 23), `minute`, and `weekday` (0 is Sunday). Set the kiosk's time zone to
+  the household's, so a night rule starts at the household's evening.
 
 **How the rules run:**
 - Every ten seconds the screen reports these values; the server evaluates the rules, within a time limit, and says

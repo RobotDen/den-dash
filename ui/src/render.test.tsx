@@ -3,7 +3,7 @@ import { renderToString } from "preact-render-to-string";
 import { Display, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
 import type { DisplayInfo, Scene, View } from "./types";
-import { ViewNode, mediaPath } from "./view";
+import { ViewNode, hasChimed, mediaPath } from "./view";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
@@ -309,5 +309,16 @@ describe("image", () => {
     }
     expect(mediaPath("/media/music/kitchen-speaker")).toBe(true);
     expect(mediaPath("/media/immich-1/a_B-9?size=thumbnail")).toBe(true);
+  });
+});
+
+describe("chime", () => {
+  it("draws nothing and chimes once per key", () => {
+    expect(hasChimed("timer:pasta:1")).toBe(false);
+    expect(html({ type: "chime", key: "timer:pasta:1" })).toBe("");
+    expect(hasChimed("timer:pasta:1")).toBe(true);
+    // A redraw with the same key plays nothing new; another key would.
+    expect(html({ type: "chime", key: "timer:pasta:1" })).toBe("");
+    expect(hasChimed("timer:bread:1")).toBe(false);
   });
 });

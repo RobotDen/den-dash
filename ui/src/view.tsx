@@ -18,6 +18,9 @@ export function ViewNode({ view }: { view: View }) {
       return <p class={`v-text v-${textStyle(view.style)}`}>{view.text}</p>;
     case "badge":
       return <span class={`v-badge v-${tone(view.tone)}`}>{view.text}</span>;
+    case "chime":
+      chime(view.key);
+      return null;
     case "image":
       // Only the portal's own media route, whatever the server sent (the page's policy allows
       // nothing else either).
@@ -63,3 +66,43 @@ export function mediaPath(src: string): boolean {
  * `is_media_path`. */
 const MEDIA_PATH =
   /^\/media\/[a-z0-9][a-z0-9-]{0,63}\/[A-Za-z0-9_-]{1,100}(\?size=[a-z0-9_-]{1,32})?$/;
+
+/** The chimes this screen has played, by key: each plays once, however often the card redraws. */
+const chimed = new Set<string>();
+
+/**
+ * Play a short two-note tone once for `key` (a timer that is done). Made with WebAudio, so there is
+ * no sound file to fetch. A browser that blocks sound until someone touches the page plays nothing:
+ * a kiosk needs sound allowed without a gesture (docs/displays.md).
+ */
+export function chime(key: string): void {
+  if (chimed.has(key)) return;
+  chimed.add(key);
+  if (typeof window === "undefined") return;
+  const Ctx = window.AudioContext;
+  if (!Ctx) return;
+  try {
+    const ctx = new Ctx();
+    const now = ctx.currentTime;
+    [880, 660].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = freq;
+      const start = now + i * 0.35;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.3, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.3);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.32);
+    });
+    setTimeout(() => void ctx.close(), 1500);
+  } catch {
+    // No sound on this screen: the "done" badge still shows.
+  }
+}
+
+/** For tests: whether a key has chimed. */
+export function hasChimed(key: string): boolean {
+  return chimed.has(key);
+}

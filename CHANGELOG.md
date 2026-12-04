@@ -9,6 +9,12 @@ checks all three.
 
 ### Added
 
+- The day board template is made for a 1920x860 wall panel and fills it with nothing to scroll: the time and date,
+  the weather, the calendar, the chores with who does each, the timers, now playing and a picture; idle, the picture
+  show; from 21:00 to 06:00, a quiet clock with the timers. CI draws each scene at 1920x860 from the sample household,
+  fails if anything scrolls or is cut off, and keeps the screenshots.
+- A `chime` card widget, and timers that are done show so and chime once on screens with sound.
+- The to-do card says who does each item, and can show one person's items (`assignee`).
 - The landing page says what to do next on a new install: get an admin code, sign in and pair the screen, connect
   Home Assistant and other services. It goes once the admin has signed in and a screen is paired or a service is
   connected.

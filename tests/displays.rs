@@ -631,9 +631,11 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
     let d = st.store.display("dining-room").unwrap().expect("created");
     assert_eq!(d.place, "kitchen");
     assert!(d.safe_mode);
-    assert_eq!(d.scenes.len(), 2);
+    // The board, the picture show and the night clock; the night rule first, then idle.
+    assert_eq!(d.scenes.len(), 3);
     let rules = st.store.display_rules("dining-room").unwrap().unwrap();
-    assert_eq!(rules[0]["show"], "pictures");
+    assert_eq!(rules[0]["show"], "night");
+    assert_eq!(rules[1]["show"], "pictures");
     assert!(
         st.store
             .recent_events(5)
