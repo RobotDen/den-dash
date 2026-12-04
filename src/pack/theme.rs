@@ -133,7 +133,9 @@ impl Theme {
         }
         let mut css = String::from(":root{");
         for ((group, name), value) in &base {
-            let _ = write!(css, "--dd-{group}-{name}:{value};");
+            // Base tokens live under --dd-base-, apart from the semantic names, so an alias can never
+            // point at itself (a base font named "body" next to the semantic "font-body").
+            let _ = write!(css, "--dd-base-{group}-{name}:{value};");
         }
         let mut resolved = BTreeMap::new();
         for (name, group, required) in SEMANTIC {
@@ -154,7 +156,7 @@ impl Theme {
             let Some(value) = base.get(&(group.name(), n.to_string())) else {
                 return Err(format!("semantic.{name}: there is no base token {target}"));
             };
-            let _ = write!(css, "--dd-{name}:var(--dd-{}-{n});", group.name());
+            let _ = write!(css, "--dd-{name}:var(--dd-base-{}-{n});", group.name());
             resolved.insert(name.to_string(), value.clone());
         }
         css.push('}');
@@ -301,13 +303,39 @@ mod tests {
     fn a_theme_becomes_css_custom_properties() {
         let t = Theme::parse(GOOD).unwrap();
         assert!(t.css().starts_with(":root{"));
-        assert!(t.css().contains("--dd-color-paper:#f4f1ea;"));
-        assert!(t.css().contains("--dd-background:var(--dd-color-paper);"));
+        assert!(t.css().contains("--dd-base-color-paper:#f4f1ea;"));
         assert!(
             t.css()
-                .contains("--dd-font-body:\"Atkinson Hyperlegible\",system-ui,sans-serif;")
+                .contains("--dd-background:var(--dd-base-color-paper);")
+        );
+        assert!(
+            t.css()
+                .contains("--dd-base-font-body:\"Atkinson Hyperlegible\",system-ui,sans-serif;")
         );
         assert_eq!(t.resolved()["radius"], "8px");
+    }
+
+    #[test]
+    fn no_semantic_token_refers_to_itself() {
+        // The sample theme names its base fonts "body" and "display", like the semantic tokens
+        // font-body and font-display.
+        let sample = include_str!("../../packs/sample-theme/theme/tokens.toml");
+        for text in [GOOD, sample] {
+            let t = Theme::parse(text).unwrap();
+            for decl in t
+                .css()
+                .trim_start_matches(":root{")
+                .trim_end_matches('}')
+                .split(';')
+            {
+                if let Some((name, value)) = decl.split_once(':') {
+                    assert_ne!(value, format!("var({name})"), "{name} refers to itself");
+                    if !name.starts_with("--dd-base-") {
+                        assert!(value.starts_with("var(--dd-base-"), "{decl}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -451,7 +451,7 @@ async fn a_display_switches_to_an_installed_theme_without_a_restart() {
     let (status, page) = get(&app, "/d/kitchen-panel").await;
     assert_eq!(status, StatusCode::OK);
     assert!(
-        page.contains("--dd-color-paper:#f4f1ea"),
+        page.contains("--dd-base-color-paper:#f4f1ea"),
         "the sample theme by default"
     );
     assert!(
@@ -481,10 +481,10 @@ async fn a_display_switches_to_an_installed_theme_without_a_restart() {
 
     let (_, page) = get(&app, "/d/kitchen-panel").await;
     assert!(
-        page.contains("--dd-color-bg:#101318"),
+        page.contains("--dd-base-color-bg:#101318"),
         "the new theme is in use"
     );
-    assert!(!page.contains("--dd-color-paper"));
+    assert!(!page.contains("--dd-base-color-paper"));
 
     let (status, json) = get(&app, "/api/v0/packs").await;
     assert_eq!(status, StatusCode::OK);

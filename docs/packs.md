@@ -68,7 +68,7 @@ text = "color.ink"
 | `radius` | a radius | yes |
 | `motion` | a motion | no |
 
-Each token becomes a CSS custom property: `--dd-color-paper` for a base token, `--dd-background` for a semantic one.
+Each token becomes a CSS custom property: `--dd-base-color-paper` for a base token, `--dd-background` for a semantic one.
 Values must match the grammar shown in the comments above, so a theme can't load anything (no `url()` or
 `@import`), and it can't break out of the style sheet. Font files, art, sounds and a vocabulary file belong to
 themes too (D11), but they come in a later format version.
@@ -100,6 +100,11 @@ Any widget can take a `when` condition, and it is left out when the condition is
 | `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path) and `empty` (text shown when there is nothing to list) |
 
 Images, charts and buttons with actions (D13) arrive with the integrations that need them.
+
+A layout names a card by its kind. A bare name (`clock`, `list`) means that card from `basic-cards`, and
+`pack-id/card-id` means a card from another pack. An installed pack's cards are loaded, checked and rendered, but
+**placing one on a display waits for the layout editor (D12)**, which arrives with sign-in and write access. Until
+then, layouts come from fixtures, and fixture format v0 names only `clock` and `list`.
 
 ### Bindings
 
