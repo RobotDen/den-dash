@@ -1,6 +1,7 @@
 import { render } from "preact";
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
+import { afterAnswer, afterTouch, ruleQuery, type RuleAnswer, type Ruled } from "./rules";
 import type { DisplayInfo, Scene } from "./types";
 import "./style.css";
 
@@ -9,6 +10,8 @@ import "./style.css";
 // HTML, already in #app, stays on screen.
 
 const REFRESH_MS = 30_000;
+/** How often the screen asks which scene rules hold (D34). */
+const RULES_MS = 10_000;
 
 async function getJson<T>(path: string): Promise<T> {
   const r = await fetch(path, { headers: { accept: "application/json" }, cache: "no-store" });
@@ -60,14 +63,102 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     };
   }, [refresh]);
 
-  const onScene = (id: string) => {
+  const go = (id: string) => {
     const url = new URL(location.href);
     url.searchParams.set("scene", id);
     history.replaceState(null, "", url);
     setSceneId(id);
   };
 
-  return <Display display={data.display} scene={data.scene} stale={stale} onScene={onScene} />;
+  // Scene rules: idle time is the screen's own; the server says which rules hold.
+  const lastTouch = useRef(Date.now());
+  const ruled = useRef<Ruled | null>(null);
+  const current = useRef(sceneId);
+  current.current = sceneId;
+  const hasRules = data.display.rules.length > 0;
+
+  useEffect(() => {
+    const onTouch = (e: Event) => {
+      lastTouch.current = Date.now();
+      const back = afterTouch(ruled.current);
+      if (back) {
+        // The touch that brings the board back does nothing else.
+        e.preventDefault();
+        e.stopPropagation();
+        ruled.current = back.ruled;
+        go(back.scene);
+      }
+    };
+    document.addEventListener("pointerdown", onTouch, true);
+    document.addEventListener("keydown", onTouch, true);
+    if (!hasRules) {
+      return () => {
+        document.removeEventListener("pointerdown", onTouch, true);
+        document.removeEventListener("keydown", onTouch, true);
+      };
+    }
+    const ask = async () => {
+      try {
+        const q = ruleQuery(current.current, Date.now() - lastTouch.current, new Date());
+        const a = await getJson<RuleAnswer>(
+          `/api/v0/displays/${encodeURIComponent(displayId)}/rules?${q}`,
+        );
+        const move = afterAnswer(current.current, ruled.current, a);
+        if (move) {
+          ruled.current = move.ruled;
+          go(move.scene);
+        }
+      } catch (e) {
+        console.warn("den-dash: scene rules", e);
+      }
+    };
+    const timer = setInterval(ask, RULES_MS);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("pointerdown", onTouch, true);
+      document.removeEventListener("keydown", onTouch, true);
+    };
+  }, [displayId, hasRules]);
+
+  const onScene = (id: string) => {
+    // Chosen by hand: no rule put it there.
+    ruled.current = null;
+    go(id);
+  };
+
+  const post = async (path: string, body: unknown) =>
+    fetch(`/api/v0/displays/${encodeURIComponent(displayId)}/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const onUnlock = async (pin: string): Promise<string | null> => {
+    const r = await post("unlock", { pin });
+    if (r.ok) {
+      await refresh();
+      return null;
+    }
+    if (r.status === 429) return "too many wrong PINs: try again later";
+    if (r.status === 409) return "no PIN is set for this display";
+    return "wrong PIN";
+  };
+
+  const onLock = async () => {
+    await post("lock", {});
+    await refresh();
+  };
+
+  return (
+    <Display
+      display={data.display}
+      scene={data.scene}
+      stale={stale}
+      onScene={onScene}
+      onUnlock={onUnlock}
+      onLock={onLock}
+    />
+  );
 }
 
 const root = document.getElementById("app");

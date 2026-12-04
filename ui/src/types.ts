@@ -13,6 +13,10 @@ export interface DisplayInfo {
   name: string;
   home_scene: string;
   safe_mode: boolean;
+  /** Safe mode, and this screen is not unlocked: every action is refused (D37). */
+  locked: boolean;
+  /** Scene rules (D34): the server evaluates them; the screen moves itself. */
+  rules: { when: string; show: string; back: "touch" | "clear" }[];
   profile: { width: number; height: number; orientation: "landscape" | "portrait"; input: string };
   scenes: { id: string; name: string }[];
 }

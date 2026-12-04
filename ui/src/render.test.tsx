@@ -4,6 +4,7 @@ import { Display, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
 import type { DisplayInfo, Scene, View } from "./types";
 import { ViewNode } from "./view";
+import { afterAnswer, afterTouch, ruleQuery } from "./rules";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
 
@@ -80,6 +81,8 @@ const display: DisplayInfo = {
   name: "Kitchen",
   home_scene: "day",
   safe_mode: true,
+  locked: true,
+  rules: [],
   profile: { width: 1920, height: 860, orientation: "landscape", input: "touch" },
   scenes: [
     { id: "day", name: "Day" },
@@ -140,5 +143,68 @@ describe("display", () => {
     expect(positive(Number.NaN)).toBe(1);
     expect(positive(3.7)).toBe(3);
     expect(cssIdent('a"b c')).toBe("a-b-c");
+  });
+});
+
+describe("scene rules", () => {
+  const show = { rule: 0, scene: "pictures", back: "touch" as const };
+
+  it("moves to a rule's scene and remembers where it came from", () => {
+    const m = afterAnswer("board", null, { holds: [true], show });
+    expect(m).toEqual({ scene: "pictures", ruled: { rule: 0, from: "board", back: "touch" } });
+  });
+
+  it("stays when nothing holds, or when already there", () => {
+    expect(afterAnswer("board", null, { holds: [false], show: null })).toBeNull();
+    expect(afterAnswer("pictures", null, { holds: [true], show })).toBeNull();
+  });
+
+  it("comes back on a touch for back = touch, and only then", () => {
+    const ruled = { rule: 0, from: "board", back: "touch" as const };
+    expect(afterAnswer("pictures", ruled, { holds: [false], show: null })).toBeNull();
+    expect(afterTouch(ruled)).toEqual({ scene: "board", ruled: null });
+    expect(afterTouch(null)).toBeNull();
+  });
+
+  it("comes back when the rule stops holding for back = clear", () => {
+    const ruled = { rule: 1, from: "board", back: "clear" as const };
+    expect(afterAnswer("night", ruled, { holds: [false, true], show: null })).toBeNull();
+    expect(afterAnswer("night", ruled, { holds: [false, false], show: null })).toEqual({
+      scene: "board",
+      ruled: null,
+    });
+    expect(afterTouch(ruled)).toBeNull();
+  });
+
+  it("reports idle seconds and the screen's local time", () => {
+    const q = new URLSearchParams(ruleQuery("board", 301_900, new Date(2026, 11, 4, 22, 5)));
+    expect(q.get("scene")).toBe("board");
+    expect(q.get("idle")).toBe("301");
+    expect(q.get("hour")).toBe("22");
+    expect(q.get("minute")).toBe("5");
+    expect(q.get("weekday")).toBe("5");
+  });
+});
+
+describe("safe mode", () => {
+  it("shows a locked display as read-only, and an unlocked one with a way to lock", () => {
+    const base = {
+      id: "panel",
+      name: "Panel",
+      home_scene: "board",
+      safe_mode: true,
+      profile: { width: 1, height: 1, orientation: "landscape" as const, input: "touch" },
+      scenes: [{ id: "board", name: "Board" }],
+      rules: [],
+    };
+    const scene = { display: "panel", scene: "board", name: "Board", grid: { columns: 1, rows: 1 }, cards: [] };
+    const locked = renderToString(
+      <Display display={{ ...base, locked: true }} scene={scene} stale={false} onScene={() => {}} />,
+    );
+    expect(locked).toContain("safe mode: read-only");
+    const open = renderToString(
+      <Display display={{ ...base, locked: false }} scene={scene} stale={false} onScene={() => {}} />,
+    );
+    expect(open).toContain("unlocked: lock");
   });
 });
