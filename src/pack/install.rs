@@ -336,7 +336,11 @@ fn fetch_commit(
         dir,
         gix::create::Kind::Bare,
         gix::create::Options::default(),
-        gix::open::Options::isolated(),
+        // The cap holds for what objects inflate to as well: a tiny download can expand to a huge
+        // object in memory when the pack is indexed (a compression bomb), which the on-disk check
+        // below never sees.
+        gix::open::Options::isolated()
+            .config_overrides([format!("gitoxide.objects.allocLimit={max_bytes}")]),
     )
     .map_err(|e| format!("preparing a scratch repository: {e}"))?
     .to_thread_local();
@@ -397,7 +401,10 @@ fn fetch_commit(
     let _ = timer.join();
     // Checked again after the fetch, so a fast one that finished between two looks is held to the
     // same limit.
-    if too_big.load(Ordering::Relaxed) || size_on_disk(dir) > max_bytes {
+    let inflated_too_big = result
+        .as_ref()
+        .is_err_and(|e| e.contains("too large to fit in memory"));
+    if inflated_too_big || too_big.load(Ordering::Relaxed) || size_on_disk(dir) > max_bytes {
         return Err(format!(
             "the repository download is larger than {max_bytes} bytes; nothing was installed"
         ));
