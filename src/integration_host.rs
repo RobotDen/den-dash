@@ -646,6 +646,9 @@ impl Integrations {
 
     /// Load (compiling once, in its own process) the component a binding's integration names,
     /// after checking its bytes against the manifest's hash.
+    ///
+    /// Call it from an async task or plain sync code, never from inside `spawn_blocking` or a
+    /// `LocalSet`: a first compile runs under `block_in_place`, which panics there.
     fn load(
         &self,
         reg: &Registry,

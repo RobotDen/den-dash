@@ -177,8 +177,11 @@ impl Fetch for Slow {
     }
 }
 
+/// Wait for `ok`, generously: the first poll compiles the component, which is slow on a busy
+/// machine. The test is about order, not speed.
 async fn until(what: &str, mut ok: impl FnMut() -> bool) {
-    for _ in 0..1000 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while std::time::Instant::now() < deadline {
         if ok() {
             return;
         }
