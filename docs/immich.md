@@ -31,6 +31,8 @@ On `/settings`, choose **Immich** for the photos capability and fill in:
 - **Only listed photos, only to who may see them.** `/media` serves the photos the binding currently lists and
   nothing else, so it can't be used to read other assets from Immich. And it serves them only to the signed-in admin
   or a paired screen whose display's audience may see photos; anyone else gets a 404 and nothing is fetched.
+- **Gentle on Immich.** Pictures are kept in memory for 15 minutes and fetched at most 4 at a time, so many screens
+  showing the same album ask Immich once.
 
 ## How it reads
 

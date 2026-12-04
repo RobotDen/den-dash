@@ -128,6 +128,8 @@ auth = { setting = "token", header = "Authorization", prefix = "Bearer " }   # o
   binding. Cards read the cache and never wait on the sandbox. A poll that fails keeps the last good data; the card
   then sees `source.stale = true` and `source.updated` (when the data was fetched). Before the first poll, a card
   shows its empty state.
+- **A few at a time.** Due bindings are polled at most 4 at once, longest waiting first, each on its own: a slow
+  service delays only its own binding, and a binding still being polled isn't started again.
 - **Limits per call:** 5 seconds, 256 MiB of memory, 4 MiB of answer, and the component host's other limits (D30). The
   component is compiled once, in a separate process, and cached under its hash (D28).
 - **Prebuilt (D5).** First-party components are built from `components/` in this repository by
@@ -141,11 +143,16 @@ auth = { setting = "token", header = "Authorization", prefix = "Bearer " }   # o
 - **Asking for more.** A component may answer `"fetch": [{ "setting", "path" }]` for paths it only knows once it has
   read the first answers (an album's id, today's date). The host fetches them under that `local_url` setting's
   address (only there) and calls it again with `round` 2, then 3 at most, each with at most 32 fetches. Responses
-  carry the `path` they answer.
+  carry the `path` they answer. Each goes out with the integration's `auth` header, to whatever path under that
+  address the component names, so asked fetches are on the list below for installed components.
 - **Pictures** (`media = { setting, path, sizes }`). The host serves the pictures a component lists at
   `/media/<binding>/<id>` (and fills in each photo's `url`): when a display asks, it fetches `path` with `{id}` and
   `{size}` filled in under the `local_url` address, with the `auth` header, and passes on only PNG, JPEG, GIF or WebP
-  images, recognised by their bytes, of at most 2 MiB. Only ids the binding currently lists are fetched.
+  images, recognised by their bytes, of at most 2 MiB. Only ids the binding currently lists are fetched, and only for
+  whoever may see the binding (the signed-in admin, or a paired screen whose audience may). Pictures fetched are kept
+  in memory for 15 minutes (16 MiB at most, least recently used dropped first), at most 4 are fetched at once, and a
+  request that can't get a turn within 10 seconds gets `503` with `Retry-After`, so a wall of displays can't
+  stampede the service.
 
 ### Holding a connection
 
@@ -233,6 +240,9 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
 
   A manifest an installer accepts must declare them, and any change that loosens this must keep all three, and say
   so.
+- **Before installed packs run any component (polled ones too).** The paths a component asks the host to fetch
+  (`fetch`, above) need a declared limit first, such as path patterns in the manifest: each goes out with the host's
+  `auth` header to any path under the bound address.
 
 The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistant](home-assistant.md)), as does the
 `music-assistant` pack's `server` integration ([Music Assistant](music-assistant.md)).

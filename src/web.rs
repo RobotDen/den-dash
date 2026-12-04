@@ -37,6 +37,8 @@ pub struct AppState {
     pub integrations: Arc<crate::integration_host::Integrations>,
     /// Wrong pairing codes and PINs, per display (D32, D37).
     pub(crate) limits: crate::display_web::Limiter,
+    /// Pictures served at /media: kept for a while, and fetched a few at a time.
+    pub pictures: crate::media::Pictures,
 }
 
 impl AppState {
@@ -91,6 +93,7 @@ impl AppState {
             executor,
             integrations,
             limits: Default::default(),
+            pictures: Default::default(),
         })
     }
 
