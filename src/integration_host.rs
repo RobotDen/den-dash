@@ -789,6 +789,9 @@ pub fn auth_headers_for(entry: &IntegrationEntry, b: &Binding) -> Vec<(String, S
     auth_headers(entry, b)
 }
 
+/// The header an integration's `auth` asks for, filled from the binding's secret. When the setting
+/// is absent (an optional token the admin left empty: `check_settings` drops empty values), there
+/// is no header at all, never an empty one.
 fn auth_headers(entry: &IntegrationEntry, b: &Binding) -> Vec<(String, String)> {
     entry
         .auth
@@ -828,6 +831,43 @@ fn now_rfc3339() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_optional_auth_setting_left_empty_sends_no_header() {
+        let reg = crate::pack::Registry::builtin_only();
+        let entry = &reg.integration("json-feed/public").unwrap().entry;
+        let given = |token: &str| {
+            std::collections::BTreeMap::from([
+                (
+                    "url".to_string(),
+                    "https://status.example/x.json".to_string(),
+                ),
+                ("token".to_string(), token.to_string()),
+            ])
+        };
+        let bind = |settings| Binding {
+            id: "b".into(),
+            capability: Capability::Status,
+            provider: "json-feed/public".into(),
+            label: "B".into(),
+            settings,
+            is_default: true,
+            secret_keys: vec![],
+        };
+        // Left empty: check_settings drops it, and there is no header at all.
+        let empty = entry.check_settings(&given("  ")).unwrap();
+        assert!(!empty.contains_key("token"));
+        assert!(auth_headers(entry, &bind(empty)).is_empty());
+        // Given: one header, with the prefix.
+        let set = entry.check_settings(&given("invented-token")).unwrap();
+        assert_eq!(
+            auth_headers(entry, &bind(set)),
+            [(
+                "authorization".to_string(),
+                "Bearer invented-token".to_string()
+            )]
+        );
+    }
 
     #[test]
     fn a_fetch_policy_names_exactly_the_addresss_host() {
