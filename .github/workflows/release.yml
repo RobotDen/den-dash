@@ -236,6 +236,8 @@ jobs:
           persist-credentials: false
       - name: shellcheck (POSIX sh)
         run: shellcheck -s sh packaging/kiosk-setup.sh
+      - name: Install desktop-file-validate
+        run: sudo apt-get install -y --no-install-recommends desktop-file-utils
       - name: Dry run, run, run again, under dash and bash
         run: |
           set -eu
@@ -260,13 +262,20 @@ jobs:
             test ! -e "$entry" && test ! -e "$home/powersave"
             run | tee out.txt
             grep -q '/d/kitchen-panel' "$entry"
+            desktop-file-validate "$entry"
             grep -q 'user-data-dir=' "$entry"
             if grep -q -- '--incognito' "$entry"; then exit 1; fi
             grep -q '^2' "$home/powersave"
             run | tee out.txt
             grep -q 'nothing to change' out.txt
-            # Refusals: a bad display id, and running as root.
+            # Refusals: a bad display id, a URL an Exec line can't hold as is, and running as root.
             if run --display 'x;y' 2>/dev/null; then exit 1; fi
+            # shellcheck disable=SC2016 # the $ is meant literally: a URL the script must refuse
+            for url in 'https://example.com/a%20b' 'https://example.com/~house' 'http://example.com/$x'; do
+              if run --url "$url" --dry-run 2>/dev/null; then echo "accepted $url"; exit 1; fi
+            done
+            # A host and port, with a path, as a desktop entry takes it.
+            run --url 'http://192.0.2.10:8080/' --dry-run | grep -q 'http://192.0.2.10:8080/d/kitchen-panel'
           done
           if sudo sh packaging/kiosk-setup.sh --display kitchen-panel --dry-run 2>err.txt; then exit 1; fi
           grep -q 'not root' err.txt
@@ -401,7 +410,7 @@ jobs:
   release:
     name: publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [validate, build, smoke, installer, image, chart]
+    needs: [validate, build, smoke, installer, image, chart, kiosk-setup]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -442,7 +451,7 @@ jobs:
   publish-image:
     name: publish image
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [validate, build, smoke, installer, image, chart]
+    needs: [validate, build, smoke, installer, image, chart, kiosk-setup]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

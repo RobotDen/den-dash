@@ -1,0 +1,4 @@
+kiosk-setup: autostart entry is already set: /tmp/rig/tmp/tmp.fHq2RcqzrC/home-bash/.config/autostart/den-dash-kiosk.desktop
+kiosk-setup: Wi-Fi power save is already off for 'example-ssid'
+kiosk-setup: nothing to change
+kiosk-setup: by hand, once (docs/kiosk.md): the screen's resolution and scale, screen blanking off, and the sound output

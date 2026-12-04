@@ -55,7 +55,9 @@ case "$URL" in
   *) die "--url: give an http:// or https:// address" ;;
 esac
 case "$URL" in
-  *[!A-Za-z0-9:/._~%\[\]-]*) die "--url: only the scheme, host and port (and a path) are expected" ;;
+  # Only characters a desktop entry's Exec line takes as they are: no %, which it reads as a field
+  # code, and none of the characters it requires quoted (~, spaces, quotes, $, ...).
+  *[!A-Za-z0-9:/._\[\]-]*) die "--url: use letters, digits and : / . _ - [ ] only (no %, ~ or spaces), like http://192.0.2.10:8080" ;;
 esac
 URL=${URL%/}
 [ "$(id -u)" != 0 ] || die "run it as the desktop user, not root (it sets up that user's desktop)"
