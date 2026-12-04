@@ -13,11 +13,11 @@ The first pre-release, so the installer, the image and the Helm chart can be tri
 provenance gets exercised. It is not ready for a household yet:
 
 - **Works:** one binary on Linux amd64 and arm64 with its SQLite database, the setup page, displays drawn in the
-  browser, installing pinned theme and card packs, typed capabilities and admin-made bindings, remembered secret
-  settings, and intents with sensitive ones held for an adult to confirm.
+  browser, installing pinned theme and card packs, card templates with CEL conditions, typed capabilities and
+  admin-made bindings, remembered secret settings, and intents with sensitive ones held for an adult to confirm.
 - **Not yet:**
   - No proof on a Raspberry Pi yet; arm64 is tested on CI's arm64 runners only.
-  - Milestone 1 is in progress: card conditions and templates, and more of the settings pages, are still to come.
+  - Milestone 1 is in progress; the rest of it lands in later pre-releases.
   - Admin access uses an interim one-time code (`den-dash admin code`) until accounts and sign-in arrive.
   - `pack install` fetches only from public hosts, over https; packs on a local network can't be installed yet.
 - Pre-releases are not GitHub's "latest" release, so install this one by its version (see docs/install.md).
@@ -29,6 +29,9 @@ provenance gets exercised. It is not ready for a household yet:
   board it could not refresh, and never scrolls at any screen size: type scales with its card and a list that
   doesn't fit ends in "+N more". Display pages are served under a strict Content-Security-Policy, with the
   server-drawn page as the first paint and the fallback without scripts.
+- The template language: a card's face is a tree of widgets whose text binds the card's data through lookups,
+  a fixed set of formatters and `each`, with conditions written in CEL and held to a cost limit. Hostile
+  expressions are refused at load or stopped at the budget. See docs/templates.md.
 - Release tooling: static Linux binaries for amd64 and arm64, a multi-arch container image, a one-line installer
   with a systemd service, and a Helm chart, all built and tested on every pull request.
 - The core skeleton: one binary with an embedded SQLite database, a first-run setup page, displays with scenes, and
