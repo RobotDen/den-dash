@@ -121,4 +121,5 @@ started and probed on a machine of its own architecture; the image is built for 
 installer is run with and without the service and shown to refuse a tampered download; the chart is linted,
 validated and installed into a throwaway kind cluster. Only a `vX.Y.Z` tag publishes: the binaries, `install.sh`,
 the packaged chart and `SHA256SUMS` go to the GitHub release, and the image goes to `ghcr.io/robotden/den-dash`,
-each with a build provenance attestation.
+each with a build provenance attestation. Before tagging a new pre-release, update the version in the pre-release box at the top of this
+page (or remove the box once a full release exists).

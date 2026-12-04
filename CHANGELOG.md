@@ -37,8 +37,8 @@ provenance gets exercised. It is not ready for a household yet:
 - The core skeleton: one binary with an embedded SQLite database, a first-run setup page, displays with scenes, and
   a read-only API.
 - The pack tier: a pack manifest, installing a pack pinned to a Git commit, and theme and card packs.
-- Card components run in a WebAssembly host with time, memory and call limits, reach only approved hosts, and are
-  tested on arm64.
+- A WebAssembly component host with time, memory and call limits and an approved-host list, proven on arm64;
+  packs start using it later in milestone 1.
 - Signed build provenance for every release asset and for the image.
 - Pack fetching with Git built into the binary, from public hosts only, with a cap on how much a fetch may
   download.
