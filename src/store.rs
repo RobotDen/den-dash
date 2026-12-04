@@ -183,7 +183,37 @@ ALTER TABLE bindings ADD COLUMN secret_keys TEXT NOT NULL DEFAULT '[]';
 "#;
 
 /// The numbered schema migrations, applied in order from a database's `user_version`.
-const MIGRATIONS: [&str; 4] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
+/// Version 5: intents (D44). Grants per role or person (intent patterns), the roles whose grants
+/// an admin has set (so an empty set means "nothing", not "the defaults"), the admin's sensitivity
+/// overrides, and proposals waiting for an adult.
+const SCHEMA_V5: &str = r#"
+CREATE TABLE grants (
+    subject TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    PRIMARY KEY (subject, pattern)
+);
+CREATE TABLE grant_roles_set (
+    role TEXT PRIMARY KEY
+);
+CREATE TABLE intent_policy (
+    intent    TEXT PRIMARY KEY,
+    sensitive INTEGER NOT NULL
+);
+CREATE TABLE proposals (
+    id          TEXT PRIMARY KEY,
+    intent      TEXT NOT NULL,
+    binding     TEXT,
+    params      TEXT NOT NULL,
+    proposed_by TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    expires_at  INTEGER NOT NULL,
+    status      TEXT NOT NULL CHECK (status IN ('proposed', 'confirmed', 'declined')),
+    decided_by  TEXT,
+    decided_at  INTEGER
+);
+"#;
+
+const MIGRATIONS: [&str; 5] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -485,6 +515,215 @@ impl Store {
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn person(&self, id: &str) -> Result<Option<PersonRow>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, name, role, kind FROM people WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok(PersonRow {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        role: r.get(2)?,
+                        kind: r.get(3)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Write one event to the log.
+    pub fn log(
+        &self,
+        actor: &str,
+        action: &str,
+        subject: &str,
+        detail: &serde_json::Value,
+    ) -> Result<()> {
+        log_event(&self.conn(), actor, action, subject, detail)
+    }
+
+    // --- intents (D44) ----------------------------------------------------------------------------
+
+    /// The grant patterns stored for a subject (`role:<role>` or `person:<id>`).
+    pub fn grants(&self, subject: &str) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT pattern FROM grants WHERE subject = ?1 ORDER BY pattern")?;
+        let rows = stmt.query_map([subject], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Whether an admin has set a role's grants (then they replace the role's defaults, even if
+    /// empty).
+    pub fn role_grants_set(&self, role: &str) -> Result<bool> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT 1 FROM grant_roles_set WHERE role = ?1",
+                [role],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Replace a subject's grants, and log it. The caller checks the patterns.
+    pub fn set_grants(&self, subject: &str, patterns: &[String], actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM grants WHERE subject = ?1", [subject])?;
+        for p in patterns {
+            tx.execute(
+                "INSERT OR IGNORE INTO grants (subject, pattern) VALUES (?1, ?2)",
+                params![subject, p],
+            )?;
+        }
+        if let Some(role) = subject.strip_prefix("role:") {
+            tx.execute(
+                "INSERT OR IGNORE INTO grant_roles_set (role) VALUES (?1)",
+                [role],
+            )?;
+        }
+        log_event(
+            &tx,
+            actor,
+            "grants.changed",
+            subject,
+            &serde_json::json!({ "patterns": patterns }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The admin's sensitivity setting for an intent, if any.
+    pub fn intent_sensitivity(&self, intent: &str) -> Result<Option<bool>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT sensitive FROM intent_policy WHERE intent = ?1",
+                [intent],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Set (or, with `None`, clear back to the default) whether an intent is sensitive, and log it.
+    pub fn set_intent_sensitivity(
+        &self,
+        intent: &str,
+        sensitive: Option<bool>,
+        actor: &str,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        match sensitive {
+            Some(v) => tx.execute(
+                "INSERT OR REPLACE INTO intent_policy (intent, sensitive) VALUES (?1, ?2)",
+                params![intent, v],
+            )?,
+            None => tx.execute("DELETE FROM intent_policy WHERE intent = ?1", [intent])?,
+        };
+        log_event(
+            &tx,
+            actor,
+            "intents.sensitivity_set",
+            intent,
+            &serde_json::json!({ "sensitive": sensitive }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Record a proposal for a sensitive intent, and log it. Returns when it expires.
+    pub fn add_proposal(
+        &self,
+        id: &str,
+        intent: &str,
+        binding: Option<&str>,
+        params: &serde_json::Map<String, serde_json::Value>,
+        proposed_by: &str,
+        ttl_secs: i64,
+    ) -> Result<i64> {
+        let now = now_unix();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO proposals (id, intent, binding, params, proposed_by, created_at, expires_at, status) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'proposed')",
+            params![
+                id,
+                intent,
+                binding,
+                serde_json::Value::Object(params.clone()).to_string(),
+                proposed_by,
+                now,
+                now + ttl_secs
+            ],
+        )?;
+        log_event(
+            &tx,
+            proposed_by,
+            "intent.proposed",
+            intent,
+            &serde_json::json!({ "proposal": id, "binding": binding }),
+        )?;
+        tx.commit()?;
+        Ok(now + ttl_secs)
+    }
+
+    /// Decide a waiting proposal, once: true marks it confirmed, false declined. `None` if it is
+    /// not waiting (decided already, expired, or unknown). Logged.
+    pub fn claim_proposal(&self, id: &str, confirm: bool, by: &str) -> Result<Option<Proposal>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE proposals SET status = ?2, decided_by = ?3, decided_at = ?4 \
+             WHERE id = ?1 AND status = 'proposed' AND expires_at > ?4",
+            params![
+                id,
+                if confirm { "confirmed" } else { "declined" },
+                by,
+                now_unix()
+            ],
+        )?;
+        if changed != 1 {
+            return Ok(None);
+        }
+        let p = tx.query_row(
+            "SELECT id, intent, binding, params, proposed_by, expires_at, status FROM proposals WHERE id = ?1",
+            [id],
+            proposal_row,
+        )??;
+        log_event(
+            &tx,
+            by,
+            if confirm {
+                "intent.confirmed"
+            } else {
+                "intent.declined"
+            },
+            &p.intent,
+            &serde_json::json!({ "proposal": id, "proposed_by": p.proposed_by }),
+        )?;
+        tx.commit()?;
+        Ok(Some(p))
+    }
+
+    /// Proposals still waiting for an adult, oldest first.
+    pub fn waiting_proposals(&self) -> Result<Vec<Proposal>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, intent, binding, params, proposed_by, expires_at, status FROM proposals \
+             WHERE status = 'proposed' AND expires_at > ?1 ORDER BY created_at",
+        )?;
+        let rows = stmt.query_map([now_unix()], proposal_row)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()?
+            .into_iter()
+            .collect()
     }
 
     pub fn places(&self) -> Result<Vec<PlaceRow>> {
@@ -966,6 +1205,42 @@ fn binding_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Binding>> {
             settings,
             is_default: r.get(5)?,
             secret_keys: serde_json::from_str(&r.get::<_, String>(6)?)?,
+        })
+    })())
+}
+
+/// A proposal for a sensitive intent.
+#[derive(Debug, Clone, Serialize)]
+pub struct Proposal {
+    pub id: String,
+    pub intent: String,
+    pub binding: Option<String>,
+    pub params: serde_json::Map<String, serde_json::Value>,
+    pub proposed_by: String,
+    pub expires_at: i64,
+    pub status: String,
+}
+
+fn proposal_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Proposal>> {
+    let params: String = r.get(3)?;
+    let id: String = r.get(0)?;
+    Ok((|| {
+        let params = match serde_json::from_str(&params)? {
+            serde_json::Value::Object(m) => m,
+            _ => {
+                return Err(StoreError::Invalid(format!(
+                    "proposal {id}: params are not an object"
+                )));
+            }
+        };
+        Ok(Proposal {
+            id: id.clone(),
+            intent: r.get(1)?,
+            binding: r.get(2)?,
+            params,
+            proposed_by: r.get(4)?,
+            expires_at: r.get(5)?,
+            status: r.get(6)?,
         })
     })())
 }
