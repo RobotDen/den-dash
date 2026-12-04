@@ -18,7 +18,7 @@ component = "music-assistant.wasm"
 component_sha256 = "09d8990d8752f63c509003cedf802da1ab20a0eb76af1a8198e2f0975ff9e550"
 
 # The connection the host holds. On events the component may send only this read-only request;
-# player commands go out only through actions, behind intents (D44).
+# player commands go out only through actions, behind intents (D44), each limited by on_act below.
 [integrations.connection]
 kind = "websocket"
 setting = "address"
@@ -26,6 +26,14 @@ path = "/ws"
 on_events = [
   { command = "players/all" },
 ]
+
+# Each action may send only the command it names. (The gate does not pin the target player yet.)
+[integrations.connection.on_act]
+"media_player.play" = [{ command = "players/cmd/play" }]
+"media_player.pause" = [{ command = "players/cmd/pause" }]
+"media_player.next" = [{ command = "players/cmd/next" }]
+"media_player.previous" = [{ command = "players/cmd/previous" }]
+"media_player.set_volume" = [{ command = "players/cmd/volume_set" }]
 
 [[integrations.settings]]
 key = "address"
