@@ -61,6 +61,8 @@ sudo journalctl -u den-dash --no-pager | grep 'setup code'
 
 Then open `http://127.0.0.1:8080/setup` (or the address you chose) and enter it.
 
+To make a Pi with a screen show a display full screen from start-up, see [kiosk.md](kiosk.md).
+
 To remove it: `sudo systemctl disable --now den-dash`, then delete `/etc/systemd/system/den-dash.service`,
 `/usr/local/bin/den-dash` and, if you no longer want the data, `/var/lib/den-dash`.
 

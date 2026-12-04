@@ -14,7 +14,7 @@ in [CONTRIBUTING.md](CONTRIBUTING.md).
 Three ways in, one binary behind all of them: a one-line installer for a Pi or any Linux machine with systemd, a
 multi-arch container image, and a Helm chart. See [docs/install.md](docs/install.md). Release artifacts appear
 with the first tagged version; until then, build from source as below. Export, restore, upgrading and memory on a
-Pi: [docs/operations.md](docs/operations.md).
+Pi: [docs/operations.md](docs/operations.md). A Raspberry Pi as a full-screen display: [docs/kiosk.md](docs/kiosk.md).
 
 ## Trying the skeleton
 
