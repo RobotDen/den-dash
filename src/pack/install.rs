@@ -417,18 +417,23 @@ fn https_options(
     Ok(options)
 }
 
-/// The resolver below never sees a host given as an address literal (`https://192.0.2.7/`), so such
-/// a host must be public itself.
+/// The resolver below never sees a host the HTTP client reads as an address, so such a host must be
+/// public itself. The host is parsed exactly as the client parses it (the WHATWG URL rules of the
+/// `url` crate, which reqwest uses), so every spelling of an address is seen as that address:
+/// `127.1`, `2130706433`, `0x7f.0.0.1`, `0177.0.0.1`, IPv4-mapped IPv6 and the rest. A host that
+/// parses as a name goes to the resolver, which checks every address it resolves to.
 fn check_address_literal(url: &str) -> Result<(), String> {
-    let rest = url.strip_prefix("https://").unwrap_or(url);
-    let authority = rest.split('/').next().unwrap_or_default();
-    let host = match authority.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or_default(),
-        None => authority.rsplit_once(':').map_or(authority, |(h, _)| h),
+    let parsed = url::Url::parse(url).map_err(|e| format!("not a usable URL: {e}"))?;
+    let ip = match parsed.host() {
+        Some(url::Host::Ipv4(v4)) => std::net::IpAddr::V4(v4),
+        Some(url::Host::Ipv6(v6)) => std::net::IpAddr::V6(v6),
+        Some(url::Host::Domain(_)) => return Ok(()),
+        None => return Err("the URL has no host".into()),
     };
-    match host.parse::<std::net::IpAddr>() {
-        Ok(ip) if !crate::egress::is_public(ip) => Err(format!("{ip} is not a public address")),
-        _ => Ok(()),
+    if crate::egress::is_public(ip) {
+        Ok(())
+    } else {
+        Err(format!("{ip} is not a public address"))
     }
 }
 
@@ -582,6 +587,36 @@ mod tests {
             "https://169.254.169.254/latest",
         ] {
             assert!(check_address_literal(url).is_err(), "{url} must be refused");
+        }
+    }
+
+    #[test]
+    fn every_spelling_of_a_private_address_is_refused() {
+        // The HTTP client reads all of these as an address (WHATWG URL rules) and would connect to
+        // it without asking the resolver.
+        for (url, means) in [
+            ("https://127.1/den/pack", "127.0.0.1"),
+            ("https://127.0.1/den/pack", "127.0.0.1"),
+            ("https://2130706433/den/pack", "127.0.0.1"),
+            ("https://0x7f000001/den/pack", "127.0.0.1"),
+            ("https://0x7f.0.0.1/den/pack", "127.0.0.1"),
+            ("https://0177.0.0.1/den/pack", "127.0.0.1"),
+            ("https://0x7F.1/den/pack", "127.0.0.1"),
+            ("https://10.1/den/pack", "10.0.0.1"), // privacy-scan: allow-private-ip
+            ("https://167772161/den/pack", "10.0.0.1"), // privacy-scan: allow-private-ip
+            ("https://0xa9fea9fe/latest", "169.254.169.254"),
+            ("https://127.0.0.1./den/pack", "127.0.0.1"),
+            ("https://[::ffff:127.0.0.1]/den/pack", "::ffff:127.0.0.1"),
+            ("https://[::ffff:7f00:1]/den/pack", "::ffff:127.0.0.1"),
+            ("https://[::ffff:a00:1]/den/pack", "::ffff:10.0.0.1"), // privacy-scan: allow-private-ip
+            (
+                "https://[0:0:0:0:0:ffff:7f00:1]/den/pack",
+                "::ffff:127.0.0.1",
+            ),
+            ("https://[::127.0.0.1]/den/pack", "::7f00:1"),
+        ] {
+            let err = check_address_literal(url).expect_err(url);
+            assert_eq!(err, format!("{means} is not a public address"), "{url}");
         }
         for url in ["https://example.com/den/pack", "https://example.com:8443/x"] {
             // A name is left to the resolver, which is tested below.
