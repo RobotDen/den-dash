@@ -388,6 +388,10 @@ fn a_bad_or_dangerous_local_address_is_refused() {
         format!("http://{}", Ipv4Addr::BROADCAST),
         format!("http://{}", Ipv4Addr::new(224, 0, 0, 1)),
         format!("http://[{}]", Ipv6Addr::UNSPECIFIED),
+        format!("http://{}", Ipv4Addr::new(0, 1, 2, 3)),
+        // IPv6 forms that carry a metadata address: NAT64 and 6to4.
+        "http://[64:ff9b::a9fe:a9fe]".to_string(),
+        "http://[2002:a9fe:a9fe::1]".to_string(),
     ] {
         assert!(LocalEndpoint::parse(&url).is_err(), "{url} must be refused");
     }
@@ -481,6 +485,19 @@ async fn redirects_stay_on_the_bound_address() {
         0,
         "nothing off the endpoint was reached"
     );
+
+    // Errors name only where a redirect pointed, never its path or query.
+    let err = ep
+        .get(dns.clone(), "/to-other-host", &[], 1024)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("elsewhere.example") && !err.contains("secret"),
+        "{err}"
+    );
+    let err = ep.http_url("/a b?token=invented").unwrap_err().to_string();
+    assert!(!err.contains("invented"), "{err}");
 }
 
 #[tokio::test]

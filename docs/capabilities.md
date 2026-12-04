@@ -110,7 +110,11 @@ capability with the invented sample household's data. An install started from a 
     contacted, even when bound;
   - a user name or password in the address is refused (use a `secret` setting for the token, which the host adds to
     each request);
-  - with `https`, the service's certificate must be trusted by the machine running Den Dash.
+  - loopback is allowed, for a service on the same machine; it can reach anything else listening there, Den Dash
+    included, so bind only a service you mean to;
+  - with `https` or `wss`, the service's certificate must be trusted by the machine running Den Dash; a service with
+    a self-signed certificate needs plain `http` or `ws` for now;
+  - error messages name only the scheme, host and port, never a path or query.
 
   Den Dash may poll a `local_url` service every 15 seconds, more often than the once a minute allowed for public
   addresses.

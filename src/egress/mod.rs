@@ -281,7 +281,7 @@ impl LocalEndpoint {
     /// port and base path. No user name or password, query or fragment. An IP literal is checked
     /// here; a name is checked each time it is resolved.
     pub fn parse(url: &str) -> Result<Self, Refused> {
-        let bad = || Refused::BadUrl(url.to_string());
+        let bad = || Refused::BadUrl(redacted(url));
         if url.len() > 500 || url.contains(|c: char| c.is_whitespace() || c.is_control()) {
             return Err(bad());
         }
@@ -351,7 +351,7 @@ impl LocalEndpoint {
             && !path
                 .contains(|c: char| c.is_whitespace() || c.is_control() || c == '\\' || c == '#');
         if !ok {
-            return Err(Refused::BadUrl(path.to_string()));
+            return Err(Refused::BadUrl(redacted(path)));
         }
         Ok(format!(
             "{scheme}://{}{}{path}",
@@ -433,9 +433,9 @@ impl LocalEndpoint {
     ) -> Result<Response, Refused> {
         for _ in 0..=Self::MAX_REDIRECTS {
             if !self.admits(&url) {
-                return Err(Refused::OffEndpoint(url));
+                return Err(Refused::OffEndpoint(origin(&url)));
             }
-            let uri: hyper::Uri = url.parse().map_err(|_| Refused::BadUrl(url.clone()))?;
+            let uri: hyper::Uri = url.parse().map_err(|_| Refused::BadUrl(redacted(&url)))?;
             let target = Target {
                 https: self.tls,
                 hostname: self.hostname.clone(),
@@ -461,21 +461,58 @@ impl LocalEndpoint {
 /// services live there) are not, nor are IPv6 forms of them.
 fn contactable(ip: IpAddr) -> bool {
     let v4 = |v4: Ipv4Addr| {
-        !(v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast() || v4.is_link_local())
+        !(v4.octets()[0] == 0 // "this network", 0.0.0.0/8
+            || v4.is_multicast()
+            || v4.is_broadcast()
+            || v4.is_link_local())
     };
     match ip {
         IpAddr::V4(a) => v4(a),
-        IpAddr::V6(a) => match a.to_ipv4_mapped() {
-            Some(m) => v4(m),
-            None => {
-                let s = a.segments();
-                !(a.is_unspecified()
-                    || a.is_multicast()
-                    || (s[0] & 0xffc0) == 0xfe80 // link-local, fe80::/10
-                    || s == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]) // a cloud metadata service
+        IpAddr::V6(a) => {
+            if let Some(m) = a.to_ipv4_mapped() {
+                return v4(m);
             }
-        },
+            let s = a.segments();
+            let embedded = |hi: u16, lo: u16| Ipv4Addr::from(((hi as u32) << 16) | lo as u32);
+            // Forms that carry an IPv4 address are judged by it, as is_public does: the
+            // well-known NAT64 prefix (64:ff9b::/96) and 6to4 (2002::/16).
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                return v4(embedded(s[6], s[7]));
+            }
+            if s[0] == 0x2002 {
+                return v4(embedded(s[1], s[2]));
+            }
+            !(a.is_unspecified()
+                || a.is_multicast()
+                || (s[0] & 0xffc0) == 0xfe80 // link-local, fe80::/10
+                || s == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]) // a cloud metadata service
+        }
     }
+}
+
+/// A URL or path for an error message: no query or fragment (a token can ride there), and at
+/// most 100 characters.
+fn redacted(s: &str) -> String {
+    let cut = s.find(['?', '#']).unwrap_or(s.len());
+    let mut out: String = s[..cut].chars().take(100).collect();
+    if out.len() < s.len() {
+        out.push('…');
+    }
+    out
+}
+
+/// Only the scheme, host and port of a URL, for an error message.
+fn origin(url: &str) -> String {
+    url.parse::<hyper::Uri>()
+        .ok()
+        .and_then(|u| {
+            Some(format!(
+                "{}://{}",
+                u.scheme_str()?,
+                u.authority()?.as_str().rsplit('@').next()?
+            ))
+        })
+        .unwrap_or_else(|| "an address".into())
 }
 
 /// Resolve the target and pick an address, refusing the whole answer if any address isn't public.
