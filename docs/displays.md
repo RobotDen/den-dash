@@ -17,6 +17,8 @@ template ships in a pack, like a theme or a card. Two are built in:
 Their picture show uses the photo card from the first-party card pack. Until that pack is installed, the card says it
 is not available.
 
+![The day board at 1920x860, from the sample household](images/day-board-1920x860.png)
+
 **Chores per person.** The day board's chores card shows every open chore with who does it. For one card per
 person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
 
