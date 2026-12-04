@@ -1,0 +1,493 @@
+//! Intents (D44): every action anyone takes through Den Dash is a named intent with a sensitivity
+//! flag, checked against the actor's grants and written to the event log.
+//!
+//! - **Named.** A capability's actions become `<capability>.<action>` (`lights.turn_on`,
+//!   `tasks.remove_item`), and the core's own changes are intents too (`settings.bind`, ...).
+//!   Milestone 2's MCP server exposes this same list unchanged.
+//! - **Granted, failing closed.** An actor may request an intent only if a grant allows it. With no
+//!   grant, or an actor Den Dash doesn't know, the answer is no.
+//! - **Sensitive intents wait for an adult.** A sensitive intent is never executed on request: it
+//!   becomes a *proposal*, and runs only when an adult confirms it in a separate request, before it
+//!   expires. The defaults follow D44 (deletions; people, roles, grants, plugins and settings;
+//!   later locks, doors, alarms, cameras, money and messages outside the house), and an admin can
+//!   move any intent either way.
+//! - **Logged.** Every request, denial, proposal, confirmation, refusal and outcome goes to the
+//!   event log with the actor, so an agent or a robot acts through the same door as a finger.
+
+use crate::capability::{Action, Binding, Capability};
+use crate::pack::Registry;
+use crate::store::{Store, StoreError};
+use serde::Serialize;
+
+/// How long a proposal waits for an adult.
+pub const PROPOSAL_TTL_SECS: i64 = 15 * 60;
+
+/// An intent Den Dash knows.
+#[derive(Debug, Clone, Serialize)]
+pub struct Intent {
+    pub name: String,
+    /// The capability whose provider carries it out, for capability intents.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capability: Option<Capability>,
+    pub params: Vec<(String, String)>,
+    /// Sensitive by default (D44).
+    pub default_sensitive: bool,
+}
+
+/// The core's own changes: all sensitive by default (D44: people, roles, grants, plugins and
+/// settings). The settings pages are an adult's own device, so an admin doing these there counts
+/// as the adult's confirmation; any other actor would have to propose them.
+const CORE: &[(&str, &[(&str, &str)])] = &[
+    ("settings.bind", &[("binding", "id")]),
+    ("settings.unbind", &[("binding", "id")]),
+    ("grants.change", &[("subject", "text"), ("intent", "text")]),
+    ("intents.set_sensitivity", &[("intent", "text")]),
+    ("plugins.install", &[("url", "text"), ("commit", "text")]),
+    ("people.change", &[("person", "id")]),
+];
+
+/// Every intent: the capabilities' actions, then the core's.
+pub fn all() -> Vec<Intent> {
+    let mut out: Vec<Intent> = Capability::ALL
+        .iter()
+        .flat_map(|c| c.actions().iter().map(move |a| from_action(*c, a)))
+        .collect();
+    out.extend(CORE.iter().map(|(name, params)| {
+        Intent {
+            name: name.to_string(),
+            capability: None,
+            params: params
+                .iter()
+                .map(|(p, k)| (p.to_string(), k.to_string()))
+                .collect(),
+            default_sensitive: true,
+        }
+    }));
+    out
+}
+
+fn from_action(c: Capability, a: &Action) -> Intent {
+    Intent {
+        name: format!("{}.{}", c.id(), a.name),
+        capability: Some(c),
+        params: a
+            .params
+            .iter()
+            .map(|(p, k)| (p.to_string(), k.to_string()))
+            .collect(),
+        default_sensitive: a.sensitive,
+    }
+}
+
+pub fn find(name: &str) -> Option<Intent> {
+    all().into_iter().find(|i| i.name == name)
+}
+
+/// Whether an intent is sensitive now: the admin's setting, else the D44 default.
+pub fn is_sensitive(store: &Store, i: &Intent) -> Result<bool, StoreError> {
+    Ok(store
+        .intent_sensitivity(&i.name)?
+        .unwrap_or(i.default_sensitive))
+}
+
+/// Who is asking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Actor {
+    /// A person (or a service actor: an agent or a robot) on this install, by id.
+    Person(String),
+    /// The admin, signed in on the settings pages: an adult on their own device.
+    Admin,
+}
+
+impl Actor {
+    /// The name the event log records.
+    pub fn log_name(&self) -> String {
+        match self {
+            Actor::Person(id) => format!("person:{id}"),
+            Actor::Admin => "admin".into(),
+        }
+    }
+}
+
+/// The intents a role may request when an admin hasn't set that role's grants. Adults may do
+/// anything (sensitive intents still wait for confirmation); children and guests the everyday
+/// controls; service actors (agents, robots) nothing until granted.
+pub fn default_grants(role: &str) -> &'static [&'static str] {
+    match role {
+        "adult" => &["*"],
+        "child" => &[
+            "lights.*",
+            "media_player.*",
+            "timers.*",
+            "tasks.add_item",
+            "tasks.complete_item",
+        ],
+        "guest" => &["lights.*", "media_player.*", "timers.*"],
+        _ => &[],
+    }
+}
+
+/// Whether a grant pattern covers an intent: `*`, `<prefix>.*`, or the exact name.
+pub fn pattern_matches(pattern: &str, intent: &str) -> bool {
+    match pattern {
+        "*" => true,
+        p => match p.strip_suffix(".*") {
+            Some(prefix) => intent
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('.')),
+            None => p == intent,
+        },
+    }
+}
+
+/// A grant pattern an admin may store: `*`, `<capability or core prefix>.*`, or an intent name.
+pub fn valid_pattern(p: &str) -> bool {
+    p == "*"
+        || find(p).is_some()
+        || p.strip_suffix(".*").is_some_and(|prefix| {
+            all()
+                .iter()
+                .any(|i| i.name.starts_with(&format!("{prefix}.")))
+        })
+}
+
+/// The role of an actor, or `None` when Den Dash doesn't know them (which denies everything).
+fn role(store: &Store, actor: &Actor) -> Result<Option<String>, StoreError> {
+    Ok(match actor {
+        Actor::Admin => Some("adult".into()),
+        Actor::Person(id) => store.person(id)?.map(|p| p.role),
+    })
+}
+
+/// Whether `actor` may request `intent`. A role's stored grants replace its defaults; a person's
+/// own grants add to their role's. Unknown actors and unknown intents are never allowed.
+pub fn allowed(store: &Store, actor: &Actor, intent: &str) -> Result<bool, StoreError> {
+    if find(intent).is_none() {
+        return Ok(false);
+    }
+    let Some(role) = role(store, actor)? else {
+        return Ok(false);
+    };
+    let stored_role = store.grants(&format!("role:{role}"))?;
+    let mut patterns: Vec<String> = if stored_role.is_empty() && !store.role_grants_set(&role)? {
+        default_grants(&role)
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    } else {
+        stored_role
+    };
+    if let Actor::Person(id) = actor {
+        patterns.extend(store.grants(&format!("person:{id}"))?);
+    }
+    Ok(patterns.iter().any(|p| pattern_matches(p, intent)))
+}
+
+/// Only an adult can confirm a sensitive intent: an adult person, or the admin.
+pub fn may_confirm(store: &Store, actor: &Actor) -> Result<bool, StoreError> {
+    Ok(role(store, actor)?.as_deref() == Some("adult"))
+}
+
+/// Carries out an intent once it may run. Capability intents go to the provider of a binding.
+pub trait Executor: Send + Sync {
+    fn execute(
+        &self,
+        reg: &Registry,
+        binding: Option<&Binding>,
+        intent: &Intent,
+        params: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String>;
+}
+
+/// The executor the server uses: capability intents go to the binding's provider. The providers
+/// available so far serve data only (static integrations), so they decline; integrations that act
+/// arrive with milestone 1 step 5.
+pub struct Providers;
+
+impl Executor for Providers {
+    fn execute(
+        &self,
+        reg: &Registry,
+        binding: Option<&Binding>,
+        intent: &Intent,
+        _params: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let Some(b) = binding else {
+            return Err(format!("{} needs a binding", intent.name));
+        };
+        match reg.integration(&b.provider) {
+            None => Err(format!("provider {} is not installed", b.provider)),
+            Some(_) => Err(format!("{} takes no actions yet", b.provider)),
+        }
+    }
+}
+
+/// What a request came to.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum Outcome {
+    /// Carried out.
+    Executed { result: serde_json::Value },
+    /// Carried out, but the provider failed.
+    Failed { error: String },
+    /// Sensitive: waiting for an adult to confirm proposal `id`.
+    Proposed { id: String, expires_at: i64 },
+    /// Not allowed, or not valid.
+    Denied { reason: String },
+}
+
+/// A request for an intent.
+pub struct Request<'a> {
+    pub actor: &'a Actor,
+    pub intent: &'a str,
+    /// For a capability intent, the binding whose provider carries it out; else the capability's
+    /// default binding.
+    pub binding: Option<&'a str>,
+    pub params: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Check the parameters against the intent's: exactly those keys, each of its kind.
+fn check_params(
+    i: &Intent,
+    params: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    for k in params.keys() {
+        if !i.params.iter().any(|(p, _)| p == k) {
+            return Err(format!("{} takes no parameter {k}", i.name));
+        }
+    }
+    for (p, kind) in &i.params {
+        let v = params
+            .get(p)
+            .ok_or_else(|| format!("{} needs {p}", i.name))?;
+        let ok = match kind.as_str() {
+            "id" => v
+                .as_str()
+                .is_some_and(|s| !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control)),
+            "text" => v.as_str().is_some_and(|s| {
+                !s.trim().is_empty() && s.chars().count() <= 500 && !s.contains(char::is_control)
+            }),
+            "number" => v.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0),
+            "0-100" => v.as_u64().is_some_and(|n| n <= 100),
+            _ => false,
+        };
+        if !ok {
+            return Err(format!("{}: {p} must be {kind}", i.name));
+        }
+    }
+    Ok(())
+}
+
+/// Request an intent. Never executes a sensitive one: that becomes a proposal.
+pub fn request(
+    store: &Store,
+    reg: &Registry,
+    exec: &dyn Executor,
+    r: Request<'_>,
+) -> Result<Outcome, StoreError> {
+    let who = r.actor.log_name();
+    let deny = |reason: String| -> Result<Outcome, StoreError> {
+        store.log(
+            &who,
+            "intent.denied",
+            r.intent,
+            &serde_json::json!({ "reason": reason }),
+        )?;
+        Ok(Outcome::Denied { reason })
+    };
+    let Some(i) = find(r.intent) else {
+        return deny("no such intent".into());
+    };
+    if !allowed(store, r.actor, &i.name)? {
+        return deny("not granted".into());
+    }
+    if let Err(e) = check_params(&i, &r.params) {
+        return deny(e);
+    }
+    let binding = match binding_for(store, &i, r.binding)? {
+        Ok(b) => b,
+        Err(e) => return deny(e),
+    };
+    if is_sensitive(store, &i)? {
+        let id = crate::settings::new_token()[..32].to_string();
+        let expires_at = store.add_proposal(
+            &id,
+            &i.name,
+            binding.as_ref().map(|b| b.id.as_str()),
+            &r.params,
+            &who,
+            PROPOSAL_TTL_SECS,
+        )?;
+        return Ok(Outcome::Proposed { id, expires_at });
+    }
+    run(
+        store,
+        reg,
+        exec,
+        &who,
+        &i,
+        binding.as_ref(),
+        &r.params,
+        None,
+    )
+}
+
+fn binding_for(
+    store: &Store,
+    i: &Intent,
+    named: Option<&str>,
+) -> Result<Result<Option<Binding>, String>, StoreError> {
+    let Some(cap) = i.capability else {
+        return Ok(Ok(None));
+    };
+    let b = match named {
+        Some(id) => store.binding(id)?.filter(|b| b.capability == cap),
+        None => store.default_binding(cap)?,
+    };
+    Ok(match b {
+        Some(b) => Ok(Some(b)),
+        None => Err(format!("no {cap} binding to carry out {}", i.name)),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run(
+    store: &Store,
+    reg: &Registry,
+    exec: &dyn Executor,
+    who: &str,
+    i: &Intent,
+    binding: Option<&Binding>,
+    params: &serde_json::Map<String, serde_json::Value>,
+    proposal: Option<&str>,
+) -> Result<Outcome, StoreError> {
+    let result = exec.execute(reg, binding, i, params);
+    let detail = |outcome: &str, extra: serde_json::Value| {
+        serde_json::json!({
+            "outcome": outcome,
+            "binding": binding.map(|b| b.id.as_str()),
+            "proposal": proposal,
+            "detail": extra,
+        })
+    };
+    Ok(match result {
+        Ok(v) => {
+            store.log(
+                who,
+                "intent.executed",
+                &i.name,
+                &detail("executed", serde_json::Value::Null),
+            )?;
+            Outcome::Executed { result: v }
+        }
+        Err(e) => {
+            store.log(
+                who,
+                "intent.failed",
+                &i.name,
+                &detail("failed", serde_json::json!(e)),
+            )?;
+            Outcome::Failed { error: e }
+        }
+    })
+}
+
+/// An adult's answer to a proposal.
+pub fn decide(
+    store: &Store,
+    reg: &Registry,
+    exec: &dyn Executor,
+    actor: &Actor,
+    proposal: &str,
+    confirm: bool,
+) -> Result<Outcome, StoreError> {
+    let who = actor.log_name();
+    let refuse = |reason: &str| -> Result<Outcome, StoreError> {
+        store.log(
+            &who,
+            "intent.decision_refused",
+            proposal,
+            &serde_json::json!({ "reason": reason }),
+        )?;
+        Ok(Outcome::Denied {
+            reason: reason.to_string(),
+        })
+    };
+    if !may_confirm(store, actor)? {
+        return refuse("only an adult can confirm or decline");
+    }
+    let waiting = store
+        .waiting_proposals()?
+        .into_iter()
+        .find(|p| p.id == proposal);
+    let Some(i) = waiting.as_ref().and_then(|p| find(&p.intent)) else {
+        return refuse("no such waiting proposal (decided, expired or unknown)");
+    };
+    // The confirming adult must be allowed the intent themselves; checked before the proposal is
+    // claimed, so a refusal leaves it waiting for an adult who is.
+    if confirm && !allowed(store, actor, &i.name)? {
+        return refuse("the confirming adult is not granted this intent");
+    }
+    // Claimed atomically: a proposal is decided once, and only while it is waiting.
+    let Some(p) = store.claim_proposal(proposal, confirm, &who)? else {
+        return refuse("no such waiting proposal (decided, expired or unknown)");
+    };
+    if !confirm {
+        return Ok(Outcome::Denied {
+            reason: "declined".into(),
+        });
+    }
+    let binding = match &p.binding {
+        Some(id) => store.binding(id)?,
+        None => None,
+    };
+    if i.capability.is_some() && binding.is_none() {
+        return refuse("the proposal's binding is gone");
+    }
+    run(
+        store,
+        reg,
+        exec,
+        &who,
+        &i,
+        binding.as_ref(),
+        &p.params,
+        Some(proposal),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_capability_action_is_an_intent_and_the_core_ones_are_sensitive() {
+        let names: Vec<String> = all().into_iter().map(|i| i.name).collect();
+        assert!(names.contains(&"lights.turn_on".to_string()));
+        assert!(names.contains(&"tasks.remove_item".to_string()));
+        assert!(find("tasks.remove_item").unwrap().default_sensitive);
+        assert!(!find("lights.turn_on").unwrap().default_sensitive);
+        for i in all().into_iter().filter(|i| i.capability.is_none()) {
+            assert!(i.default_sensitive, "{} is a core change", i.name);
+        }
+        let mut sorted = names.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), names.len(), "names are unique");
+    }
+
+    #[test]
+    fn patterns_match_whole_segments() {
+        assert!(pattern_matches("*", "lights.turn_on"));
+        assert!(pattern_matches("lights.*", "lights.turn_on"));
+        assert!(!pattern_matches("light.*", "lights.turn_on"));
+        assert!(!pattern_matches("lights.turn", "lights.turn_on"));
+        assert!(pattern_matches("tasks.add_item", "tasks.add_item"));
+        assert!(
+            valid_pattern("*") && valid_pattern("media_player.*") && valid_pattern("settings.bind")
+        );
+        assert!(
+            !valid_pattern("doors.*") && !valid_pattern("lights.explode") && !valid_pattern("")
+        );
+    }
+}

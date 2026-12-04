@@ -1,0 +1,442 @@
+//! Intents (D44): named, granted (failing closed), sensitive ones held for an adult, all logged.
+
+use den_dash::capability::Binding;
+use den_dash::intent::{self, Actor, Executor, Intent, Outcome, Request};
+use den_dash::pack::Registry;
+use den_dash::store::Store;
+use den_dash::{fixture, samples, settings};
+use serde_json::{Map, Value, json};
+use std::sync::Mutex;
+
+/// Records what it was asked to execute, and succeeds.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<String>>);
+
+impl Executor for Recorder {
+    fn execute(
+        &self,
+        _reg: &Registry,
+        binding: Option<&Binding>,
+        i: &Intent,
+        params: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        self.0.lock().unwrap().push(format!(
+            "{} via {} {}",
+            i.name,
+            binding.map(|b| b.id.as_str()).unwrap_or("-"),
+            Value::Object(params.clone())
+        ));
+        Ok(json!({ "ok": true }))
+    }
+}
+
+impl Recorder {
+    fn ran(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// The sample household (ada and rowan adults, juniper and pip children, teo a guest,
+/// house-helper an agent), bound to the sample data.
+fn household() -> Store {
+    let s = Store::open_in_memory().unwrap();
+    s.install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    settings::bind_samples(&s, "test").unwrap();
+    s
+}
+
+fn params(v: Value) -> Map<String, Value> {
+    v.as_object().unwrap().clone()
+}
+
+fn ask(s: &Store, exec: &Recorder, actor: &Actor, intent: &str, p: Value) -> Outcome {
+    intent::request(
+        s,
+        &Registry::builtin_only(),
+        exec,
+        Request {
+            actor,
+            intent,
+            binding: None,
+            params: params(p),
+        },
+    )
+    .unwrap()
+}
+
+fn person(id: &str) -> Actor {
+    Actor::Person(id.into())
+}
+
+fn denied(o: &Outcome) -> &str {
+    match o {
+        Outcome::Denied { reason } => reason,
+        other => panic!("expected a denial, got {other:?}"),
+    }
+}
+
+fn last_actions(s: &Store, n: u32) -> Vec<(String, String, String)> {
+    s.recent_events(n)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.actor, e.action, e.subject))
+        .collect()
+}
+
+#[test]
+fn a_granted_everyday_intent_runs_and_is_logged() {
+    let s = household();
+    let exec = Recorder::default();
+    let o = ask(
+        &s,
+        &exec,
+        &person("juniper"),
+        "lights.turn_on",
+        json!({ "light": "sofa-lamp" }),
+    );
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    assert_eq!(
+        exec.ran(),
+        [r#"lights.turn_on via sample-lights {"light":"sofa-lamp"}"#]
+    );
+    assert_eq!(
+        last_actions(&s, 1)[0],
+        (
+            "person:juniper".into(),
+            "intent.executed".into(),
+            "lights.turn_on".into()
+        )
+    );
+}
+
+#[test]
+fn grants_fail_closed() {
+    let s = household();
+    let exec = Recorder::default();
+    let light = json!({ "light": "sofa-lamp" });
+    // An actor Den Dash doesn't know.
+    assert_eq!(
+        denied(&ask(
+            &s,
+            &exec,
+            &person("stranger"),
+            "lights.turn_on",
+            light.clone()
+        )),
+        "not granted"
+    );
+    // A service actor (an agent) has nothing until granted.
+    assert_eq!(
+        denied(&ask(
+            &s,
+            &exec,
+            &person("house-helper"),
+            "lights.turn_on",
+            light.clone()
+        )),
+        "not granted"
+    );
+    // A guest may use the lights but not the task lists.
+    assert!(matches!(
+        ask(&s, &exec, &person("teo"), "lights.turn_on", light.clone()),
+        Outcome::Executed { .. }
+    ));
+    assert_eq!(
+        denied(&ask(
+            &s,
+            &exec,
+            &person("teo"),
+            "tasks.add_item",
+            json!({ "list": "groceries", "text": "Tea" })
+        )),
+        "not granted"
+    );
+    // A child may not change settings, and an unknown intent is refused for everyone.
+    assert_eq!(
+        denied(&ask(
+            &s,
+            &exec,
+            &person("pip"),
+            "settings.bind",
+            json!({ "binding": "x" })
+        )),
+        "not granted"
+    );
+    assert_eq!(
+        denied(&ask(&s, &exec, &Actor::Admin, "doors.open", json!({}))),
+        "no such intent"
+    );
+    // Nothing of these ran, and every denial is in the log.
+    assert_eq!(exec.ran().len(), 1, "only the guest's light ran");
+    let denials = s
+        .recent_events(10)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.action == "intent.denied")
+        .count();
+    assert_eq!(denials, 5);
+}
+
+#[test]
+fn stored_grants_replace_a_roles_defaults_and_add_to_a_person() {
+    let s = household();
+    let exec = Recorder::default();
+    let light = json!({ "light": "sofa-lamp" });
+    // An empty set for children means nothing at all, not the defaults.
+    s.set_grants("role:child", &[], "admin").unwrap();
+    assert_eq!(
+        denied(&ask(
+            &s,
+            &exec,
+            &person("pip"),
+            "lights.turn_on",
+            light.clone()
+        )),
+        "not granted"
+    );
+    // A person's own grant adds to their role's.
+    s.set_grants("person:pip", &["lights.turn_on".into()], "admin")
+        .unwrap();
+    assert!(matches!(
+        ask(&s, &exec, &person("pip"), "lights.turn_on", light.clone()),
+        Outcome::Executed { .. }
+    ));
+    assert_eq!(
+        denied(&ask(&s, &exec, &person("pip"), "lights.turn_off", light)),
+        "not granted"
+    );
+    // The agent, granted the timers.
+    s.set_grants("person:house-helper", &["timers.*".into()], "admin")
+        .unwrap();
+    let o = ask(
+        &s,
+        &exec,
+        &person("house-helper"),
+        "timers.start",
+        json!({ "name": "Tea", "seconds": 180 }),
+    );
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+}
+
+#[test]
+fn parameters_are_checked() {
+    let s = household();
+    let exec = Recorder::default();
+    let a = person("ada");
+    for (p, needle) in [
+        (json!({}), "needs light"),
+        (json!({ "light": "" }), "must be id"),
+        (
+            json!({ "light": "a", "colour": "red" }),
+            "no parameter colour",
+        ),
+        (json!({ "light": 3 }), "must be id"),
+    ] {
+        assert!(
+            denied(&ask(&s, &exec, &a, "lights.turn_on", p.clone())).contains(needle),
+            "{p}"
+        );
+    }
+    assert!(
+        denied(&ask(
+            &s,
+            &exec,
+            &a,
+            "lights.set_brightness",
+            json!({ "light": "a", "brightness": 101 })
+        ))
+        .contains("0-100")
+    );
+    assert!(exec.ran().is_empty());
+}
+
+#[test]
+fn a_sensitive_intent_waits_for_an_adult_and_runs_once() {
+    let s = household();
+    let exec = Recorder::default();
+    let remove = json!({ "list": "groceries", "item": "g1" });
+    // Deletions are sensitive (D44): a request, here from a child granted the task lists, is only
+    // a proposal.
+    s.set_grants("role:child", &["tasks.*".into()], "admin")
+        .unwrap();
+    let Outcome::Proposed { id, .. } =
+        ask(&s, &exec, &person("juniper"), "tasks.remove_item", remove)
+    else {
+        panic!("a deletion must be proposed");
+    };
+    assert!(exec.ran().is_empty(), "nothing ran on the request");
+    assert_eq!(s.waiting_proposals().unwrap().len(), 1);
+
+    let reg = Registry::builtin_only();
+    // A child can't confirm, not even their own proposal; nor can a guest or an agent.
+    for who in ["juniper", "pip", "teo", "house-helper", "stranger"] {
+        let o = intent::decide(&s, &reg, &exec, &person(who), &id, true).unwrap();
+        assert!(denied(&o).contains("only an adult"), "{who}");
+    }
+    assert!(exec.ran().is_empty());
+
+    // An adult confirms: it runs, once.
+    let o = intent::decide(&s, &reg, &exec, &person("ada"), &id, true).unwrap();
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    assert_eq!(exec.ran().len(), 1);
+    // A second confirmation (a replay, or a second adult) finds nothing waiting.
+    let o = intent::decide(&s, &reg, &exec, &person("rowan"), &id, true).unwrap();
+    assert!(denied(&o).contains("no such waiting proposal"));
+    assert_eq!(exec.ran().len(), 1);
+
+    // The log tells the whole story, with each actor.
+    let log: Vec<(String, String)> = s
+        .recent_events(20)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .filter(|e| e.action.starts_with("intent."))
+        .map(|e| (e.actor, e.action))
+        .collect();
+    assert!(log.contains(&("person:juniper".into(), "intent.proposed".into())));
+    assert!(log.contains(&("person:ada".into(), "intent.confirmed".into())));
+    assert!(log.contains(&("person:ada".into(), "intent.executed".into())));
+    assert!(log.contains(&("person:pip".into(), "intent.decision_refused".into())));
+}
+
+#[test]
+fn an_adult_without_the_grant_cannot_confirm_and_the_proposal_keeps_waiting() {
+    let s = household();
+    let exec = Recorder::default();
+    let reg = Registry::builtin_only();
+    let Outcome::Proposed { id, .. } = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "tasks.remove_item",
+        json!({ "list": "groceries", "item": "g1" }),
+    ) else {
+        panic!()
+    };
+    // Rowan is an adult, but this install's adults may only use the lights.
+    s.set_grants("role:adult", &["lights.*".into()], "admin")
+        .unwrap();
+    s.set_grants("person:ada", &["tasks.*".into()], "admin")
+        .unwrap();
+    let o = intent::decide(&s, &reg, &exec, &person("rowan"), &id, true).unwrap();
+    assert!(denied(&o).contains("not granted"), "{o:?}");
+    assert_eq!(s.waiting_proposals().unwrap().len(), 1, "still waiting");
+    // Ada, who is granted it, can confirm in a later request.
+    let o = intent::decide(&s, &reg, &exec, &person("ada"), &id, true).unwrap();
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    assert_eq!(exec.ran().len(), 1);
+}
+
+#[test]
+fn a_declined_or_expired_proposal_never_runs() {
+    let s = household();
+    let exec = Recorder::default();
+    let reg = Registry::builtin_only();
+    let remove = json!({ "list": "chores", "item": "c1" });
+    let Outcome::Proposed { id, .. } = ask(
+        &s,
+        &exec,
+        &person("rowan"),
+        "tasks.remove_item",
+        remove.clone(),
+    ) else {
+        panic!()
+    };
+    let o = intent::decide(&s, &reg, &exec, &person("ada"), &id, false).unwrap();
+    assert_eq!(denied(&o), "declined");
+    let o = intent::decide(&s, &reg, &exec, &person("ada"), &id, true).unwrap();
+    assert!(
+        denied(&o).contains("no such waiting proposal"),
+        "a declined proposal can't be confirmed later"
+    );
+
+    // An expired proposal can't be confirmed either.
+    s.add_proposal(
+        "expired0",
+        "tasks.remove_item",
+        Some("sample-tasks"),
+        &params(remove),
+        "person:rowan",
+        -1,
+    )
+    .unwrap();
+    let o = intent::decide(&s, &reg, &exec, &person("ada"), "expired0", true).unwrap();
+    assert!(denied(&o).contains("no such waiting proposal"));
+    assert!(s.waiting_proposals().unwrap().is_empty());
+    assert!(exec.ran().is_empty());
+}
+
+#[test]
+fn an_admin_can_move_an_intent_either_way() {
+    let s = household();
+    let exec = Recorder::default();
+    // Lights become sensitive: a child's request now waits.
+    s.set_intent_sensitivity("lights.turn_on", Some(true), "admin")
+        .unwrap();
+    let o = ask(
+        &s,
+        &exec,
+        &person("pip"),
+        "lights.turn_on",
+        json!({ "light": "sofa-lamp" }),
+    );
+    assert!(matches!(o, Outcome::Proposed { .. }), "{o:?}");
+    // Removing a grocery item becomes everyday: an adult's request runs at once.
+    s.set_intent_sensitivity("tasks.remove_item", Some(false), "admin")
+        .unwrap();
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "tasks.remove_item",
+        json!({ "list": "groceries", "item": "g1" }),
+    );
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    // Back to the D44 default.
+    s.set_intent_sensitivity("tasks.remove_item", None, "admin")
+        .unwrap();
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "tasks.remove_item",
+        json!({ "list": "groceries", "item": "g2" }),
+    );
+    assert!(matches!(o, Outcome::Proposed { .. }), "{o:?}");
+}
+
+#[test]
+fn an_intent_needs_a_binding_and_the_real_providers_take_no_actions_yet() {
+    let s = Store::open_in_memory().unwrap();
+    s.install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    let exec = Recorder::default();
+    // Nothing bound: refused before anything runs.
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "lights.turn_on",
+        json!({ "light": "x" }),
+    );
+    assert!(denied(&o).contains("no lights binding"));
+    // Bound to the sample data, through the server's own executor: the static provider declines.
+    settings::bind_samples(&s, "test").unwrap();
+    let o = intent::request(
+        &s,
+        &Registry::builtin_only(),
+        &intent::Providers,
+        Request {
+            actor: &person("ada"),
+            intent: "lights.turn_on",
+            binding: None,
+            params: params(json!({ "light": "x" })),
+        },
+    )
+    .unwrap();
+    match o {
+        Outcome::Failed { error } => assert!(error.contains("takes no actions"), "{error}"),
+        other => panic!("{other:?}"),
+    }
+}

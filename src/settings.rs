@@ -62,7 +62,7 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
         .filter(|v| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-fn signed_in(st: &AppState, headers: &HeaderMap) -> Result<bool, StoreError> {
+pub(crate) fn signed_in(st: &AppState, headers: &HeaderMap) -> Result<bool, StoreError> {
     match session_token(headers) {
         Some(t) => st.store.admin_session_valid(&t),
         None => Ok(false),
@@ -93,7 +93,7 @@ fn cookie(headers: &HeaderMap, value: &str, max_age: i64) -> String {
 /// this host. A request that names no origin at all is accepted on purpose: browsers send `Origin`
 /// on every form `POST`, so such a request comes from a non-browser client, and the session cookie
 /// is `SameSite=Strict`, so a cross-site page can't make a browser send it anyway.
-fn same_origin(headers: &HeaderMap) -> bool {
+pub(crate) fn same_origin(headers: &HeaderMap) -> bool {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
     let origin = headers
         .get(header::ORIGIN)
@@ -110,7 +110,7 @@ fn same_origin(headers: &HeaderMap) -> bool {
 }
 
 /// The guard every settings handler starts with: `Err` is the response to send instead.
-fn admin(st: &AppState, headers: &HeaderMap, change: bool) -> Result<(), Response> {
+pub(crate) fn admin(st: &AppState, headers: &HeaderMap, change: bool) -> Result<(), Response> {
     if change && !same_origin(headers) {
         return Err((StatusCode::FORBIDDEN, "cross-site request refused\n").into_response());
     }
@@ -242,7 +242,8 @@ async fn settings_page(
     let reg = st.registry()?;
     let bindings = st.store.bindings()?;
     let mut body = String::from(
-        "<h1>Settings</h1><form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>\
+        "<h1>Settings</h1><p><a href=\"/settings/intents\">Intents: proposals, grants and sensitivity</a></p>\
+         <form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>\
          <h2>Capabilities</h2><p class=\"muted\">A card asks for a capability, such as a calendar. \
          Bind each capability to a provider here; a card uses the default binding unless its \
          settings name another.</p>",
