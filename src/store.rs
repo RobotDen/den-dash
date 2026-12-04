@@ -1395,6 +1395,29 @@ impl Store {
         )?)
     }
 
+    /// How far a new install has come: whether the admin has ever signed in, how many screens are
+    /// paired, and how many bindings reach a real service (the sample data doesn't count).
+    pub fn first_steps(&self) -> Result<FirstSteps> {
+        let conn = self.conn();
+        let admin = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE action = 'admin.signed_in') \
+             OR EXISTS (SELECT 1 FROM admin_sessions)",
+            [],
+            |r| r.get(0),
+        )?;
+        let paired = conn.query_row("SELECT COUNT(*) FROM display_devices", [], |r| r.get(0))?;
+        let bound = conn.query_row(
+            "SELECT COUNT(*) FROM bindings WHERE provider NOT LIKE 'sample-data/%'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(FirstSteps {
+            admin,
+            paired,
+            bound,
+        })
+    }
+
     /// Forget every screen paired with `display` (and its waiting codes).
     /// How many pairing codes `display` has waiting (not expired).
     pub fn waiting_pairings(&self, display: &str) -> Result<i64> {
@@ -1704,6 +1727,25 @@ fn sha256_hex(s: &str) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+/// How far a new install has come ([`Store::first_steps`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstSteps {
+    /// The admin has signed in at least once.
+    pub admin: bool,
+    /// Screens paired with any display.
+    pub paired: i64,
+    /// Bindings to a real service, not the sample data.
+    pub bound: i64,
+}
+
+impl FirstSteps {
+    /// Set up: the admin has signed in, and a screen is paired or a service is connected. Until
+    /// then the landing page shows the next steps.
+    pub fn done(&self) -> bool {
+        self.admin && (self.paired > 0 || self.bound > 0)
+    }
 }
 
 fn now_unix() -> i64 {
@@ -2124,5 +2166,51 @@ mod tests {
             actions,
             ["theme.chosen", "pack.installed", "pack.installed"]
         );
+    }
+
+    #[test]
+    fn a_new_install_is_set_up_once_the_admin_has_signed_in_and_a_service_or_screen_is_there() {
+        let s = Store::open_in_memory().unwrap();
+        let none = FirstSteps {
+            admin: false,
+            paired: 0,
+            bound: 0,
+        };
+        assert_eq!(s.first_steps().unwrap(), none);
+        assert!(!none.done());
+        // Each half alone is not enough.
+        assert!(!FirstSteps { bound: 1, ..none }.done());
+        assert!(!FirstSteps { paired: 1, ..none }.done());
+        assert!(
+            !FirstSteps {
+                admin: true,
+                ..none
+            }
+            .done()
+        );
+        assert!(
+            FirstSteps {
+                admin: true,
+                bound: 1,
+                ..none
+            }
+            .done()
+        );
+        assert!(
+            FirstSteps {
+                admin: true,
+                paired: 2,
+                ..none
+            }
+            .done()
+        );
+
+        // An admin code used once counts after its session has gone.
+        s.add_admin_code("code-1", 60).unwrap();
+        assert!(s.use_admin_code("code-1").unwrap());
+        assert!(s.first_steps().unwrap().admin);
+        // The sample data the setup page binds is not a service.
+        crate::settings::bind_samples(&s, "test").unwrap();
+        assert_eq!(s.first_steps().unwrap().bound, 0);
     }
 }

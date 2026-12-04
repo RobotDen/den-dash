@@ -209,7 +209,10 @@ async fn readyz(State(st): State<Arc<AppState>>) -> Response {
 
 // --- pages --------------------------------------------------------------------------------------
 
-async fn index(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
+async fn index(
+    State(st): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, AppError> {
     if !st.store.is_set_up()? {
         return Ok(Redirect::to("/setup").into_response());
     }
@@ -218,6 +221,13 @@ async fn index(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
         .install_name()?
         .unwrap_or_else(|| "Den Dash".into());
     let mut body = format!("<h1>{}</h1>", esc(&name));
+    let steps = st.store.first_steps()?;
+    if !steps.done() {
+        body.push_str(&next_steps(
+            steps,
+            crate::settings::signed_in(&st, &headers)?,
+        ));
+    }
     let displays = st.store.displays()?;
     if displays.is_empty() {
         body.push_str("<p>No displays yet.</p>");
@@ -249,6 +259,56 @@ async fn index(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
     }
     body.push_str("</ul>");
     Ok(Html(page(st.registry()?.as_ref(), &name, &body)).into_response())
+}
+
+/// Where the install guide says how to get an admin code.
+pub const ADMIN_CODE_DOC: &str =
+    "https://github.com/RobotDen/den-dash/blob/main/docs/install.md#getting-an-admin-code";
+
+/// What to do next on a new install, until [`crate::store::FirstSteps::done`]: get an admin code,
+/// sign in and pair a screen, connect a service. A step already done is marked so; the one to
+/// do now has the large button.
+fn next_steps(steps: crate::store::FirstSteps, signed_in: bool) -> String {
+    let admin = steps.admin || signed_in;
+    let list = [
+        (
+            admin,
+            format!(
+                "<span><strong>Get an admin code</strong> on the machine Den Dash runs on.</span>\
+                 <a class=\"step-action\" href=\"{ADMIN_CODE_DOC}\">How</a>"
+            ),
+        ),
+        (
+            admin && steps.paired > 0,
+            "<span><strong>Sign in, then pair this screen:</strong> open a display here, and enter \
+             the code it shows under Settings, Displays.</span>\
+             <a class=\"step-action\" href=\"/admin\">Sign in</a>"
+                .to_string(),
+        ),
+        (
+            steps.bound > 0,
+            "<span><strong>Connect Home Assistant</strong> and your other services.</span>\
+             <a class=\"step-action\" href=\"/settings\">Settings</a>"
+                .to_string(),
+        ),
+    ];
+    let now = list.iter().position(|(done, _)| !done);
+    let mut out = String::from(
+        "<section class=\"next-steps card\" aria-labelledby=\"next-steps\">\
+         <h2 id=\"next-steps\">Next steps</h2><ol>",
+    );
+    for (i, (done, text)) in list.iter().enumerate() {
+        let class = if *done {
+            "done"
+        } else if Some(i) == now {
+            "now"
+        } else {
+            "later"
+        };
+        let _ = write!(out, "<li class=\"{class}\">{text}</li>");
+    }
+    out.push_str("</ol></section>");
+    out
 }
 
 async fn setup_page(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
@@ -869,6 +929,15 @@ const STYLE: &str = "body{font-family:var(--dd-font-body);margin:0;padding:1rem;
     .v-title{font-family:var(--dd-font-display);font-weight:600;font-size:1.15rem}.v-caption{color:var(--dd-muted);font-size:.9rem}\
     .v-list{margin:0;padding-left:1.1rem}\
     .v-image{display:block;width:100%;height:100%;object-fit:cover;border-radius:var(--dd-radius)}.v-image.v-contain{object-fit:contain}\
+    .next-steps{margin-bottom:var(--dd-gap)}.next-steps h2{margin:0 0 .5rem}\
+    .next-steps ol{margin:0;padding:0;list-style:none;counter-reset:step;display:grid;gap:.5rem}\
+    .next-steps li{counter-increment:step;display:flex;gap:.75rem;align-items:center;justify-content:space-between;flex-wrap:wrap}\
+    .next-steps li::before{content:counter(step);font-family:var(--dd-font-display);font-weight:600;min-width:1.5rem}\
+    .next-steps li>span{flex:1 1 16rem}.next-steps li.done{color:var(--dd-muted)}.next-steps li.done::before{content:\"\\2713\"}\
+    .step-action{display:inline-flex;align-items:center;justify-content:center;min-height:48px;min-width:48px;padding:0 1rem;\
+    border-radius:var(--dd-radius);border:1px solid var(--dd-border);text-decoration:none}\
+    .next-steps li.now .step-action{background:var(--dd-accent);color:var(--dd-on-accent);border-color:var(--dd-accent)}\
+    .next-steps li.done .step-action{display:none}\
     .pair-code{font-family:var(--dd-font-display);font-size:clamp(2.5rem,12vw,7rem);letter-spacing:.08em;margin:2rem 0;font-variant-numeric:tabular-nums}";
 
 fn head(reg: &Registry, title: &str, extra: &str) -> String {
