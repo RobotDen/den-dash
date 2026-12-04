@@ -890,6 +890,35 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_counts_the_entries_shown_not_the_ones_a_when_skips() {
+        let tpl = t(r#"
+            [view]
+            type = "list"
+            each = "list.items"
+            limit = 2
+            empty = "None in {{ settings.group }}"
+            item = { type = "text", when = "item.group == settings.group", text = "{{ item.text }}" }
+        "#);
+        let items: Vec<_> = (0..6)
+            .map(|i| json!({ "text": format!("x{i}"), "group": if i < 4 { "a" } else { "b" } }))
+            .collect();
+        let shown = |group: &str| match tpl
+            .render(&json!({ "list": { "items": items }, "settings": { "group": group } }))
+        {
+            View::List { items } => items.len(),
+            View::Text { text, .. } => {
+                assert_eq!(text, format!("None in {group}"));
+                0
+            }
+            other => panic!("{other:?}"),
+        };
+        // Group b's two entries come after four skipped ones, and the limit still lets both show.
+        assert_eq!(shown("a"), 2);
+        assert_eq!(shown("b"), 2);
+        assert_eq!(shown("c"), 0);
+    }
+
+    #[test]
     fn an_empty_list_shows_its_empty_text_and_missing_values_render_empty() {
         let tpl = t(r#"
             [view]
