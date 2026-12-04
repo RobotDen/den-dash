@@ -152,16 +152,17 @@ fn grants_fail_closed() {
         )),
         "not granted"
     );
-    // A child may not change settings, and an unknown intent is refused for everyone.
-    assert_eq!(
+    // A child may not change settings (nobody may through this path; see below), and an unknown
+    // intent is refused for everyone.
+    assert!(
         denied(&ask(
             &s,
             &exec,
             &person("pip"),
             "settings.bind",
             json!({ "binding": "x" })
-        )),
-        "not granted"
+        ))
+        .contains("made on the settings pages")
     );
     assert_eq!(
         denied(&ask(&s, &exec, &Actor::Admin, "doors.open", json!({}))),
@@ -439,4 +440,82 @@ fn an_intent_needs_a_binding_and_the_real_providers_take_no_actions_yet() {
         Outcome::Failed { error } => assert!(error.contains("takes no actions"), "{error}"),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn the_cores_own_changes_are_refused_here_not_proposed_and_left_to_fail() {
+    let s = household();
+    let exec = Recorder::default();
+    for (actor, name) in [
+        (person("ada"), "grants.change"),
+        (Actor::Admin, "settings.bind"),
+        (person("ada"), "plugins.install"),
+    ] {
+        let p = match name {
+            "grants.change" => json!({ "subject": "role:child", "intent": "*" }),
+            "plugins.install" => json!({ "url": "https://example.com/p", "commit": "0" }),
+            _ => json!({ "binding": "x" }),
+        };
+        let o = ask(&s, &exec, &actor, name, p);
+        assert!(
+            denied(&o).contains("made on the settings pages"),
+            "{name}: {o:?}"
+        );
+    }
+    assert!(s.waiting_proposals().unwrap().is_empty());
+    assert!(exec.ran().is_empty());
+}
+
+#[test]
+fn what_a_requester_can_write_in_the_log_is_bounded() {
+    let s = household();
+    let exec = Recorder::default();
+    let long = "x".repeat(5000);
+    denied(&ask(&s, &exec, &person("ada"), &long, json!({})));
+    let key = format!("k{long}");
+    denied(&ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "lights.turn_on",
+        json!({ "light": "a", key: 1 }),
+    ));
+    let reg = Registry::builtin_only();
+    denied(&intent::decide(&s, &reg, &exec, &person("ada"), &long, true).unwrap());
+    for e in s.recent_events(3).unwrap() {
+        assert!(
+            e.subject.chars().count() <= 101,
+            "{} chars",
+            e.subject.chars().count()
+        );
+    }
+}
+
+#[test]
+fn a_proposal_whose_binding_is_gone_keeps_waiting() {
+    let s = household();
+    let exec = Recorder::default();
+    let reg = Registry::builtin_only();
+    let Outcome::Proposed { id, .. } = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "tasks.remove_item",
+        json!({ "list": "groceries", "item": "g1" }),
+    ) else {
+        panic!()
+    };
+    let b = s.binding("sample-tasks").unwrap().unwrap();
+    s.delete_binding("sample-tasks", "test").unwrap();
+    let o = intent::decide(&s, &reg, &exec, &person("rowan"), &id, true).unwrap();
+    assert!(denied(&o).contains("binding is gone"), "{o:?}");
+    assert_eq!(
+        s.waiting_proposals().unwrap().len(),
+        1,
+        "still waiting, not marked confirmed"
+    );
+    // Bound again, it can be confirmed.
+    s.save_binding(&b, "test").unwrap();
+    let o = intent::decide(&s, &reg, &exec, &person("rowan"), &id, true).unwrap();
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
 }

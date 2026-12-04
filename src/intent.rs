@@ -22,6 +22,18 @@ use serde::Serialize;
 /// How long a proposal waits for an adult.
 pub const PROPOSAL_TTL_SECS: i64 = 15 * 60;
 
+/// What a requester can make Den Dash write in the log is bounded: names longer than this are cut.
+const MAX_LOGGED: usize = 100;
+
+/// A requester-supplied string, cut to [`MAX_LOGGED`] characters for the log.
+fn bounded(s: &str) -> String {
+    if s.chars().count() <= MAX_LOGGED {
+        s.to_string()
+    } else {
+        s.chars().take(MAX_LOGGED).collect::<String>() + "…"
+    }
+}
+
 /// An intent Den Dash knows.
 #[derive(Debug, Clone, Serialize)]
 pub struct Intent {
@@ -253,7 +265,7 @@ fn check_params(
 ) -> Result<(), String> {
     for k in params.keys() {
         if !i.params.iter().any(|(p, _)| p == k) {
-            return Err(format!("{} takes no parameter {k}", i.name));
+            return Err(format!("{} takes no parameter {}", i.name, bounded(k)));
         }
     }
     for (p, kind) in &i.params {
@@ -290,14 +302,20 @@ pub fn request(
         store.log(
             &who,
             "intent.denied",
-            r.intent,
-            &serde_json::json!({ "reason": reason }),
+            &bounded(r.intent),
+            &serde_json::json!({ "reason": bounded(&reason) }),
         )?;
         Ok(Outcome::Denied { reason })
     };
     let Some(i) = find(r.intent) else {
         return deny("no such intent".into());
     };
+    // The core's own changes are made on the settings pages, by an adult on their own device;
+    // nothing carries them out through this path yet, so they are refused here rather than
+    // proposed and then failing.
+    if i.capability.is_none() {
+        return deny(format!("{} is made on the settings pages", i.name));
+    }
     if !allowed(store, r.actor, &i.name)? {
         return deny("not granted".into());
     }
@@ -406,7 +424,7 @@ pub fn decide(
         store.log(
             &who,
             "intent.decision_refused",
-            proposal,
+            &bounded(proposal),
             &serde_json::json!({ "reason": reason }),
         )?;
         Ok(Outcome::Denied {
@@ -423,10 +441,19 @@ pub fn decide(
     let Some(i) = waiting.as_ref().and_then(|p| find(&p.intent)) else {
         return refuse("no such waiting proposal (decided, expired or unknown)");
     };
-    // The confirming adult must be allowed the intent themselves; checked before the proposal is
-    // claimed, so a refusal leaves it waiting for an adult who is.
+    // The confirming adult must be allowed the intent themselves, and its binding must still be
+    // there; both checked before the proposal is claimed, so a refusal leaves it waiting. (The
+    // proposer's grant was checked when they proposed it and is not checked again: an adult's
+    // confirmation is what lets it run.)
     if confirm && !allowed(store, actor, &i.name)? {
         return refuse("the confirming adult is not granted this intent");
+    }
+    let binding = match waiting.as_ref().and_then(|p| p.binding.as_deref()) {
+        Some(id) => store.binding(id)?,
+        None => None,
+    };
+    if confirm && i.capability.is_some() && binding.is_none() {
+        return refuse("the proposal's binding is gone");
     }
     // Claimed atomically: a proposal is decided once, and only while it is waiting.
     let Some(p) = store.claim_proposal(proposal, confirm, &who)? else {
@@ -436,13 +463,6 @@ pub fn decide(
         return Ok(Outcome::Denied {
             reason: "declined".into(),
         });
-    }
-    let binding = match &p.binding {
-        Some(id) => store.binding(id)?,
-        None => None,
-    };
-    if i.capability.is_some() && binding.is_none() {
-        return refuse("the proposal's binding is gone");
     }
     run(
         store,

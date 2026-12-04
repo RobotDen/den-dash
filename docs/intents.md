@@ -10,7 +10,9 @@ is written to the event log with the actor. Milestone 2's agent surface (MCP) ex
 - Every capability action is an intent named `<capability>.<action>`: `lights.turn_on`, `tasks.remove_item`,
   `media_player.set_volume`, and so on (see [capabilities](capabilities.md)).
 - The core's own changes are intents too: `settings.bind`, `settings.unbind`, `grants.change`,
-  `intents.set_sensitivity`, `plugins.install` and `people.change`.
+  `intents.set_sensitivity`, `plugins.install` and `people.change`. They are listed and flagged so the agent surface
+  shows them, but for now they are made only on the settings pages: a request for one through `POST
+  /api/v0/intents` is refused, not proposed.
 
 `GET /api/v0/intents` lists them with their parameters and whether each is sensitive now.
 
@@ -50,7 +52,9 @@ When a sensitive intent is requested:
 2. An **adult** (an adult person, or the signed-in admin) who is also granted the intent confirms or declines it, in a
    separate request. The proposal is claimed atomically, so it is decided once. Children, guests, agents and unknown
    actors can't confirm, not even their own proposals.
-3. On confirmation it runs once and is logged (`intent.confirmed`, then `intent.executed` or `intent.failed`). A
+3. The proposer's grant was checked when they proposed it and isn't checked again; the adult's confirmation is what
+   lets it run. If the proposal's binding has gone, confirming is refused and the proposal keeps waiting.
+4. On confirmation it runs once and is logged (`intent.confirmed`, then `intent.executed` or `intent.failed`). A
    declined, already decided or expired proposal can't be confirmed later. Proposals expire after 15 minutes.
 
 ## Who can ask, for now
