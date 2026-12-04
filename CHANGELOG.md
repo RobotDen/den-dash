@@ -27,6 +27,8 @@ checks all three.
   pinned yet, so installed connection components stay off.
 - JSON feeds: the built-in `json-feed` pack polls an https address that answers with a capability's data as JSON,
   with an optional bearer token, so a status page can feed the command center.
+- Music Assistant: each player's state, title, artist, album and volume, live over a held WebSocket, with play,
+  pause, next, previous and volume as intents (see docs/music-assistant.md).
 - Pushing data in: `POST /api/v0/push/<binding>` takes a capability's data as JSON from any program, proven with the
   binding's push secret as a bearer token or an HMAC signature with a timestamp. The built-in `push` pack's webhook
   connector takes any capability, so a status script can feed the command center.

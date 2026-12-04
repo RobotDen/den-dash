@@ -222,7 +222,8 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
 
   Any change that loosens this must keep all three, and say so.
 
-The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistant](home-assistant.md)).
+The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistant](home-assistant.md)), as does the
+`music-assistant` pack's `server` integration ([Music Assistant](music-assistant.md)).
 
 ## Binding, on the settings page
 
