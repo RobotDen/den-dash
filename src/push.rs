@@ -118,7 +118,8 @@ fn authorized(headers: &HeaderMap, body: &[u8], secret: &str, now: i64) -> bool 
         let Some(ts) = h("x-den-timestamp").and_then(|t| t.trim().parse::<i64>().ok()) else {
             return false;
         };
-        if (now - ts).abs() > MAX_SKEW_SECS {
+        // abs_diff: any i64 a caller sends, however extreme, can't overflow here.
+        if now.abs_diff(ts) > MAX_SKEW_SECS as u64 {
             return false;
         }
         let Some(given) = sig.trim().strip_prefix("sha256=").and_then(unhex) else {
@@ -281,6 +282,17 @@ mod tests {
             SECRET,
             now
         ));
+        // Extreme timestamps never overflow, whatever the server's clock says: they are refused
+        // unless they really are within the skew (here, only when equal to the clock).
+        for ts in [i64::MIN, i64::MAX, -1] {
+            for clock in [now, i64::MIN, i64::MAX] {
+                assert_eq!(
+                    authorized(&req(ts, sign(ts, body)), body, SECRET, clock),
+                    ts == clock,
+                    "{ts} at {clock}"
+                );
+            }
+        }
         assert!(!authorized(
             &with(&[("x-den-signature", sign(now, body))]),
             body,
