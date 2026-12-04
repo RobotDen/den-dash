@@ -60,6 +60,9 @@ pub struct IntegrationEntry {
     /// one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_secret: Option<String>,
+    /// `component`: pictures the portal serves for it (see [`Media`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<Media>,
 }
 
 /// The fewest characters a connector's push secret may have: long enough that guessing it is
@@ -73,6 +76,41 @@ pub const MIN_PUSH_SECRET: usize = 32;
 pub struct Poll {
     pub settings: Vec<String>,
     pub every_secs: u64,
+    /// For a polled `local_url` setting: the paths under that address to fetch (the address
+    /// itself when empty). Other settings hold the full addresses they fetch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+}
+
+/// Pictures a component integration lists, served by the portal at `/media/<binding>/<id>`: the
+/// host fetches `path` (with `{id}` and `{size}` filled in) under the `local_url` setting's
+/// address, and passes on only raster images (`crate::art`).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Media {
+    pub setting: String,
+    pub path: String,
+    /// The sizes a card may ask for (`?size=`); the first is the default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sizes: Vec<String>,
+}
+
+/// A path under an admin-bound address that a pack may name: starts with one `/`, at most 200
+/// plain characters, no fragment, backslash, whitespace or control characters.
+pub fn plain_path(p: &str) -> bool {
+    p.starts_with('/')
+        && !p.starts_with("//")
+        && p.len() <= 200
+        && !p.contains(|c: char| c.is_whitespace() || c.is_control() || c == '#' || c == '\\')
+}
+
+/// A picture id a component may name, safe to put in a path: 1 to 100 of A-Z, a-z, 0-9, - and _.
+pub fn media_id_ok(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 100
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// A header the host adds to a component integration's fetches, from a secret setting.
@@ -310,6 +348,7 @@ impl IntegrationEntry {
                     || !self.expose_secrets.is_empty()
                     || self.auth.is_some()
                     || self.connection.is_some()
+                    || self.media.is_some()
                 {
                     return Err(format!(
                         "integration {id}: a static integration has no component and reaches no hosts"
@@ -356,6 +395,7 @@ impl IntegrationEntry {
                     || !self.expose_secrets.is_empty()
                     || self.auth.is_some()
                     || self.connection.is_some()
+                    || self.media.is_some()
                 {
                     return Err(format!(
                         "integration {id}: a connector runs elsewhere: no data, component or hosts"
@@ -414,19 +454,67 @@ impl IntegrationEntry {
             if p.settings.is_empty() {
                 return Err(format!("integration {id}: poll names no settings"));
             }
+            let mut local = false;
             for k in &p.settings {
                 match self.setting(k).map(|f| f.kind) {
                     Some(SettingKind::Url | SettingKind::Secret) => {}
+                    Some(SettingKind::LocalUrl) => local = true,
                     _ => {
                         return Err(format!(
-                            "integration {id}: poll setting {k:?} must be a declared url or secret setting"
+                            "integration {id}: poll setting {k:?} must be a declared url, secret or local_url setting"
                         ));
                     }
                 }
             }
-            if !(MIN_POLL_SECS..=MAX_POLL_SECS).contains(&p.every_secs) {
+            let all_local = p
+                .settings
+                .iter()
+                .all(|k| self.setting(k).map(|f| f.kind) == Some(SettingKind::LocalUrl));
+            let min = if all_local {
+                crate::egress::LOCAL_MIN_POLL_SECS
+            } else {
+                MIN_POLL_SECS
+            };
+            if !(min..=MAX_POLL_SECS).contains(&p.every_secs) {
                 return Err(format!(
-                    "integration {id}: poll every_secs must be {MIN_POLL_SECS} to {MAX_POLL_SECS}"
+                    "integration {id}: poll every_secs must be {min} to {MAX_POLL_SECS}"
+                ));
+            }
+            if !p.paths.is_empty() && !local {
+                return Err(format!(
+                    "integration {id}: poll paths go with a local_url setting"
+                ));
+            }
+            if p.paths.len() > 8 || !p.paths.iter().all(|x| plain_path(x)) {
+                return Err(format!(
+                    "integration {id}: poll paths: at most 8, each a plain path starting with /"
+                ));
+            }
+        }
+        if let Some(m) = &self.media {
+            if self.setting(&m.setting).map(|f| f.kind) != Some(SettingKind::LocalUrl) {
+                return Err(format!(
+                    "integration {id}: media setting {:?} must be a declared local_url setting",
+                    m.setting
+                ));
+            }
+            let sizes_ok = m.sizes.len() <= 8
+                && m.sizes.iter().all(|s| {
+                    !s.is_empty()
+                        && s.len() <= 32
+                        && s.chars().all(|c| {
+                            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'
+                        })
+                });
+            let uses_size = m.path.matches("{size}").count();
+            if !plain_path(&m.path)
+                || m.path.matches("{id}").count() != 1
+                || uses_size > 1
+                || (uses_size == 1) == m.sizes.is_empty()
+                || !sizes_ok
+            {
+                return Err(format!(
+                    "integration {id}: media path must be a plain path with {{id}} once, and {{size}} at most once with sizes (a-z, 0-9, - and _) to fill it"
                 ));
             }
         }
@@ -822,6 +910,74 @@ mod tests {
     }
 
     #[test]
+    fn local_polls_and_media_name_a_local_address_and_plain_paths() {
+        let comp = |extra: &str| {
+            format!(
+                "id = \"photos\"\nname = \"Photos\"\nprovides = [\"photos\"]\nsource = \"component\"\ncomponent = \"p.wasm\"\ncomponent_sha256 = \"{}\"\n{extra}\n\
+                 [[settings]]\nkey = \"address\"\nlabel = \"Address\"\nkind = \"local_url\"\n\
+                 [[settings]]\nkey = \"feed\"\nlabel = \"Feed\"\nkind = \"url\"\n",
+                "0".repeat(64)
+            )
+        };
+        let media = r#"media = { setting = "address", path = "/api/assets/{id}/thumbnail?size={size}", sizes = ["preview", "thumbnail"] }"#;
+        assert!(entry(&comp(&format!("poll = {{ settings = [\"address\"], paths = [\"/api/albums\"], every_secs = 15 }}\n{media}"))).is_ok());
+        for (extra, needle) in [
+            (
+                "poll = { settings = [\"address\"], paths = [\"/api/albums\"], every_secs = 5 }",
+                "every_secs must be 15",
+            ),
+            (
+                "poll = { settings = [\"feed\"], every_secs = 15 }",
+                "every_secs must be 60",
+            ),
+            (
+                "poll = { settings = [\"feed\"], paths = [\"/x\"], every_secs = 900 }",
+                "go with a local_url",
+            ),
+            (
+                "poll = { settings = [\"address\"], paths = [\"//elsewhere.example/x\"], every_secs = 900 }",
+                "plain path",
+            ),
+            (
+                "poll = { settings = [\"address\"], paths = [\"/a b\"], every_secs = 900 }",
+                "plain path",
+            ),
+            (
+                "media = { setting = \"feed\", path = \"/{id}\" }",
+                "local_url",
+            ),
+            (
+                "media = { setting = \"address\", path = \"/x\" }",
+                "{id} once",
+            ),
+            (
+                "media = { setting = \"address\", path = \"/{id}/{id}\" }",
+                "{id} once",
+            ),
+            (
+                "media = { setting = \"address\", path = \"/{id}?size={size}\" }",
+                "{id} once",
+            ),
+            (
+                "media = { setting = \"address\", path = \"/{id}\", sizes = [\"a\"] }",
+                "{id} once",
+            ),
+            (
+                "media = { setting = \"address\", path = \"/{id}?s={size}\", sizes = [\"Big One\"] }",
+                "{id} once",
+            ),
+        ] {
+            let e = entry(&comp(extra)).unwrap_err();
+            assert!(e.contains(needle), "{extra}: {e}");
+        }
+        assert!(
+            media_id_ok("a1b2c3d4-0000-4000-8000-000000000001")
+                && !media_id_ok("../x")
+                && !media_id_ok("")
+        );
+    }
+
+    #[test]
     fn integration_entries_are_checked() {
         const SHA: &str = "component_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\n";
         let comp = |extra: &str| {
@@ -835,11 +991,11 @@ mod tests {
         for (extra, needle) in [
             (
                 "poll = { settings = [\"zone\"], every_secs = 900 }\n",
-                "url or secret",
+                "url, secret or local_url",
             ),
             (
                 "poll = { settings = [\"missing\"], every_secs = 900 }\n",
-                "url or secret",
+                "url, secret or local_url",
             ),
             (
                 "poll = { settings = [], every_secs = 900 }\n",

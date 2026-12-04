@@ -180,6 +180,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v0/displays/{display}", get(api_display))
         .route("/api/v0/displays/{display}/scenes/{scene}", get(api_scene))
         .route("/api/v0/packs", get(api_packs))
+        .route("/media/{binding}/{id}", get(crate::media::media))
         .merge(crate::settings::routes())
         .merge(crate::display_web::routes())
         .merge(crate::intent_web::routes())
