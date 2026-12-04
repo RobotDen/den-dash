@@ -86,6 +86,20 @@ async fn main() -> std::process::ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // `den-dash __compile-component <in.wasm> <out>`: the component host compiles each component
+    // in a short-lived process of its own (D28). Not a user-facing command.
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if argv
+        .get(1)
+        .is_some_and(|a| a == den_dash::component::COMPILE_COMMAND)
+    {
+        let [_, _, input, output] = argv.as_slice() else {
+            return Err("usage: den-dash __compile-component <input.wasm> <output>".into());
+        };
+        den_dash::component::compile_main(input.as_ref(), output.as_ref())
+            .map_err(|e| format!("{e:#}"))?;
+        return Ok(());
+    }
     // Logs go to stderr (coloured only on a terminal); stdout carries just the setup-code line.
     tracing_subscriber::fmt()
         .with_env_filter(

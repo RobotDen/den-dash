@@ -1,0 +1,287 @@
+//! Proofs for the component host (D28 to D30), against small guest components written in the
+//! WebAssembly text format here, so the tests need no WebAssembly toolchain.
+
+use den_dash::component::{CallError, Host, Limits};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// A component exporting `render: func(input: string) -> string`. `body` is the core function's
+/// body: it gets the input as `(param $p i32) (param $l i32)` and returns a pointer to a
+/// (pointer, length) pair.
+fn guest(pages: u32, body: &str) -> Vec<u8> {
+    let wat = format!(
+        r#"(component
+  (core module $m
+    (memory (export "memory") {pages})
+    (global $heap (mut i32) (i32.const 1024))
+    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+      (local $p i32)
+      (local.set $p (global.get $heap))
+      (global.set $heap (i32.add (global.get $heap) (local.get 3)))
+      (local.get $p))
+    (func $recurse (param i32) (result i32)
+      (i32.add (call $recurse (local.get 0)) (i32.const 1)))
+    (func (export "render") (param $p i32) (param $l i32) (result i32)
+      {body}))
+  (core instance $i (instantiate $m))
+  (func (export "render") (param "input" string) (result string)
+    (canon lift (core func $i "render") (memory (core memory $i "memory")) (realloc (core func $i "cabi_realloc")))))"#
+    );
+    wat::parse_str(&wat).expect("valid component text")
+}
+
+const ECHO: &str = "(i32.store (i32.const 8) (local.get $p)) (i32.store (i32.const 12) (local.get $l)) (i32.const 8)";
+
+fn host(dir: &Path, limits: Limits) -> Host {
+    Host::new(
+        &dir.join("components"),
+        Path::new(env!("CARGO_BIN_EXE_den-dash")),
+        limits,
+    )
+    .unwrap()
+}
+
+fn run(h: &Host, wasm: &[u8], input: &str) -> Result<String, CallError> {
+    let installed = h.install(wasm).unwrap();
+    let c = h.load(&installed.key).unwrap();
+    h.render(&c, input)
+}
+
+#[cfg(unix)]
+fn mode(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+fn a_component_is_compiled_once_at_install_and_then_loaded_from_the_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(tmp.path(), Limits::default());
+    let wasm = guest(1, ECHO);
+
+    let first = h.install(&wasm).unwrap();
+    assert!(first.compiled, "the first install compiles");
+    let second = h.install(&wasm).unwrap();
+    assert_eq!(second.key, first.key);
+    assert!(!second.compiled, "the second install uses the cache");
+
+    let cache = tmp.path().join("components");
+    let files: Vec<_> = std::fs::read_dir(&cache)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "one artifact and no leftovers: {files:?}");
+    #[cfg(unix)]
+    {
+        assert_eq!(mode(&cache), 0o700);
+        assert_eq!(mode(&files[0]), 0o600);
+    }
+
+    // A host started later (as after a restart) loads the artifact without compiling.
+    let again = host(tmp.path(), Limits::default());
+    let c = again.load(&first.key).unwrap();
+    assert_eq!(
+        again.render(&c, r#"{"hello":"den"}"#).unwrap(),
+        r#"{"hello":"den"}"#
+    );
+}
+
+#[test]
+fn only_components_are_accepted_never_precompiled_artifacts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(tmp.path(), Limits::default());
+    // A core module is not a component.
+    let core = wat::parse_str("(module (func (export \"render\")))").unwrap();
+    assert!(h.install(&core).is_err());
+    // Neither is a precompiled artifact: it is only ever produced by the host itself.
+    let artifact = wasmtime::Engine::default()
+        .precompile_component(&guest(1, ECHO))
+        .unwrap();
+    assert!(h.install(&artifact).is_err());
+    assert!(h.install(b"not wasm at all").is_err());
+    assert!(h.load("0123").is_err(), "an unknown key loads nothing");
+    assert!(h.load("../../etc/passwd").is_err());
+}
+
+#[test]
+fn an_endless_loop_is_stopped_close_to_the_time_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let limit = Duration::from_millis(200);
+    let h = host(
+        tmp.path(),
+        Limits {
+            time: limit,
+            ..Limits::default()
+        },
+    );
+    let wasm = guest(1, "(loop $forever (br $forever)) (i32.const 8)");
+    let installed = h.install(&wasm).unwrap();
+    let c = h.load(&installed.key).unwrap();
+    let mut overshoot = Duration::ZERO;
+    for _ in 0..5 {
+        let start = Instant::now();
+        assert_eq!(h.render(&c, "").unwrap_err(), CallError::Timeout);
+        let took = start.elapsed();
+        assert!(took >= limit, "stopped early: {took:?}");
+        overshoot = overshoot.max(took - limit);
+    }
+    // The sandbox test overshot a 500 ms limit by 100 to 150 ms; with a 5 ms tick the host
+    // should stay well inside 100 ms even on a busy CI runner.
+    println!("worst overshoot over 5 runs: {overshoot:?}");
+    assert!(
+        overshoot < Duration::from_millis(100),
+        "overshoot {overshoot:?}"
+    );
+}
+
+#[test]
+fn memory_is_capped_and_a_fresh_instance_follows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(
+        tmp.path(),
+        Limits {
+            memory: 16 * 1024 * 1024,
+            ..Limits::default()
+        },
+    );
+    let hog = guest(
+        1,
+        "(loop $more (drop (memory.grow (i32.const 16))) (br $more)) (i32.const 8)",
+    );
+    assert_eq!(run(&h, &hog, "").unwrap_err(), CallError::Memory);
+    // The next call starts from nothing.
+    assert_eq!(run(&h, &guest(1, ECHO), "ok").unwrap(), "ok");
+}
+
+#[test]
+fn runaway_recursion_traps() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(tmp.path(), Limits::default());
+    let deep = guest(1, "(drop (call $recurse (i32.const 0))) (i32.const 8)");
+    match run(&h, &deep, "").unwrap_err() {
+        CallError::Trap(t) => assert!(t.contains("stack"), "{t}"),
+        other => panic!("expected a stack overflow, got {other:?}"),
+    }
+}
+
+#[test]
+fn what_a_component_returns_is_capped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(
+        tmp.path(),
+        Limits {
+            output: 1024 * 1024,
+            ..Limits::default()
+        },
+    );
+    // 2,000,000 zero bytes (valid UTF-8) from a 40-page (2.5 MiB) memory.
+    let big = guest(
+        40,
+        "(i32.store (i32.const 8) (i32.const 4096)) (i32.store (i32.const 12) (i32.const 2000000)) (i32.const 8)",
+    );
+    assert_eq!(run(&h, &big, "").unwrap_err(), CallError::Output(2_000_000));
+    // Just under the cap is fine.
+    let fits = guest(
+        40,
+        "(i32.store (i32.const 8) (i32.const 4096)) (i32.store (i32.const 12) (i32.const 1048576)) (i32.const 8)",
+    );
+    assert_eq!(run(&h, &fits, "").unwrap().len(), 1024 * 1024);
+}
+
+/// A component that imports two standard WASI interfaces and reports what they hold.
+fn wasi_guest() -> Vec<u8> {
+    wat::parse_str(
+        r#"(component
+  (import "wasi:cli/environment@0.2.0" (instance $env
+    (export "get-environment" (func (result (list (tuple string string)))))
+    (export "get-arguments" (func (result (list string))))))
+  (core module $libc
+    (memory (export "memory") 1)
+    (global $heap (mut i32) (i32.const 4096))
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32)
+      (local $p i32)
+      (local.set $p (global.get $heap))
+      (global.set $heap (i32.add (global.get $heap) (local.get 3)))
+      (local.get $p)))
+  (core instance $libc (instantiate $libc))
+  (core func $get-env (canon lower (func $env "get-environment") (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
+  (core func $get-args (canon lower (func $env "get-arguments") (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
+  (core module $m
+    (import "libc" "memory" (memory 1))
+    (import "wasi" "get-environment" (func $get-env (param i32)))
+    (import "wasi" "get-arguments" (func $get-args (param i32)))
+    (func (export "render") (param i32 i32) (result i32)
+      (call $get-env (i32.const 64))
+      (call $get-args (i32.const 72))
+      ;; "E<n>A<n>", counts below 10
+      (i32.store8 (i32.const 128) (i32.const 69))
+      (i32.store8 (i32.const 129) (i32.add (i32.const 48) (i32.load (i32.const 68))))
+      (i32.store8 (i32.const 130) (i32.const 65))
+      (i32.store8 (i32.const 131) (i32.add (i32.const 48) (i32.load (i32.const 76))))
+      (i32.store (i32.const 8) (i32.const 128))
+      (i32.store (i32.const 12) (i32.const 4))
+      (i32.const 8)))
+  (core instance $i (instantiate $m
+    (with "libc" (instance $libc))
+    (with "wasi" (instance (export "get-environment" (func $get-env)) (export "get-arguments" (func $get-args))))))
+  (func (export "render") (param "input" string) (result string)
+    (canon lift (core func $i "render") (memory (core memory $libc "memory")) (realloc (core func $libc "realloc")))))"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_standard_system_interfaces_are_present_but_inert() {
+    // The host process has an environment and arguments; the component sees neither.
+    assert!(std::env::vars().next().is_some());
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(tmp.path(), Limits::default());
+    assert_eq!(run(&h, &wasi_guest(), "").unwrap(), "E0A0");
+}
+
+#[test]
+fn an_import_the_host_does_not_provide_is_refused_at_load() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = host(tmp.path(), Limits::default());
+    let wasm = wat::parse_str(
+        r#"(component
+  (import "den-dash:secret/vault@0.1.0" (instance $v (export "open" (func))))
+  (core module $m (func (export "f")))
+  (core instance $i (instantiate $m))
+  (func (export "render") (param "input" string) (result string)
+    (canon lift (core func $i "f"))))"#,
+    );
+    // The text above doesn't even type-check as a component with that lift; any refusal before a
+    // call is what matters, whether at parse, compile or load.
+    let refused = match wasm {
+        Err(_) => true,
+        Ok(bytes) => match h.install(&bytes) {
+            Err(_) => true,
+            Ok(i) => h.load(&i.key).is_err(),
+        },
+    };
+    assert!(refused);
+
+    // And a well-formed component that imports something unknown is refused at load.
+    let unknown = wat::parse_str(
+        r#"(component
+  (import "den-dash:secret/vault@0.1.0" (instance $v (export "open" (func))))
+  (core module $m
+    (memory (export "memory") 1)
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32) (i32.const 1024))
+    (func (export "render") (param i32 i32) (result i32) (i32.const 8)))
+  (core instance $i (instantiate $m))
+  (func (export "render") (param "input" string) (result string)
+    (canon lift (core func $i "render") (memory (core memory $i "memory")) (realloc (core func $i "realloc")))))"#,
+    )
+    .unwrap();
+    let installed = h.install(&unknown).unwrap();
+    let err = h
+        .load(&installed.key)
+        .err()
+        .expect("an unknown import is refused");
+    assert!(
+        format!("{err:#}").contains("den-dash:secret/vault"),
+        "{err:#}"
+    );
+}
