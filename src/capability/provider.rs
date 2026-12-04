@@ -18,6 +18,9 @@ pub struct Binding {
     pub label: String,
     pub settings: serde_json::Map<String, serde_json::Value>,
     pub is_default: bool,
+    /// The setting keys that were saved as secrets. They stay hidden even if a later version of
+    /// the provider's manifest stops declaring them secret.
+    pub secret_keys: Vec<String>,
 }
 
 /// A binding id: 1 to 64 of a-z, 0-9 and -.
@@ -79,6 +82,7 @@ mod tests {
             label: "B".into(),
             settings: Default::default(),
             is_default: true,
+            secret_keys: vec![],
         }
     }
 

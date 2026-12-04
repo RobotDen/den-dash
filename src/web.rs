@@ -759,6 +759,7 @@ mod tests {
                     label: "School calendar".into(),
                     settings: Default::default(),
                     is_default: false,
+                    secret_keys: vec![],
                 },
                 "test",
             )
@@ -791,6 +792,7 @@ mod tests {
                     label: "Gone".into(),
                     settings: Default::default(),
                     is_default: true,
+                    secret_keys: vec![],
                 },
                 "test",
             )
