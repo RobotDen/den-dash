@@ -420,6 +420,7 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
     builtin_pack!("immich", ["den-pack.toml"]),
     builtin_pack!("json-feed", ["den-pack.toml"]),
     builtin_pack!("music-assistant", ["den-pack.toml"]),
+    builtin_pack!("mqtt-status", ["den-pack.toml"]),
 ];
 
 /// The prebuilt components inside the binary: (pack id, path, bytes). Each is built from
@@ -450,6 +451,11 @@ const BUILTIN_COMPONENTS: &[(&str, &str, &[u8])] = &[
         "music-assistant",
         "music-assistant.wasm",
         include_bytes!("../../packs/music-assistant/music-assistant.wasm"),
+    ),
+    (
+        "mqtt-status",
+        "mqtt-status.wasm",
+        include_bytes!("../../packs/mqtt-status/mqtt-status.wasm"),
     ),
 ];
 

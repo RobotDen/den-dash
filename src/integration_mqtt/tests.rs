@@ -102,6 +102,15 @@ struct Seen {
 }
 
 async fn broker(publishes: Vec<Publish>, seen: Arc<Mutex<Seen>>) -> u16 {
+    broker_with(vec![], publishes, seen).await
+}
+
+/// A broker that sends `retained` before it acknowledges the subscription, and `publishes` after.
+async fn broker_with(
+    retained: Vec<Publish>,
+    publishes: Vec<Publish>,
+    seen: Arc<Mutex<Seen>>,
+) -> u16 {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -120,6 +129,9 @@ async fn broker(publishes: Vec<Publish>, seen: Arc<Mutex<Seen>>) -> u16 {
             panic!("subscribe next")
         };
         seen.lock().unwrap().filters = sub.filters.iter().map(|f| f.path.clone()).collect();
+        for p in retained {
+            send(&mut s, Packet::Publish(p)).await;
+        }
         send(
             &mut s,
             Packet::SubAck(SubAck::new(
@@ -272,4 +284,46 @@ fn the_password_never_prints() {
         shown.contains("dash") && !shown.contains("in-vented-password"),
         "{shown}"
     );
+}
+
+/// A component that takes its time over every message.
+#[derive(Default)]
+struct Slow(Heard);
+
+impl Handler for Slow {
+    fn on_event(&self, e: Event) -> Reply {
+        if matches!(e, Event::Message(_)) {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        self.0.on_event(e)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_component_with_retained_messages_is_not_the_broker_timing_out() {
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    // Four retained messages before the acknowledgement: a second of the component's time, twice
+    // the time the broker has to answer.
+    let retained = (0..4)
+        .map(|i| Publish::new(format!("lab/status/n{i}"), QoS::AtMostOnce, b"ok".to_vec()))
+        .collect();
+    let port = broker_with(retained, vec![], seen).await;
+    let slow = Arc::new(Slow::default());
+    let spec = Spec {
+        client_id: "den-dash-test".into(),
+        login: None,
+        filters: filters("lab/status/+").unwrap(),
+        max_payload: MAX_PAYLOAD,
+    };
+    let t = Timing {
+        connect_timeout: Duration::from_millis(500),
+        ..timing()
+    };
+    let _conn = Connection::spawn(spec, Arc::new(Local(port)), slow.clone(), t);
+    let events = until(&slow.0, 5).await;
+    assert!(
+        events[..4].iter().all(|e| matches!(e, Event::Message(_))),
+        "{events:?}"
+    );
+    assert_eq!(events[4], Event::Open, "opened, not timed out: {events:?}");
 }

@@ -272,7 +272,8 @@ connection = { kind = "mqtt", setting = "broker", topics = "topics",
   `auth` header to any path under the bound address.
 
 The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistant](home-assistant.md)), as does the
-`music-assistant` pack's `server` integration ([Music Assistant](music-assistant.md)).
+`music-assistant` pack's `server` integration ([Music Assistant](music-assistant.md)). The `mqtt-status` pack's
+`broker` integration holds an MQTT connection ([MQTT status](mqtt-status.md)).
 
 ## Binding, on the settings page
 

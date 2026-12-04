@@ -265,25 +265,30 @@ async fn session(
     );
     sub.pkid = 1;
     write(&mut stream, Packet::Subscribe(sub)).await?;
-    // One deadline for the whole wait, so a broker that keeps sending other packets can't hold the
-    // link here, never open and never redialled.
-    tokio::time::timeout(timing.connect_timeout, async {
-        loop {
-            match read(&mut stream, &mut buf, max).await? {
-                Packet::SubAck(a) if a.pkid == 1 => {
-                    if a.return_codes.contains(&SubscribeReasonCode::Failure) {
-                        return Err("the broker refused a topic".to_string());
-                    }
-                    return Ok(());
+    // One deadline for the broker's part of the wait, so a broker that keeps sending other packets
+    // can't hold the link here, never open and never redialled. Time the component spends on
+    // retained messages that arrive first moves the deadline on: a slow component with many
+    // retained topics isn't the broker failing to answer.
+    let mut deadline = tokio::time::Instant::now() + timing.connect_timeout;
+    loop {
+        let p = tokio::time::timeout_at(deadline, read(&mut stream, &mut buf, max))
+            .await
+            .map_err(|_| "the broker did not answer the subscription".to_string())??;
+        match p {
+            Packet::SubAck(a) if a.pkid == 1 => {
+                if a.return_codes.contains(&SubscribeReasonCode::Failure) {
+                    return Err("the broker refused a topic".into());
                 }
-                // Retained messages may arrive before the acknowledgement.
-                Packet::Publish(p) => deliver(spec, handler, &mut stream, p, stopped).await?,
-                _ => {}
+                break;
             }
+            Packet::Publish(p) => {
+                let began = tokio::time::Instant::now();
+                deliver(spec, handler, &mut stream, p, stopped).await?;
+                deadline += began.elapsed();
+            }
+            _ => {}
         }
-    })
-    .await
-    .map_err(|_| "the broker did not answer the subscription".to_string())??;
+    }
     connected.store(true, Ordering::SeqCst);
     heed(call(handler, Event::Open).await, stopped)?;
 
