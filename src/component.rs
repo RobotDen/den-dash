@@ -6,15 +6,19 @@
 //!   the component's `.wasm` to the cache directory and runs `den-dash __compile-component` on it,
 //!   so the compiler's memory peak never lands in the server. The compiled artifact is cached
 //!   under the component's SHA-256 and the engine's compatibility hash, and is only ever produced
-//!   by this host: a precompiled artifact from outside is never loaded.
+//!   by this host: a precompiled artifact from outside is never loaded. The cache directory must
+//!   be a real directory owned by this process's user (one with group or other access is
+//!   tightened, one owned by someone else refused), and every artifact must be a private regular
+//!   file of that user, checked again each time one is loaded.
 //! - **D29, inert system interfaces.** The standard WASI interfaces a toolchain imports are linked,
 //!   with nothing real behind the sensitive ones: no files (no preopened directories), no
 //!   environment, no arguments, closed standard input and output, and no network (TCP, UDP and name
 //!   lookups refused). Clocks and random numbers are real; they disclose nothing. An import the
 //!   host doesn't provide makes the component fail to load.
 //! - **D30, limits per call.** Every call gets a fresh instance with a time limit (epoch
-//!   interruption, ticked every [`TICK`]), a memory limit, a stack limit, and a cap on the size of
-//!   what it returns.
+//!   interruption, ticked every [`TICK`]), a memory limit for all of its linear memories together,
+//!   bounds on how many memories, tables and instances it creates, a stack limit, and a cap on the
+//!   size of what it returns.
 //!
 //! A component exports `render: func(input: string) -> string`: JSON in, JSON out.
 
@@ -121,33 +125,76 @@ impl WasiView for State {
     }
 }
 
-/// Refuses memory growth past the limit, and remembers that it did.
+/// Holds a call to its budget: the memory of all of its linear memories together (initial sizes
+/// included, since wasmtime asks before creating each one), a bound on how many memories, tables
+/// and instances it may create, and on table elements in total. Remembers a refused memory request.
 struct Limiter {
     memory: usize,
+    memory_used: usize,
+    table_elements: usize,
     hit_memory: bool,
+}
+
+/// Table elements one call may hold in total.
+const MAX_TABLE_ELEMENTS: usize = 100_000;
+
+impl Limiter {
+    fn new(memory: usize) -> Self {
+        Self {
+            memory,
+            memory_used: 0,
+            table_elements: 0,
+            hit_memory: false,
+        }
+    }
 }
 
 impl ResourceLimiter for Limiter {
     fn memory_growing(
         &mut self,
-        _current: usize,
+        current: usize,
         desired: usize,
         _maximum: Option<usize>,
     ) -> anyhow::Result<bool> {
-        if desired > self.memory {
-            self.hit_memory = true;
-            anyhow::bail!("memory limit reached");
+        let more = desired.saturating_sub(current);
+        match self.memory_used.checked_add(more) {
+            Some(total) if total <= self.memory => {
+                self.memory_used = total;
+                Ok(true)
+            }
+            _ => {
+                self.hit_memory = true;
+                anyhow::bail!("memory limit reached");
+            }
         }
-        Ok(true)
     }
 
     fn table_growing(
         &mut self,
-        _current: usize,
+        current: usize,
         desired: usize,
         _maximum: Option<usize>,
     ) -> anyhow::Result<bool> {
-        Ok(desired <= 100_000)
+        let more = desired.saturating_sub(current);
+        match self.table_elements.checked_add(more) {
+            Some(total) if total <= MAX_TABLE_ELEMENTS => {
+                self.table_elements = total;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn instances(&self) -> usize {
+        64
+    }
+
+    fn tables(&self) -> usize {
+        64
+    }
+
+    fn memories(&self) -> usize {
+        16
     }
 }
 
@@ -170,6 +217,8 @@ pub struct Host {
     linker: Linker<State>,
     limits: Limits,
     cache_dir: PathBuf,
+    /// The user that owns the cache (this process's user), checked at start.
+    owner: Owner,
     compiler: PathBuf,
     stop: Arc<AtomicBool>,
 }
@@ -179,6 +228,7 @@ impl Host {
     /// `compiler` (the `den-dash` binary) with [`COMPILE_COMMAND`].
     pub fn new(cache_dir: &Path, compiler: &Path, limits: Limits) -> anyhow::Result<Self> {
         make_private_dir(cache_dir)?;
+        let owner = trust_dir(cache_dir)?;
         let engine = engine(&limits)?;
         let mut linker = Linker::new(&engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
@@ -200,6 +250,7 @@ impl Host {
             linker,
             limits,
             cache_dir: cache_dir.to_path_buf(),
+            owner,
             compiler: compiler.to_path_buf(),
             stop,
         })
@@ -258,10 +309,15 @@ impl Host {
         if !key.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
             anyhow::bail!("not a component key");
         }
+        let path = self.artifact(key);
+        check_private(&self.cache_dir, self.owner, true)?;
+        check_private(&path, self.owner, false)?;
         // Safety: the artifact was produced by this host's own compile process from a component
-        // it was given, into an owner-only cache directory, and is never accepted from outside.
-        // Wasmtime also checks that it was compiled by this version with this configuration.
-        let component = unsafe { Component::deserialize_file(&self.engine, self.artifact(key))? };
+        // it was given. It sits, owner-only, in a cache directory that this process's user owns
+        // and nobody else can write (both checked just above, and the directory at start), and an
+        // artifact is never accepted from outside. Wasmtime also checks that it was compiled by
+        // this version with this configuration.
+        let component = unsafe { Component::deserialize_file(&self.engine, &path)? };
         let pre = self.linker.instantiate_pre(&component)?;
         Ok(Loaded { pre })
     }
@@ -277,10 +333,7 @@ impl Host {
             State {
                 wasi: wasi.build(),
                 table: ResourceTable::new(),
-                limiter: Limiter {
-                    memory: self.limits.memory,
-                    hit_memory: false,
-                },
+                limiter: Limiter::new(self.limits.memory),
             },
         );
         store.limiter(|s| &mut s.limiter);
@@ -347,6 +400,72 @@ fn run_compiler(exe: &Path, input: &Path, output: &Path) -> anyhow::Result<()> {
             err.lines().last().unwrap_or("").trim()
         );
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+type Owner = u32;
+#[cfg(not(unix))]
+type Owner = ();
+
+/// Make sure the cache directory can be trusted before anything in it is: a real directory (not a
+/// symbolic link), owned by this process's user, and private to it. A directory that has group or
+/// other access is tightened; one owned by someone else is refused. Returns the owner.
+#[cfg(unix)]
+fn trust_dir(dir: &Path) -> anyhow::Result<Owner> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.is_dir() {
+        anyhow::bail!("{} is not a directory", dir.display());
+    }
+    // This process's user: the owner of a file it creates.
+    let probe = dir.join(format!(".owner-{}", std::process::id()));
+    let _ = std::fs::remove_file(&probe);
+    write_private(&probe, b"")?;
+    let me = std::fs::symlink_metadata(&probe)?.uid();
+    std::fs::remove_file(&probe)?;
+    if meta.uid() != me {
+        anyhow::bail!(
+            "{} belongs to another user; refusing to use it",
+            dir.display()
+        );
+    }
+    if meta.mode() & 0o077 != 0 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        tracing::warn!(
+            "made {} private ({:o} -> 700)",
+            dir.display(),
+            meta.mode() & 0o777
+        );
+    }
+    check_private(dir, me, true)?;
+    Ok(me)
+}
+
+#[cfg(not(unix))]
+fn trust_dir(_dir: &Path) -> anyhow::Result<Owner> {
+    Ok(())
+}
+
+/// Check that a path is a real directory or file (not a symbolic link), owned by `owner` and
+/// private to it.
+#[cfg(unix)]
+fn check_private(path: &Path, owner: Owner, dir: bool) -> anyhow::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path)?;
+    let kind_ok = if dir { meta.is_dir() } else { meta.is_file() };
+    if !kind_ok || meta.uid() != owner || meta.mode() & 0o077 != 0 {
+        anyhow::bail!(
+            "{} is not a private {} of this user; refusing to trust it",
+            path.display(),
+            if dir { "directory" } else { "file" }
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn check_private(_path: &Path, _owner: Owner, _dir: bool) -> anyhow::Result<()> {
     Ok(())
 }
 

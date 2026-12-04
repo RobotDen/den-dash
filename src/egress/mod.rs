@@ -31,10 +31,12 @@ pub struct Policy {
     pub max_redirects: usize,
     pub max_body: usize,
     pub timeout: Duration,
-    /// Accept `http://` too. For tests only, which run a plain local server.
-    pub allow_plain_http: bool,
-    /// Addresses exempt from the public-address rule. For tests only, which reach a local server.
-    pub exempt_addresses: Vec<IpAddr>,
+    /// Test builds only: accept `http://`, for a plain local server. Absent from every other build.
+    #[cfg(test)]
+    pub(crate) allow_plain_http: bool,
+    /// Test builds only: addresses exempt from the public-address rule, for a local server.
+    #[cfg(test)]
+    pub(crate) exempt_addresses: Vec<IpAddr>,
 }
 
 impl Policy {
@@ -44,9 +46,25 @@ impl Policy {
             max_redirects: 5,
             max_body: 1024 * 1024,
             timeout: Duration::from_secs(10),
+            #[cfg(test)]
             allow_plain_http: false,
+            #[cfg(test)]
             exempt_addresses: vec![],
         }
+    }
+
+    fn plain_http_allowed(&self) -> bool {
+        #[cfg(test)]
+        return self.allow_plain_http;
+        #[cfg(not(test))]
+        false
+    }
+
+    fn exempt(&self, _ip: IpAddr) -> bool {
+        #[cfg(test)]
+        return self.exempt_addresses.contains(&_ip);
+        #[cfg(not(test))]
+        false
     }
 
     fn approves(&self, host: &str) -> bool {
@@ -163,7 +181,7 @@ impl Target {
         let uri: hyper::Uri = url.parse().map_err(|_| Refused::BadUrl(url.into()))?;
         let https = match uri.scheme_str() {
             Some("https") => true,
-            Some("http") if policy.allow_plain_http => false,
+            Some("http") if policy.plain_http_allowed() => false,
             Some(s) => return Err(Refused::Scheme(s.into())),
             None => return Err(Refused::BadUrl(url.into())),
         };
@@ -221,7 +239,7 @@ async fn vet(
         return Err(Refused::Resolve(format!("{} has no addresses", t.hostname)));
     }
     for a in &addrs {
-        if !is_public(a.ip()) && !policy.exempt_addresses.contains(&a.ip()) {
+        if !is_public(a.ip()) && !policy.exempt(a.ip()) {
             return Err(Refused::PrivateAddress(t.hostname.clone(), a.ip()));
         }
     }
@@ -230,30 +248,33 @@ async fn vet(
 
 /// Whether an address is on the public internet. Everything else is refused: a plugin must not
 /// reach the home network, the machine itself or cloud metadata services.
+///
+/// IPv6 is an allow-list: only global unicast (2000::/3) counts, minus the special-purpose blocks
+/// inside it (IANA's IPv6 special-purpose registry), and forms that embed an IPv4 address are
+/// judged by that address. IPv4 refuses every special-purpose block that isn't globally reachable.
 pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_public_v4(v4),
         IpAddr::V6(v6) => {
-            let s = v6.segments();
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_public_v4(v4);
             }
+            let s = v6.segments();
             let embedded = |a: u16, b: u16| Ipv4Addr::from(((a as u32) << 16) | b as u32);
-            // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address.
-            if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+            // The well-known NAT64 prefix (64:ff9b::/96) carries a public IPv4 address. The
+            // local-use NAT64 prefix (64:ff9b:1::/48) is not global and falls to the rule below.
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
                 return is_public_v4(embedded(s[6], s[7]));
             }
+            // 6to4 (2002::/16) carries an IPv4 address.
             if s[0] == 0x2002 {
                 return is_public_v4(embedded(s[1], s[2]));
             }
-            !(v6.is_unspecified()
-                || v6.is_loopback()
-                || v6.is_multicast()
-                || (s[0] & 0xfe00) == 0xfc00 // unique local
-                || (s[0] & 0xffc0) == 0xfe80 // link-local
-                || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
-                || (s[0] == 0x2001 && s[1] == 0) // Teredo
-                || s[..6] == [0, 0, 0, 0, 0, 0]) // IPv4-compatible (deprecated)
+            let global_unicast = (s[0] & 0xe000) == 0x2000; // 2000::/3
+            let special = (s[0] == 0x2001 && s[1] < 0x0200) // 2001::/23, IETF protocol assignments
+                || (s[0] == 0x2001 && s[1] == 0x0db8) // 2001:db8::/32, documentation
+                || (s[0] & 0xfff0) == 0x3ff0; // 3fff::/20, documentation
+            global_unicast && !special
         }
     }
 }
@@ -270,6 +291,7 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         || o[0] == 0 // "this network"
         || (o[0] == 100 && (o[1] & 0xc0) == 64) // carrier-grade NAT, 100.64.0.0/10
         || (o[0] == 192 && o[1] == 0 && o[2] == 0) // IETF protocol assignments
+        || (o[0] == 192 && o[1] == 88 && o[2] == 99) // deprecated 6to4 relay anycast
         || (o[0] == 198 && (o[1] & 0xfe) == 18) // benchmarking, 198.18.0.0/15
         || o[0] >= 240) // reserved
 }
@@ -372,7 +394,7 @@ fn tls_connector() -> Result<tokio_rustls::TlsConnector, Refused> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]
@@ -400,6 +422,14 @@ mod tests {
             "::ffff:10.0.0.1",  // privacy-scan: allow-private-ip
             "64:ff9b::a00:1",
             "2002:c0a8:0101::1",
+            "64:ff9b:1::a00:1", // local-use NAT64
+            "100::1",           // discard-only
+            "2001:2::1",        // benchmarking
+            "2001:20::1",       // ORCHIDv2
+            "3fff::1",          // documentation
+            "fec0::1",          // deprecated site-local
+            "4000::1",          // outside global unicast
+            "192.88.99.1",
         ] {
             assert!(
                 !is_public(a.parse().unwrap()),
@@ -439,3 +469,6 @@ mod tests {
         assert!(!p.approves("192.0.2.1"));
     }
 }
+
+#[cfg(test)]
+mod tests;

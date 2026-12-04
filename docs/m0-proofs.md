@@ -20,8 +20,8 @@ that shows it, so it can be checked again on every change.
 | 2a | D28: compile once, at install, in a separate process, and cache | **Proved** (`tests/component.rs`) |
 | 2b | D29: standard system interfaces present but inert; unknown imports refused | **Proved**, for environment and arguments; see the notes |
 | 2c | D30: per-call time, memory, stack and output limits | **Proved** (`tests/component.rs`) |
-| 3a | A redirect never reaches a host outside the approved list | **Proved** (`tests/egress.rs`) |
-| 3b | An approved name that resolves to a private address is refused | **Proved** (`tests/egress.rs`) |
+| 3a | A redirect never reaches a host outside the approved list | **Proved** (`src/egress/tests.rs`) |
+| 3b | An approved name that resolves to a private address is refused | **Proved** (`src/egress/tests.rs`) |
 
 ## 1. The arm64 binary
 
@@ -79,6 +79,12 @@ toolchain. Like everything else, they run on x86 and on arm64.
   stays out of the server. The spike measured that peak at 531 MiB for a large JavaScript component.
 - The artifact is stored owner-only (`0600` in a `0700` directory). Its name is the component's SHA-256 plus the
   engine's compatibility hash, so a Den Dash upgrade recompiles instead of loading a stale artifact.
+- Loading a compiled artifact trusts it, because native code is involved. So the cache must be trustworthy:
+  - it must be a real directory, not a symbolic link, owned by Den Dash's user;
+  - an existing cache that others can read or write is tightened to `0700` at start, and one owned by another user
+    is refused;
+  - each time an artifact is loaded, the directory and the artifact are checked again: both must belong to this
+    user and be private, and the artifact must be a regular file, not a link.
 - Tests show:
   - the second install of the same component compiles nothing;
   - a new host (as after a restart) loads the cached artifact;
@@ -106,7 +112,7 @@ toolchain. Like everything else, they run on x86 and on arm64.
 | Limit | Default | Test |
 |---|---|---|
 | Time | 500 ms, checked every 5 ms (epoch interruption) | An endless loop with a 200 ms limit stops within a few milliseconds of it. The worst overshoot over 5 runs was about 3.5 ms on an x86 workstation and is printed in the CI log on both architectures. The spike overshot by 100 to 150 ms. |
-| Memory | 64 MiB per instance | A guest that keeps growing its memory, with a 16 MiB limit, is stopped and reported as a memory error. The next call works. |
+| Memory | 64 MiB per call, for all of its linear memories together (initial sizes included); at most 16 memories, 64 tables and 64 instances | A guest that keeps growing its memory, with a 16 MiB limit, is stopped and reported as a memory error, and the next call works. A component with two 1 MiB memories is refused under a 1.5 MiB limit, although each one alone fits. Growing past what is left is refused too. |
 | Stack | 512 KiB | Runaway recursion traps as a stack overflow. |
 | Output | 1 MiB | 2,000,000 bytes returned are refused; exactly 1 MiB is accepted. |
 
@@ -123,8 +129,10 @@ toolchain. Like everything else, they run on x86 and on arm64.
 ## 3. The approved-host list
 
 `src/egress.rs` is the outbound HTTP path a component's requests will go through. The policy is an exact list of
-approved host names: no wildcards, and an IP address is never approved by a name. The tests in `tests/egress.rs`
-use a stub resolver for DNS and a local server for the remote hosts, so they use no network.
+approved host names: no wildcards, and an IP address is never approved by a name. The tests in `src/egress/tests.rs`
+use a stub resolver for DNS and a local server for the remote hosts, so they use no network. They sit inside the
+crate because the two switches they need (plain HTTP, and an exempt local address) exist only in test builds
+(`#[cfg(test)]`). Every other build, the release included, has no way to turn them on.
 
 **Redirects.**
 - A redirect is followed only to an approved host, and every hop goes through every check again: scheme, approval
@@ -140,9 +148,12 @@ use a stub resolver for DNS and a local server for the remote hosts, so they use
   - loopback;
   - private ranges (10/8, 172.16/12, 192.168/16);
   - link-local, including the cloud metadata address;
-  - carrier-grade NAT, unique-local and IPv6 link-local;
-  - documentation, benchmarking, multicast and reserved ranges;
-  - IPv4 addresses embedded in IPv6 forms (mapped, NAT64, 6to4).
+  - carrier-grade NAT, documentation, benchmarking, multicast and reserved ranges;
+  - for IPv6, **anything outside global unicast (2000::/3)**. That is an allow-list, so unique-local,
+    link-local, site-local, discard-only and local-use NAT64 are all refused. Inside 2000::/3, the IETF
+    protocol-assignment block (2001::/23, which holds Teredo, benchmarking and ORCHID), and both documentation
+    prefixes, are refused too, following IANA's IPv6 special-purpose registry;
+  - IPv4 addresses embedded in IPv6 forms (mapped, well-known NAT64, 6to4), judged by the IPv4 address.
 - An answer that mixes one public address with one private address is refused as a whole.
 - The connection goes to the address that was checked, not to a second lookup, so a DNS answer can't change between
   the check and the connection.
@@ -152,7 +163,7 @@ use a stub resolver for DNS and a local server for the remote hosts, so they use
 - `http://`, other schemes and URLs with credentials are refused before any lookup.
 
 **Not proved yet:**
-- **Real TLS.** The tests run over plain HTTP against a local server, through a test-only switch; production
+- **Real TLS.** The tests run over plain HTTP against a local server, through the test-build switch; production
   requires HTTPS. The HTTPS path uses rustls with the system's certificate store and the approved name as the server
   name, but no test exercises it, because the tests stay off the network. A test against a local TLS server with a
   test certificate authority is the next step.

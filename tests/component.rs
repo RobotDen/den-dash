@@ -285,3 +285,92 @@ fn an_import_the_host_does_not_provide_is_refused_at_load() {
         "{err:#}"
     );
 }
+
+#[test]
+fn the_memory_limit_covers_all_of_a_calls_memories_together() {
+    let tmp = tempfile::tempdir().unwrap();
+    let limit = 1536 * 1024; // 1.5 MiB
+    let h = host(
+        tmp.path(),
+        Limits {
+            memory: limit,
+            ..Limits::default()
+        },
+    );
+    // Two core modules, each with a 1 MiB memory: 2 MiB in all, though each alone fits.
+    let two = wat::parse_str(
+        r#"(component
+  (core module $a (memory (export "memory") 16)
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32) (i32.const 1024))
+    (func (export "render") (param i32 i32) (result i32)
+      (i32.store (i32.const 8) (i32.const 0)) (i32.store (i32.const 12) (i32.const 0)) (i32.const 8)))
+  (core module $b (memory (export "memory") 16))
+  (core instance $a (instantiate $a))
+  (core instance $b (instantiate $b))
+  (func (export "render") (param "input" string) (result string)
+    (canon lift (core func $a "render") (memory (core memory $a "memory")) (realloc (core func $a "realloc")))))"#,
+    )
+    .unwrap();
+    assert_eq!(run(&h, &two, "").unwrap_err(), CallError::Memory);
+    // One of them alone is within the limit.
+    assert_eq!(run(&h, &guest(16, ECHO), "fits").unwrap(), "fits");
+    // Growing one memory past what is left is refused too.
+    let grows = guest(16, "(drop (memory.grow (i32.const 9))) (i32.const 8)");
+    assert_eq!(run(&h, &grows, "").unwrap_err(), CallError::Memory);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_existing_cache_open_to_others_is_made_private_and_links_are_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("components");
+    std::fs::create_dir(&cache).unwrap();
+    std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let h = host(tmp.path(), Limits::default());
+    assert_eq!(
+        mode(&cache),
+        0o700,
+        "an existing open cache is tightened before use"
+    );
+
+    // A cache that is a symbolic link is refused.
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, tmp.path().join("linked-cache")).unwrap();
+    assert!(
+        Host::new(
+            &tmp.path().join("linked-cache"),
+            Path::new(env!("CARGO_BIN_EXE_den-dash")),
+            Limits::default()
+        )
+        .is_err()
+    );
+
+    // An artifact that has become readable or writable by others, or a link, is not loaded.
+    let installed = h.install(&guest(1, ECHO)).unwrap();
+    let artifact = cache.join(format!("{}.cwasm", installed.key));
+    std::fs::set_permissions(&artifact, std::fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(
+        h.load(&installed.key).is_err(),
+        "a group- or world-writable artifact is refused"
+    );
+    std::fs::set_permissions(&artifact, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(h.load(&installed.key).is_ok());
+    let real = tmp.path().join("real.cwasm");
+    std::fs::rename(&artifact, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &artifact).unwrap();
+    assert!(
+        h.load(&installed.key).is_err(),
+        "a linked artifact is refused"
+    );
+
+    // And if the cache directory is opened up while the host runs, loading stops.
+    std::fs::remove_file(&artifact).unwrap();
+    std::fs::rename(&real, &artifact).unwrap();
+    std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(
+        h.load(&installed.key).is_err(),
+        "a cache opened to others is refused"
+    );
+}

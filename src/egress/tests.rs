@@ -1,12 +1,13 @@
 //! Proofs for the approved-host list (the sandbox test's open cases): redirects, and approved names
 //! that resolve to private addresses. A stub resolver stands in for DNS and a local server for
-//! the remote hosts, so nothing here touches the network.
+//! the remote hosts, so nothing here touches the network. They live inside the crate because the
+//! switches they need (plain HTTP, an exempt local address) exist only in test builds.
 
+use super::{self as egress, Policy, Refused, Resolve};
 use axum::Router;
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
-use den_dash::egress::{self, Policy, Refused, Resolve};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
