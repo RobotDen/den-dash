@@ -194,14 +194,16 @@ struct Target {
 
 impl Target {
     fn check(policy: &Policy, url: &str) -> Result<Self, Refused> {
-        let uri: hyper::Uri = url.parse().map_err(|_| Refused::BadUrl(url.into()))?;
+        let uri: hyper::Uri = url.parse().map_err(|_| Refused::BadUrl(origin(url)))?;
         let https = match uri.scheme_str() {
             Some("https") => true,
             Some("http") if policy.plain_http_allowed() => false,
             Some(s) => return Err(Refused::Scheme(s.into())),
-            None => return Err(Refused::BadUrl(url.into())),
+            None => return Err(Refused::BadUrl(origin(url))),
         };
-        let authority = uri.authority().ok_or_else(|| Refused::BadUrl(url.into()))?;
+        let authority = uri
+            .authority()
+            .ok_or_else(|| Refused::BadUrl(origin(url)))?;
         if authority.as_str().contains('@') {
             return Err(Refused::Credentials);
         }
@@ -235,7 +237,7 @@ impl Target {
         } else if location.contains("://") {
             Ok(location.to_string())
         } else {
-            Err(Refused::BadUrl(location.into()))
+            Err(Refused::BadUrl("a redirect to a relative path".into()))
         }
     }
 }
