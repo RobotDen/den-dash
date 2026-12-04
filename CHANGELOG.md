@@ -9,6 +9,12 @@ checks all three.
 
 ### Added
 
+- Export and restore (docs/operations.md): `den-dash export` writes an install's data, with its installed packs, to one
+  file; `den-dash restore` reads it into an empty data directory. Secrets, display PINs, paired screens and admin
+  sessions are left out, and listed to enter or pair again. A restore refuses an export from a newer Den Dash. CI runs
+  an export, wipe and restore drill, and an upgrade drill from the published v0.1.0-alpha.1 build, on every pull
+  request.
+- The Raspberry Pi memory method and the proposed D25 number (docs/operations.md), with an arm64 proxy in CI.
 - Music Assistant album art: each playing player's art, served at `/media/<binding>/<id>` from the server's image
   proxy at the bound address only. A connection integration's component may name pictures (`media`); the host keeps
   those under the manifest's media prefix and gives them ids of its own.

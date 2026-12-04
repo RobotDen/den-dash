@@ -16,6 +16,11 @@ use std::sync::{Mutex, MutexGuard};
 /// The schema version this build writes: the number of migrations in [`MIGRATIONS`].
 const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
+/// The schema version this build writes (and the newest it reads).
+pub fn schema_version() -> i64 {
+    SCHEMA_VERSION
+}
+
 /// The database file's name inside the data directory.
 pub const DB_FILE: &str = "den-dash.db";
 

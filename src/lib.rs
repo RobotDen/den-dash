@@ -13,6 +13,7 @@ pub mod integration_socket;
 pub mod intent;
 pub mod intent_web;
 pub mod media;
+pub mod ops;
 pub mod pack;
 pub mod push;
 pub mod samples;

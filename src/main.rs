@@ -46,6 +46,20 @@ enum Cmd {
     /// Reach the settings pages.
     #[command(subcommand)]
     Admin(AdminCmd),
+    /// Write this install's data to one file: displays, scenes, people, bindings, grants and the
+    /// installed packs. Secrets, PINs and paired screens are left out (they are entered and paired
+    /// again after a restore). Safe while Den Dash is running.
+    Export {
+        /// The file to write; it must not exist. Default: den-dash-export-<date>-<time>.db here.
+        #[arg(long)]
+        to: Option<PathBuf>,
+    },
+    /// Restore an export into an empty data directory (stop Den Dash first). Prints what to enter
+    /// or do again.
+    Restore {
+        /// The export file.
+        file: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -124,6 +138,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .init();
     let args = Args::parse();
 
+    // Export and restore handle the data directory themselves: restore needs it empty.
+    match &args.command {
+        Some(Cmd::Export { to }) => return export_cmd(&args.data_dir, to.clone()),
+        Some(Cmd::Restore { file }) => return restore_cmd(file, &args.data_dir),
+        _ => {}
+    }
+
     let db_path = den_dash::store::prepare_data_dir(&args.data_dir)
         .map_err(|e| format!("preparing data directory {}: {e}", args.data_dir.display()))?;
     let store = Store::open(&db_path).map_err(|e| format!("opening {}: {e}", db_path.display()))?;
@@ -139,6 +160,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("Enter it at /admin on Den Dash to open the settings.");
             return Ok(());
         }
+        Some(Cmd::Export { .. } | Cmd::Restore { .. }) => unreachable!("handled above"),
         None => {}
     }
 
@@ -227,6 +249,52 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 type CliResult = Result<(), Box<dyn std::error::Error>>;
+
+fn export_cmd(data_dir: &Path, to: Option<PathBuf>) -> CliResult {
+    let to = to.unwrap_or_else(|| {
+        let now = time::OffsetDateTime::now_utc();
+        let stamp = now
+            .format(time::macros::format_description!(
+                "[year][month][day]-[hour][minute][second]"
+            ))
+            .unwrap_or_default();
+        PathBuf::from(format!("den-dash-export-{stamp}.db"))
+    });
+    let e = den_dash::ops::export(data_dir, &to)?;
+    println!(
+        "Exported to {} (data version {}, {} pack file{}).",
+        to.display(),
+        e.schema,
+        e.pack_files,
+        if e.pack_files == 1 { "" } else { "s" }
+    );
+    left_out(
+        &e.left_out.to_do(),
+        "Left out of the export, to do again after a restore:",
+    );
+    Ok(())
+}
+
+fn restore_cmd(file: &Path, data_dir: &Path) -> CliResult {
+    let r = den_dash::ops::restore(file, data_dir)?;
+    println!(
+        "Restored {} (exported by Den Dash {}) into {}.",
+        file.display(),
+        r.from,
+        data_dir.display()
+    );
+    left_out(&r.left_out.to_do(), "To do now:");
+    Ok(())
+}
+
+fn left_out(lines: &[String], heading: &str) {
+    if !lines.is_empty() {
+        println!("{heading}");
+        for l in lines {
+            println!("  - {l}");
+        }
+    }
+}
 
 fn pack_cmd(cmd: PackCmd, store: &Store, packs_dir: &Path) -> CliResult {
     match cmd {
