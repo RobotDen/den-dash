@@ -89,9 +89,18 @@ pub fn export(data_dir: &Path, to: &Path) -> Result<Exported, String> {
     let partial = partial_path(to);
     let _ = fs::remove_file(&partial);
     let result = write_export(data_dir, &db, &partial).and_then(|e| {
-        // A link, not a rename: if something made `to` meanwhile, this fails instead of replacing.
-        fs::hard_link(&partial, to).map_err(|e| format!("{}: {e}", to.display()))?;
-        let _ = fs::remove_file(&partial);
+        // A link, not a rename: if something made `to` meanwhile, this fails instead of replacing
+        // it. FAT and exFAT (a USB stick) and some network mounts have no links: there, check again
+        // and rename.
+        match fs::hard_link(&partial, to) {
+            Ok(()) => {
+                let _ = fs::remove_file(&partial);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists || to.exists() => {
+                return Err(format!("{}: {e}", to.display()));
+            }
+            Err(_) => fs::rename(&partial, to).map_err(|e| format!("{}: {e}", to.display()))?,
+        }
         Ok(e)
     });
     if result.is_err() {
