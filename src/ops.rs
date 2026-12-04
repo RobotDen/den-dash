@@ -84,12 +84,14 @@ pub fn export(data_dir: &Path, to: &Path) -> Result<Exported, String> {
             to.display()
         ));
     }
-    // Bring the database to this build's schema first, as serving it would.
-    drop(store::Store::open(&db).map_err(|e| e.to_string())?);
+    // Exported at the database's own schema version: never migrated here, since a server (perhaps
+    // an older one) may be running on it. A restore applies the newer migrations.
     let partial = partial_path(to);
     let _ = fs::remove_file(&partial);
     let result = write_export(data_dir, &db, &partial).and_then(|e| {
-        fs::rename(&partial, to).map_err(|e| format!("{}: {e}", to.display()))?;
+        // A link, not a rename: if something made `to` meanwhile, this fails instead of replacing.
+        fs::hard_link(&partial, to).map_err(|e| format!("{}: {e}", to.display()))?;
+        let _ = fs::remove_file(&partial);
         Ok(e)
     });
     if result.is_err() {
@@ -116,8 +118,15 @@ fn write_export(data_dir: &Path, db: &Path, partial: &Path) -> Result<Exported, 
     let schema: i64 = out
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(err)?;
+    if schema > store::schema_version() {
+        return Err(format!(
+            "this install's data is newer than this build understands (schema {schema}, this \
+             build {}); export it with the Den Dash that runs it",
+            store::schema_version()
+        ));
+    }
     let tx = out.transaction().map_err(err)?;
-    let left_out = scrub(&tx).map_err(err)?;
+    let left_out = scrub(&tx, &data_dir.join("packs")).map_err(err)?;
     tx.execute_batch(
         "CREATE TABLE export_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
          CREATE TABLE export_files (path TEXT PRIMARY KEY, data BLOB NOT NULL);",
@@ -168,32 +177,90 @@ fn write_export(data_dir: &Path, db: &Path, partial: &Path) -> Result<Exported, 
     })
 }
 
-/// Remove from the copy what must not leave the install (see the module's notes).
-fn scrub(tx: &rusqlite::Transaction) -> rusqlite::Result<LeftOut> {
-    let mut left = LeftOut {
-        screens: tx.query_row("SELECT count(*) FROM display_devices", [], |r| r.get(0))?,
-        ..Default::default()
+/// Remove from the copy what must not leave the install (see the module's notes). The copy is at
+/// the database's own schema version, so only the tables and columns it has are touched.
+fn scrub(tx: &rusqlite::Transaction, packs_dir: &Path) -> rusqlite::Result<LeftOut> {
+    let has_table = |t: &str| -> rusqlite::Result<bool> {
+        tx.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [t],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n > 0)
     };
-    tx.execute_batch(
-        "DELETE FROM display_devices; DELETE FROM display_pairings;
-         DELETE FROM admin_sessions; DELETE FROM admin_codes;",
-    )?;
-    {
+    let has_column = |t: &str, c: &str| -> rusqlite::Result<bool> {
+        tx.query_row(
+            "SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2",
+            [t, c],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n > 0)
+    };
+    let mut left = LeftOut::default();
+    if has_table("display_devices")? {
+        left.screens = tx.query_row("SELECT count(*) FROM display_devices", [], |r| r.get(0))?;
+    }
+    for t in [
+        "display_devices",
+        "display_pairings",
+        "admin_sessions",
+        "admin_codes",
+    ] {
+        if has_table(t)? {
+            tx.execute(&format!("DELETE FROM {t}"), [])?;
+        }
+    }
+    if has_column("displays", "pin")? {
         let mut q = tx.prepare("SELECT id FROM displays WHERE pin IS NOT NULL ORDER BY id")?;
         left.pins = q
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        drop(q);
+        tx.execute("UPDATE displays SET pin = NULL", [])?;
     }
-    tx.execute("UPDATE displays SET pin = NULL", [])?;
-    let rows: Vec<(String, String, String)> = {
-        let mut q = tx.prepare("SELECT id, settings, secret_keys FROM bindings ORDER BY id")?;
-        q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+    if !has_table("bindings")? {
+        return Ok(left);
+    }
+    // A binding's secrets: the keys saved as secret with it, and the ones its provider's manifest
+    // declares secret now (as the settings page hides them).
+    let installed: Vec<crate::pack::Installed> = if has_table("packs")? {
+        let mut q = tx.prepare(
+            "SELECT id, name, version, source_url, commit_id, installed_at FROM packs ORDER BY id",
+        )?;
+        q.query_map([], |r| {
+            Ok(crate::pack::Installed {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                version: r.get(2)?,
+                source_url: r.get(3)?,
+                commit: r.get(4)?,
+                installed_at: r.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?
+    } else {
+        Vec::new()
+    };
+    let reg = crate::pack::Registry::load(&installed, packs_dir, None);
+    let saved_keys = has_column("bindings", "secret_keys")?;
+    let rows: Vec<(String, String, String, String)> = {
+        let mut q = tx.prepare(if saved_keys {
+            "SELECT id, provider, settings, secret_keys FROM bindings ORDER BY id"
+        } else {
+            "SELECT id, provider, settings, '[]' FROM bindings ORDER BY id"
+        })?;
+        q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<_>>()?
     };
-    for (id, settings, secret_keys) in rows {
+    for (id, provider, settings, secret_keys) in rows {
         let mut settings: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(&settings).unwrap_or_default();
-        let keys: Vec<String> = serde_json::from_str(&secret_keys).unwrap_or_default();
+        let mut keys: Vec<String> = serde_json::from_str(&secret_keys).unwrap_or_default();
+        if let Some(i) = reg.integration(&provider) {
+            keys.extend(i.entry.secret_keys().map(str::to_string));
+        }
+        keys.sort();
+        keys.dedup();
         let removed: Vec<String> = keys
             .into_iter()
             .filter(|k| settings.remove(k).is_some())
@@ -264,22 +331,8 @@ pub struct Restored {
 
 /// Restore the export file `from` into `data_dir`, which must not hold an install.
 pub fn restore(from: &Path, data_dir: &Path) -> Result<Restored, String> {
-    let db = data_dir.join(DB_FILE);
-    // An empty database file is what a first start leaves before any setup: not an install.
-    if fs::metadata(&db).is_ok_and(|m| m.len() > 0) {
-        return Err(format!(
-            "{} already holds an install; restore into an empty data directory (export this one \
-             first if you need it)",
-            data_dir.display()
-        ));
-    }
     let packs = data_dir.join("packs");
-    if packs.read_dir().is_ok_and(|mut d| d.next().is_some()) {
-        return Err(format!(
-            "{} already holds packs; restore into an empty data directory",
-            packs.display()
-        ));
-    }
+    empty_data_dir(data_dir)?;
     let err = |e: rusqlite::Error| format!("{}: not a Den Dash export ({e})", from.display());
     let (info, schema) = {
         let c = Connection::open_with_flags(from, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
@@ -325,8 +378,14 @@ pub fn restore(from: &Path, data_dir: &Path) -> Result<Restored, String> {
     let partial = partial_path(&db);
     let result = (|| {
         let _ = fs::remove_file(&partial);
-        create_private(&partial)?;
-        fs::copy(from, &partial).map_err(|e| format!("{}: {e}", partial.display()))?;
+        // Copied into a file made private, not with fs::copy, which would carry the export
+        // file's own permissions over to the database.
+        let mut out = create_private(&partial)?;
+        let mut src = fs::File::open(from).map_err(|e| format!("{}: {e}", from.display()))?;
+        std::io::copy(&mut src, &mut out)
+            .and_then(|_| out.sync_all())
+            .map_err(|e| format!("{}: {e}", partial.display()))?;
+        drop(out);
         let c = Connection::open(&partial).map_err(err)?;
         let files: Vec<(String, Vec<u8>)> = c
             .prepare("SELECT path, data FROM export_files ORDER BY path")
@@ -361,11 +420,41 @@ pub fn restore(from: &Path, data_dir: &Path) -> Result<Restored, String> {
         Err(e) => {
             // Leave the directory as empty as it was found.
             let _ = fs::remove_file(&partial);
-            let _ = fs::remove_file(&db);
+            for suffix in ["", "-wal", "-shm"] {
+                let _ = fs::remove_file(data_dir.join(format!("{DB_FILE}{suffix}")));
+            }
             let _ = fs::remove_dir_all(&packs);
             Err(e)
         }
     }
+}
+
+/// Refuse a data directory that holds anything but what a first start leaves (an empty database
+/// file and an empty `packs` directory). A leftover `-wal` in particular: SQLite would apply it
+/// to the restored database and bring the old install back, secrets and all.
+fn empty_data_dir(data_dir: &Path) -> Result<(), String> {
+    let Ok(entries) = fs::read_dir(data_dir) else {
+        return Ok(());
+    };
+    for e in entries {
+        let e = e.map_err(|e| format!("{}: {e}", data_dir.display()))?;
+        let name = e.file_name();
+        let meta = fs::symlink_metadata(e.path())
+            .map_err(|err| format!("{}: {err}", e.path().display()))?;
+        let empty_db = name == DB_FILE && meta.is_file() && meta.len() == 0;
+        let empty_packs = name == "packs"
+            && meta.is_dir()
+            && fs::read_dir(e.path()).is_ok_and(|mut d| d.next().is_none());
+        if !(empty_db || empty_packs) {
+            return Err(format!(
+                "{} is not empty (it holds {}); restore into an empty data directory, and export \
+                 the install there first if you need it",
+                data_dir.display(),
+                name.to_string_lossy()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A pack file's stored path as a relative path of plain names, or None.
@@ -388,8 +477,8 @@ fn partial_path(p: &Path) -> PathBuf {
     p.with_file_name(format!(".{name}.partial"))
 }
 
-/// An empty file only this user can read.
-fn create_private(p: &Path) -> Result<(), String> {
+/// A new, empty file only this user can read.
+fn create_private(p: &Path) -> Result<fs::File, String> {
     let mut o = fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
@@ -397,9 +486,7 @@ fn create_private(p: &Path) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    o.open(p)
-        .map(drop)
-        .map_err(|e| format!("{}: {e}", p.display()))
+    o.open(p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 #[cfg(test)]

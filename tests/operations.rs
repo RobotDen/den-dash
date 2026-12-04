@@ -71,6 +71,23 @@ fn install(dir: &Path) {
         "test",
     )
     .unwrap();
+    // Saved before its pack declared the key secret: the manifest's secret keys count too.
+    let mut settings = serde_json::Map::new();
+    settings.insert("address".into(), "http://photos.example:2283".into());
+    settings.insert("api_key".into(), format!("{SECRET}-2").into());
+    s.save_binding(
+        &Binding {
+            id: "older-photos".into(),
+            capability: Capability::Photos,
+            provider: "immich/photos".into(),
+            label: "Older photos".into(),
+            settings,
+            is_default: false,
+            secret_keys: vec![],
+        },
+        "test",
+    )
+    .unwrap();
     assert!(
         s.set_display_pin("kitchen-panel", Some(PIN_PHC), "test")
             .unwrap()
@@ -108,6 +125,10 @@ fn export_wipe_restore_brings_back_everything_but_what_must_not_leave() {
         "{out}"
     );
     assert!(
+        out.contains("binding older-photos: enter api_key again"),
+        "{out}"
+    );
+    assert!(
         out.contains("display kitchen-panel: set its safe-mode PIN again"),
         "{out}"
     );
@@ -135,7 +156,13 @@ fn export_wipe_restore_brings_back_everything_but_what_must_not_leave() {
     let (ok, out) = den_dash(&["--data-dir", d, "export", "--to", f]);
     assert!(!ok && out.contains("already exists"), "{out}");
 
-    // Wipe, then restore.
+    // Wipe, then restore, from a copy readable by everyone (as cp or scp may leave it): the
+    // database still comes back private.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
     std::fs::remove_dir_all(&dir).unwrap();
     let (ok, out) = den_dash(&["--data-dir", d, "restore", f]);
     assert!(ok, "{out}");
@@ -146,9 +173,19 @@ fn export_wipe_restore_brings_back_everything_but_what_must_not_leave() {
 
     let mut want = before.clone();
     for b in want["bindings"].as_array_mut().unwrap() {
-        if b["id"] == "family-photos" {
+        if b["id"] == "family-photos" || b["id"] == "older-photos" {
             b["settings"].as_object_mut().unwrap().remove("api_key");
         }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.join(store::DB_FILE))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "the restored database is private");
     }
     let after = snapshot(&dir);
     assert_eq!(after["people"], want["people"]);
@@ -180,7 +217,59 @@ fn export_wipe_restore_brings_back_everything_but_what_must_not_leave() {
 
     // A restore never lands on an install.
     let (ok, out) = den_dash(&["--data-dir", d, "restore", f]);
-    assert!(!ok && out.contains("already holds an install"), "{out}");
+    assert!(!ok && out.contains("is not empty"), "{out}");
+}
+
+#[test]
+fn a_restore_refuses_a_directory_with_anything_left_in_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    install(&dir);
+    let file = tmp.path().join("export.db");
+    let (ok, out) = den_dash(&[
+        "--data-dir",
+        dir.to_str().unwrap(),
+        "export",
+        "--to",
+        file.to_str().unwrap(),
+    ]);
+    assert!(ok, "{out}");
+    // An admin "starts over" by removing the database, but its write-ahead log is left: SQLite
+    // would apply it to the restored file and bring the old install back. So: refused.
+    for leftover in ["den-dash.db-wal", "den-dash.db-shm", "notes.txt"] {
+        let target = tmp.path().join(format!("t-{leftover}"));
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join(store::DB_FILE), b"").unwrap();
+        std::fs::write(target.join(leftover), b"left over").unwrap();
+        let (ok, out) = den_dash(&[
+            "--data-dir",
+            target.to_str().unwrap(),
+            "restore",
+            file.to_str().unwrap(),
+        ]);
+        assert!(
+            !ok && out.contains("is not empty") && out.contains(leftover),
+            "{out}"
+        );
+        assert_eq!(
+            std::fs::metadata(target.join(store::DB_FILE))
+                .unwrap()
+                .len(),
+            0,
+            "nothing written"
+        );
+    }
+    // What a first start leaves (an empty database and an empty packs directory) is fine.
+    let fresh = tmp.path().join("fresh");
+    std::fs::create_dir_all(fresh.join("packs")).unwrap();
+    std::fs::write(fresh.join(store::DB_FILE), b"").unwrap();
+    let (ok, out) = den_dash(&[
+        "--data-dir",
+        fresh.to_str().unwrap(),
+        "restore",
+        file.to_str().unwrap(),
+    ]);
+    assert!(ok, "{out}");
 }
 
 #[test]

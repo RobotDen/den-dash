@@ -96,6 +96,15 @@ def run(*cmd: str) -> str:
     return out.stdout
 
 
+def export_schema(export: Path) -> int:
+    with sqlite3.connect(f"file:{export}?mode=ro", uri=True) as con:
+        return int(
+            con.execute(
+                "SELECT value FROM export_info WHERE key = 'schema'"
+            ).fetchone()[0]
+        )
+
+
 def main() -> None:
     old, new = sys.argv[1], sys.argv[2]
     with tempfile.TemporaryDirectory() as tmp:
@@ -104,27 +113,31 @@ def main() -> None:
 
         serve_once(old, data, "--fixture", "sample-household")
         old_version, old_rows = snapshot(db)
-        print(
-            f"old build: schema {old_version}, "
-            + ", ".join(f"{t} {len(r)}" for t, r in old_rows.items())
-        )
+        counts = ", ".join(f"{t} {len(r)}" for t, r in old_rows.items())
+        print(f"old build: schema {old_version}, {counts}")
         if not old_rows.get("displays"):
             raise SystemExit(
                 "the old build wrote no displays: the drill would prove nothing"
             )
 
+        # An export with the new build before upgrading must leave the old install as it is: an
+        # older server may still be running on it.
         export = Path(tmp) / "export.db"
         print(run(new, "--data-dir", str(data), "export", "--to", str(export)), end="")
-        new_version, upgraded = snapshot(db)
-        with sqlite3.connect(f"file:{export}?mode=ro", uri=True) as con:
-            exported_schema = int(
-                con.execute(
-                    "SELECT value FROM export_info WHERE key = 'schema'"
-                ).fetchone()[0]
-            )
-        if new_version != exported_schema or new_version <= old_version:
+        if (
+            snapshot(db) != (old_version, old_rows)
+            or export_schema(export) != old_version
+        ):
             raise SystemExit(
-                f"schema after the upgrade is {new_version} (old {old_version}, export {exported_schema})"
+                "exporting changed the install, or exported another schema"
+            )
+
+        # The upgrade: the new build serves the old directory.
+        serve_once(new, data)
+        new_version, upgraded = snapshot(db)
+        if new_version <= old_version:
+            raise SystemExit(
+                f"schema after the upgrade is {new_version} (old {old_version})"
             )
         for table, rows in old_rows.items():
             if upgraded.get(table) != rows:
@@ -133,13 +146,14 @@ def main() -> None:
                 )
         print(f"upgrade: schema {old_version} -> {new_version}, nothing lost")
 
+        # Wipe, and restore the export taken before the upgrade: the restore migrates it the same.
         for p in sorted(data.rglob("*"), reverse=True):
             p.unlink() if p.is_file() or p.is_symlink() else p.rmdir()
         data.rmdir()
         print(run(new, "--data-dir", str(data), "restore", str(export)), end="")
         restored_version, restored = snapshot(db)
         if restored_version != new_version or restored != upgraded:
-            raise SystemExit("the restore differs from the export")
+            raise SystemExit("the restore differs from the upgraded install")
         serve_once(new, data)
         print("export, wipe, restore: the same data, and it serves")
 

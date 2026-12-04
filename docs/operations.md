@@ -15,7 +15,8 @@ database keeps its owner: the one-line install keeps its data in `/var/lib/den-d
 dynamic user, and the container image in `/data/den-dash` as user 65532. For a restore, stop Den Dash first.
 
 **An export is one file:** a copy of the database (displays, scenes, people, places, lists, bindings, grants, the event
-log) with the installed packs' files inside it. It can be taken while Den Dash runs. It is written only for its owner
+log) with the installed packs' files inside it. It can be taken while Den Dash runs, and it doesn't change the install:
+it is written at the database's own schema version, even by a newer Den Dash (a restore brings it up to date). It is written only for its owner
 (`0600`); keep it like any file with the household's names in it.
 
 **What an export leaves out** (D21: left out, not encrypted, so there is no export password to lose):
@@ -31,8 +32,10 @@ log) with the installed packs' files inside it. It can be taken while Den Dash r
 also gone from the file's free space (the copy is written with `secure_delete` and compacted), so the file can't
 give it back.
 
-**Restoring** reads the export into an empty data directory: it refuses a directory that already holds an install,
-so it never overwrites one (export it first, or point `--data-dir` elsewhere). It refuses an export from a newer Den
+**Restoring** reads the export into an empty data directory: it refuses a directory holding anything but what a first
+start leaves (an empty database file and an empty `packs/`), so it never overwrites an install, nor picks up what an
+old one left behind, such as its write-ahead log (export it first, or point `--data-dir` elsewhere). The restored
+database is private to its owner whatever the export file's permissions. It refuses an export from a newer Den
 Dash than the one restoring it ("data newer than this build understands"); restore with that version or a newer one.
 An export from an older Den Dash is restored and brought up to date by the same migrations as an upgrade.
 
