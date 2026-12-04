@@ -1391,6 +1391,32 @@ impl Store {
     }
 
     /// Forget every screen paired with `display` (and its waiting codes).
+    /// How many pairing codes `display` has waiting (not expired).
+    pub fn waiting_pairings(&self, display: &str) -> Result<i64> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM display_pairings WHERE display = ?1 AND expires_at > ?2",
+            params![display, now_unix()],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Drop every pairing code `display` has waiting, so new screens can ask for one again.
+    /// Paired screens stay paired. Returns how many were dropped.
+    pub fn clear_pairings(&self, display: &str, actor: &str) -> Result<usize> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute("DELETE FROM display_pairings WHERE display = ?1", [display])?;
+        log_event(
+            &tx,
+            actor,
+            "display.pairing_codes_cleared",
+            display,
+            &serde_json::json!({ "codes": n }),
+        )?;
+        tx.commit()?;
+        Ok(n)
+    }
+
     pub fn unpair_display(&self, display: &str, actor: &str) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
