@@ -5,7 +5,7 @@ format = "den-dash/pack@0"
 id = "sample-data"
 name = "Sample data"
 version = "0.1.0"
-description = "Invented weather, lights, sensors, presence, tasks, timers, calendar, photos and music for the sample household."
+description = "Invented weather, lights, sensors, presence, tasks, timers, calendar, photos and music for the sample household, and status lists for the sample lab."
 license = "Apache-2.0"
 
 [[integrations]]
@@ -14,3 +14,10 @@ name = "Sample household"
 provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "calendar", "photos", "media_player"]
 source = "static"
 data = "data/household.toml"
+
+[[integrations]]
+id = "lab"
+name = "Sample lab"
+provides = ["status"]
+source = "static"
+data = "data/lab.toml"

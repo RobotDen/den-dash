@@ -37,13 +37,15 @@ pub enum Capability {
     Calendar,
     Photos,
     MediaPlayer,
+    /// Read-only status lists: machines, services, agents and running jobs, each with a state.
+    Status,
 }
 
 /// The version of the capability interfaces, bumped when a shape changes incompatibly.
 pub const INTERFACE_VERSION: u32 = 0;
 
 impl Capability {
-    pub const ALL: [Capability; 9] = [
+    pub const ALL: [Capability; 10] = [
         Capability::Weather,
         Capability::Lights,
         Capability::Sensors,
@@ -53,6 +55,7 @@ impl Capability {
         Capability::Calendar,
         Capability::Photos,
         Capability::MediaPlayer,
+        Capability::Status,
     ];
 
     /// The id used in manifests, bindings and templates (a card's template reads it as a root).
@@ -67,6 +70,7 @@ impl Capability {
             Capability::Calendar => "calendar",
             Capability::Photos => "photos",
             Capability::MediaPlayer => "media_player",
+            Capability::Status => "status",
         }
     }
 
@@ -86,6 +90,7 @@ impl Capability {
             Capability::Calendar => "Calendar",
             Capability::Photos => "Photos",
             Capability::MediaPlayer => "Media player",
+            Capability::Status => "Status lists",
         }
     }
 
@@ -102,7 +107,8 @@ impl Capability {
             | Capability::Sensors
             | Capability::Presence
             | Capability::Calendar
-            | Capability::Photos => &[],
+            | Capability::Photos
+            | Capability::Status => &[],
         }
     }
 }

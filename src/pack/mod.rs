@@ -336,7 +336,10 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
         ]
     ),
     builtin_pack!("sample-theme", ["den-pack.toml", "theme/tokens.toml"]),
-    builtin_pack!("sample-data", ["den-pack.toml", "data/household.toml"]),
+    builtin_pack!(
+        "sample-data",
+        ["den-pack.toml", "data/household.toml", "data/lab.toml"]
+    ),
 ];
 
 /// The ids of the packs inside the binary; an installed pack can't take one of these ids.

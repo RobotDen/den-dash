@@ -706,14 +706,19 @@ async fn api_bindings(
     Ok(Json(out).into_response())
 }
 
-/// Bind every capability to the built-in sample data, for an install started from a sample.
+/// Bind every capability to the built-in sample data, for an install started from a sample:
+/// status lists to the sample lab, everything else to the sample household.
 pub fn bind_samples(store: &crate::store::Store, actor: &str) -> Result<(), StoreError> {
     for cap in Capability::ALL {
+        let provider = match cap {
+            Capability::Status => "sample-data/lab",
+            _ => "sample-data/household",
+        };
         store.save_binding(
             &Binding {
                 id: format!("sample-{}", cap.id().replace('_', "-")),
                 capability: cap,
-                provider: "sample-data/household".into(),
+                provider: provider.into(),
                 label: format!("Sample {}", cap.label().to_lowercase()),
                 settings: Default::default(),
                 is_default: true,
