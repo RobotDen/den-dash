@@ -50,7 +50,7 @@ sh install.sh
 |---|---|---|
 | `--version vX.Y.Z` | `DEN_DASH_VERSION` | the latest release |
 | `--listen ADDR` | `DEN_DASH_LISTEN` | `127.0.0.1:8080` (this machine only); `0.0.0.0:8080` serves other screens |
-| `--prefix DIR` | `DEN_DASH_PREFIX` | `/usr/local` |
+| `--prefix DIR` | `DEN_DASH_PREFIX` | `/usr/local`; with the service, only letters, digits and `/ _ . -` |
 | `--no-service` | `DEN_DASH_NO_SERVICE=1` | install the binary only |
 | `--base-url URL` | `DEN_DASH_BASE_URL` | the GitHub release; for a mirror |
 

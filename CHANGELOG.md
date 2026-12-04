@@ -15,7 +15,9 @@ checks all three.
 - `den-dash-admin` on the one-line install: a root-only script that runs the admin commands as the service's own
   user (`code`, `setup-code`, `export FILE`, `restore FILE`), so the database keeps its owner and nothing goes to the
   journal. `den-dash export --to -` and `den-dash restore -` stream through standard output and input. CI runs each
-  of them against a real systemd install.
+  of them against a real systemd install. Its export writes through the same new file it creates, never through one
+  put there by someone else; a failed restore leaves the data directory as it was, and says where anything it wrote
+  went. The installer checks `--prefix` (written into the script) before it downloads or writes anything.
 - The household can change after setup (docs/household.md):
   - **Settings → Household** adds, renames and removes people (with their role), places and lists, and edits list
     items. At least one adult always remains. A place with a display in it stays. A removed person's own grants go

@@ -53,6 +53,12 @@ while [ $# -gt 0 ]; do
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
+# Checked before anything is downloaded or written: with the service, the prefix goes into den-dash-admin.
+if [ "$NO_SERVICE" != "1" ]; then
+  case "$PREFIX" in
+    *[!A-Za-z0-9/_.-]*) die "--prefix may hold only letters, digits and / _ . - (it is written into den-dash-admin; --no-service allows any)" ;;
+  esac
+fi
 
 # --- which build -----------------------------------------------------------------------------------
 [ "$(uname -s)" = "Linux" ] || die "prebuilt binaries are for Linux; on other systems build from source (see the README)"
@@ -169,9 +175,6 @@ SystemCallArchitectures=native
 [Install]
 WantedBy=multi-user.target
 EOF
-case "$PREFIX" in
-  *[!A-Za-z0-9/_.-]*) die "--prefix may hold only letters, digits and / _ . - (it is written into den-dash-admin)" ;;
-esac
 # The admin commands, as the service's own (dynamic) user: run as root, any file they write keeps the
 # service's owner, and nothing they print goes to the journal.
 ADMIN="$PREFIX/sbin/den-dash-admin"
@@ -204,10 +207,16 @@ case "\${1:-}" in
   export)
     [ \$# -eq 2 ] || die "usage: den-dash-admin export FILE"
     umask 077
-    # Created new, never through a link someone left there: noclobber opens it with O_EXCL.
+    # Created new, never through a link someone left there: noclobber opens it with O_EXCL, and the
+    # export is written to that same open file, so nothing can be swapped in between.
     if [ -e "\$2" ] || [ -L "\$2" ]; then die "\$2 already exists"; fi
-    ( set -C; : > "\$2" ) 2>/dev/null || die "\$2 already exists"
-    if ! run export --to - > "\$2"; then rm -f "\$2"; die "export failed"; fi
+    status=0
+    ( set -C; { command exec > "\$2"; } 2>/dev/null || exit 97; run export --to - ) || status=\$?
+    case "\$status" in
+      0) ;;
+      97) die "\$2 already exists" ;;
+      *) rm -f "\$2"; die "export failed" ;;
+    esac
     printf 'den-dash-admin: exported to %s\n' "\$2" ;;
   restore)
     [ \$# -eq 2 ] || die "usage: den-dash-admin restore FILE"
@@ -224,11 +233,18 @@ case "\${1:-}" in
       printf 'den-dash-admin: moved the current data aside to %s\n' "\$aside"
     fi
     if ! run restore - < "\$2"; then
-      [ -n "\$aside" ] || die "restore failed; nothing was there before, and nothing was changed"
-      failed="\$STATE.failed-restore-\$(date +%Y%m%d-%H%M%S)"
-      if [ -e "\$STATE" ]; then mv "\$STATE" "\$failed"; fi
-      mv "\$aside" "\$STATE"
-      die "restore failed; the data that was there is back in place"
+      # Whatever the failed restore wrote is moved aside too, so the data directory is as it was.
+      failed=""
+      if [ -e "\$STATE" ] && { [ -n "\$aside" ] || [ -n "\$(ls -A "\$STATE")" ]; }; then
+        failed="\$STATE.failed-restore-\$(date +%Y%m%d-%H%M%S)"
+        mv "\$STATE" "\$failed"
+      fi
+      if [ -n "\$aside" ]; then
+        mv "\$aside" "\$STATE"
+        die "restore failed; the data that was there is back in place"
+      fi
+      [ -z "\$failed" ] || die "restore failed; there was no data before, and what it wrote is in \$failed"
+      die "restore failed; nothing was there before, and nothing was changed"
     fi
     printf 'den-dash-admin: start it again with: systemctl start den-dash\n' ;;
   *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE" ;;
