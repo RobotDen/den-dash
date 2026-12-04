@@ -27,7 +27,7 @@ help = "One or more iCal addresses (https://...), separated by spaces. Kept secr
 key = "time_zone"
 label = "Time zone"
 kind = "text"
-help = "A time zone like Europe/Berlin, if this calendar's times should be shown in another one. Empty: the household's (Settings, Time zone)."
+help = "The time zone to read this calendar's times in when the feed names none, like Europe/Berlin. Empty: the household's (Settings, Time zone). Cards always show times in the household's zone."
 
 [[integrations.settings]]
 key = "days"
