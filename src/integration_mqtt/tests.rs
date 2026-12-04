@@ -20,14 +20,19 @@ fn topic_filters_are_the_admin_s_and_bounded() {
         "a+/b",
         "$SYS/broker",
         "a/\u{7}",
+        "+",
+        "+/#",
+        "/+/#",
+        "+/+",
+        "+/+/+/#",
     ] {
         assert!(filters(bad).is_err(), "{bad:?}");
     }
     assert!(filters(&"a/".repeat(80)).is_err(), "too long");
     let many: Vec<String> = (0..17).map(|i| format!("t/{i}")).collect();
     assert!(filters(&many.join(" ")).is_err());
-    // `+` alone is allowed: it is one level, not everything.
-    assert!(filters("+/status").is_ok());
+    // A wildcard next to a named level is bounded.
+    assert!(filters("+/status lab/+/temp lab/#").is_ok());
 }
 
 #[test]
@@ -232,7 +237,8 @@ async fn a_message_over_the_size_cap_drops_the_link() {
         vec![Publish::new(
             "lab/status/big",
             QoS::AtMostOnce,
-            vec![b'x'; 4096],
+            // Over the payload cap, though inside the packet cap's headroom.
+            vec![b'x'; 1100],
         )],
         seen,
     )
@@ -250,5 +256,20 @@ async fn a_message_over_the_size_cap_drops_the_link() {
     assert!(
         matches!(&events[1], Event::Closed(r) if r.contains("larger than allowed")),
         "{events:?}"
+    );
+}
+
+#[test]
+fn the_password_never_prints() {
+    let spec = Spec {
+        client_id: "den-dash-test".into(),
+        login: Some(("dash".into(), "in-vented-password".into())),
+        filters: vec!["lab/x".into()],
+        max_payload: MAX_PAYLOAD,
+    };
+    let shown = format!("{spec:?}");
+    assert!(
+        shown.contains("dash") && !shown.contains("in-vented-password"),
+        "{shown}"
     );
 }

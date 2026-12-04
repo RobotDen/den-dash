@@ -11,15 +11,16 @@
 //!   shown to the component), subscribes to the admin's allow-listed topic filters at QoS 0, and
 //!   passes each message on. There is no way to publish: frames a component returns are dropped.
 //! - **Topics are the admin's.** Filters are checked ([`filters`]): at most [`MAX_FILTERS`], plain
-//!   text, `+` only as a whole level, `#` only as the last level and never on its own, nothing
-//!   starting with `$`. Every message's topic is checked again against them, whatever the broker
-//!   sends.
+//!   text, `+` only as a whole level, `#` only as the last level, at least one named level (so no
+//!   `#`, `+/#` or `+`: nothing that is the whole broker in disguise), nothing starting with `$`.
+//!   Every message's topic is checked again against them, whatever the broker sends.
 //! - **Bounded.** A message larger than its `max_payload` ends the connection. Keep-alive pings;
 //!   silence for too long, or a refused sign-in, drops the link, and it is dialled again with
 //!   backoff.
 //!
 //! The component hears [`Event::Open`], [`Event::Message`] with `{"topic", "payload"}` (the
-//! payload as text), and [`Event::Closed`].
+//! payload as text), and [`Event::Closed`]. Retained messages the broker sends before it confirms
+//! the subscription can arrive before `Open`.
 
 use crate::integration_socket::{Backoff, BoxStream, Dial, Event, Handler, Reply, Timing};
 use bytes::BytesMut;
@@ -55,7 +56,7 @@ pub fn filters(text: &str) -> Result<Vec<String>, String> {
     for f in &list {
         if !filter_ok(f) {
             return Err(format!(
-                "{f:?} is not a topic Den Dash subscribes to: plain levels separated by /, + for one whole level, # only at the end after another level"
+                "{f:?} is not a topic Den Dash subscribes to: plain levels separated by /, at least one of them named, + for one whole level, # only at the end"
             ));
         }
     }
@@ -70,8 +71,9 @@ fn filter_ok(f: &str) -> bool {
         return false;
     }
     let levels: Vec<&str> = f.split('/').collect();
-    // `#` on its own (everything) or as the only meaningful level (`/#`) is refused.
-    if levels.iter().all(|l| l.is_empty() || *l == "#") {
+    // At least one named level: wildcards alone (`#`, `/#`, `+/#`, `+`) are the whole broker, or
+    // all of a level of it, in disguise.
+    if levels.iter().all(|l| matches!(*l, "" | "+" | "#")) {
         return false;
     }
     let last = levels.len() - 1;
@@ -106,7 +108,7 @@ pub fn matches(filter: &str, topic: &str) -> bool {
     t.next().is_none()
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Spec {
     pub client_id: String,
     /// User name and password, from secret settings.
@@ -114,6 +116,21 @@ pub struct Spec {
     /// Checked with [`filters`].
     pub filters: Vec<String>,
     pub max_payload: usize,
+}
+
+/// Never prints the password.
+impl std::fmt::Debug for Spec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Spec")
+            .field("client_id", &self.client_id)
+            .field(
+                "login",
+                &self.login.as_ref().map(|(u, _)| (u, "<redacted>")),
+            )
+            .field("filters", &self.filters)
+            .field("max_payload", &self.max_payload)
+            .finish()
+    }
 }
 
 /// A live, self-reconnecting subscription. Dropping it closes the link and stops reconnecting.
@@ -217,7 +234,8 @@ async fn session(
     let mut stream = tokio::time::timeout(timing.connect_timeout, dial.dial())
         .await
         .map_err(|_| "dialling took too long".to_string())??;
-    // Room for the topic and headers around the largest payload.
+    // The packet cap: room for the topic and headers around the largest payload. The payload
+    // itself is held to `max_payload` exactly, in `deliver`.
     let max = spec.max_payload + 1024;
     let mut buf = BytesMut::new();
 
@@ -247,22 +265,25 @@ async fn session(
     );
     sub.pkid = 1;
     write(&mut stream, Packet::Subscribe(sub)).await?;
-    loop {
-        match tokio::time::timeout(timing.connect_timeout, read(&mut stream, &mut buf, max))
-            .await
-            .map_err(|_| "the broker did not answer the subscription".to_string())??
-        {
-            Packet::SubAck(a) if a.pkid == 1 => {
-                if a.return_codes.contains(&SubscribeReasonCode::Failure) {
-                    return Err("the broker refused a topic".into());
+    // One deadline for the whole wait, so a broker that keeps sending other packets can't hold the
+    // link here, never open and never redialled.
+    tokio::time::timeout(timing.connect_timeout, async {
+        loop {
+            match read(&mut stream, &mut buf, max).await? {
+                Packet::SubAck(a) if a.pkid == 1 => {
+                    if a.return_codes.contains(&SubscribeReasonCode::Failure) {
+                        return Err("the broker refused a topic".to_string());
+                    }
+                    return Ok(());
                 }
-                break;
+                // Retained messages may arrive before the acknowledgement.
+                Packet::Publish(p) => deliver(spec, handler, &mut stream, p, stopped).await?,
+                _ => {}
             }
-            // Retained messages may arrive before the acknowledgement; they are read below.
-            Packet::Publish(p) => deliver(spec, handler, &mut stream, p, stopped).await?,
-            _ => {}
         }
-    }
+    })
+    .await
+    .map_err(|_| "the broker did not answer the subscription".to_string())??;
     connected.store(true, Ordering::SeqCst);
     heed(call(handler, Event::Open).await, stopped)?;
 
@@ -297,8 +318,17 @@ async fn deliver(
     p: rumqttc::mqttbytes::v4::Publish,
     stopped: &AtomicBool,
 ) -> Result<(), String> {
-    if p.qos == QoS::AtLeastOnce {
-        write(stream, Packet::PubAck(PubAck::new(p.pkid))).await?;
+    match p.qos {
+        QoS::AtLeastOnce => write(stream, Packet::PubAck(PubAck::new(p.pkid))).await?,
+        // Subscriptions are QoS 0, so the broker should never send this; it is passed on like QoS
+        // 0, without taking part in the QoS 2 exchange.
+        QoS::ExactlyOnce => {
+            tracing::debug!("integration mqtt: a QoS 2 message on a QoS 0 subscription")
+        }
+        QoS::AtMostOnce => {}
+    }
+    if p.payload.len() > spec.max_payload {
+        return Err("the broker sent a message larger than allowed".into());
     }
     if !spec.filters.iter().any(|f| matches(f, &p.topic)) {
         return Ok(());

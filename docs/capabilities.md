@@ -253,8 +253,9 @@ connection = { kind = "mqtt", setting = "broker", topics = "topics",
   for `mqtts` it verifies the broker's certificate, with no way to turn that off. A broker address is refused for
   any other setting, and a web address for this one, when the admin binds.
 - **Which topics.** `topics` names a text setting where the admin lists the topic filters, separated by spaces or
-  commas: at most 16, each up to 128 bytes, `+` only as a whole level, `#` only as the last level and never on its
-  own (no `#` or `/#`), and nothing starting with `$`. Every message's topic is checked against them again,
+  commas: at most 16, each up to 128 bytes, `+` only as a whole level, `#` only as the last level, at least one named
+  level (`lab/+/temp` and `lab/#`, never `#`, `+/#` or `+`, which are the whole broker in disguise), and nothing
+  starting with `$`. Every message's topic is checked against them again,
   whatever the broker sends.
 - **Signing in.** With `login`, the host signs in with the text user name and secret password settings it names; the
   component never sees the password. Give both or neither.
