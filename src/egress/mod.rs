@@ -281,7 +281,7 @@ impl LocalEndpoint {
     /// port and base path. No user name or password, query or fragment. An IP literal is checked
     /// here; a name is checked each time it is resolved.
     pub fn parse(url: &str) -> Result<Self, Refused> {
-        let bad = || Refused::BadUrl(redacted(url));
+        let bad = || Refused::BadUrl(origin(url));
         if url.len() > 500 || url.contains(|c: char| c.is_whitespace() || c.is_control()) {
             return Err(bad());
         }
@@ -351,7 +351,9 @@ impl LocalEndpoint {
             && !path
                 .contains(|c: char| c.is_whitespace() || c.is_control() || c == '\\' || c == '#');
         if !ok {
-            return Err(Refused::BadUrl(redacted(path)));
+            return Err(Refused::BadUrl(
+                "a path that isn't under the bound address".into(),
+            ));
         }
         Ok(format!(
             "{scheme}://{}{}{path}",
@@ -435,7 +437,7 @@ impl LocalEndpoint {
             if !self.admits(&url) {
                 return Err(Refused::OffEndpoint(origin(&url)));
             }
-            let uri: hyper::Uri = url.parse().map_err(|_| Refused::BadUrl(redacted(&url)))?;
+            let uri: hyper::Uri = url.parse().map_err(|_| Refused::BadUrl(origin(&url)))?;
             let target = Target {
                 https: self.tls,
                 hostname: self.hostname.clone(),
@@ -482,6 +484,15 @@ fn contactable(ip: IpAddr) -> bool {
             if s[0] == 0x2002 {
                 return v4(embedded(s[1], s[2]));
             }
+            // Local-use NAT64 (64:ff9b:1::/48): where the IPv4 address sits depends on a prefix
+            // length we can't know, so it is refused outright.
+            if s[..3] == [0x64, 0xff9b, 1] {
+                return false;
+            }
+            // IPv4-compatible (::/96, deprecated), apart from :: and ::1, which are judged below.
+            if s[..6] == [0; 6] && !(s[6] == 0 && s[7] <= 1) {
+                return v4(embedded(s[6], s[7]));
+            }
             !(a.is_unspecified()
                 || a.is_multicast()
                 || (s[0] & 0xffc0) == 0xfe80 // link-local, fe80::/10
@@ -490,18 +501,8 @@ fn contactable(ip: IpAddr) -> bool {
     }
 }
 
-/// A URL or path for an error message: no query or fragment (a token can ride there), and at
-/// most 100 characters.
-fn redacted(s: &str) -> String {
-    let cut = s.find(['?', '#']).unwrap_or(s.len());
-    let mut out: String = s[..cut].chars().take(100).collect();
-    if out.len() < s.len() {
-        out.push('…');
-    }
-    out
-}
-
-/// Only the scheme, host and port of a URL, for an error message.
+/// Only the scheme, host and port of a URL, for an error message: never a user name, password,
+/// path or query, where a token can ride.
 fn origin(url: &str) -> String {
     url.parse::<hyper::Uri>()
         .ok()

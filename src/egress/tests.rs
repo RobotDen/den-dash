@@ -360,6 +360,9 @@ fn a_local_endpoint_is_one_scheme_host_and_port() {
         format!("http://{private_v4}:8095"),
         format!("http://[{ula}]:8123/"),
         format!("ws://{}:8095", Ipv4Addr::LOCALHOST),
+        // Loopback over IPv6, and an IPv4-compatible form of a private address.
+        "http://[::1]:8095".to_string(),
+        format!("http://[::{:x}:{:x}]", 0x0a00, 0x0005),
     ] {
         LocalEndpoint::parse(&url).unwrap_or_else(|e| panic!("{url}: {e}"));
     }
@@ -392,6 +395,10 @@ fn a_bad_or_dangerous_local_address_is_refused() {
         // IPv6 forms that carry a metadata address: NAT64 and 6to4.
         "http://[64:ff9b::a9fe:a9fe]".to_string(),
         "http://[2002:a9fe:a9fe::1]".to_string(),
+        // IPv4-compatible (::/96) and local-use NAT64 (64:ff9b:1::/48).
+        "http://[::a9fe:a9fe]".to_string(),
+        "http://[64:ff9b:1::a9fe:a9fe]".to_string(),
+        "http://[64:ff9b:1::1]".to_string(),
     ] {
         assert!(LocalEndpoint::parse(&url).is_err(), "{url} must be refused");
     }
@@ -498,6 +505,21 @@ async fn redirects_stay_on_the_bound_address() {
     );
     let err = ep.http_url("/a b?token=invented").unwrap_err().to_string();
     assert!(!err.contains("invented"), "{err}");
+
+    // A refused address never shows its user name, password, path or query either, even when
+    // it fails before the credentials check.
+    for bad in [
+        "http://user:invented-pass@hub.example/a b",
+        "http://user:invented-pass@hub.example/?q=invented",
+        "http://hub.example/private path?token=invented",
+        "nonsense invented-pass",
+    ] {
+        let err = LocalEndpoint::parse(bad).unwrap_err().to_string();
+        assert!(
+            !err.contains("invented") && !err.contains("user") && !err.contains("path"),
+            "{bad}: {err}"
+        );
+    }
 }
 
 #[tokio::test]
