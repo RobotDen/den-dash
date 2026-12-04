@@ -151,6 +151,12 @@ pub struct Connection {
     /// sent; an intent not listed can't send anything.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub on_act: BTreeMap<String, Vec<BTreeMap<String, String>>>,
+    /// `mqtt`: the text setting holding the topic filters the admin allows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topics: Option<String>,
+    /// `mqtt`: the settings for the broker's sign-in, if it asks for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<MqttLogin>,
 }
 
 /// At most [`MAX_EVENT_PATTERNS`] patterns, each 1 to 8 fields of plain names and text.
@@ -335,6 +341,17 @@ fn intent_params(intent: &str) -> Vec<String> {
 #[serde(rename_all = "lowercase")]
 pub enum ConnectionKind {
     Websocket,
+    /// A read-only MQTT subscription (see `crate::integration_mqtt`): no path, auth or patterns;
+    /// `topics` names the setting with the admin's topic filters.
+    Mqtt,
+}
+
+/// An MQTT connection's sign-in: the settings holding the user name (text) and password (secret).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MqttLogin {
+    pub username: String,
+    pub password: String,
 }
 
 /// The first frame the host writes on a new connection: `first_message`, with
@@ -714,6 +731,41 @@ impl IntegrationEntry {
                 c.setting
             ));
         }
+        let kind_of = |k: &str| self.setting(k).map(|f| f.kind);
+        match c.kind {
+            ConnectionKind::Mqtt => {
+                let read_only = c.path.is_empty()
+                    && c.auth.is_none()
+                    && c.on_events.is_empty()
+                    && c.on_act.is_empty();
+                if !read_only {
+                    return Err(format!(
+                        "integration {id}: an mqtt connection only reads: no path, auth, on_events or on_act"
+                    ));
+                }
+                if c.topics.as_deref().map(kind_of) != Some(Some(SettingKind::Text)) {
+                    return Err(format!(
+                        "integration {id}: an mqtt connection's topics must name a declared text setting"
+                    ));
+                }
+                if let Some(l) = &c.login
+                    && (kind_of(&l.username) != Some(SettingKind::Text)
+                        || kind_of(&l.password) != Some(SettingKind::Secret))
+                {
+                    return Err(format!(
+                        "integration {id}: an mqtt login names a text username and a secret password setting"
+                    ));
+                }
+                return Ok(());
+            }
+            ConnectionKind::Websocket => {
+                if c.topics.is_some() || c.login.is_some() {
+                    return Err(format!(
+                        "integration {id}: topics and login go with an mqtt connection"
+                    ));
+                }
+            }
+        }
         let path_ok = (c.path.is_empty() || (c.path.starts_with('/') && !c.path.starts_with("//")))
             && c.path.len() <= 200
             && c.path
@@ -761,6 +813,21 @@ impl IntegrationEntry {
         Ok(())
     }
 
+    /// Whether setting `key` is an mqtt connection's broker address (else a `local_url` there is a
+    /// web service's).
+    fn mqtt_address(&self, key: &str) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|c| c.kind == ConnectionKind::Mqtt && c.setting == key)
+    }
+
+    /// Whether setting `key` holds an mqtt connection's topic filters.
+    fn mqtt_topics(&self, key: &str) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|c| c.kind == ConnectionKind::Mqtt && c.topics.as_deref() == Some(key))
+    }
+
     /// Check settings an admin gave for a binding, and return them normalized: only declared
     /// keys, required ones present, each value of its kind.
     pub fn check_settings(
@@ -788,7 +855,10 @@ impl IntegrationEntry {
                         && (v.starts_with("https://") || v.starts_with("http://"))
                         && !v.contains(char::is_whitespace)
                 }
-                SettingKind::LocalUrl => crate::egress::LocalEndpoint::parse(v).is_ok(),
+                // A broker for an mqtt connection's address, a web service for every other one
+                // (checked when the admin binds, not first when it connects).
+                SettingKind::LocalUrl => crate::egress::LocalEndpoint::parse(v)
+                    .is_ok_and(|ep| ep.is_mqtt() == self.mqtt_address(&f.key)),
                 SettingKind::Number => v.parse::<f64>().is_ok_and(f64::is_finite),
                 SettingKind::Secret => {
                     v.len() <= 4096
@@ -799,10 +869,17 @@ impl IntegrationEntry {
                 SettingKind::Choice => f.choices.iter().any(|c| c == v),
             };
             if !ok {
-                if f.kind == SettingKind::LocalUrl
-                    && let Err(e) = crate::egress::LocalEndpoint::parse(v)
-                {
-                    return Err(format!("{}: {e}", f.label));
+                if f.kind == SettingKind::LocalUrl {
+                    return Err(match crate::egress::LocalEndpoint::parse(v) {
+                        Err(e) => format!("{}: {e}", f.label),
+                        Ok(_) if self.mqtt_address(&f.key) => {
+                            format!("{}: give the broker's mqtt:// or mqtts:// address", f.label)
+                        }
+                        Ok(_) => format!(
+                            "{}: give the service's http:// or https:// address (mqtt:// is for a broker)",
+                            f.label
+                        ),
+                    });
                 }
                 if self.push_secret.as_deref() == Some(f.key.as_str()) {
                     // Never echo it: it is a secret.
@@ -812,6 +889,12 @@ impl IntegrationEntry {
                     ));
                 }
                 return Err(format!("{}: not a valid {:?} value", f.label, f.kind).to_lowercase());
+            }
+            if self.mqtt_topics(&f.key)
+                && let Err(e) = crate::integration_mqtt::filters(v)
+            {
+                // Topic filters aren't secret: the admin sees which one is wrong.
+                return Err(format!("{}: {e}", f.label));
             }
             let polled = self
                 .poll
@@ -1399,6 +1482,120 @@ mod tests {
             "music.example",
         ] {
             assert!(e.check_settings(&s(bad)).is_err(), "{bad}");
+        }
+    }
+
+    fn mqtt_entry(conn: &str) -> Result<IntegrationEntry, String> {
+        entry(&format!(
+            "id = \"lab\"\nname = \"Lab\"\nprovides = [\"status\"]\nsource = \"component\"\ncomponent = \"lab.wasm\"\ncomponent_sha256 = \"{}\"\n{conn}\n\
+             [[settings]]\nkey = \"broker\"\nlabel = \"Broker\"\nkind = \"local_url\"\nrequired = true\n\
+             [[settings]]\nkey = \"topics\"\nlabel = \"Topics\"\nkind = \"text\"\nrequired = true\n\
+             [[settings]]\nkey = \"user\"\nlabel = \"User\"\nkind = \"text\"\n\
+             [[settings]]\nkey = \"password\"\nlabel = \"Password\"\nkind = \"secret\"\n\
+             [[settings]]\nkey = \"web\"\nlabel = \"Web\"\nkind = \"local_url\"\n",
+            "0".repeat(64)
+        ))
+    }
+
+    #[test]
+    fn an_mqtt_connection_only_reads_its_admin_s_topics() {
+        let base = "kind = \"mqtt\", setting = \"broker\", topics = \"topics\"";
+        assert!(mqtt_entry(&format!("connection = {{ {base} }}")).is_ok());
+        assert!(
+            mqtt_entry(&format!(
+                "connection = {{ {base}, login = {{ username = \"user\", password = \"password\" }} }}"
+            ))
+            .is_ok()
+        );
+        for (conn, needle) in [
+            ("kind = \"mqtt\", setting = \"broker\"", "topics"),
+            (
+                "kind = \"mqtt\", setting = \"broker\", topics = \"user2\"",
+                "topics",
+            ),
+            (
+                "kind = \"mqtt\", setting = \"broker\", topics = \"password\"",
+                "topics",
+            ),
+            (&format!("{base}, path = \"/x\""), "only reads"),
+            (
+                &format!("{base}, on_events = [{{ type = \"x\" }}]"),
+                "only reads",
+            ),
+            (
+                &format!("{base}, on_act = {{ \"media.play\" = [{{ type = \"x\" }}] }}"),
+                "only reads",
+            ),
+            (
+                &format!("{base}, login = {{ username = \"user\", password = \"user\" }}"),
+                "secret password",
+            ),
+            (
+                "kind = \"websocket\", setting = \"web\", topics = \"topics\"",
+                "go with an mqtt",
+            ),
+        ] {
+            let err = mqtt_entry(&format!("connection = {{ {conn} }}")).unwrap_err();
+            assert!(err.contains(needle), "{conn}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_broker_address_and_a_web_address_are_told_apart_when_bound() {
+        let e = mqtt_entry(
+            "connection = { kind = \"mqtt\", setting = \"broker\", topics = \"topics\" }",
+        )
+        .unwrap();
+        let s = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let ok = e
+            .check_settings(&s(&[
+                ("broker", "mqtts://broker.example"),
+                ("topics", "lab/status/+ lab/jobs/#"),
+                ("web", "http://lab.example:8080"),
+            ]))
+            .unwrap();
+        assert_eq!(ok["broker"], "mqtts://broker.example");
+        for (given, needle) in [
+            (
+                [
+                    ("broker", "http://broker.example"),
+                    ("topics", "lab/x"),
+                    ("web", ""),
+                ],
+                "mqtt://",
+            ),
+            (
+                [
+                    ("broker", "mqtt://broker.example"),
+                    ("topics", "lab/x"),
+                    ("web", "mqtt://lab.example"),
+                ],
+                "https://",
+            ),
+            (
+                [
+                    ("broker", "mqtt://broker.example"),
+                    ("topics", "#"),
+                    ("web", ""),
+                ],
+                "\"#\"",
+            ),
+            (
+                [
+                    ("broker", "mqtt://broker.example"),
+                    ("topics", "$SYS/load"),
+                    ("web", ""),
+                ],
+                "not a topic",
+            ),
+        ] {
+            let err = e.check_settings(&s(&given)).unwrap_err();
+            assert!(err.contains(needle), "{given:?}: {err}");
         }
     }
 }
