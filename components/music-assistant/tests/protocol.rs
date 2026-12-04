@@ -45,8 +45,36 @@ fn the_player_list_becomes_media_player_data() {
             { "id": "den", "name": "Den", "state": "off" },
         ])
     );
-    // No upstream address reaches the data: art goes through the host's proxy, later.
-    assert!(!out.to_string().contains("music.example"));
+    // No upstream address reaches the data. Art is named to the host, which serves it.
+    assert!(!out["data"].to_string().contains("music.example"));
+    assert_eq!(
+        out["media"],
+        json!({ "kitchen": "http://music.example:8095/imageproxy?path=x" })
+    );
+}
+
+#[test]
+fn art_follows_the_player_and_goes_when_it_stops_or_drops() {
+    let s = listed(&Value::Null)["state"].clone();
+    // A new track's art replaces the old.
+    let next = json!({ "event": "player_updated", "object_id": "kitchen",
+        "data": { "player_id": "kitchen", "state": "playing",
+                  "current_media": { "title": "Next", "image_url": "/imageproxy?path=y" } } });
+    let out = call(json!({ "op": "message", "text": next.to_string(), "state": s }));
+    assert_eq!(out["media"], json!({ "kitchen": "/imageproxy?path=y" }));
+    // Powered off: no art.
+    let off = json!({ "event": "player_updated", "object_id": "kitchen",
+        "data": { "player_id": "kitchen", "powered": false,
+                  "current_media": { "image_url": "/imageproxy?path=y" } } });
+    let out = call(json!({ "op": "message", "text": off.to_string(), "state": out["state"] }));
+    assert_eq!(out["media"], json!({}));
+    // Removed, and a dropped connection: none.
+    let s = listed(&Value::Null)["state"].clone();
+    let gone = json!({ "event": "player_removed", "object_id": "kitchen" });
+    let out = call(json!({ "op": "message", "text": gone.to_string(), "state": s.clone() }));
+    assert_eq!(out["media"], json!({}));
+    let out = call(json!({ "op": "closed", "state": s }));
+    assert_eq!(out["media"], json!({}));
 }
 
 #[test]

@@ -85,6 +85,11 @@ pub struct Poll {
 /// Pictures a component integration lists, served by the portal at `/media/<binding>/<id>`: the
 /// host fetches `path` (with `{id}` and `{size}` filled in) under the `local_url` setting's
 /// address, and passes on only raster images (`crate::art`).
+///
+/// For an integration that holds a connection, `path` is instead the prefix of the paths its
+/// component names for pictures (a player's art): the component answers with `media`, a path for
+/// each item, the host gives each path an id of its own, and serves only those, under the
+/// connection's address.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Media {
@@ -651,24 +656,20 @@ impl IntegrationEntry {
                     m.setting
                 ));
             }
-            let sizes_ok = m.sizes.len() <= 8
-                && m.sizes.iter().all(|s| {
-                    !s.is_empty()
-                        && s.len() <= 32
-                        && s.chars().all(|c| {
-                            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'
-                        })
-                });
-            let uses_size = m.path.matches("{size}").count();
-            if !plain_path(&m.path)
-                || m.path.matches("{id}").count() != 1
-                || uses_size > 1
-                || (uses_size == 1) == m.sizes.is_empty()
-                || !sizes_ok
-            {
-                return Err(format!(
-                    "integration {id}: media path must be a plain path with {{id}} once, and {{size}} at most once with sizes (a-z, 0-9, - and _) to fill it"
-                ));
+            if let Some(c) = &self.connection {
+                // A prefix: a plain path, nothing to fill in, under the connection's own address.
+                let ok = plain_path(&m.path)
+                    && !m.path.contains(['{', '}', '?', '%', '.'])
+                    && m.sizes.is_empty()
+                    && m.setting == c.setting
+                    && c.kind == ConnectionKind::Websocket;
+                if !ok {
+                    return Err(format!(
+                        "integration {id}: a connection's media path is the plain prefix its pictures' paths start with (no {{id}}, sizes, ? or dots), under the connection's websocket address"
+                    ));
+                }
+            } else {
+                Self::validate_media_template(id, m)?;
             }
         }
         for k in &self.expose_secrets {
@@ -712,6 +713,30 @@ impl IntegrationEntry {
         }
         if let Some(c) = &self.connection {
             self.validate_connection(c)?;
+        }
+        Ok(())
+    }
+
+    /// A polled integration's media path: a template with `{id}` once and `{size}` with sizes.
+    fn validate_media_template(id: &str, m: &Media) -> Result<(), String> {
+        let sizes_ok = m.sizes.len() <= 8
+            && m.sizes.iter().all(|s| {
+                !s.is_empty()
+                    && s.len() <= 32
+                    && s.chars().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'
+                    })
+            });
+        let uses_size = m.path.matches("{size}").count();
+        if !plain_path(&m.path)
+            || m.path.matches("{id}").count() != 1
+            || uses_size > 1
+            || (uses_size == 1) == m.sizes.is_empty()
+            || !sizes_ok
+        {
+            return Err(format!(
+                "integration {id}: media path must be a plain path with {{id}} once, and {{size}} at most once with sizes (a-z, 0-9, - and _) to fill it"
+            ));
         }
         Ok(())
     }
@@ -1596,6 +1621,30 @@ mod tests {
         ] {
             let err = e.check_settings(&s(&given)).unwrap_err();
             assert!(err.contains(needle), "{given:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_connection_s_media_is_a_plain_prefix_under_its_own_address() {
+        let comp = |media: &str| {
+            entry(&format!(
+                "id = \"m\"\nname = \"M\"\nprovides = [\"media_player\"]\nsource = \"component\"\ncomponent = \"m.wasm\"\ncomponent_sha256 = \"{}\"\n{media}\n\
+                 connection = {{ kind = \"websocket\", setting = \"address\", path = \"/ws\" }}\n\
+                 [[settings]]\nkey = \"address\"\nlabel = \"A\"\nkind = \"local_url\"\n\
+                 [[settings]]\nkey = \"other\"\nlabel = \"O\"\nkind = \"local_url\"\n",
+                "0".repeat(64)
+            ))
+        };
+        assert!(comp(r#"media = { setting = "address", path = "/imageproxy" }"#).is_ok());
+        for bad in [
+            r#"media = { setting = "address", path = "/{id}" }"#,
+            r#"media = { setting = "address", path = "/imageproxy?x=1" }"#,
+            r#"media = { setting = "address", path = "/a/../b" }"#,
+            r#"media = { setting = "address", path = "/a", sizes = ["s"] }"#,
+            r#"media = { setting = "other", path = "/imageproxy" }"#,
+        ] {
+            let err = comp(bad).unwrap_err();
+            assert!(err.contains("media"), "{bad}: {err}");
         }
     }
 }

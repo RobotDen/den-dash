@@ -10,7 +10,11 @@
 //!   { "op": "messages", "texts": ["<frame>", …], "state": … }  frames that arrived together
 //!   { "op": "closed", "state": … }                    the connection dropped
 //!   { "op": "act", "intent": "media_player.<action>", "params": {…}, "state": … }
-//! Output: { "state"?, "data"?, "send"?: [frames], "error"? }.
+//! Output: { "state"?, "data"?, "media"?, "send"?: [frames], "error"? }.
+//!
+//! `media` names each playing player's art, by player id, as the server gave it (its
+//! `current_media.image_url`). The host serves only art on the server's own address, under the
+//! manifest's media prefix, and gives each picture its address on the portal.
 //!
 //! The server's protocol: commands are `{ "message_id", "command", "args"? }` and answered with
 //! `{ "message_id", "result" }` or `{ "message_id", "error_code", "details" }`. Changes arrive as
@@ -24,6 +28,8 @@ const MAX_PLAYERS: usize = 64;
 const MAX_TEXT: usize = 200;
 /// The longest player id accepted.
 const MAX_ID: usize = 100;
+/// The longest art address passed on.
+const MAX_ART: usize = 2000;
 /// The message id of the command that lists the players.
 const LIST_ID: &str = "players";
 
@@ -59,6 +65,8 @@ pub fn handle(input: &str) -> String {
 #[derive(Default, Clone)]
 struct State {
     players: Vec<Value>,
+    /// Each player's art, as the server gave it, by player id.
+    art: Map<String, Value>,
     next: u64,
 }
 
@@ -69,12 +77,13 @@ impl State {
                 .as_array()
                 .map(|a| a.iter().take(MAX_PLAYERS).cloned().collect())
                 .unwrap_or_default(),
+            art: v["art"].as_object().cloned().unwrap_or_default(),
             next: v["next"].as_u64().unwrap_or(1),
         }
     }
 
     fn to_json(&self) -> Value {
-        json!({ "players": self.players, "next": self.next })
+        json!({ "players": self.players, "art": self.art, "next": self.next })
     }
 
     /// The state plus the capability's data, for any change to the players.
@@ -82,16 +91,24 @@ impl State {
         json!({
             "state": self.to_json(),
             "data": { "media_player": { "players": self.players } },
+            "media": self.art,
         })
     }
 
-    fn upsert(&mut self, p: Value) {
+    fn upsert(&mut self, (p, art): (Value, Option<String>)) {
         let id = p["id"].clone();
         if let Some(i) = self.players.iter().position(|x| x["id"] == id) {
             self.players[i] = p;
         } else if self.players.len() < MAX_PLAYERS {
             self.players.push(p);
+        } else {
+            return;
         }
+        let key = id.as_str().unwrap_or_default().to_string();
+        match art {
+            Some(a) => self.art.insert(key, json!(a)),
+            None => self.art.remove(&key),
+        };
     }
 }
 
@@ -125,6 +142,7 @@ fn open() -> Value {
 
 /// The connection dropped: show every player as off until it is back, rather than stale music.
 fn closed(mut state: State) -> Value {
+    state.art.clear();
     for p in &mut state.players {
         p["state"] = json!("off");
         if let Some(m) = p.as_object_mut() {
@@ -147,7 +165,13 @@ fn message(mut state: State, text: &str) -> Value {
         let Some(list) = m["result"].as_array() else {
             return json!({});
         };
-        state.players = list.iter().filter_map(player).take(MAX_PLAYERS).collect();
+        let listed: Vec<(Value, Option<String>)> =
+            list.iter().filter_map(player).take(MAX_PLAYERS).collect();
+        state.art = listed
+            .iter()
+            .filter_map(|(p, a)| Some((p["id"].as_str()?.to_string(), json!(a.as_ref()?))))
+            .collect();
+        state.players = listed.into_iter().map(|(p, _)| p).collect();
         return state.changed();
     }
     if m.get("error_code").is_some() {
@@ -173,6 +197,7 @@ fn message(mut state: State, text: &str) -> Value {
             match id {
                 Some(id) => {
                     state.players.retain(|p| p["id"] != id);
+                    state.art.remove(id);
                     state.changed()
                 }
                 None => json!({}),
@@ -182,9 +207,10 @@ fn message(mut state: State, text: &str) -> Value {
     }
 }
 
-/// One server player, as the media_player capability shows it. Players the server marks as
-/// unavailable are shown as off; ones without a usable id are skipped.
-fn player(p: &Value) -> Option<Value> {
+/// One server player, as the media_player capability shows it, and its art as the server gave it
+/// (only while it is on). Players the server marks as unavailable are shown as off; ones without a
+/// usable id are skipped.
+fn player(p: &Value) -> Option<(Value, Option<String>)> {
     let id = p["player_id"].as_str().filter(|s| valid_id(s))?;
     let name = [&p["display_name"], &p["name"]]
         .into_iter()
@@ -201,6 +227,7 @@ fn player(p: &Value) -> Option<Value> {
             _ => "idle",
         }
     };
+    let mut art = None;
     let mut out = Map::new();
     out.insert("id".into(), json!(id));
     out.insert("name".into(), json!(name));
@@ -215,8 +242,12 @@ fn player(p: &Value) -> Option<Value> {
         if let Some(v) = p["volume_level"].as_f64().filter(|v| v.is_finite()) {
             out.insert("volume".into(), json!(v.clamp(0.0, 100.0).round() as u8));
         }
+        art = media["image_url"]
+            .as_str()
+            .filter(|u| !u.is_empty() && u.len() <= MAX_ART && !u.contains(char::is_control))
+            .map(str::to_string);
     }
-    Some(Value::Object(out))
+    Some((Value::Object(out), art))
 }
 
 fn valid_id(s: &str) -> bool {

@@ -85,6 +85,9 @@ pub(super) struct Shared {
     /// One component call at a time, so each sees the state the last one left.
     calls: Mutex<()>,
     inner: Mutex<Inner>,
+    /// Where pictures the component names may be fetched: the connection's address and the
+    /// manifest's media prefix. `None` when the manifest declares no media.
+    media: Option<(LocalEndpoint, String)>,
 }
 
 #[derive(Default)]
@@ -97,6 +100,9 @@ struct Inner {
     /// the life of the connection, so a card keeps saying so.
     refused: Option<String>,
     open: bool,
+    /// Pictures the component named, by item (a player's id): the id the host gave the picture,
+    /// and its path under the connection's address. Replaced whenever the component sends `media`.
+    pictures: HashMap<String, (String, String)>,
 }
 
 impl Socket {
@@ -106,6 +112,7 @@ impl Socket {
         runtime: Arc<Runtime>,
         loaded: Arc<component::Loaded>,
         conn: &Connection,
+        media_prefix: Option<&str>,
         provider: &str,
         provides: Vec<Capability>,
         settings: &serde_json::Map<String, Value>,
@@ -113,6 +120,11 @@ impl Socket {
         resolver: Arc<dyn Resolve>,
         timing: Timing,
     ) -> Self {
+        let media = media_prefix.and_then(|prefix| {
+            let address = settings.get(&conn.setting).and_then(Value::as_str)?;
+            let ep = LocalEndpoint::parse(address).ok()?;
+            Some((ep, prefix.to_string()))
+        });
         let shared = Arc::new(Shared {
             runtime,
             loaded,
@@ -123,6 +135,7 @@ impl Socket {
             on_act: conn.on_act.clone(),
             calls: Mutex::default(),
             inner: Mutex::default(),
+            media,
         });
         let handler = Arc::new(ComponentHandler(shared.clone()));
         let started = match conn.kind {
@@ -166,7 +179,20 @@ impl Socket {
         }
     }
 
-    pub(super) fn read(&self, cap: Capability) -> Read {
+    /// The path of a picture this connection's component named, by the id the host gave it.
+    pub(super) fn picture_path(&self, id: &str) -> Option<String> {
+        let shared = self.shared.as_ref()?;
+        let inner = shared.lock();
+        inner
+            .pictures
+            .values()
+            .find(|(pid, _)| pid == id)
+            .map(|(_, path)| path.clone())
+    }
+
+    /// What a binding reads. `binding` is its id: each binding sharing the connection gets
+    /// picture addresses of its own (`/media/<binding>/<id>`).
+    pub(super) fn read(&self, cap: Capability, binding: &str) -> Read {
         let Some(shared) = &self.shared else {
             return Read {
                 data: None,
@@ -175,7 +201,17 @@ impl Socket {
             };
         };
         let inner = shared.lock();
-        let data = inner.data.get(&cap).cloned();
+        let mut data = inner.data.get(&cap).cloned();
+        if let Some(Data::MediaPlayer(m)) = data.as_mut() {
+            // Art only from the pictures the host gave ids to; anything else the component put
+            // there is dropped.
+            for p in &mut m.players {
+                p.art_url = inner
+                    .pictures
+                    .get(&p.id)
+                    .map(|(id, _)| format!("/media/{binding}/{id}"));
+            }
+        }
         let error = inner
             .error
             .clone()
@@ -324,6 +360,57 @@ fn client_id() -> String {
     format!("den-dash-{hex}")
 }
 
+/// The most pictures one component answer may name.
+const MAX_PICTURES: usize = 256;
+
+/// A picture the component named, as a path the host will fetch: a path, or an address on the
+/// connection's own scheme, host and port (anything else, such as an image on the internet, is
+/// dropped). The part before any `?` must be the manifest's prefix, or it followed by plain
+/// `/`-separated levels, so no dot segment or encoding can climb out of it.
+fn picture_path(ep: &LocalEndpoint, prefix: &str, raw: &str) -> Option<String> {
+    if raw.len() > 2000
+        || raw.contains(|c: char| c.is_whitespace() || c.is_control() || c == '#' || c == '\\')
+    {
+        return None;
+    }
+    let path = if raw.starts_with('/') && !raw.starts_with("//") {
+        raw.to_string()
+    } else {
+        let u = url::Url::parse(raw).ok()?;
+        let tls = match u.scheme() {
+            "http" | "ws" => false,
+            "https" | "wss" => true,
+            _ => return None,
+        };
+        let same = tls == ep.tls()
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.host_str().is_some_and(|h| {
+                h.trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .eq_ignore_ascii_case(ep.host())
+            })
+            && u.port_or_known_default() == Some(ep.port());
+        if !same {
+            return None;
+        }
+        match u.query() {
+            Some(q) => format!("{}?{q}", u.path()),
+            None => u.path().to_string(),
+        }
+    };
+    let (before, _) = path.split_once('?').unwrap_or((&path, ""));
+    let rest = before.strip_prefix(prefix)?;
+    let plain = rest.is_empty()
+        || (rest.starts_with('/')
+            && rest[1..].split('/').all(|l| {
+                !l.is_empty()
+                    && l.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            }));
+    plain.then_some(path)
+}
+
 /// What one component call came to.
 struct Outcome {
     send: Vec<String>,
@@ -355,6 +442,19 @@ impl Shared {
         let mut inner = self.lock();
         if let Some(s) = out.state {
             inner.state = s;
+        }
+        if let Some(named) = out.media {
+            inner.pictures = match &self.media {
+                Some((ep, prefix)) => named
+                    .into_iter()
+                    .filter_map(|(item, raw)| {
+                        let path = picture_path(ep, prefix, &raw)?;
+                        let id = super::sha256_hex(path.as_bytes())[..24].to_string();
+                        Some((item, (id, path)))
+                    })
+                    .collect(),
+                None => HashMap::new(),
+            };
         }
         if !out.data.is_empty() {
             inner.data.extend(out.data);
@@ -455,6 +555,8 @@ struct Answer {
     error: Option<String>,
     /// End the connection and don't redial (a refused sign-in).
     stop: bool,
+    /// Pictures named by item (`media`), unchecked: an address or path for each.
+    media: Option<Vec<(String, String)>>,
 }
 
 /// Read a connected component's answer: checked data for each capability it provides, new state,
@@ -481,6 +583,14 @@ fn interpret_all(text: &str, provides: &[Capability]) -> Answer {
             a.error
                 .get_or_insert_with(|| "the component's state is too large".into());
         }
+    }
+    if let Some(m) = v.get("media").and_then(Value::as_object) {
+        a.media = Some(
+            m.iter()
+                .take(MAX_PICTURES)
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect(),
+        );
     }
     for &cap in provides {
         if let Some(d) = v.get("data").and_then(|d| d.get(cap.id())) {
@@ -668,5 +778,48 @@ setting = "address""#,
                 "{broker} {topics}"
             );
         }
+    }
+
+    #[test]
+    fn a_picture_is_only_under_the_connection_s_address_and_prefix() {
+        let ep = LocalEndpoint::parse("http://music.example:8095").unwrap();
+        let ok = |raw: &str| picture_path(&ep, "/imageproxy", raw);
+        assert_eq!(
+            ok("http://music.example:8095/imageproxy?path=a%2Fb.jpg&size=512").as_deref(),
+            Some("/imageproxy?path=a%2Fb.jpg&size=512")
+        );
+        assert_eq!(
+            ok("http://MUSIC.example:8095/imageproxy").as_deref(),
+            Some("/imageproxy")
+        );
+        assert_eq!(
+            ok("/imageproxy/covers/x?s=1").as_deref(),
+            Some("/imageproxy/covers/x?s=1")
+        );
+        assert_eq!(
+            ok("ws://music.example:8095/imageproxy").as_deref(),
+            Some("/imageproxy")
+        );
+        for bad in [
+            "https://music.example:8095/imageproxy",
+            "http://music.example:8096/imageproxy",
+            "http://music.example/imageproxy",
+            "http://other.example:8095/imageproxy",
+            "http://u:p@music.example:8095/imageproxy",
+            "https://cdn.example/cover.jpg",
+            "//music.example:8095/imageproxy",
+            "/imageproxyx",
+            "/imageproxy/../api",
+            "/imageproxy/%2e%2e/api",
+            "/imageproxy/./x",
+            "/imageproxy//x",
+            "/api/imageproxy",
+            "/imageproxy?x=1#frag",
+            "/imageproxy?x=a b",
+            "file:///imageproxy",
+        ] {
+            assert_eq!(ok(bad), None, "{bad}");
+        }
+        assert_eq!(ok(&format!("/imageproxy?p={}", "x".repeat(2000))), None);
     }
 }

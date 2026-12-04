@@ -15,7 +15,12 @@ name = "Music Assistant"
 provides = ["media_player"]
 source = "component"
 component = "music-assistant.wasm"
-component_sha256 = "09d8990d8752f63c509003cedf802da1ab20a0eb76af1a8198e2f0975ff9e550"
+component_sha256 = "272e5fb3e04bfc8c55b7abc63f0674753ad32aae93ce47ba984bbf6d5cac5f41"
+
+# Album art: the component names each player's art as the server gives it (its image proxy). The
+# host serves only art on the bound address under this prefix, at /media/<binding>/<id>, and passes
+# on only raster images of at most 2 MiB.
+media = { setting = "address", path = "/imageproxy" }
 
 # The connection the host holds. On events the component may send only this read-only request;
 # player commands go out only through actions, behind intents (D44), each limited by on_act below.

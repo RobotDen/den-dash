@@ -153,6 +153,11 @@ auth = { setting = "token", header = "Authorization", prefix = "Bearer " }   # o
   in memory for 15 minutes (16 MiB at most, least recently used dropped first), at most 4 are fetched at once, and a
   request that can't get a turn within 10 seconds gets `503` with `Retry-After`, so a wall of displays can't
   stampede the service.
+- **Pictures over a connection** (`media = { setting, path }` with a `connection`). Here `path` is a plain prefix
+  (no `{id}`, sizes, `?` or dots), and `setting` is the connection's address. The component answers with `media`: for
+  each item (a player's id), the picture's path or address. The host keeps only those on the connection's own scheme,
+  host and port whose path is the prefix or plain levels under it (any query after), gives each an id of its own, and
+  fills in the item's `art_url` (`/media/<binding>/<id>`) for each binding. The route serves only those ids, as above.
 
 ### Holding a connection
 
