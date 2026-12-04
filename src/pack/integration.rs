@@ -104,12 +104,41 @@ pub struct Connection {
     /// as patterns: a frame must be a JSON object whose fields equal every field of one pattern,
     /// like `{ type = "call_service", domain = "todo", service = "get_items" }`. Anything else is
     /// refused. Empty, nothing may be sent on an event. Frames that carry out an intent (op
-    /// `act`) are not held to these: they only follow an intent that passed its grants (D44).
+    /// `act`) are held to `on_act` instead.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_events: Vec<BTreeMap<String, String>>,
+    /// The frames each intent may send (op `act`), as patterns like `on_events`'s, by intent
+    /// name: `"lights.turn_on" = [{ type = "call_service", domain = "light", service = "turn_on" }]`.
+    /// An action whose frames don't all match its intent's patterns is refused and nothing is
+    /// sent; an intent not listed can't send anything.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub on_act: BTreeMap<String, Vec<BTreeMap<String, String>>>,
 }
 
-/// The most `on_events` patterns a connection may declare.
+/// At most [`MAX_EVENT_PATTERNS`] patterns, each 1 to 8 fields of plain names and text.
+fn check_patterns(patterns: &[BTreeMap<String, String>]) -> Result<(), String> {
+    if patterns.len() > MAX_EVENT_PATTERNS {
+        return Err(format!("more than {MAX_EVENT_PATTERNS} patterns"));
+    }
+    for p in patterns {
+        let ok = !p.is_empty()
+            && p.len() <= 8
+            && p.iter().all(|(k, v)| {
+                !k.is_empty()
+                    && k.len() <= 64
+                    && k.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                    && !v.is_empty()
+                    && v.len() <= 128
+                    && !v.contains(char::is_control)
+            });
+        if !ok {
+            return Err("each pattern is 1 to 8 fields of plain names and text".into());
+        }
+    }
+    Ok(())
+}
+
+/// The most patterns a connection may declare in `on_events`, or per intent in `on_act`.
 pub const MAX_EVENT_PATTERNS: usize = 32;
 
 /// The frame to send for one a component sent on an event, if it matches one of the declared
@@ -486,27 +515,24 @@ impl IntegrationEntry {
                 ));
             }
         }
-        if c.on_events.len() > MAX_EVENT_PATTERNS {
-            return Err(format!(
-                "integration {id}: connection on_events has more than {MAX_EVENT_PATTERNS} patterns"
-            ));
-        }
-        for p in &c.on_events {
-            let ok = !p.is_empty()
-                && p.len() <= 8
-                && p.iter().all(|(k, v)| {
-                    !k.is_empty()
-                        && k.len() <= 64
-                        && k.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-                        && !v.is_empty()
-                        && v.len() <= 128
-                        && !v.contains(char::is_control)
-                });
-            if !ok {
+        check_patterns(&c.on_events)
+            .map_err(|e| format!("integration {id}: connection on_events: {e}"))?;
+        for (intent, patterns) in &c.on_act {
+            let known = crate::intent::find(intent)
+                .and_then(|i| i.capability)
+                .is_some_and(|cap| self.provides.contains(&cap));
+            if !known {
                 return Err(format!(
-                    "integration {id}: each connection on_events pattern is 1 to 8 fields of plain names and text"
+                    "integration {id}: connection on_act names {intent:?}, which is not an action of a capability it provides"
                 ));
             }
+            if patterns.is_empty() {
+                return Err(format!(
+                    "integration {id}: connection on_act {intent:?} lists no patterns"
+                ));
+            }
+            check_patterns(patterns)
+                .map_err(|e| format!("integration {id}: connection on_act {intent:?}: {e}"))?;
         }
         Ok(())
     }
@@ -772,6 +798,18 @@ mod tests {
             (
                 "connection = { kind = \"websocket\", setting = \"address\", on_events = [{}] }",
                 "on_events",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", on_act = { \"lights.nope\" = [{ type = \"x\" }] } }",
+                "not an action",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", on_act = { \"tasks.add_item\" = [{ type = \"x\" }] } }",
+                "not an action",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", on_act = { \"lights.turn_on\" = [] } }",
+                "no patterns",
             ),
             (
                 "connection = { kind = \"websocket\", setting = \"address\", on_events = [{ \"bad key\" = \"x\" }] }",

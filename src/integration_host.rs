@@ -417,9 +417,8 @@ impl Integrations {
             _ => None,
         }
         // HARD GATE: only built-in packs run components. Nothing may let an installed pack's
-        // connection component load until both its frames on events are held to `on_events` (see
-        // `connections`) and the frames its actions send are constrained too, e.g. by patterns
-        // per intent (docs/capabilities.md).
+        // connection component load without both gates in `connections`: frames on events held
+        // to `on_events`, and frames from actions held to `on_act` (docs/capabilities.md).
         .ok_or_else(|| format!("{}: only built-in packs run components so far", b.provider))?;
         let want = entry.component_sha256.as_deref().unwrap_or("");
         let have = sha256_hex(bytes);

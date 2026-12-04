@@ -180,17 +180,19 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
     connection lasts.
   - **Limits.** With no `on_events`, nothing may be sent on an event. At most 32 patterns of up to 8 fields each.
   - **What goes out** is the frame as checked, written out again (one value per key), not the component's own text.
-  - **Actions are separate, and not constrained yet.** Frames that carry out an action (op `act`) are not held to
-    `on_events`. They only follow an intent that passed its grants, and a sensitive one only after an adult confirmed
-    it (D44). But which frames an action sends is the component's choice, so an untrusted component could turn a
-    granted intent into another service call. That's acceptable for built-in components only.
-- **Built-in packs only, for now (a hard gate).** Only built-in packs may run connection components. Nothing may let
-  an installed pack's connection component load (an installer permission screen, D6, or anything else) until both
-  are in place:
-  - the `on_events` gate above;
-  - a constraint on the frames an action may send, such as declared patterns per intent.
+  - **Actions have their own list.** Frames that carry out an action (op `act`) are held to `on_act`: the patterns
+    each intent may send, by intent name. An action whose frames don't all match is refused, nothing is sent, and
+    the refusal is logged and shown on the cards. An intent with no entry can't send anything. Actions only run
+    after the intent passed its grants, and a sensitive one only after an adult confirmed it (D44). So a component
+    can't turn a granted intent into another call.
 
-  Any change that loosens the gate must keep both, and say so.
+    ```toml
+    [integrations.connection.on_act]
+    "lights.turn_on" = [{ type = "call_service", domain = "light", service = "turn_on" }]
+    ```
+- **Built-in packs only, for now (a hard gate).** Only built-in packs may run connection components. Nothing may let
+  an installed pack's connection component load (an installer permission screen, D6, or anything else) without both
+  `on_events` and `on_act` above. Any change that loosens this must keep both, and say so.
 
 The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistant](home-assistant.md)).
 
