@@ -268,6 +268,11 @@ fn matches(
         leaf_paths(&f, String::new(), &mut out);
         out
     });
+    // A key with a dot in it would read like a path ("target.entity_id" next to a real
+    // target.entity_id): an action's frame may have none.
+    if closed && has_dotted_key(&f) {
+        return None;
+    }
     let ok = patterns.iter().any(|p| {
         let fields_match = !p.is_empty()
             && p.iter().all(|(k, v)| {
@@ -291,6 +296,15 @@ fn matches(
         fields_match && nothing_else
     });
     ok.then(|| f.to_string())
+}
+
+/// Whether any key, at any depth (lists included), contains a dot.
+fn has_dotted_key(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => m.iter().any(|(k, c)| k.contains('.') || has_dotted_key(c)),
+        serde_json::Value::Array(a) => a.iter().any(has_dotted_key),
+        _ => false,
+    }
 }
 
 /// Every field path in a JSON object that isn't itself an object (strings, numbers, lists, ...).
@@ -993,6 +1007,9 @@ mod tests {
             r#""target":{"entity_id":"scene.movie","label_id":"all"}"#,
             r#""target":{"entity_id":"scene.movie"},"service_data":{"entity_id":"scene.alarm_off"}"#,
             r#""target":{"entity_id":["scene.movie","scene.alarm_off"]}"#,
+            // A literal dotted key that reads like the pinned path (#33 r2 probe).
+            r#""target.entity_id":"scene.alarm_off","target":{"entity_id":"scene.movie"}"#,
+            r#""target":{"entity_id":"scene.movie","x":[{"a.b":1}]}"#,
         ] {
             let f = format!(
                 r#"{{"id":3,"type":"call_service","domain":"scene","service":"turn_on",{extra}}}"#

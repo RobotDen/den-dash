@@ -217,7 +217,8 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
     its pattern names, so a second target (`target.area_id` next to a pinned `target.entity_id`) or an extra change
     can't ride along. A field whose value the action can't fix in advance is named with `{any}` (any text or
     number). Home Assistant's `timers.start` looks its timer up by name, so the timer is `{any}` and its duration is
-    pinned. Numbers match by their text: `{params.brightness}` matches `30`. Event patterns stay open.
+    pinned. Numbers match by their text: `{params.brightness}` matches `30`. An action's frame may have no key with a
+    dot in it, so a literal `"target.entity_id"` key can't pass for the pinned path. Event patterns stay open.
 
     ```toml
     [integrations.connection.on_act]
