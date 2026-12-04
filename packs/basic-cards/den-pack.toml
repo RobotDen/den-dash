@@ -4,7 +4,7 @@ format = "den-dash/pack@0"
 id = "basic-cards"
 name = "Basic cards"
 version = "0.1.0"
-description = "A clock and a static list, described as view trees."
+description = "A clock, a static list, a calendar agenda and status lists, described as view trees."
 license = "Apache-2.0"
 
 [[cards]]
@@ -24,3 +24,9 @@ id = "agenda"
 name = "Agenda"
 data = "calendar"
 template = "cards/agenda.toml"
+
+[[cards]]
+id = "status"
+name = "Status"
+data = "status"
+template = "cards/status.toml"

@@ -10,7 +10,7 @@ use std::collections::HashSet;
 pub const FORMAT_V0: &str = "den-dash/fixture@0";
 
 /// The card kinds format v0 knows. Packs bring more in a later format.
-pub const CARD_KINDS: &[&str] = &["clock", "list"];
+pub const CARD_KINDS: &[&str] = &["clock", "list", "status"];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

@@ -679,9 +679,10 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                     .unwrap_or(MAX_EACH),
             }
             .min(MAX_EACH);
+            // An item whose `when` is false is skipped before the limit is counted, so a
+            // filtered list still shows up to `limit` entries.
             let rendered: Vec<View> = items
                 .into_iter()
-                .take(cap)
                 .filter_map(|v| {
                     let s = Scope {
                         root: scope.root,
@@ -691,6 +692,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                     };
                     render(item, &s, budget)
                 })
+                .take(cap)
                 .collect();
             match (rendered.is_empty(), empty) {
                 (true, Some(e)) => View::Text {
