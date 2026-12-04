@@ -4,6 +4,9 @@
 #
 #   curl -fsSL https://github.com/RobotDen/den-dash/releases/latest/download/install.sh | sh
 #
+# It is plain POSIX sh (checked with shellcheck -s sh, and run under dash and bash in CI), and it is always
+# run by the `sh` named on the command line, so the login shell (bash, zsh, fish, ...) doesn't matter.
+#
 # Options (or the matching environment variables):
 #   --version vX.Y.Z   install this release instead of the latest            (DEN_DASH_VERSION)
 #   --listen ADDR      address the service listens on; default 127.0.0.1:8080 (DEN_DASH_LISTEN)
@@ -25,6 +28,18 @@ NO_SERVICE="${DEN_DASH_NO_SERVICE:-0}"
 BASE_URL="${DEN_DASH_BASE_URL:-}"
 
 say() { printf 'den-dash: %s\n' "$*"; }
+# The options, printed by --help: from here, not by reading this file, which isn't there when piped.
+usage() {
+  cat <<'EOF'
+Den Dash installer. Usage: sh install.sh [options], or curl -fsSL <url>/install.sh | sh -s -- [options]
+  --version vX.Y.Z   install this release instead of the latest            (DEN_DASH_VERSION)
+  --listen ADDR      address the service listens on; default 127.0.0.1:8080 (DEN_DASH_LISTEN)
+                     use 0.0.0.0:8080 to reach it from other screens
+  --prefix DIR       where the binary goes; default /usr/local             (DEN_DASH_PREFIX)
+  --no-service       install the binary only; don't touch systemd          (DEN_DASH_NO_SERVICE=1)
+  --base-url URL     download from this directory instead of the release   (DEN_DASH_BASE_URL)
+EOF
+}
 die() { printf 'den-dash: error: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
@@ -34,7 +49,7 @@ while [ $# -gt 0 ]; do
     --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; PREFIX="$2"; shift 2 ;;
     --base-url) [ $# -ge 2 ] || die "--base-url needs a value"; BASE_URL="$2"; shift 2 ;;
     --no-service) NO_SERVICE=1; shift ;;
-    -h|--help) sed -n '2,20p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done

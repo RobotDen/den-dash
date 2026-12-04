@@ -117,25 +117,41 @@ jobs:
         with:
           name: den-dash-x86_64-unknown-linux-musl
           path: rel
-      - name: shellcheck
+      # The installer is POSIX sh, and the documented one-liner pipes it into `sh`: it must not depend on
+      # the shell it is started from. Checked as sh, and run under dash and bash, piped as documented, and
+      # from a zsh prompt.
+      - name: shellcheck (POSIX sh)
         run: shellcheck -s sh packaging/install.sh
-      - name: Binary only, from a local release directory
+      - name: Binary only, from a local release directory, under dash and bash, piped as documented
         run: |
           (cd rel && sha256sum den-dash-*.tar.gz > SHA256SUMS)
-          sh packaging/install.sh --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/prefix" --no-service | tee out.txt
+          for shell in dash bash; do
+            "$shell" -s -- --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/prefix-$shell" --no-service \
+              < packaging/install.sh | tee out.txt
+            "$RUNNER_TEMP/prefix-$shell/bin/den-dash" --version
+            if grep -qiF "$(hostname)" out.txt; then echo "installer output names the host" >&2; exit 1; fi
+            "$shell" -s -- --help < packaging/install.sh | grep -q -- '--version vX.Y.Z'
+          done
+          sh packaging/install.sh --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/prefix" --no-service
           "$RUNNER_TEMP/prefix/bin/den-dash" --version
-          if grep -qiF "$(hostname)" out.txt; then echo "installer output names the host" >&2; exit 1; fi
+      - name: The one-liner typed at a zsh prompt
+        run: |
+          sudo apt-get install -y -qq zsh > /dev/null
+          zsh -c 'cat packaging/install.sh | sh -s -- --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/prefix-zsh" --no-service'
+          "$RUNNER_TEMP/prefix-zsh/bin/den-dash" --version
       - name: An https download redirected to plain http is refused
         run: bash .github/scripts/test-installer-tls.sh rel
       - name: A tampered download is refused
         run: |
           mkdir bad && cp rel/den-dash-*.tar.gz bad/
           printf '0%.0s' $(seq 1 64) > bad/SHA256SUMS && printf '  %s\n' "$(cd bad && ls den-dash-*.tar.gz)" >> bad/SHA256SUMS
-          if sh packaging/install.sh --base-url "file://$PWD/bad" --prefix "$RUNNER_TEMP/bad-prefix" --no-service 2> err.txt; then
-            echo "installer accepted a checksum mismatch" >&2; exit 1
-          fi
-          grep -q 'checksum mismatch' err.txt
-          test ! -e "$RUNNER_TEMP/bad-prefix/bin/den-dash"
+          for shell in dash bash; do
+            if "$shell" packaging/install.sh --base-url "file://$PWD/bad" --prefix "$RUNNER_TEMP/bad-$shell" --no-service 2> err.txt; then
+              echo "installer accepted a checksum mismatch under $shell" >&2; exit 1
+            fi
+            grep -q 'checksum mismatch' err.txt
+            test ! -e "$RUNNER_TEMP/bad-$shell/bin/den-dash"
+          done
       - name: As root, with the systemd service
         run: |
           sudo sh packaging/install.sh --base-url "file://$PWD/rel" | tee out.txt

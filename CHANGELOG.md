@@ -7,6 +7,12 @@ checks all three.
 
 ## [Unreleased]
 
+### Changed
+
+- The installer says how it runs: it is POSIX `sh`, run by the `sh` in the documented one-liner, so the login shell
+  (bash, zsh, fish, ...) doesn't matter. CI runs it under dash and bash, piped as documented and from a zsh prompt,
+  and `--help` now works when it is piped.
+
 ## [0.1.0-beta.1] - 2026-12-04
 
 The first milestone-1 pre-release: Den Dash reads real household services, pairs real screens, and can be exported,
