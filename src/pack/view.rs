@@ -1,0 +1,975 @@
+//! Card templates and the view trees they produce (D13, D43).
+//!
+//! A card pack describes a card's face as a template: a tree of the portal's own widgets (stack,
+//! text, badge, list) whose strings bind values from the card's data with `{{ path | formatter }}`.
+//! Rendering a template against data gives a [`View`]: plain data the portal draws in the active
+//! theme. A template never runs code: the only operations are path lookups, a fixed set of pure
+//! formatters, `each` over a list (with a sort key and a limit) and `when` conditions.
+//!
+//! Conditions are plain comparisons for now (`path`, `!path`, `path == literal`,
+//! `path != literal`). D43 names CEL for conditions; the two first-party cards need nothing more
+//! than these, so CEL arrives with scene rules (D34), which do.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// How deep a template may nest.
+pub const MAX_DEPTH: usize = 12;
+/// How many nodes one rendered card may have.
+pub const MAX_NODES: usize = 1000;
+/// How long one rendered string may be, in characters.
+pub const MAX_TEXT: usize = 2000;
+/// How many items `each` may repeat at most, whatever the limit says.
+pub const MAX_EACH: usize = 200;
+
+/// The names a binding may start with. `item` is only valid inside a list's `item` template.
+pub const ROOTS: &[&str] = &["now", "list", "settings", "card", "item"];
+
+// --- the template file, as written ------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TemplateFile {
+    view: RawNode,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+enum RawNode {
+    Stack {
+        #[serde(default)]
+        when: Option<String>,
+        #[serde(default)]
+        direction: Direction,
+        children: Vec<RawNode>,
+    },
+    Text {
+        #[serde(default)]
+        when: Option<String>,
+        text: String,
+        #[serde(default)]
+        style: TextStyle,
+    },
+    Badge {
+        #[serde(default)]
+        when: Option<String>,
+        text: String,
+        #[serde(default)]
+        tone: Tone,
+    },
+    List {
+        #[serde(default)]
+        when: Option<String>,
+        each: String,
+        #[serde(default)]
+        sort: Option<String>,
+        #[serde(default)]
+        limit: Option<RawLimit>,
+        item: Box<RawNode>,
+        #[serde(default)]
+        empty: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum RawLimit {
+    Number(u32),
+    Path(String),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    #[default]
+    Column,
+    Row,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextStyle {
+    Display,
+    Title,
+    #[default]
+    Body,
+    Caption,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    #[default]
+    Neutral,
+    Accent,
+    Warning,
+}
+
+// --- what a template renders to -----------------------------------------------------------------
+
+/// A rendered card face: the portal's widgets with every binding resolved.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum View {
+    Stack {
+        direction: Direction,
+        children: Vec<View>,
+    },
+    Text {
+        text: String,
+        style: TextStyle,
+    },
+    Badge {
+        text: String,
+        tone: Tone,
+    },
+    List {
+        items: Vec<View>,
+    },
+}
+
+// --- the compiled template ----------------------------------------------------------------------
+
+/// A parsed and checked card template, ready to render.
+#[derive(Debug, Clone)]
+pub struct Template {
+    root: Node,
+}
+
+#[derive(Debug, Clone)]
+enum Node {
+    Stack {
+        when: Option<Cond>,
+        direction: Direction,
+        children: Vec<Node>,
+    },
+    Text {
+        when: Option<Cond>,
+        text: Interp,
+        style: TextStyle,
+    },
+    Badge {
+        when: Option<Cond>,
+        text: Interp,
+        tone: Tone,
+    },
+    List {
+        when: Option<Cond>,
+        each: Path,
+        sort: Option<Path>,
+        limit: Option<Limit>,
+        item: Box<Node>,
+        empty: Option<Interp>,
+    },
+}
+
+#[derive(Debug, Clone)]
+enum Limit {
+    Number(usize),
+    Path(Path),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Path(Vec<String>);
+
+/// Text with `{{ ... }}` bindings.
+#[derive(Debug, Clone)]
+struct Interp(Vec<Segment>);
+
+#[derive(Debug, Clone)]
+enum Segment {
+    Literal(String),
+    Binding(Binding),
+}
+
+#[derive(Debug, Clone)]
+struct Binding {
+    path: Path,
+    formatters: Vec<Formatter>,
+}
+
+#[derive(Debug, Clone)]
+struct Formatter {
+    kind: FormatterKind,
+    args: Vec<Arg>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FormatterKind {
+    Time,
+    Date,
+    Number,
+    Plural,
+    Truncate,
+    Default,
+    Count,
+}
+
+impl FormatterKind {
+    const ALL: &[(&str, FormatterKind, usize, usize)] = &[
+        // (name, kind, fewest arguments, most arguments)
+        ("time", FormatterKind::Time, 0, 1),
+        ("date", FormatterKind::Date, 0, 0),
+        ("number", FormatterKind::Number, 0, 1),
+        ("plural", FormatterKind::Plural, 2, 2),
+        ("truncate", FormatterKind::Truncate, 1, 1),
+        ("default", FormatterKind::Default, 1, 1),
+        ("count", FormatterKind::Count, 0, 0),
+    ];
+}
+
+#[derive(Debug, Clone)]
+enum Arg {
+    Literal(Value),
+    Path(Path),
+}
+
+#[derive(Debug, Clone)]
+enum Cond {
+    Truthy(Path),
+    Not(Path),
+    Eq(Path, Value),
+    Ne(Path, Value),
+}
+
+/// The formatter names a binding may use.
+pub fn formatter_names() -> Vec<&'static str> {
+    FormatterKind::ALL.iter().map(|(n, ..)| *n).collect()
+}
+
+impl Template {
+    /// Parse and check a card template file (TOML with one `[view]` table).
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let file: TemplateFile = toml::from_str(text).map_err(|e| e.message().to_string())?;
+        let root = compile(&file.view, 1, false)?;
+        Ok(Self { root })
+    }
+
+    /// Render against a card's data. Missing values render as empty text, never as an error; a
+    /// card that would exceed the size limits is cut short.
+    pub fn render(&self, data: &Value) -> View {
+        let mut budget = MAX_NODES;
+        let scope = Scope {
+            root: data,
+            item: None,
+        };
+        render(&self.root, &scope, &mut budget).unwrap_or(View::Stack {
+            direction: Direction::Column,
+            children: vec![],
+        })
+    }
+}
+
+fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
+    if depth > MAX_DEPTH {
+        return Err(format!("the view nests deeper than {MAX_DEPTH} levels"));
+    }
+    let cond = |w: &Option<String>| -> Result<Option<Cond>, String> {
+        w.as_deref()
+            .map(|s| parse_cond(s, in_each).map_err(|e| format!("when \"{s}\": {e}")))
+            .transpose()
+    };
+    Ok(match raw {
+        RawNode::Stack {
+            when,
+            direction,
+            children,
+        } => Node::Stack {
+            when: cond(when)?,
+            direction: *direction,
+            children: children
+                .iter()
+                .map(|c| compile(c, depth + 1, in_each))
+                .collect::<Result<_, _>>()?,
+        },
+        RawNode::Text { when, text, style } => Node::Text {
+            when: cond(when)?,
+            text: parse_interp(text, in_each)?,
+            style: *style,
+        },
+        RawNode::Badge { when, text, tone } => Node::Badge {
+            when: cond(when)?,
+            text: parse_interp(text, in_each)?,
+            tone: *tone,
+        },
+        RawNode::List {
+            when,
+            each,
+            sort,
+            limit,
+            item,
+            empty,
+        } => {
+            let each = parse_path(each, in_each).map_err(|e| format!("each \"{each}\": {e}"))?;
+            let sort = sort
+                .as_deref()
+                .map(|s| {
+                    let p = parse_path(s, true).map_err(|e| format!("sort \"{s}\": {e}"))?;
+                    if p.0[0] != "item" {
+                        return Err(format!("sort \"{s}\": a sort key starts with item"));
+                    }
+                    Ok(p)
+                })
+                .transpose()?;
+            let limit = match limit {
+                None => None,
+                Some(RawLimit::Number(n)) => Some(Limit::Number(*n as usize)),
+                Some(RawLimit::Path(p)) => Some(Limit::Path(
+                    parse_path(p, in_each).map_err(|e| format!("limit \"{p}\": {e}"))?,
+                )),
+            };
+            Node::List {
+                when: cond(when)?,
+                each,
+                sort,
+                limit,
+                item: Box::new(compile(item, depth + 1, true)?),
+                empty: empty
+                    .as_deref()
+                    .map(|e| parse_interp(e, in_each))
+                    .transpose()?,
+            }
+        }
+    })
+}
+
+// --- parsing bindings and conditions ------------------------------------------------------------
+
+fn parse_path(s: &str, in_each: bool) -> Result<Path, String> {
+    let parts: Vec<String> = s.split('.').map(str::to_string).collect();
+    for p in &parts {
+        let index = p.chars().all(|c| c.is_ascii_digit());
+        let name = p
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            && !p.starts_with(|c: char| c.is_ascii_digit());
+        let ok = !p.is_empty() && p.len() <= 64 && (index || name);
+        if !ok {
+            return Err("a path is names (a-z, 0-9, _) or indexes joined by dots".into());
+        }
+    }
+    if parts.len() > 8 {
+        return Err("a path has at most 8 parts".into());
+    }
+    let root = parts[0].as_str();
+    if !ROOTS.contains(&root) {
+        return Err(format!("a path starts with one of {}", ROOTS.join(", ")));
+    }
+    if root == "item" && !in_each {
+        return Err("item is only available inside a list's item".into());
+    }
+    Ok(Path(parts))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Tok {
+    Word(String),
+    Str(String),
+    Num(f64),
+    Pipe,
+    Bang,
+    EqEq,
+    NotEq,
+}
+
+fn lex(s: &str) -> Result<Vec<Tok>, String> {
+    let mut out = Vec::new();
+    let mut chars = s.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        match c {
+            ' ' | '\t' => {
+                chars.next();
+            }
+            '|' => {
+                chars.next();
+                out.push(Tok::Pipe);
+            }
+            '!' => {
+                chars.next();
+                if chars.peek() == Some(&'=') {
+                    chars.next();
+                    out.push(Tok::NotEq);
+                } else {
+                    out.push(Tok::Bang);
+                }
+            }
+            '=' => {
+                chars.next();
+                if chars.next() != Some('=') {
+                    return Err("use == to compare".into());
+                }
+                out.push(Tok::EqEq);
+            }
+            '"' => {
+                chars.next();
+                let mut lit = String::new();
+                loop {
+                    match chars.next() {
+                        None => return Err("a string is not closed".into()),
+                        Some('"') => break,
+                        Some('\\') => match chars.next() {
+                            Some(e @ ('"' | '\\')) => lit.push(e),
+                            _ => return Err("only \\\" and \\\\ may be escaped".into()),
+                        },
+                        Some(c) => lit.push(c),
+                    }
+                }
+                out.push(Tok::Str(lit));
+            }
+            c if c.is_ascii_digit() || c == '-' => {
+                let mut num = String::new();
+                while let Some(&d) = chars.peek() {
+                    if d.is_ascii_digit() || d == '.' || (d == '-' && num.is_empty()) {
+                        num.push(d);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                let v: f64 = num.parse().map_err(|_| format!("{num} is not a number"))?;
+                out.push(Tok::Num(v));
+            }
+            c if c.is_ascii_alphanumeric() || c == '_' || c == '.' => {
+                let mut word = String::new();
+                while let Some(&d) = chars.peek() {
+                    if d.is_ascii_alphanumeric() || d == '_' || d == '.' {
+                        word.push(d);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                out.push(Tok::Word(word));
+            }
+            other => return Err(format!("unexpected character {other:?}")),
+        }
+    }
+    Ok(out)
+}
+
+fn literal(t: &Tok) -> Option<Value> {
+    match t {
+        Tok::Str(s) => Some(Value::String(s.clone())),
+        // Whole numbers stay integers, so `truncate 4` and `limit` arguments read as counts.
+        Tok::Num(n) if n.fract() == 0.0 && n.abs() < 1e15 => Some(Value::from(*n as i64)),
+        Tok::Num(n) => serde_json::Number::from_f64(*n).map(Value::Number),
+        Tok::Word(w) if w == "true" => Some(Value::Bool(true)),
+        Tok::Word(w) if w == "false" => Some(Value::Bool(false)),
+        _ => None,
+    }
+}
+
+fn parse_binding(s: &str, in_each: bool) -> Result<Binding, String> {
+    let toks = lex(s)?;
+    let mut it = toks.into_iter().peekable();
+    let path = match it.next() {
+        Some(Tok::Word(w)) => parse_path(&w, in_each)?,
+        _ => return Err("a binding starts with a path".into()),
+    };
+    let mut formatters = Vec::new();
+    while let Some(t) = it.next() {
+        if t != Tok::Pipe {
+            return Err("formatters are separated by |".into());
+        }
+        let name = match it.next() {
+            Some(Tok::Word(w)) => w,
+            _ => return Err("a formatter name follows |".into()),
+        };
+        let Some(&(_, kind, min, max)) = FormatterKind::ALL.iter().find(|(n, ..)| *n == name)
+        else {
+            return Err(format!(
+                "unknown formatter {name} (known: {})",
+                formatter_names().join(", ")
+            ));
+        };
+        let mut args = Vec::new();
+        while let Some(t) = it.peek() {
+            if *t == Tok::Pipe {
+                break;
+            }
+            let t = it.next().expect("peeked");
+            args.push(match (&t, literal(&t)) {
+                (_, Some(v)) => Arg::Literal(v),
+                (Tok::Word(w), None) => Arg::Path(parse_path(w, in_each)?),
+                _ => {
+                    return Err(format!(
+                        "{name}: an argument is a string, a number or a path"
+                    ));
+                }
+            });
+        }
+        if args.len() < min || args.len() > max {
+            return Err(format!(
+                "{name} takes {}",
+                if min == max {
+                    format!("{min} argument(s)")
+                } else {
+                    format!("{min} to {max} arguments")
+                }
+            ));
+        }
+        formatters.push(Formatter { kind, args });
+    }
+    Ok(Binding { path, formatters })
+}
+
+fn parse_interp(s: &str, in_each: bool) -> Result<Interp, String> {
+    if s.len() > MAX_TEXT {
+        return Err(format!("a text is longer than {MAX_TEXT} characters"));
+    }
+    let mut segs = Vec::new();
+    let mut rest = s;
+    while let Some(start) = rest.find("{{") {
+        if start > 0 {
+            segs.push(Segment::Literal(rest[..start].to_string()));
+        }
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            return Err(format!("\"{s}\": {{{{ is not closed with }}}}"));
+        };
+        let inner = after[..end].trim();
+        segs.push(Segment::Binding(
+            parse_binding(inner, in_each).map_err(|e| format!("{{{{ {inner} }}}}: {e}"))?,
+        ));
+        rest = &after[end + 2..];
+    }
+    if !rest.is_empty() {
+        segs.push(Segment::Literal(rest.to_string()));
+    }
+    Ok(Interp(segs))
+}
+
+fn parse_cond(s: &str, in_each: bool) -> Result<Cond, String> {
+    let toks = lex(s)?;
+    let path = |t: &Tok| match t {
+        Tok::Word(w) if literal(t).is_none() => parse_path(w, in_each),
+        _ => Err("a condition compares a path".into()),
+    };
+    match toks.as_slice() {
+        [t] => Ok(Cond::Truthy(path(t)?)),
+        [Tok::Bang, t] => Ok(Cond::Not(path(t)?)),
+        [t, op @ (Tok::EqEq | Tok::NotEq), lit] => {
+            let p = path(t)?;
+            let v = literal(lit).ok_or("compare with a string, a number, true or false")?;
+            Ok(if *op == Tok::EqEq {
+                Cond::Eq(p, v)
+            } else {
+                Cond::Ne(p, v)
+            })
+        }
+        _ => Err("a condition is path, !path, path == value or path != value".into()),
+    }
+}
+
+// --- rendering ------------------------------------------------------------------------------------
+
+struct Scope<'a> {
+    root: &'a Value,
+    item: Option<&'a Value>,
+}
+
+impl<'a> Scope<'a> {
+    fn get(&self, path: &Path) -> &'a Value {
+        static NULL: Value = Value::Null;
+        let (mut v, rest) = if path.0[0] == "item" {
+            (self.item.unwrap_or(&NULL), &path.0[1..])
+        } else {
+            (self.root.get(&path.0[0]).unwrap_or(&NULL), &path.0[1..])
+        };
+        for part in rest {
+            v = match v {
+                Value::Object(m) => m.get(part).unwrap_or(&NULL),
+                Value::Array(a) => part
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| a.get(i))
+                    .unwrap_or(&NULL),
+                _ => &NULL,
+            };
+        }
+        v
+    }
+}
+
+fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(_) => true,
+    }
+}
+
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        _ => a == b,
+    }
+}
+
+fn holds(c: &Option<Cond>, scope: &Scope) -> bool {
+    match c {
+        None => true,
+        Some(Cond::Truthy(p)) => truthy(scope.get(p)),
+        Some(Cond::Not(p)) => !truthy(scope.get(p)),
+        Some(Cond::Eq(p, v)) => same(scope.get(p), v),
+        Some(Cond::Ne(p, v)) => !same(scope.get(p), v),
+    }
+}
+
+fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
+    if *budget == 0 {
+        return None;
+    }
+    let when = match node {
+        Node::Stack { when, .. }
+        | Node::Text { when, .. }
+        | Node::Badge { when, .. }
+        | Node::List { when, .. } => when,
+    };
+    if !holds(when, scope) {
+        return None;
+    }
+    *budget -= 1;
+    Some(match node {
+        Node::Stack {
+            direction,
+            children,
+            ..
+        } => View::Stack {
+            direction: *direction,
+            children: children
+                .iter()
+                .filter_map(|c| render(c, scope, budget))
+                .collect(),
+        },
+        Node::Text { text, style, .. } => View::Text {
+            text: interp(text, scope),
+            style: *style,
+        },
+        Node::Badge { text, tone, .. } => View::Badge {
+            text: interp(text, scope),
+            tone: *tone,
+        },
+        Node::List {
+            each,
+            sort,
+            limit,
+            item,
+            empty,
+            ..
+        } => {
+            let mut items: Vec<&Value> = match scope.get(each) {
+                Value::Array(a) => a.iter().collect(),
+                _ => vec![],
+            };
+            if let Some(key) = sort {
+                let key_of = |v: &Value| {
+                    let s = Scope {
+                        root: scope.root,
+                        item: Some(v),
+                    };
+                    s.get(key).clone()
+                };
+                items.sort_by(|a, b| compare(&key_of(a), &key_of(b)));
+            }
+            let cap = match limit {
+                None => MAX_EACH,
+                Some(Limit::Number(n)) => *n,
+                Some(Limit::Path(p)) => scope
+                    .get(p)
+                    .as_u64()
+                    .map(|n| n as usize)
+                    .unwrap_or(MAX_EACH),
+            }
+            .min(MAX_EACH);
+            let rendered: Vec<View> = items
+                .into_iter()
+                .take(cap)
+                .filter_map(|v| {
+                    let s = Scope {
+                        root: scope.root,
+                        item: Some(v),
+                    };
+                    render(item, &s, budget)
+                })
+                .collect();
+            match (rendered.is_empty(), empty) {
+                (true, Some(e)) => View::Text {
+                    text: interp(e, scope),
+                    style: TextStyle::Caption,
+                },
+                _ => View::List { items: rendered },
+            }
+        }
+    })
+}
+
+fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+        _ => to_text(a).cmp(&to_text(b)),
+    }
+}
+
+fn interp(t: &Interp, scope: &Scope) -> String {
+    let mut out = String::new();
+    for seg in &t.0 {
+        match seg {
+            Segment::Literal(s) => out.push_str(s),
+            Segment::Binding(b) => {
+                let mut v = scope.get(&b.path).clone();
+                for f in &b.formatters {
+                    v = apply(f, v, scope);
+                }
+                out.push_str(&to_text(&v));
+            }
+        }
+        if out.chars().count() > MAX_TEXT {
+            out = out.chars().take(MAX_TEXT).collect();
+            break;
+        }
+    }
+    out
+}
+
+fn to_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => match (n.as_i64(), n.as_f64()) {
+            (Some(i), _) => i.to_string(),
+            (None, Some(f)) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{f:.0}"),
+            _ => n.to_string(),
+        },
+        Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn arg(a: &Arg, scope: &Scope) -> Value {
+    match a {
+        Arg::Literal(v) => v.clone(),
+        Arg::Path(p) => scope.get(p).clone(),
+    }
+}
+
+fn apply(f: &Formatter, v: Value, scope: &Scope) -> Value {
+    use time::format_description::well_known::Rfc3339;
+    let args: Vec<Value> = f.args.iter().map(|a| arg(a, scope)).collect();
+    let when = || {
+        v.as_str()
+            .and_then(|s| time::OffsetDateTime::parse(s, &Rfc3339).ok())
+    };
+    match f.kind {
+        FormatterKind::Time => {
+            let Some(t) = when() else { return Value::Null };
+            let twelve = args.first().and_then(|a| a.as_str()) == Some("12h");
+            let s = if twelve {
+                t.format(time::macros::format_description!(
+                    "[hour repr:12 padding:none]:[minute] [period]"
+                ))
+            } else {
+                t.format(time::macros::format_description!("[hour]:[minute]"))
+            };
+            s.map(Value::String).unwrap_or(Value::Null)
+        }
+        FormatterKind::Date => {
+            let Some(t) = when() else { return Value::Null };
+            t.format(time::macros::format_description!(
+                "[weekday], [day padding:none] [month repr:long] [year]"
+            ))
+            .map(Value::String)
+            .unwrap_or(Value::Null)
+        }
+        FormatterKind::Number => {
+            let Some(n) = v.as_f64() else {
+                return Value::Null;
+            };
+            match args.first().and_then(|a| a.as_u64()) {
+                Some(places) => Value::String(format!("{n:.*}", places.min(6) as usize)),
+                None => v,
+            }
+        }
+        FormatterKind::Plural => {
+            let one = v.as_f64() == Some(1.0);
+            args[if one { 0 } else { 1 }].clone()
+        }
+        FormatterKind::Truncate => {
+            let max = args[0].as_u64().unwrap_or(0) as usize;
+            let s = to_text(&v);
+            if s.chars().count() > max {
+                Value::String(s.chars().take(max).collect::<String>() + "…")
+            } else {
+                Value::String(s)
+            }
+        }
+        FormatterKind::Default => {
+            if to_text(&v).is_empty() {
+                args[0].clone()
+            } else {
+                v
+            }
+        }
+        FormatterKind::Count => match &v {
+            Value::Array(a) => Value::from(a.len()),
+            _ => Value::from(0),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn t(src: &str) -> Template {
+        Template::parse(src).unwrap_or_else(|e| panic!("template: {e}"))
+    }
+
+    fn err(src: &str) -> String {
+        Template::parse(src).expect_err("must be refused")
+    }
+
+    #[test]
+    fn binds_formats_and_repeats() {
+        let tpl = t(r#"
+            [view]
+            type = "stack"
+            children = [
+              { type = "text", style = "title", text = "{{ list.name }} ({{ list.items | count }} {{ list.items | count | plural \"item\" \"items\" }})" },
+              { type = "list", each = "list.items", sort = "item.text", limit = "settings.max", item = { type = "text", text = "{{ item.text | truncate 4 }}" } },
+            ]
+        "#);
+        let v = tpl.render(&json!({
+            "list": { "name": "Jobs", "items": [{ "text": "zeta" }, { "text": "alphabet" }, { "text": "mid" }] },
+            "settings": { "max": 2 }
+        }));
+        assert_eq!(
+            serde_json::to_value(&v).unwrap(),
+            json!({ "type": "stack", "direction": "column", "children": [
+                { "type": "text", "style": "title", "text": "Jobs (3 items)" },
+                { "type": "list", "items": [
+                    { "type": "text", "style": "body", "text": "alph…" },
+                    { "type": "text", "style": "body", "text": "mid" },
+                ]},
+            ]})
+        );
+    }
+
+    #[test]
+    fn formats_time_and_date_and_applies_conditions() {
+        let tpl = t(r#"
+            [view]
+            type = "stack"
+            children = [
+              { type = "text", text = "{{ now | time settings.hour_cycle }}" },
+              { type = "text", when = "settings.show_date", text = "{{ now | date }}" },
+              { type = "badge", when = "settings.hour_cycle == \"12h\"", tone = "accent", text = "12h" },
+              { type = "text", when = "!settings.missing", text = "{{ settings.missing | default \"none\" }}" },
+            ]
+        "#);
+        let data = |cycle: &str, date: bool| json!({ "now": "2026-12-03T14:05:00Z", "settings": { "hour_cycle": cycle, "show_date": date } });
+        let texts = |v: View| match v {
+            View::Stack { children, .. } => children
+                .into_iter()
+                .map(|c| match c {
+                    View::Text { text, .. } | View::Badge { text, .. } => text,
+                    other => panic!("unexpected {other:?}"),
+                })
+                .collect::<Vec<_>>(),
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(
+            texts(tpl.render(&data("24h", true))),
+            ["14:05", "Thursday, 3 December 2026", "none"]
+        );
+        assert_eq!(
+            texts(tpl.render(&data("12h", false))),
+            ["2:05 PM", "12h", "none"]
+        );
+    }
+
+    #[test]
+    fn an_empty_list_shows_its_empty_text_and_missing_values_render_empty() {
+        let tpl = t(r#"
+            [view]
+            type = "list"
+            each = "list.items"
+            empty = "Nothing on {{ list.name }}"
+            item = { type = "text", text = "{{ item.text }}" }
+        "#);
+        assert_eq!(
+            tpl.render(&json!({ "list": { "name": "Shopping", "items": [] } })),
+            View::Text {
+                text: "Nothing on Shopping".into(),
+                style: TextStyle::Caption
+            }
+        );
+        assert_eq!(
+            tpl.render(&json!({})),
+            View::Text {
+                text: "Nothing on ".into(),
+                style: TextStyle::Caption
+            }
+        );
+    }
+
+    #[test]
+    fn refuses_what_is_not_a_view() {
+        assert!(err("[view]\ntype = \"script\"\n").contains("script"));
+        assert!(err("[view]\ntype = \"text\"\ntext = \"x\"\nhtml = \"<b>\"\n").contains("html"));
+        assert!(
+            err("[view]\ntype = \"text\"\ntext = \"{{ env.secret }}\"\n")
+                .contains("starts with one of")
+        );
+        assert!(
+            err("[view]\ntype = \"text\"\ntext = \"{{ item.text }}\"\n")
+                .contains("only available inside")
+        );
+        assert!(
+            err("[view]\ntype = \"text\"\ntext = \"{{ now | exec \\\"x\\\" }}\"\n")
+                .contains("unknown formatter")
+        );
+        assert!(
+            err("[view]\ntype = \"text\"\ntext = \"{{ now | truncate }}\"\n").contains("takes")
+        );
+        assert!(err("[view]\ntype = \"text\"\ntext = \"{{ now \"\n").contains("not closed"));
+        assert!(
+            err("[view]\ntype = \"text\"\nwhen = \"now > 3\"\ntext = \"x\"\n")
+                .contains("unexpected")
+        );
+        let mut deep = String::from("[view]\n");
+        let mut node = String::from("{ type = \"text\", text = \"x\" }");
+        for _ in 0..MAX_DEPTH {
+            node = format!("{{ type = \"stack\", children = [{node}] }}");
+        }
+        deep.push_str(&format!("type = \"stack\"\nchildren = [{node}]\n"));
+        assert!(err(&deep).contains("deeper"));
+    }
+
+    #[test]
+    fn a_huge_list_is_cut_to_the_limits() {
+        let tpl = t(r#"
+            [view]
+            type = "list"
+            each = "list.items"
+            limit = 100000
+            item = { type = "stack", children = [{ type = "text", text = "{{ item }}" }, { type = "text", text = "{{ item }}" }] }
+        "#);
+        let items: Vec<Value> = (0..5000).map(Value::from).collect();
+        let View::List { items } = tpl.render(&json!({ "list": { "items": items } })) else {
+            panic!("a list");
+        };
+        assert!(items.len() <= MAX_EACH);
+        let nodes: usize = items
+            .iter()
+            .map(|i| match i {
+                View::Stack { children, .. } => 1 + children.len(),
+                _ => 1,
+            })
+            .sum();
+        assert!(nodes < MAX_NODES);
+    }
+}

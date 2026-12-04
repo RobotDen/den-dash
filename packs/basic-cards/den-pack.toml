@@ -1,0 +1,20 @@
+# A first-party card pack: the two cards the sample fixtures use. It uses the same format and the
+# same checks as anyone else's pack (see docs/packs.md).
+format = "den-dash/pack@0"
+id = "basic-cards"
+name = "Basic cards"
+version = "0.1.0"
+description = "A clock and a static list, described as view trees."
+license = "Apache-2.0"
+
+[[cards]]
+id = "clock"
+name = "Clock"
+data = "time"
+template = "cards/clock.toml"
+
+[[cards]]
+id = "list"
+name = "List"
+data = "list"
+template = "cards/list.toml"

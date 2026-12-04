@@ -6,12 +6,13 @@
 //! agents read (D22).
 
 use crate::fixture::{self, Fixture, Role};
+use crate::pack::Installed;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 /// The database file's name inside the data directory.
 pub const DB_FILE: &str = "den-dash.db";
@@ -135,6 +136,20 @@ CREATE TRIGGER events_append_only_update BEFORE UPDATE ON events
     BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
 CREATE TRIGGER events_append_only_delete BEFORE DELETE ON events
     BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
+"#;
+
+/// Version 2: installed packs (D5). The theme in use is `meta.active_theme`, and `meta.packs_rev`
+/// changes whenever packs or the theme do, so a running server knows to reload them.
+const SCHEMA_V2: &str = r#"
+CREATE TABLE packs (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    version      TEXT NOT NULL,
+    source_url   TEXT NOT NULL,
+    commit_id    TEXT NOT NULL,
+    manifest     TEXT NOT NULL,
+    installed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
 "#;
 
 pub struct Store {
@@ -263,7 +278,12 @@ impl Store {
         match version {
             0 => {
                 conn.execute_batch(&format!(
-                    "BEGIN; {SCHEMA_V1} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                    "BEGIN; {SCHEMA_V1} {SCHEMA_V2} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                ))?;
+            }
+            1 => {
+                conn.execute_batch(&format!(
+                    "BEGIN; {SCHEMA_V2} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
             }
             SCHEMA_VERSION => {}
@@ -553,6 +573,111 @@ impl Store {
         }
     }
 
+    /// The installed packs (not the ones built into the binary).
+    pub fn installed_packs(&self) -> Result<Vec<Installed>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, version, source_url, commit_id, installed_at FROM packs ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], installed_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn installed_pack(&self, id: &str) -> Result<Option<Installed>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, name, version, source_url, commit_id, installed_at FROM packs WHERE id = ?1",
+                [id],
+                installed_row,
+            )
+            .optional()?)
+    }
+
+    /// Record an installed pack, replacing an earlier install of the same id, and log it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_pack(
+        &self,
+        id: &str,
+        name: &str,
+        version: &str,
+        source_url: &str,
+        commit: &str,
+        manifest_json: &str,
+        actor: &str,
+    ) -> Result<Installed> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let previous: Option<String> = tx
+            .query_row("SELECT commit_id FROM packs WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO packs (id, name, version, source_url, commit_id, manifest) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, name, version, source_url, commit, manifest_json],
+        )?;
+        bump_packs_rev(&tx)?;
+        log_event(
+            &tx,
+            actor,
+            "pack.installed",
+            id,
+            &serde_json::json!({
+                "source": source_url,
+                "commit": commit,
+                "version": version,
+                "replaced": previous,
+            }),
+        )?;
+        let row = tx.query_row(
+            "SELECT id, name, version, source_url, commit_id, installed_at FROM packs WHERE id = ?1",
+            [id],
+            installed_row,
+        )?;
+        tx.commit()?;
+        Ok(row)
+    }
+
+    /// The theme pack chosen with `den-dash theme use`, if any.
+    pub fn active_theme(&self) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'active_theme'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Choose the theme. The caller checks that the pack exists and has a theme.
+    pub fn set_active_theme(&self, id: &str, actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('active_theme', ?1)",
+            [id],
+        )?;
+        bump_packs_rev(&tx)?;
+        log_event(&tx, actor, "theme.chosen", id, &serde_json::json!({}))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A number that changes whenever packs or the theme change.
+    pub fn packs_rev(&self) -> Result<i64> {
+        Ok(self
+            .conn()
+            .query_row("SELECT value FROM meta WHERE key = 'packs_rev'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0))
+    }
+
     pub fn recent_events(&self, limit: u32) -> Result<Vec<EventRow>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
@@ -580,6 +705,26 @@ fn setup_done(conn: &Connection) -> Result<bool> {
         )
         .optional()?
         .is_some())
+}
+
+fn installed_row(r: &rusqlite::Row) -> rusqlite::Result<Installed> {
+    Ok(Installed {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        version: r.get(2)?,
+        source_url: r.get(3)?,
+        commit: r.get(4)?,
+        installed_at: r.get(5)?,
+    })
+}
+
+fn bump_packs_rev(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('packs_rev', '1') \
+         ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
+        [],
+    )?;
+    Ok(())
 }
 
 fn log_event(
@@ -784,5 +929,71 @@ mod tests {
                 .unwrap();
         }
         assert!(matches!(Store::open(&path), Err(StoreError::Invalid(_))));
+    }
+
+    #[test]
+    fn a_version_1_database_is_upgraded_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("den-dash.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!(
+                "{SCHEMA_V1} PRAGMA user_version = 1; INSERT INTO places (id, name) VALUES ('den', 'Den');"
+            ))
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.places().unwrap()[0].name, "Den");
+        assert!(s.installed_packs().unwrap().is_empty());
+        let v: i64 = s
+            .conn()
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn packs_and_the_theme_are_recorded_and_logged() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.packs_rev().unwrap(), 0);
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        s.record_pack(
+            "night",
+            "Night",
+            "1",
+            "https://example.com/night",
+            &a,
+            "{}",
+            "admin",
+        )
+        .unwrap();
+        assert_eq!(s.packs_rev().unwrap(), 1);
+        let again = s
+            .record_pack(
+                "night",
+                "Night",
+                "2",
+                "https://example.com/night",
+                &b,
+                "{}",
+                "admin",
+            )
+            .unwrap();
+        assert_eq!(again.commit, b);
+        assert_eq!(s.installed_packs().unwrap().len(), 1);
+        s.set_active_theme("night", "admin").unwrap();
+        assert_eq!(s.active_theme().unwrap().as_deref(), Some("night"));
+        assert_eq!(s.packs_rev().unwrap(), 3);
+        let actions: Vec<String> = s
+            .recent_events(5)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.action)
+            .collect();
+        assert_eq!(
+            actions,
+            ["theme.chosen", "pack.installed", "pack.installed"]
+        );
     }
 }

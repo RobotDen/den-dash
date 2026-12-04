@@ -1,10 +1,13 @@
 //! The HTTP server: health endpoints, the first-run setup page, display pages and a read-only API.
 //!
-//! Pages are plain server-rendered HTML for now; the browser UI (D42) and cards rendered from a
-//! view tree (D13) replace the display page in a later step. Nothing here writes after setup:
-//! writes arrive together with authentication (pairing codes, PINs and tokens, D17 and D32).
+//! Cards come from packs: each card's template renders to a view tree (D13), which this module
+//! draws as server-rendered HTML in the active theme (D11), and which the API also serves as JSON
+//! for the browser UI (D42) to draw in a later step. Nothing here writes after setup: writes,
+//! including installing packs from the browser, arrive together with authentication (pairing
+//! codes, PINs and tokens, D17 and D32). Until then packs are installed with `den-dash pack`.
 
 use crate::fixture;
+use crate::pack::{self, DataSource, Registry, View};
 use crate::samples;
 use crate::store::{DisplayView, Layout, Store, StoreError};
 use axum::Router;
@@ -14,20 +17,55 @@ use axum::response::{Html, IntoResponse, Json, Redirect, Response};
 use axum::routing::get;
 use serde::Deserialize;
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub struct AppState {
     pub store: Store,
     /// The one-time code that first-run setup requires; `None` once the install is set up.
     setup_code: Mutex<Option<String>>,
+    /// Where installed packs live; `None` serves the built-in packs only.
+    packs_dir: Option<PathBuf>,
+    /// The packs in use, and the store's `packs_rev` they were loaded at.
+    registry: Mutex<Option<(i64, Arc<Registry>)>>,
 }
 
 impl AppState {
+    /// A server that uses the built-in packs only.
     pub fn new(store: Store, setup_code: Option<String>) -> Arc<Self> {
+        Self::with_packs(store, setup_code, None)
+    }
+
+    /// A server that also uses the packs installed under `packs_dir`.
+    pub fn with_packs(
+        store: Store,
+        setup_code: Option<String>,
+        packs_dir: Option<PathBuf>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             store,
             setup_code: Mutex::new(setup_code),
+            packs_dir,
+            registry: Mutex::new(None),
         })
+    }
+
+    /// The packs in use, reloaded when `den-dash pack` or `den-dash theme` has changed them.
+    pub fn registry(&self) -> Result<Arc<Registry>, StoreError> {
+        let rev = self.store.packs_rev()?;
+        let mut guard = self.registry.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((at, r)) = guard.as_ref()
+            && *at == rev
+        {
+            return Ok(r.clone());
+        }
+        let theme = self.store.active_theme()?;
+        let r = Arc::new(match &self.packs_dir {
+            Some(dir) => Registry::load(&self.store.installed_packs()?, dir, theme.as_deref()),
+            None => Registry::load(&[], std::path::Path::new(""), theme.as_deref()),
+        });
+        *guard = Some((rev, r.clone()));
+        Ok(r)
     }
 
     fn setup_code_matches(&self, given: &str) -> bool {
@@ -92,6 +130,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v0/places", get(api_places))
         .route("/api/v0/displays", get(api_displays))
         .route("/api/v0/displays/{display}", get(api_display))
+        .route("/api/v0/displays/{display}/scenes/{scene}", get(api_scene))
+        .route("/api/v0/packs", get(api_packs))
         .with_state(state)
 }
 
@@ -152,14 +192,14 @@ async fn index(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
         );
     }
     body.push_str("</ul>");
-    Ok(Html(page(&name, &body)).into_response())
+    Ok(Html(page(st.registry()?.as_ref(), &name, &body)).into_response())
 }
 
 async fn setup_page(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
     if st.store.is_set_up()? {
         return Ok(Redirect::to("/").into_response());
     }
-    Ok(Html(setup_form(None)).into_response())
+    Ok(Html(setup_form(st.registry()?.as_ref(), None)).into_response())
 }
 
 #[derive(Deserialize)]
@@ -181,6 +221,7 @@ async fn setup_submit(
         return Ok((
             StatusCode::CONFLICT,
             Html(page(
+                st.registry()?.as_ref(),
                 "Already set up",
                 "<p>This install is already set up.</p>",
             )),
@@ -191,9 +232,10 @@ async fn setup_submit(
         tracing::warn!("first-run setup refused: wrong setup code");
         return Ok((
             StatusCode::FORBIDDEN,
-            Html(setup_form(Some(
-                "That setup code is not right. It is printed where Den Dash was started.",
-            ))),
+            Html(setup_form(
+                st.registry()?.as_ref(),
+                Some("That setup code is not right. It is printed where Den Dash was started."),
+            )),
         )
             .into_response());
     }
@@ -215,19 +257,22 @@ async fn setup_submit(
         Err(StoreError::AlreadySetUp) => Ok((
             StatusCode::CONFLICT,
             Html(page(
+                st.registry()?.as_ref(),
                 "Already set up",
                 "<p>This install is already set up.</p>",
             )),
         )
             .into_response()),
-        Err(StoreError::Invalid(msg)) => {
-            Ok((StatusCode::BAD_REQUEST, Html(setup_form(Some(&msg)))).into_response())
-        }
+        Err(StoreError::Invalid(msg)) => Ok((
+            StatusCode::BAD_REQUEST,
+            Html(setup_form(st.registry()?.as_ref(), Some(&msg))),
+        )
+            .into_response()),
         Err(e) => Err(e.into()),
     }
 }
 
-fn setup_form(error: Option<&str>) -> String {
+fn setup_form(reg: &Registry, error: Option<&str>) -> String {
     let mut body = String::from("<h1>Set up Den Dash</h1>");
     if let Some(msg) = error {
         let _ = write!(body, "<p class=\"error\">{}</p>", esc(msg));
@@ -253,7 +298,7 @@ fn setup_form(error: Option<&str>) -> String {
          <label>Your name (the first adult) <input name=\"first_adult\" maxlength=\"80\"></label></p>\
          </fieldset><p><button type=\"submit\">Set up</button></p></form>",
     );
-    page("Set up Den Dash", &body)
+    page(reg, "Set up Den Dash", &body)
 }
 
 #[derive(Deserialize)]
@@ -266,10 +311,11 @@ async fn display_page(
     Path(id): Path<String>,
     Query(q): Query<SceneQuery>,
 ) -> Result<Response, AppError> {
+    let reg = st.registry()?;
     let Some(d) = st.store.display(&id)? else {
         return Ok((
             StatusCode::NOT_FOUND,
-            Html(page("Not found", "<p>No such display.</p>")),
+            Html(page(&reg, "Not found", "<p>No such display.</p>")),
         )
             .into_response());
     };
@@ -277,16 +323,21 @@ async fn display_page(
     let Some(scene) = d.scenes.iter().find(|s| s.id == scene_id) else {
         return Ok((
             StatusCode::NOT_FOUND,
-            Html(page("Not found", "<p>No such scene on this display.</p>")),
+            Html(page(
+                &reg,
+                "Not found",
+                "<p>No such scene on this display.</p>",
+            )),
         )
             .into_response());
     };
-    let body = render_scene(&st.store, &d, &scene.id, &scene.layout)?;
-    Ok(Html(display_doc(&d.name, &body)).into_response())
+    let body = render_scene(&st.store, &reg, &d, &scene.id, &scene.layout)?;
+    Ok(Html(display_doc(&reg, &d.name, &body)).into_response())
 }
 
 fn render_scene(
     store: &Store,
+    reg: &Registry,
     d: &DisplayView,
     scene_id: &str,
     layout: &Layout,
@@ -332,62 +383,90 @@ fn render_scene(
             y = card.y + 1,
             h = card.h,
         );
-        out.push_str(&render_card(store, card)?);
+        match card_view(store, reg, card)? {
+            Some(view) => draw(&view, &mut out),
+            None => out.push_str("<p class=\"v-text v-caption\">This card is not available.</p>"),
+        }
         out.push_str("</section>");
     }
     out.push_str("</main>");
     Ok(out)
 }
 
-fn render_card(store: &Store, card: &fixture::Card) -> Result<String, StoreError> {
-    let s = &card.settings;
-    Ok(match card.kind.as_str() {
-        "clock" => {
-            let twelve = s.get("hour_cycle").and_then(|v| v.as_str()) == Some("12h");
-            let show_date = s
-                .get("show_date")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let now = time::OffsetDateTime::now_utc();
-            let clock = if twelve {
-                now.format(time::macros::format_description!(
-                    "[hour repr:12 padding:none]:[minute] [period]"
-                ))
-            } else {
-                now.format(time::macros::format_description!("[hour]:[minute]"))
-            }
-            .unwrap_or_default();
-            let mut html = format!("<div class=\"clock\">{}</div>", esc(&clock));
-            if show_date {
-                let date = now
-                    .format(time::macros::format_description!(
-                        "[weekday], [day padding:none] [month repr:long] [year]"
-                    ))
-                    .unwrap_or_default();
-                let _ = write!(html, "<div class=\"muted\">{} (UTC)</div>", esc(&date));
-            }
-            html
+/// Render a card's view tree: find its template in the packs, hand it the data its source names,
+/// and render. `None` when no pack provides the card's kind.
+fn card_view(
+    store: &Store,
+    reg: &Registry,
+    card: &fixture::Card,
+) -> Result<Option<View>, StoreError> {
+    let Some(c) = reg.card(&card.kind) else {
+        return Ok(None);
+    };
+    let extra = match c.entry.data {
+        DataSource::Time => serde_json::json!({
+            "now": time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default(),
+        }),
+        DataSource::List => {
+            let id = card.settings.get("list").and_then(|v| v.as_str());
+            let list = match id {
+                Some(id) => store.list(id)?,
+                None => None,
+            };
+            serde_json::json!({ "list": list })
         }
-        "list" => {
-            let list_id = s.get("list").and_then(|v| v.as_str()).unwrap_or_default();
-            let max = s
-                .get("max_items")
-                .and_then(|v| v.as_u64())
-                .map(|n| n as usize);
-            match store.list(list_id)? {
-                None => "<p class=\"muted\">(no list)</p>".into(),
-                Some(list) => {
-                    let mut html = format!("<h3>{}</h3><ul>", esc(&list.name));
-                    for item in list.items.iter().take(max.unwrap_or(usize::MAX)) {
-                        let _ = write!(html, "<li>{}</li>", esc(&item.text));
-                    }
-                    html.push_str("</ul>");
-                    html
-                }
+    };
+    let data = pack::card_data(&card.id, &card.settings, extra);
+    Ok(Some(c.template.render(&data)))
+}
+
+/// Draw a view tree as HTML. Every string is escaped; the class names come from this module only.
+fn draw(v: &View, out: &mut String) {
+    use crate::pack::view::{Direction, TextStyle, Tone};
+    match v {
+        View::Stack {
+            direction,
+            children,
+        } => {
+            let dir = match direction {
+                Direction::Column => "column",
+                Direction::Row => "row",
+            };
+            let _ = write!(out, "<div class=\"v-stack v-{dir}\">");
+            for c in children {
+                draw(c, out);
             }
+            out.push_str("</div>");
         }
-        other => format!("<p class=\"muted\">({} card)</p>", esc(other)),
-    })
+        View::Text { text, style } => {
+            let style = match style {
+                TextStyle::Display => "display",
+                TextStyle::Title => "title",
+                TextStyle::Body => "body",
+                TextStyle::Caption => "caption",
+            };
+            let _ = write!(out, "<p class=\"v-text v-{style}\">{}</p>", esc(text));
+        }
+        View::Badge { text, tone } => {
+            let tone = match tone {
+                Tone::Neutral => "neutral",
+                Tone::Accent => "accent",
+                Tone::Warning => "warning",
+            };
+            let _ = write!(out, "<span class=\"v-badge v-{tone}\">{}</span>", esc(text));
+        }
+        View::List { items } => {
+            out.push_str("<ul class=\"v-list\">");
+            for i in items {
+                out.push_str("<li>");
+                draw(i, out);
+                out.push_str("</li>");
+            }
+            out.push_str("</ul>");
+        }
+    }
 }
 
 // --- read-only API ------------------------------------------------------------------------------
@@ -416,6 +495,65 @@ async fn api_display(
         )
             .into_response()),
     }
+}
+
+/// One scene with every card's view tree rendered, and the theme's semantic tokens: what a client
+/// needs to draw the scene itself.
+async fn api_scene(
+    State(st): State<Arc<AppState>>,
+    Path((display, scene)): Path<(String, String)>,
+) -> Result<Response, AppError> {
+    let not_found = |what: &str| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": format!("no such {what}") })),
+        )
+            .into_response()
+    };
+    let Some(d) = st.store.display(&display)? else {
+        return Ok(not_found("display"));
+    };
+    let Some(s) = d.scenes.iter().find(|s| s.id == scene) else {
+        return Ok(not_found("scene"));
+    };
+    let reg = st.registry()?;
+    let mut cards = Vec::new();
+    for c in &s.layout.cards {
+        cards.push(serde_json::json!({
+            "id": c.id, "kind": c.kind, "x": c.x, "y": c.y, "w": c.w, "h": c.h,
+            "view": card_view(&st.store, &reg, c)?,
+        }));
+    }
+    Ok(Json(serde_json::json!({
+        "display": d.id,
+        "scene": s.id,
+        "name": s.name,
+        "grid": s.layout.grid,
+        "theme": { "id": reg.theme_id(), "tokens": reg.theme().resolved() },
+        "cards": cards,
+    }))
+    .into_response())
+}
+
+/// The packs in use: built in and installed, what each provides, and the theme.
+async fn api_packs(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
+    let reg = st.registry()?;
+    let packs: Vec<_> = reg
+        .packs()
+        .map(|p| {
+            serde_json::json!({
+                "id": p.manifest.id,
+                "name": p.manifest.name,
+                "version": p.manifest.version,
+                "description": p.manifest.description,
+                "license": p.manifest.license,
+                "source": p.source,
+                "theme": p.theme.is_some(),
+                "cards": p.cards.keys().collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "theme": reg.theme_id(), "packs": packs })).into_response())
 }
 
 // --- helpers ------------------------------------------------------------------------------------
@@ -457,30 +595,40 @@ pub fn esc(s: &str) -> String {
     out
 }
 
-const STYLE: &str = "body{font-family:system-ui,sans-serif;margin:0;padding:1rem;background:#f6f5f2;color:#222}\
-    .muted{color:#666}.error{color:#a00}.badge{font-size:.8rem;background:#ddd;border-radius:.3rem;padding:.1rem .4rem}\
-    nav{display:flex;gap:1rem;align-items:baseline;margin-bottom:.5rem}nav .current{font-weight:600}\
-    .grid{display:grid;gap:.5rem;height:calc(100vh - 4rem)}\
-    .card{background:#fff;border-radius:.5rem;padding:.75rem;overflow:hidden}\
-    .clock{font-size:clamp(1.5rem,6vw,5rem);font-variant-numeric:tabular-nums}";
+/// The page's own style sheet. Colours, type, spacing and radius come from the theme's semantic
+/// tokens (custom properties set by the active theme pack).
+const STYLE: &str = "body{font-family:var(--dd-font-body);margin:0;padding:1rem;background:var(--dd-background);color:var(--dd-text)}\
+    h1,h2,h3{font-family:var(--dd-font-display)}a{color:var(--dd-accent)}\
+    .muted{color:var(--dd-muted)}.error{color:var(--dd-warning)}\
+    .badge,.v-badge{font-size:.8rem;border-radius:var(--dd-radius);padding:.1rem .4rem;background:var(--dd-border);color:var(--dd-text)}\
+    .v-accent{background:var(--dd-accent);color:var(--dd-on-accent)}.v-warning{background:var(--dd-warning);color:var(--dd-on-accent)}\
+    nav{display:flex;gap:1rem;align-items:baseline;margin-bottom:var(--dd-gap)}nav .current{font-weight:600}\
+    .grid{display:grid;gap:var(--dd-gap);height:calc(100vh - 4rem)}\
+    .card{background:var(--dd-surface);border:1px solid var(--dd-border);border-radius:var(--dd-radius);padding:var(--dd-padding);overflow:hidden}\
+    .v-stack{display:flex;gap:var(--dd-gap)}.v-column{flex-direction:column}.v-row{flex-direction:row;flex-wrap:wrap;align-items:baseline}\
+    .v-text{margin:0}.v-display{font-family:var(--dd-font-display);font-size:clamp(1.5rem,6vw,5rem);font-variant-numeric:tabular-nums;line-height:1}\
+    .v-title{font-family:var(--dd-font-display);font-weight:600;font-size:1.15rem}.v-caption{color:var(--dd-muted);font-size:.9rem}\
+    .v-list{margin:0;padding-left:1.1rem}";
 
-fn page(title: &str, body: &str) -> String {
+fn head(reg: &Registry, title: &str, extra: &str) -> String {
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>{}</title><style>{STYLE}</style></head><body>{body}</body></html>",
-        esc(title)
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">{extra}\
+         <title>{}</title><style>{}{STYLE}</style></head>",
+        esc(title),
+        reg.theme().css()
     )
 }
 
+fn page(reg: &Registry, title: &str, body: &str) -> String {
+    format!("{}<body>{body}</body></html>", head(reg, title, ""))
+}
+
 /// A display page refreshes itself, so the clock and lists stay current without any script.
-fn display_doc(title: &str, body: &str) -> String {
+fn display_doc(reg: &Registry, title: &str, body: &str) -> String {
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <meta http-equiv=\"refresh\" content=\"30\">\
-         <title>{}</title><style>{STYLE}</style></head><body>{body}</body></html>",
-        esc(title)
+        "{}<body>{body}</body></html>",
+        head(reg, title, "<meta http-equiv=\"refresh\" content=\"30\">")
     )
 }
 

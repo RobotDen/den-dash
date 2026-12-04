@@ -1,0 +1,473 @@
+//! Packs: the data-only plugin tier (D3, section 5). A pack is a directory of files with a manifest,
+//! `den-pack.toml`, at its root. It can carry a theme (D11) and card templates (D13). Nothing in a
+//! pack runs: the portal reads its files and checks every one of them before using it.
+//!
+//! First-party packs use the same format and the same checks as everyone else's (D1). Two ship
+//! inside the binary, from `packs/` in this repository: `basic-cards` (a clock and a static list)
+//! and `sample-theme`. Others are installed from a Git URL pinned to a commit ([`install`]).
+
+pub mod install;
+pub mod theme;
+pub mod view;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub use theme::Theme;
+pub use view::{Template, View};
+
+pub const FORMAT_V0: &str = "den-dash/pack@0";
+pub const MANIFEST_FILE: &str = "den-pack.toml";
+
+/// The theme used when none is chosen, or when the chosen one can't be loaded.
+pub const DEFAULT_THEME: &str = "sample-theme";
+/// The pack that provides the card kinds a fixture names without a pack (`clock`, `list`).
+pub const DEFAULT_CARDS: &str = "basic-cards";
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub format: String,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub license: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemeEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<CardEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeEntry {
+    /// The tokens file, relative to the pack's root.
+    pub tokens: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardEntry {
+    pub id: String,
+    pub name: String,
+    /// What the portal hands the card's template.
+    pub data: DataSource,
+    /// The template file, relative to the pack's root.
+    pub template: String,
+}
+
+/// The data a card can ask the portal for. Integrations (D14) add more in milestone 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DataSource {
+    /// `now`: the current time (RFC 3339, UTC).
+    Time,
+    /// `list`: the list the card's `settings.list` names, with its items.
+    List,
+}
+
+impl Manifest {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let m: Manifest = toml::from_str(text).map_err(|e| e.message().to_string())?;
+        m.validate()?;
+        Ok(m)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.format != FORMAT_V0 {
+            return Err(format!(
+                "format is {:?}; this build reads {FORMAT_V0}",
+                self.format
+            ));
+        }
+        if !is_id(&self.id) {
+            return Err(format!(
+                "id {:?}: an id is 1 to 64 of a-z, 0-9 and -, starting with a letter or digit",
+                self.id
+            ));
+        }
+        for (field, value, max) in [
+            ("name", &self.name, 80),
+            ("version", &self.version, 32),
+            ("description", &self.description, 300),
+            ("license", &self.license, 64),
+        ] {
+            if value.trim().is_empty()
+                || value.chars().count() > max
+                || value.contains(char::is_control)
+            {
+                return Err(format!(
+                    "{field} must be 1 to {max} characters of plain text"
+                ));
+            }
+        }
+        if self.theme.is_none() && self.cards.is_empty() {
+            return Err("a pack provides a theme, cards, or both".into());
+        }
+        if let Some(t) = &self.theme {
+            check_file_path(&t.tokens).map_err(|e| format!("theme.tokens: {e}"))?;
+        }
+        let mut seen = std::collections::HashSet::new();
+        for c in &self.cards {
+            if !is_id(&c.id) {
+                return Err(format!("card id {:?}: a-z, 0-9 and -", c.id));
+            }
+            if !seen.insert(c.id.as_str()) {
+                return Err(format!("card id {} appears twice", c.id));
+            }
+            if c.name.trim().is_empty() || c.name.chars().count() > 80 {
+                return Err(format!("card {}: name must be 1 to 80 characters", c.id));
+            }
+            check_file_path(&c.template).map_err(|e| format!("card {}: template: {e}", c.id))?;
+        }
+        Ok(())
+    }
+
+    /// Every file the pack needs, manifest first.
+    pub fn files(&self) -> Vec<&str> {
+        let mut out = vec![MANIFEST_FILE];
+        if let Some(t) = &self.theme {
+            out.push(&t.tokens);
+        }
+        for c in &self.cards {
+            if !out.contains(&c.template.as_str()) {
+                out.push(&c.template);
+            }
+        }
+        out
+    }
+}
+
+pub fn is_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// A file a manifest names: a relative path of plain names, ending in `.toml`.
+pub fn check_file_path(p: &str) -> Result<(), String> {
+    let ok = !p.is_empty()
+        && p.len() <= 200
+        && p.ends_with(".toml")
+        && p.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "{p:?}: a file is a relative path of names (letters, digits, . - _) ending in .toml"
+        ))
+    }
+}
+
+/// Where a pack came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Source {
+    /// Shipped inside the binary.
+    Builtin,
+    /// Installed from a Git repository at a commit.
+    Git { url: String, commit: String },
+}
+
+/// A loaded and checked pack.
+#[derive(Debug, Clone)]
+pub struct Pack {
+    pub manifest: Manifest,
+    pub source: Source,
+    pub theme: Option<Theme>,
+    pub cards: BTreeMap<String, Card>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Card {
+    pub entry: CardEntry,
+    pub template: Template,
+}
+
+impl Pack {
+    /// Load a pack from its files. `read` returns a file's text by its path in the pack, or `None`
+    /// if it's missing.
+    pub fn load(source: Source, read: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let text = read(MANIFEST_FILE).ok_or(format!("there is no {MANIFEST_FILE}"))?;
+        let manifest = Manifest::parse(&text).map_err(|e| format!("{MANIFEST_FILE}: {e}"))?;
+        let file = |p: &str| read(p).ok_or(format!("{p} is missing"));
+        let theme = match &manifest.theme {
+            Some(t) => {
+                Some(Theme::parse(&file(&t.tokens)?).map_err(|e| format!("{}: {e}", t.tokens))?)
+            }
+            None => None,
+        };
+        let mut cards = BTreeMap::new();
+        for c in &manifest.cards {
+            let template =
+                Template::parse(&file(&c.template)?).map_err(|e| format!("{}: {e}", c.template))?;
+            cards.insert(
+                c.id.clone(),
+                Card {
+                    entry: c.clone(),
+                    template,
+                },
+            );
+        }
+        Ok(Self {
+            manifest,
+            source,
+            theme,
+            cards,
+        })
+    }
+
+    /// Load an installed pack from its directory. Only regular files are read: a symbolic link is
+    /// treated as missing.
+    pub fn load_dir(source: Source, dir: &Path) -> Result<Self, String> {
+        Self::load(source, &|p| {
+            check_file_path(p).ok()?;
+            let path = dir.join(p);
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            if !meta.is_file() || meta.len() > install::MAX_FILE_BYTES {
+                return None;
+            }
+            std::fs::read_to_string(path).ok()
+        })
+    }
+}
+
+macro_rules! builtin_pack {
+    ($dir:literal, [$($file:literal),* $(,)?]) => {
+        (
+            $dir,
+            &[$(($file, include_str!(concat!("../../packs/", $dir, "/", $file)))),*] as &[(&str, &str)],
+        )
+    };
+}
+
+/// The packs inside the binary: (id, [(path, text)]).
+const BUILTIN: &[(&str, &[(&str, &str)])] = &[
+    builtin_pack!(
+        "basic-cards",
+        ["den-pack.toml", "cards/clock.toml", "cards/list.toml"]
+    ),
+    builtin_pack!("sample-theme", ["den-pack.toml", "theme/tokens.toml"]),
+];
+
+/// The ids of the packs inside the binary; an installed pack can't take one of these ids.
+pub fn builtin_ids() -> Vec<&'static str> {
+    BUILTIN.iter().map(|(id, _)| *id).collect()
+}
+
+/// Load the packs inside the binary. They're checked like any other pack; a failure here is a bug
+/// in this repository, caught by the tests.
+pub fn builtin() -> Vec<Pack> {
+    BUILTIN
+        .iter()
+        .map(|(id, files)| {
+            let pack = Pack::load(Source::Builtin, &|p| {
+                files
+                    .iter()
+                    .find(|(path, _)| *path == p)
+                    .map(|(_, t)| t.to_string())
+            })
+            .unwrap_or_else(|e| panic!("built-in pack {id}: {e}"));
+            assert_eq!(
+                pack.manifest.id, *id,
+                "built-in pack directory and id differ"
+            );
+            pack
+        })
+        .collect()
+}
+
+/// Every pack the portal can draw with: the built-in ones and the installed ones, and which theme
+/// is in use.
+#[derive(Debug, Clone)]
+pub struct Registry {
+    packs: BTreeMap<String, Pack>,
+    theme: String,
+}
+
+/// An installed pack as the store records it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Installed {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub source_url: String,
+    pub commit: String,
+    pub installed_at: String,
+}
+
+/// Where an installed pack's files live: `<packs dir>/<id>/<commit>/`.
+pub fn install_dir(packs_dir: &Path, id: &str, commit: &str) -> PathBuf {
+    packs_dir.join(id).join(commit)
+}
+
+impl Registry {
+    /// The built-in packs only, with the default theme.
+    pub fn builtin_only() -> Self {
+        Self::new(builtin(), None)
+    }
+
+    /// The built-in packs plus the installed ones found under `packs_dir`. An installed pack that
+    /// no longer loads is left out with a warning, and an unknown theme falls back to the default.
+    pub fn load(installed: &[Installed], packs_dir: &Path, theme: Option<&str>) -> Self {
+        let mut packs = builtin();
+        for i in installed {
+            let source = Source::Git {
+                url: i.source_url.clone(),
+                commit: i.commit.clone(),
+            };
+            match Pack::load_dir(source, &install_dir(packs_dir, &i.id, &i.commit)) {
+                Ok(p) if p.manifest.id == i.id => packs.push(p),
+                Ok(p) => tracing::warn!(
+                    "pack {}: its files now say id {}; skipped",
+                    i.id,
+                    p.manifest.id
+                ),
+                Err(e) => tracing::warn!("pack {} no longer loads, skipped: {e}", i.id),
+            }
+        }
+        Self::new(packs, theme)
+    }
+
+    fn new(packs: Vec<Pack>, theme: Option<&str>) -> Self {
+        let packs: BTreeMap<String, Pack> = packs
+            .into_iter()
+            .map(|p| (p.manifest.id.clone(), p))
+            .collect();
+        let theme = match theme {
+            Some(t) if packs.get(t).is_some_and(|p| p.theme.is_some()) => t.to_string(),
+            Some(t) => {
+                tracing::warn!("theme {t} is not available; using {DEFAULT_THEME}");
+                DEFAULT_THEME.to_string()
+            }
+            None => DEFAULT_THEME.to_string(),
+        };
+        Self { packs, theme }
+    }
+
+    pub fn packs(&self) -> impl Iterator<Item = &Pack> {
+        self.packs.values()
+    }
+
+    pub fn pack(&self, id: &str) -> Option<&Pack> {
+        self.packs.get(id)
+    }
+
+    pub fn theme_id(&self) -> &str {
+        &self.theme
+    }
+
+    /// The theme in use.
+    pub fn theme(&self) -> &Theme {
+        self.packs
+            .get(&self.theme)
+            .and_then(|p| p.theme.as_ref())
+            .expect("the registry always holds its theme")
+    }
+
+    /// The card for a layout's `kind`: `pack-id/card-id`, or a bare card id from `basic-cards`.
+    pub fn card(&self, kind: &str) -> Option<&Card> {
+        let (pack, card) = kind.split_once('/').unwrap_or((DEFAULT_CARDS, kind));
+        self.packs.get(pack)?.cards.get(card)
+    }
+}
+
+/// What a card's template sees: its settings and id, plus the data its source supplies.
+pub fn card_data(card_id: &str, settings: &Value, extra: Value) -> Value {
+    let mut data = serde_json::json!({ "card": { "id": card_id }, "settings": settings });
+    if let (Value::Object(d), Value::Object(e)) = (&mut data, extra) {
+        d.extend(e);
+    }
+    data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_builtin_packs_load_and_provide_the_fixture_card_kinds() {
+        let r = Registry::builtin_only();
+        assert_eq!(r.theme_id(), DEFAULT_THEME);
+        assert!(r.theme().css().contains("--dd-background:"));
+        for kind in crate::fixture::CARD_KINDS {
+            assert!(r.card(kind).is_some(), "basic-cards provides {kind}");
+            assert!(r.card(&format!("basic-cards/{kind}")).is_some());
+        }
+        assert!(r.card("weather").is_none());
+        assert!(r.card("nope/clock").is_none());
+    }
+
+    #[test]
+    fn the_builtin_cards_render_the_sample_data() {
+        let r = Registry::builtin_only();
+        let clock = r.card("clock").unwrap();
+        let v = clock.template.render(&card_data(
+            "c",
+            &serde_json::json!({ "hour_cycle": "24h", "show_date": true }),
+            serde_json::json!({ "now": "2026-12-03T09:30:00Z" }),
+        ));
+        let text = serde_json::to_string(&v).unwrap();
+        assert!(
+            text.contains("09:30") && text.contains("December"),
+            "{text}"
+        );
+
+        let list = r.card("list").unwrap();
+        let v = list.template.render(&card_data(
+            "l",
+            &serde_json::json!({ "list": "shopping", "max_items": 1 }),
+            serde_json::json!({ "list": { "id": "shopping", "name": "Shopping", "items": [{ "text": "Oats" }, { "text": "Tea" }] } }),
+        ));
+        let text = serde_json::to_string(&v).unwrap();
+        assert!(
+            text.contains("Shopping") && text.contains("Oats") && !text.contains("Tea"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_manifest_is_checked() {
+        let good = include_str!("../../packs/basic-cards/den-pack.toml");
+        assert!(Manifest::parse(good).is_ok());
+        for (from, to, needle) in [
+            ("den-dash/pack@0", "den-dash/pack@9", "this build reads"),
+            ("id = \"basic-cards\"", "id = \"Basic Cards\"", "an id is"),
+            ("cards/clock.toml", "../clock.toml", "relative path"),
+            ("cards/clock.toml", "/etc/clock.toml", "relative path"),
+            ("cards/clock.toml", "cards/clock.js", "relative path"),
+            ("data = \"time\"", "data = \"shell\"", "unknown variant"),
+            ("license = \"Apache-2.0\"", "license = \"\"", "license"),
+        ] {
+            let text = good.replacen(from, to, 1);
+            assert_ne!(text, good, "{from} must be in the manifest");
+            let e = Manifest::parse(&text).expect_err(to);
+            assert!(e.contains(needle), "{to}: {e}");
+        }
+        let e = Manifest::parse(&format!(
+            "{good}\n[permissions]\nnetwork = [\"example.com\"]\n"
+        ))
+        .unwrap_err();
+        assert!(e.contains("permissions"), "{e}");
+    }
+
+    #[test]
+    fn an_unknown_theme_falls_back_to_the_default() {
+        let r = Registry::new(builtin(), Some("basic-cards"));
+        assert_eq!(r.theme_id(), DEFAULT_THEME);
+        let r = Registry::new(builtin(), Some("missing"));
+        assert_eq!(r.theme_id(), DEFAULT_THEME);
+    }
+}

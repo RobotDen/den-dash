@@ -1,0 +1,42 @@
+# Base tokens are raw values; semantic tokens say what each is for (D40). Cards and the page are
+# styled through the semantic tokens only, so a theme can change a value without touching a card.
+
+[base.color]
+paper = "#f4f1ea"
+card = "#fffdf8"
+ink = "#1f2430"
+stone = "#676c74"
+moss = "#2f6f5e"
+cream = "#fffdf8"
+amber = "#9a5b00"
+line = "#e2ddd1"
+
+[base.font]
+body = ["system-ui", "sans-serif"]
+display = ["ui-rounded", "system-ui", "sans-serif"]
+
+[base.spacing]
+s = "0.5rem"
+m = "0.75rem"
+
+[base.radius]
+card = "0.6rem"
+
+[base.motion]
+quick = "150ms"
+
+[semantic]
+background = "color.paper"
+surface = "color.card"
+text = "color.ink"
+muted = "color.stone"
+accent = "color.moss"
+on-accent = "color.cream"
+warning = "color.amber"
+border = "color.line"
+font-body = "font.body"
+font-display = "font.display"
+gap = "spacing.s"
+padding = "spacing.m"
+radius = "radius.card"
+motion = "motion.quick"
