@@ -11,8 +11,25 @@ den-dash restore /backups/den.db     # into an empty data directory, with Den Da
 ```
 
 Give the same `--data-dir` (or `DEN_DASH_DATA_DIR`) Den Dash runs with, and run it as the same user, so the
-database keeps its owner: the one-line install keeps its data in `/var/lib/den-dash` for a systemd service with a
-dynamic user, and the container image in `/data/den-dash` as user 65532. For a restore, stop Den Dash first.
+database keeps its owner. For a restore, stop Den Dash first.
+
+**On the one-line install** (a systemd service with a dynamic user), use `den-dash-admin`, which runs them as the
+service's own user:
+
+```sh
+sudo den-dash-admin export /root/den-dash-export.db      # while it runs; the file is root's, 0600
+sudo systemctl stop den-dash
+sudo den-dash-admin restore /root/den-dash-export.db     # moves the current data aside first, and says where
+sudo systemctl start den-dash
+```
+
+A restore moves the data that was there to `/var/lib/private/den-dash.before-restore-<date>-<time>` rather than
+deleting it; remove that once the restored install is right. CI runs exactly these commands against a real systemd
+install on every pull request.
+
+**In the container image**, the data is in `/data/den-dash` (user 65532):
+`docker exec den-dash /usr/local/bin/den-dash export --to - > den-dash-export.db`; restore with the container
+stopped and the volume mounted into a one-off container running `restore -`.
 
 **An export is one file:** a copy of the database (displays, scenes, people, places, lists, bindings, grants, the event
 log) with the installed packs' files inside it. It can be taken while Den Dash runs, and it doesn't change the install:

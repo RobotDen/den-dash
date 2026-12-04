@@ -149,6 +149,7 @@ Wants=network-online.target
 ExecStart=$PREFIX/bin/den-dash
 Environment=DEN_DASH_LISTEN=$LISTEN
 Environment=DEN_DASH_DATA_DIR=/var/lib/den-dash
+Environment=DEN_DASH_SETUP_CODE_FILE=/var/lib/den-dash/setup-code
 DynamicUser=yes
 StateDirectory=den-dash
 Restart=on-failure
@@ -168,11 +169,69 @@ SystemCallArchitectures=native
 [Install]
 WantedBy=multi-user.target
 EOF
+# The admin commands, as the service's own (dynamic) user: run as root, any file they write keeps the
+# service's owner, and nothing they print goes to the journal.
+ADMIN="$PREFIX/sbin/den-dash-admin"
+in_prefix mkdir -p "$PREFIX/sbin"
+as_root tee "$ADMIN" >/dev/null <<EOF
+#!/bin/sh
+# den-dash-admin: Den Dash's admin commands on the one-line install, run as the service's own
+# (dynamic) user so the database keeps its owner. Root only. Written by the installer.
+#
+#   den-dash-admin code            a one-time code for the settings pages (/admin)
+#   den-dash-admin setup-code      the first-run setup code, until the install is set up
+#   den-dash-admin export FILE     write an export to FILE (it must not exist)
+#   den-dash-admin restore FILE    restore FILE, with the service stopped
+set -eu
+BIN="$PREFIX/bin/den-dash"
+STATE=/var/lib/private/den-dash
+die() { printf 'den-dash-admin: %s\n' "\$*" >&2; exit 1; }
+[ "\$(id -u)" = 0 ] || die "run it as root: sudo den-dash-admin \$*"
+run() {
+  systemd-run --quiet --pipe --wait --collect --service-type=exec \\
+    -p DynamicUser=yes -p User=den-dash -p StateDirectory=den-dash \\
+    -p Environment=DEN_DASH_LOG=warn \\
+    "\$BIN" --data-dir /var/lib/den-dash "\$@"
+}
+case "\${1:-}" in
+  code) run admin code ;;
+  setup-code)
+    [ -s "\$STATE/setup-code" ] || die "no setup code is waiting: the install is set up (use: den-dash-admin code)"
+    cat "\$STATE/setup-code" ;;
+  export)
+    [ \$# -eq 2 ] || die "usage: den-dash-admin export FILE"
+    [ ! -e "\$2" ] || die "\$2 already exists"
+    umask 077
+    if ! run export --to - > "\$2"; then rm -f "\$2"; die "export failed"; fi
+    printf 'den-dash-admin: exported to %s\n' "\$2" ;;
+  restore)
+    [ \$# -eq 2 ] || die "usage: den-dash-admin restore FILE"
+    [ -r "\$2" ] || die "can't read \$2"
+    ! systemctl is-active --quiet den-dash || die "stop the service first: systemctl stop den-dash"
+    if [ -d "\$STATE" ] && [ -n "\$(ls -A "\$STATE")" ]; then
+      aside="\$STATE.before-restore-\$(date +%Y%m%d-%H%M%S)"
+      mv "\$STATE" "\$aside"
+      printf 'den-dash-admin: moved the current data aside to %s\n' "\$aside"
+    fi
+    run restore - < "\$2"
+    printf 'den-dash-admin: start it again with: systemctl start den-dash\n' ;;
+  *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE" ;;
+esac
+EOF
+as_root chmod 0755 "$ADMIN"
+
 as_root systemctl daemon-reload
 as_root systemctl enable --now den-dash.service >/dev/null
 say "service den-dash is running, listening on $LISTEN"
-say "on first start it prints a one-time setup code; read it with:"
-say "  sudo journalctl -u den-dash --no-pager | grep 'setup code'"
+say "first-run setup code:  sudo $ADMIN setup-code   (open /setup and enter it)"
+say "admin code later:      sudo $ADMIN code         (open /admin and enter it)"
+case "$LISTEN" in
+  127.0.0.1:*|localhost:*|\[::1\]:*)
+    say "it answers on this machine only. From another computer, use an SSH tunnel:"
+    say "  ssh -L 8080:$LISTEN <user>@<device>   then open http://127.0.0.1:8080"
+    say "to serve other screens on your network, install again with --listen 0.0.0.0:8080;"
+    say "anyone who can reach it then sees the display pages, so do that only on a network you trust" ;;
+esac
 case "$LISTEN" in
   0.0.0.0:*|"[::]":*) say "then open http://<this machine's address>:${LISTEN##*:}/setup from any screen on your network" ;;
   *) say "then open http://$LISTEN/setup" ;;
