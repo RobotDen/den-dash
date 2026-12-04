@@ -1,0 +1,6 @@
+// What Den Dash's component host calls: JSON in, JSON out (src/component.rs, src/integration_host.rs).
+package den-dash:integration;
+
+world integration {
+  export render: func(input: string) -> string;
+}

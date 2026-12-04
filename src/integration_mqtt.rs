@@ -36,6 +36,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 pub const MAX_FILTERS: usize = 16;
 /// The longest topic filter, in bytes.
 pub const MAX_FILTER_BYTES: usize = 128;
+/// How many more connect timeouts a component's time on early messages may add to the wait for
+/// the subscription's acknowledgement.
+const MAX_GRACE: u32 = 4;
 /// The default largest message accepted.
 pub const MAX_PAYLOAD: usize = 64 * 1024;
 
@@ -265,25 +268,38 @@ async fn session(
     );
     sub.pkid = 1;
     write(&mut stream, Packet::Subscribe(sub)).await?;
-    // One deadline for the whole wait, so a broker that keeps sending other packets can't hold the
-    // link here, never open and never redialled.
-    tokio::time::timeout(timing.connect_timeout, async {
-        loop {
-            match read(&mut stream, &mut buf, max).await? {
-                Packet::SubAck(a) if a.pkid == 1 => {
-                    if a.return_codes.contains(&SubscribeReasonCode::Failure) {
-                        return Err("the broker refused a topic".to_string());
-                    }
-                    return Ok(());
-                }
-                // Retained messages may arrive before the acknowledgement.
-                Packet::Publish(p) => deliver(spec, handler, &mut stream, p, stopped).await?,
-                _ => {}
-            }
+    // One deadline for the broker's part of the wait, so a broker that keeps sending other packets
+    // can't hold the link here, never open and never redialled. Time the component spends on
+    // retained messages that arrive first moves the deadline on: a slow component with many
+    // retained topics isn't the broker failing to answer. But only so far: a broker that publishes
+    // forever and never acknowledges is still cut, at most `MAX_GRACE` connect timeouts later.
+    let start = tokio::time::Instant::now();
+    let latest = start + timing.connect_timeout * (1 + MAX_GRACE);
+    let mut deadline = start + timing.connect_timeout;
+    loop {
+        // Checked here as well: a read that is ready at once (a broker that keeps sending) would
+        // otherwise never reach the timeout.
+        if tokio::time::Instant::now() >= deadline {
+            return Err("the broker did not answer the subscription".into());
         }
-    })
-    .await
-    .map_err(|_| "the broker did not answer the subscription".to_string())??;
+        let p = tokio::time::timeout_at(deadline, read(&mut stream, &mut buf, max))
+            .await
+            .map_err(|_| "the broker did not answer the subscription".to_string())??;
+        match p {
+            Packet::SubAck(a) if a.pkid == 1 => {
+                if a.return_codes.contains(&SubscribeReasonCode::Failure) {
+                    return Err("the broker refused a topic".into());
+                }
+                break;
+            }
+            Packet::Publish(p) => {
+                let began = tokio::time::Instant::now();
+                deliver(spec, handler, &mut stream, p, stopped).await?;
+                deadline = (deadline + began.elapsed()).min(latest);
+            }
+            _ => {}
+        }
+    }
     connected.store(true, Ordering::SeqCst);
     heed(call(handler, Event::Open).await, stopped)?;
 

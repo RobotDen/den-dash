@@ -1,0 +1,50 @@
+format = "den-dash/pack@0"
+id = "mqtt-status"
+name = "MQTT status"
+version = "0.1.0"
+description = "A status list from an MQTT broker on the house network: machines, jobs and agents that publish their state on topics you choose, kept up to date live. Read-only."
+license = "Apache-2.0"
+
+# A component integration (D3) that holds a read-only MQTT subscription: the portal signs in to the
+# broker the admin binds, subscribes to the topics the admin lists, and passes each message to the
+# component, built from components/mqtt-status in this repository, which keeps the latest message
+# per topic as a status list. Den Dash never publishes; the component can't make it.
+[[integrations]]
+id = "broker"
+name = "MQTT status"
+provides = ["status"]
+source = "component"
+component = "mqtt-status.wasm"
+component_sha256 = "422b000cbe0906c8256e93400f6a781ddab8adbe7633caa153e7693785e64577"
+
+[integrations.connection]
+kind = "mqtt"
+setting = "broker"
+topics = "topics"
+login = { username = "username", password = "password" }
+
+[[integrations.settings]]
+key = "broker"
+label = "Broker address"
+kind = "local_url"
+required = true
+help = "Where the MQTT broker answers on your network, like mqtt://192.0.2.40 (port 1883) or mqtts://broker.example (port 8883, its certificate checked). Den Dash connects to exactly this address and nothing else on your network."
+
+[[integrations.settings]]
+key = "topics"
+label = "Topics"
+kind = "text"
+required = true
+help = "The topics to show, separated by spaces, like lab/nodes/+ lab/jobs/#. + stands for one level and # for everything below; each needs at least one named level. Up to 16. Each topic becomes a line, in a group named after its first level; a message is a state word (ok, failed, running, offline...) or JSON like {\"state\": \"running\", \"detail\": \"step 3 of 5\", \"progress\": 60}."
+
+[[integrations.settings]]
+key = "username"
+label = "User name"
+kind = "text"
+help = "Optional. If the broker asks for a sign-in."
+
+[[integrations.settings]]
+key = "password"
+label = "Password"
+kind = "secret"
+help = "Optional, with the user name. Kept secret and never shown again."

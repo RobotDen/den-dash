@@ -17,6 +17,8 @@ checks all three.
   lists (`plain = true`): no bullets and no "+N more".
 - A `local_url` setting can name an MQTT broker: `mqtt://` or `mqtts://` (ports 1883 and 8883 by default), held to the
   same rules as any bound address.
+- An MQTT status pack (docs/mqtt-status.md): a status list from a broker's allow-listed topics, one line per topic,
+  grouped by the topic's first level, updated live. Each message is a state word or a small JSON object.
 - Read-only MQTT connections for component integrations (`connection = { kind = "mqtt", ... }`): the host signs in
   (password from a secret setting), subscribes to the admin's allow-listed topic filters (each with at least one named level: never `#` or `+/#`),
   caps each message at 64 KiB, verifies the broker's certificate for `mqtts`, and never publishes. A broker
