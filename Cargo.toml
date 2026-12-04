@@ -21,6 +21,8 @@ http-body-util = "0.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+# The zone database: the system's (/usr/share/zoneinfo), with a bundled copy where a machine has none.
+jiff = { version = "0.2.46", features = ["tzdb-bundle-always"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"

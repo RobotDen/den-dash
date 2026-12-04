@@ -9,6 +9,10 @@ checks all three.
 
 ### Added
 
+- The household has a time zone (**Settings → Time zone**, an IANA name like `Europe/Lisbon`). Until one is chosen it
+  is the machine's (`TZ`, `/etc/localtime`, `/etc/timezone`), else UTC, and Settings says which. Clocks, dates, the
+  date-showing cards and scene time rules use it, and iCal and Immich bindings whose own time zone is empty do too.
+  It is kept with the install's data, so an export carries it.
 - The landing page says what to do next on a new install: get an admin code, sign in and pair the screen, connect
   Home Assistant and other services. It goes once the admin has signed in and a screen is paired or a service is
   connected.
@@ -33,6 +37,9 @@ checks all three.
   the log says to run `sudo den-dash-admin setup-code`. Any install can do the same with `--setup-code-file`.
 - The installer's last lines say how to get the setup and admin codes, that the service answers on the device only,
   how to reach it over an SSH tunnel, and what `--listen 0.0.0.0:8080` opens up.
+- The clock card no longer says "(UTC)": it shows the household's local time.
+
+### Changed
 
 - The installer says how it runs: it is POSIX `sh`, run by the `sh` in the documented one-liner, so the login shell
   (bash, zsh, fish, ...) doesn't matter. CI runs it under dash and bash, piped as documented and from a zsh prompt,

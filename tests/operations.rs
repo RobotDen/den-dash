@@ -432,3 +432,25 @@ fn the_setup_code_goes_to_a_private_file_not_the_output() {
         "the setup code file is removed once set up"
     );
 }
+
+#[test]
+fn an_export_carries_the_household_time_zone() {
+    let from = tempfile::tempdir().unwrap();
+    install(from.path());
+    {
+        let s = Store::open(&from.path().join(store::DB_FILE)).unwrap();
+        s.set_time_zone(Some("Pacific/Auckland"), "test").unwrap();
+    }
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("export.db");
+    den_dash::ops::export(from.path(), &file).unwrap();
+    let to = tempfile::tempdir().unwrap();
+    let data = to.path().join("data");
+    den_dash::ops::restore(&file, &data).unwrap();
+    let s = Store::open(&data.join(store::DB_FILE)).unwrap();
+    assert_eq!(s.time_zone().unwrap().as_deref(), Some("Pacific/Auckland"));
+    assert_eq!(
+        den_dash::zone::household(&s).unwrap().name,
+        "Pacific/Auckland"
+    );
+}

@@ -99,7 +99,12 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     }
     const ask = async () => {
       try {
-        const q = ruleQuery(current.current, Date.now() - lastTouch.current, new Date());
+        const q = ruleQuery(
+          current.current,
+          Date.now() - lastTouch.current,
+          new Date(),
+          data.display.time_zone,
+        );
         const a = await getJson<RuleAnswer>(
           `/api/v0/displays/${encodeURIComponent(displayId)}/rules?${q}`,
         );

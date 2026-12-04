@@ -91,7 +91,8 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 **What `when` can read:**
 - `idle_seconds`: seconds since the screen was last touched;
 - `scene`: the scene showing;
-- the screen's local time: `hour` (0 to 23), `minute`, and `weekday` (0 is Sunday).
+- the household's local time (**Settings → Time zone**), whatever the screen's own clock is set to: `hour` (0 to 23),
+  `minute`, and `weekday` (0 is Sunday).
 
 **How the rules run:**
 - Every ten seconds the screen reports these values; the server evaluates the rules, within a time limit, and says

@@ -10,7 +10,7 @@ On `/settings`, choose **iCal feeds** for the calendar capability and fill in:
 | Setting | |
 |---|---|
 | Feed addresses | One or more `https://` addresses, separated by spaces (at most 10). Each becomes a calendar of its own. |
-| Time zone | The household's time zone, like `Europe/Berlin`. Times are shown in it. UTC if empty. |
+| Time zone | Empty: the household's (**Settings → Time zone**), and times are shown in it. Or a zone like `Europe/Berlin` for this calendar. |
 | Days ahead | How many days of events to show, from the start of today: 1 to 366. 30 if empty. |
 
 **The addresses are kept as a secret.** A private iCal address (Google's "secret address in iCal format", for example)
