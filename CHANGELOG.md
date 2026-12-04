@@ -40,11 +40,18 @@ checks all three.
 
 ### Security
 
-- wasmtime 36.0.24 (from 36.0.23), with its Cranelift and WASI crates, for RUSTSEC-2026-0637 (critical: Cranelift
-  jump offsets could overflow at the far ends of their ranges), RUSTSEC-2026-0639 (high: `memory.copy` and
-  `memory.fill` lacked Spectre guards), RUSTSEC-2026-0633 (medium: memory corruption when a component instantiates a
-  module it does not export) and RUSTSEC-2026-0642 (low: a stale stack limit on re-entry from another thread). Den
-  Dash runs installed components in wasmtime, so these touch the sandbox that keeps a component from the rest of the
+- wasmtime 36.0.24 (from 36.0.23), with its Cranelift and WASI crates, for nine advisories published on 2026-12-04:
+  - critical: RUSTSEC-2026-0637 (Cranelift jump offsets could overflow at the far ends of their ranges) and
+    RUSTSEC-2026-0634 (Cranelift spill-slot offsets wrap in very large function frames);
+  - high: RUSTSEC-2026-0639 (`memory.copy` and `memory.fill` lacked Spectre guards) and RUSTSEC-2026-0638 (Cranelift's
+    loop-invariant code motion can make execution time grow faster than the fuel it uses);
+  - medium: RUSTSEC-2026-0633 (memory corruption when a component instantiates a module it does not export) and
+    RUSTSEC-2026-0646 (a component instantiating itself with resources can panic the runtime);
+  - low: RUSTSEC-2026-0642 (a stale stack limit on re-entry from another thread), RUSTSEC-2026-0640 (invalid roots from
+    struct and array downcasts) and RUSTSEC-2026-0648 (lists of zero-sized types use no hostcall fuel, so a guest can
+    stall the host).
+
+  Den Dash runs installed components in wasmtime, so these touch the sandbox that keeps a component from the rest of the
   install. Upgrade to the next pre-release when it is out; until then, install only components you trust.
 
 ## [0.1.0-beta.1] - 2026-12-04
