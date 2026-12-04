@@ -10,7 +10,7 @@ use den_dash::pack::Registry;
 use rumqttc::mqttbytes::QoS;
 use rumqttc::mqttbytes::v4::SubscribeReasonCode;
 use rumqttc::mqttbytes::v4::{ConnAck, ConnectReturnCode, Packet, Publish, SubAck};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -53,7 +53,7 @@ async fn recv(s: &mut tokio::net::TcpStream, buf: &mut BytesMut) -> Option<Packe
 
 /// A broker that signs the client in, grants its subscription, then publishes `messages` (one
 /// on a topic outside the subscription) and records everything the client sends after.
-async fn fake_broker(messages: Vec<(&'static str, &'static str)>, seen: Arc<Mutex<Seen>>) -> u16 {
+async fn fake_broker(messages: Vec<(String, String)>, seen: Arc<Mutex<Seen>>) -> u16 {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -77,11 +77,7 @@ async fn fake_broker(messages: Vec<(&'static str, &'static str)>, seen: Arc<Mute
         for (topic, payload) in messages {
             send(
                 &mut s,
-                Packet::Publish(Publish::new(
-                    topic,
-                    QoS::AtMostOnce,
-                    payload.as_bytes().to_vec(),
-                )),
+                Packet::Publish(Publish::new(topic, QoS::AtMostOnce, payload.into_bytes())),
             )
             .await;
         }
@@ -137,20 +133,28 @@ async fn until(ints: &Integrations, b: &Binding, check: impl Fn(&Value) -> bool)
 async fn a_broker_s_topics_become_a_live_status_list_and_nothing_goes_out() {
     let tmp = tempfile::tempdir().unwrap();
     let seen = Arc::new(Mutex::new(Seen::default()));
-    let port = fake_broker(
-        vec![
-            ("lab/nodes/atlas", "up"),
-            ("lab/nodes/borealis", "down"),
-            (
-                "lab/jobs/nightly",
-                r#"{"state":"running","name":"Nightly build","detail":"step 3 of 5","progress":60}"#,
-            ),
-            // Not in the admin's topics: a broker that sends it anyway is ignored.
-            ("home/door", "open"),
-        ],
-        seen.clone(),
-    )
-    .await;
+    // Topics and groups too long to be ids as they are, in bytes (multibyte text included): the
+    // host must still take the whole list.
+    let long = format!("lab/jobs/{}", "x".repeat(300));
+    let wide = format!("lab/jobs/{}", "\u{fc}".repeat(100));
+    let wide_group = json!({ "state": "ok", "group": "\u{1d11e}".repeat(100) }).to_string();
+    let messages: Vec<(String, String)> = [
+        ("lab/nodes/atlas", "up"),
+        ("lab/nodes/borealis", "down"),
+        (
+            "lab/jobs/nightly",
+            r#"{"state":"running","name":"Nightly build","detail":"step 3 of 5","progress":60}"#,
+        ),
+        // Not in the admin's topics: a broker that sends it anyway is ignored.
+        ("home/door", "open"),
+        (&long, "ok"),
+        (&wide, "failed"),
+        ("lab/jobs/grouped", &wide_group),
+    ]
+    .into_iter()
+    .map(|(t, p)| (t.to_string(), p.to_string()))
+    .collect();
+    let port = fake_broker(messages, seen.clone()).await;
     let ints = Integrations::new(
         &tmp.path().join("components"),
         Path::new(env!("CARGO_BIN_EXE_den-dash")),
@@ -169,7 +173,7 @@ async fn a_broker_s_topics_become_a_live_status_list_and_nothing_goes_out() {
     ints.hold_connections(&reg, std::slice::from_ref(&b));
 
     let v = until(&ints, &b, |v| {
-        v["items"].as_array().is_some_and(|i| i.len() == 3)
+        v["items"].as_array().is_some_and(|i| i.len() == 6)
     })
     .await;
     let item = |id: &str| {
@@ -186,7 +190,24 @@ async fn a_broker_s_topics_become_a_live_status_list_and_nothing_goes_out() {
     let job = item("lab/jobs/nightly");
     assert_eq!(job["state"], "running");
     assert_eq!(job["progress"], 60);
-    assert_eq!(v["groups"][0]["id"], "lab");
+    let ids: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    let group_ids: Vec<&str> = v["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        ids.iter().chain(&group_ids).all(|id| id.len() <= 200),
+        "{ids:?} {group_ids:?}"
+    );
+    assert_eq!(group_ids.len(), 2, "{group_ids:?}");
+    assert!(group_ids.contains(&"lab"), "{group_ids:?}");
 
     // An action on a read-only link is refused.
     let err = ints

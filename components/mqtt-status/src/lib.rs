@@ -79,14 +79,15 @@ fn apply(items: &mut Map<String, Value>, text: &str, now: &str) -> bool {
         return false;
     }
     if payload.is_empty() {
-        items.remove(topic);
+        items.remove(&id_of(topic));
         return false;
     }
-    if !items.contains_key(topic) && items.len() >= MAX_ITEMS {
+    let id = id_of(topic);
+    if !items.contains_key(&id) && items.len() >= MAX_ITEMS {
         return true;
     }
     let mut item = read(topic, payload);
-    let previous = items.get(topic);
+    let previous = items.get(&id);
     let since = match previous {
         Some(p) if p["state"] == item["state"] => p["since"].clone(),
         _ if !now.is_empty() => json!(now),
@@ -95,7 +96,7 @@ fn apply(items: &mut Map<String, Value>, text: &str, now: &str) -> bool {
     if !since.is_null() {
         item["since"] = since;
     }
-    items.insert(topic.to_string(), item);
+    items.insert(id, item);
     false
 }
 
@@ -190,7 +191,7 @@ fn state_of(word: &str) -> &'static str {
 fn status(items: &Map<String, Value>) -> Value {
     let mut groups: Vec<String> = Vec::new();
     let mut out = Vec::with_capacity(items.len());
-    for (topic, item) in items {
+    for (id, item) in items {
         let mut g = item["group"].as_str().unwrap_or("other").to_string();
         if !groups.contains(&g) {
             if groups.len() < MAX_GROUPS {
@@ -203,13 +204,46 @@ fn status(items: &Map<String, Value>) -> Value {
             }
         }
         let mut i = item.clone();
-        i["id"] = json!(topic);
-        i["group"] = json!(g);
+        i["id"] = json!(id);
+        i["group"] = json!(short_id(&g));
         out.push(i);
     }
     json!({
-        "groups": groups.iter().map(|g| json!({ "id": g, "name": g })).collect::<Vec<_>>(),
+        "groups": groups
+            .iter()
+            .map(|g| json!({ "id": short_id(g), "name": g }))
+            .collect::<Vec<_>>(),
         "items": out,
+    })
+}
+
+/// The host takes ids of at most 200 bytes.
+const MAX_ID_BYTES: usize = 200;
+
+/// An item's id: its topic, or for a topic too long to be an id, the topic cut at a character
+/// boundary with a hash of the whole topic after it (stable, so the item keeps its id). The state
+/// is keyed by it too, so it stays small whatever topics a broker has.
+fn id_of(topic: &str) -> String {
+    short_id(topic)
+}
+
+/// `text` if it fits as an id, else its first characters and a hash of all of it.
+fn short_id(text: &str) -> String {
+    if !text.is_empty() && text.len() <= MAX_ID_BYTES {
+        return text.to_string();
+    }
+    let mut end = MAX_ID_BYTES - 17;
+    while !text.is_char_boundary(end.min(text.len())) {
+        end -= 1;
+    }
+    let head = &text[..end.min(text.len())];
+    format!("{head}~{:016x}", fnv1a(text))
+}
+
+/// FNV-1a, 64 bits: stable across builds and platforms, no dependency.
+fn fnv1a(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     })
 }
 

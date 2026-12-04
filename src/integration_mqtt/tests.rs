@@ -327,3 +327,63 @@ async fn a_slow_component_with_retained_messages_is_not_the_broker_timing_out() 
     );
     assert_eq!(events[4], Event::Open, "opened, not timed out: {events:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broker_that_publishes_forever_and_never_acknowledges_is_cut() {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        let mut buf = BytesMut::new();
+        let _connect = recv(&mut s, &mut buf).await;
+        send(
+            &mut s,
+            Packet::ConnAck(ConnAck::new(ConnectReturnCode::Success, false)),
+        )
+        .await;
+        let _subscribe = recv(&mut s, &mut buf).await;
+        // Retained-looking messages, forever, and never the acknowledgement.
+        loop {
+            let p = Publish::new("lab/status/n", QoS::AtMostOnce, b"ok".to_vec());
+            let mut out = BytesMut::new();
+            Packet::Publish(p).write(&mut out, usize::MAX).unwrap();
+            if s.write_all(&out).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let slow = Arc::new(Slow::default());
+    let spec = Spec {
+        client_id: "den-dash-test".into(),
+        login: None,
+        filters: filters("lab/status/+").unwrap(),
+        max_payload: MAX_PAYLOAD,
+    };
+    let t = Timing {
+        connect_timeout: Duration::from_millis(300),
+        backoff_start: Duration::from_secs(60),
+        backoff_max: Duration::from_secs(60),
+        ..timing()
+    };
+    let began = std::time::Instant::now();
+    let conn = Connection::spawn(spec, Arc::new(Local(port)), slow.clone(), t);
+    // Cut within the bound (300 ms, plus at most 4 x 300 ms of the component's time), never open.
+    while began.elapsed() < Duration::from_secs(4) {
+        let n = slow.0.0.lock().unwrap().len();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if slow.0.0.lock().unwrap().len() == n && began.elapsed() > Duration::from_millis(1600) {
+            break;
+        }
+    }
+    let heard = slow.0.0.lock().unwrap().clone();
+    assert!(!conn.is_connected());
+    assert!(!heard.contains(&Event::Open), "{heard:?}");
+    let n = heard.len();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        slow.0.0.lock().unwrap().len(),
+        n,
+        "still being fed: not cut"
+    );
+}

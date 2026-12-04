@@ -171,3 +171,27 @@ fn bad_input_is_an_error_not_a_crash() {
     let out = call("message", &["not json".to_string()], &Value::Null, NOW);
     assert_eq!(out["data"]["status"]["items"], json!([]));
 }
+
+#[test]
+fn ids_stay_short_and_stable_however_long_the_topic() {
+    let long = format!("lab/{}", "x".repeat(300));
+    let wide = format!("{}/b", "\u{fc}".repeat(100));
+    let grouped = json!({ "state": "ok", "group": "\u{1d11e}".repeat(100) }).to_string();
+    let texts = [msg(&long, "ok"), msg(&wide, "ok"), msg("lab/g", &grouped)];
+    let out = call("messages", &texts, &Value::Null, NOW);
+    let s = &out["data"]["status"];
+    let ids = s["items"].as_array().unwrap().iter().map(|i| &i["id"]);
+    let groups = s["groups"].as_array().unwrap().iter().map(|g| &g["id"]);
+    for id in ids.chain(groups) {
+        let id = id.as_str().unwrap();
+        assert!(!id.is_empty() && id.len() <= 200, "{} bytes", id.len());
+    }
+    // The same topic again is the same item, not a second one.
+    let again = call("message", &[msg(&long, "failed")], &out["state"], LATER);
+    assert_eq!(
+        again["data"]["status"]["items"].as_array().unwrap().len(),
+        3
+    );
+    // And the state is keyed by the short id, so it stays small.
+    assert!(again["state"].to_string().len() < 4096);
+}

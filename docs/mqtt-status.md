@@ -22,7 +22,8 @@ topic sets its line:
 - **A state word.** `ok`, `up`, `online` or `pass` show as OK; `warning` or `degraded` as a warning; `failed`,
   `error` or `critical` as failing; `running`, `busy` or `active` as running; `idle`, `ready` or `done` as idle;
   `offline`, `down` or `unreachable` as offline. Any other text is shown as the line's detail, in an unknown state.
-- **A JSON object** with any of `state` (a word as above), `name`, `detail`, `group` and `progress` (0 to 100):
+- **A JSON object** with any of `state` (a word as above, as text: `"ok"`, not `true`), `name`, `detail`, `group`
+  and `progress` (0 to 100):
 
   ```json
   { "state": "running", "name": "Nightly build", "detail": "step 3 of 5", "progress": 60 }

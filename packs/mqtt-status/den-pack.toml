@@ -15,7 +15,7 @@ name = "MQTT status"
 provides = ["status"]
 source = "component"
 component = "mqtt-status.wasm"
-component_sha256 = "c9e15375abd7be5a24193cf2a5479368313c6790f0f1085870d9bcffa3ca0356"
+component_sha256 = "422b000cbe0906c8256e93400f6a781ddab8adbe7633caa153e7693785e64577"
 
 [integrations.connection]
 kind = "mqtt"
