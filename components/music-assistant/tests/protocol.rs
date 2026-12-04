@@ -1,0 +1,193 @@
+//! The Music Assistant protocol against invented frames: listing players, events, a dropped
+//! connection, intents, and hostile input.
+
+use den_music_assistant::handle;
+use serde_json::{Value, json};
+
+fn call(input: Value) -> Value {
+    serde_json::from_str(&handle(&input.to_string())).unwrap()
+}
+
+fn listed(state: &Value) -> Value {
+    let frame = json!({
+        "message_id": "players",
+        "result": [
+            { "player_id": "kitchen", "display_name": "Kitchen speaker", "state": "playing",
+              "powered": true, "available": true, "volume_level": 35,
+              "current_media": { "title": "Invented Song", "artist": "Example Band", "album": "Sample Album",
+                                 "image_url": "http://music.example:8095/imageproxy?path=x" } },
+            { "player_id": "den", "name": "Den", "state": "idle", "powered": false },
+            { "player_id": "", "display_name": "No id" },
+        ]
+    });
+    call(json!({ "op": "message", "text": frame.to_string(), "state": state }))
+}
+
+#[test]
+fn opening_asks_for_every_player() {
+    let out = call(json!({ "op": "open", "state": null }));
+    let frame: Value = serde_json::from_str(out["send"][0].as_str().unwrap()).unwrap();
+    assert_eq!(
+        frame,
+        json!({ "message_id": "players", "command": "players/all" })
+    );
+}
+
+#[test]
+fn the_player_list_becomes_media_player_data() {
+    let open = call(json!({ "op": "open", "state": null }));
+    let out = listed(&open["state"]);
+    assert_eq!(
+        out["data"]["media_player"]["players"],
+        json!([
+            { "id": "kitchen", "name": "Kitchen speaker", "state": "playing", "title": "Invented Song",
+              "artist": "Example Band", "album": "Sample Album", "volume": 35 },
+            { "id": "den", "name": "Den", "state": "off" },
+        ])
+    );
+    // No upstream address reaches the data: art goes through the host's proxy, later.
+    assert!(!out.to_string().contains("music.example"));
+}
+
+#[test]
+fn events_update_add_and_remove_players() {
+    let s = listed(&Value::Null)["state"].clone();
+    let paused = json!({ "event": "player_updated", "object_id": "kitchen",
+        "data": { "player_id": "kitchen", "display_name": "Kitchen speaker", "state": "paused", "volume_level": 20.4 } });
+    let out = call(json!({ "op": "message", "text": paused.to_string(), "state": s }));
+    let kitchen = &out["data"]["media_player"]["players"][0];
+    assert_eq!(
+        (kitchen["state"].as_str(), kitchen["volume"].as_u64()),
+        (Some("paused"), Some(20))
+    );
+
+    let added = json!({ "event": "player_added", "object_id": "patio",
+        "data": { "player_id": "patio", "display_name": "Patio", "state": "idle" } });
+    let out = call(json!({ "op": "message", "text": added.to_string(), "state": out["state"] }));
+    assert_eq!(
+        out["data"]["media_player"]["players"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    let removed = json!({ "event": "player_removed", "object_id": "den" });
+    let out = call(json!({ "op": "message", "text": removed.to_string(), "state": out["state"] }));
+    let ids: Vec<&str> = out["data"]["media_player"]["players"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["kitchen", "patio"]);
+}
+
+#[test]
+fn a_dropped_connection_shows_players_off_not_stale_music() {
+    let s = listed(&Value::Null)["state"].clone();
+    let out = call(json!({ "op": "closed", "state": s }));
+    for p in out["data"]["media_player"]["players"].as_array().unwrap() {
+        assert_eq!(p["state"], "off");
+        assert!(p.get("title").is_none() && p.get("volume").is_none());
+    }
+}
+
+#[test]
+fn intents_become_commands_for_known_players_only() {
+    let s = listed(&Value::Null)["state"].clone();
+    let out = call(json!({ "op": "act", "intent": "media_player.set_volume",
+        "params": { "player": "kitchen", "volume": "40" }, "state": s }));
+    let frame: Value = serde_json::from_str(out["send"][0].as_str().unwrap()).unwrap();
+    assert_eq!(frame["command"], "players/cmd/volume_set");
+    assert_eq!(
+        frame["args"],
+        json!({ "player_id": "kitchen", "volume_level": 40 })
+    );
+
+    for (intent, command) in [
+        ("media_player.play", "players/cmd/play"),
+        ("media_player.pause", "players/cmd/pause"),
+        ("media_player.next", "players/cmd/next"),
+        ("media_player.previous", "players/cmd/previous"),
+    ] {
+        let out = call(
+            json!({ "op": "act", "intent": intent, "params": { "player": "kitchen" }, "state": out["state"] }),
+        );
+        let frame: Value = serde_json::from_str(out["send"][0].as_str().unwrap()).unwrap();
+        assert_eq!(frame["command"], command);
+    }
+    // Each command gets its own message id.
+    let a = call(
+        json!({ "op": "act", "intent": "media_player.play", "params": { "player": "kitchen" }, "state": s }),
+    );
+    let b = call(
+        json!({ "op": "act", "intent": "media_player.play", "params": { "player": "kitchen" }, "state": a["state"] }),
+    );
+    assert_ne!(a["send"], b["send"]);
+
+    for (intent, params) in [
+        ("media_player.play", json!({ "player": "nobody" })),
+        ("media_player.play", json!({})),
+        (
+            "media_player.set_volume",
+            json!({ "player": "kitchen", "volume": 101 }),
+        ),
+        (
+            "media_player.set_volume",
+            json!({ "player": "kitchen", "volume": "loud" }),
+        ),
+        ("lights.turn_on", json!({ "player": "kitchen" })),
+    ] {
+        let out = call(json!({ "op": "act", "intent": intent, "params": params, "state": s }));
+        assert!(
+            out["error"].is_string() && out.get("send").is_none(),
+            "{intent} {params}: {out}"
+        );
+    }
+}
+
+#[test]
+fn hostile_frames_are_cut_cleaned_or_ignored() {
+    let long = "x".repeat(10_000);
+    let many: Vec<Value> = (0..500)
+        .map(|i| json!({ "player_id": format!("p{i}"), "display_name": "P" }))
+        .collect();
+    let frame = json!({ "message_id": "players", "result": many });
+    let out = call(json!({ "op": "message", "text": frame.to_string(), "state": null }));
+    assert_eq!(
+        out["data"]["media_player"]["players"]
+            .as_array()
+            .unwrap()
+            .len(),
+        64
+    );
+
+    let weird = json!({ "event": "player_updated", "data": {
+        "player_id": "kitchen", "display_name": format!("Kitchen\u{0007}\n{long}"), "volume_level": 1e300,
+        "current_media": { "title": 42, "artist": null } } });
+    let out = call(json!({ "op": "message", "text": weird.to_string(), "state": null }));
+    let p = &out["data"]["media_player"]["players"][0];
+    assert_eq!(p["name"].as_str().unwrap().chars().count(), 200);
+    assert!(!p["name"].as_str().unwrap().contains(char::is_control));
+    assert_eq!(p["volume"], 100);
+    assert!(p.get("title").is_none());
+
+    for text in [
+        "not json",
+        "[]",
+        "{}",
+        "{\"event\":\"player_removed\"}",
+        "{\"message_id\":\"players\",\"result\":7}",
+    ] {
+        let out = call(json!({ "op": "message", "text": text, "state": null }));
+        assert!(out.get("data").is_none(), "{text}: {out}");
+    }
+    assert_eq!(
+        call(
+            json!({ "op": "message", "text": "{\"message_id\":\"players\",\"error_code\":1}", "state": null })
+        )["error"],
+        "the server refused to list its players"
+    );
+    assert!(serde_json::from_str::<Value>(&handle("nonsense")).unwrap()["error"].is_string());
+}
