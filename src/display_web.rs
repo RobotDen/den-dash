@@ -185,6 +185,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/settings/displays/new", post(new_display))
         .route("/settings/displays/{id}/pair", post(pair_submit))
         .route("/settings/displays/{id}/unpair", post(unpair_submit))
+        .route(
+            "/settings/displays/{id}/clear-codes",
+            post(clear_codes_submit),
+        )
         .route("/settings/displays/{id}/pin", post(pin_submit))
         .route("/api/v0/displays/{id}/unlock", post(unlock))
         .route("/api/v0/displays/{id}/lock", post(lock))
@@ -495,6 +499,17 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
                  <button type=\"submit\">Forget its paired screens</button></form>"
             );
         }
+        // Waiting codes block new ones once there are five; an admin can clear them.
+        let waiting = st.store.waiting_pairings(&d.id)?;
+        if waiting > 0 {
+            let _ = write!(
+                body,
+                "<form method=\"post\" action=\"/settings/displays/{id}/clear-codes\">\
+                 <span class=\"muted\">{waiting} code{s} waiting.</span> \
+                 <button type=\"submit\">Clear waiting codes</button></form>",
+                s = if waiting == 1 { "" } else { "s" },
+            );
+        }
         let _ = write!(
             body,
             "<form method=\"post\" action=\"/settings/displays/{id}/pin\"><label>Safe-mode PIN \
@@ -637,6 +652,33 @@ async fn pair_submit(
         Some((
             "muted",
             "Paired. The screen shows the display within a few seconds.",
+        )),
+    )?)
+    .into_response())
+}
+
+/// Drop a display's waiting pairing codes (paired screens stay paired): for when screens nobody
+/// will pair have filled its five places.
+async fn clear_codes_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    if st.store.display(&id)?.is_none() {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    let n = st.store.clear_pairings(&id, "admin")?;
+    Ok(Html(displays_html(
+        &st,
+        Some((
+            "muted",
+            &format!(
+                "Cleared {n} waiting code{}. A screen showing one asks for a new code on its next check.",
+                if n == 1 { "" } else { "s" }
+            ),
         )),
     )?)
     .into_response())

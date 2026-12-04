@@ -35,6 +35,9 @@ A display shows only to the screens paired with it, and to the signed-in admin (
   expires: a waiting code is never pushed out by newer ones.
 - A screen can be paired with one display at a time.
 - **Forget its paired screens** unpairs every screen of a display.
+- **Clear waiting codes** drops a display's waiting codes, if screens nobody will pair have filled its five places.
+  Paired screens stay paired, and a screen still showing a code asks for a new one. This also drops a code an
+  admin has entered but whose screen hasn't picked it up yet, so that screen pairs again.
 
 ## Safe mode
 

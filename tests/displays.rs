@@ -842,3 +842,65 @@ async fn the_media_guard_follows_the_screen_and_its_audience() {
     );
     assert!(guard(&st, &admin, &photos).unwrap());
 }
+
+#[tokio::test]
+async fn the_admin_clears_waiting_codes_so_new_screens_can_pair() {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    for _ in 0..5 {
+        get(&app, "/d/kitchen-panel", None).await;
+    }
+    let busy = get(&app, "/d/kitchen-panel", None).await;
+    assert_eq!(busy.status, StatusCode::SERVICE_UNAVAILABLE);
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(page.body.contains("5 codes waiting"), "{}", page.body);
+
+    // Only the admin, from this site.
+    let r = send(
+        &app,
+        Request::post("/settings/displays/kitchen-panel/clear-codes")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = send(
+        &app,
+        Request::post("/settings/displays/kitchen-panel/clear-codes")
+            .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+            .header(header::HOST, "den.example")
+            .header(header::ORIGIN, "https://elsewhere.example")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(st.store.waiting_pairings("kitchen-panel").unwrap(), 5);
+
+    let r = admin_form(&app, "/settings/displays/kitchen-panel/clear-codes", "").await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.body.contains("Cleared 5 waiting codes"), "{}", r.body);
+    assert_eq!(st.store.waiting_pairings("kitchen-panel").unwrap(), 0);
+    assert!(
+        st.store
+            .recent_events(3)
+            .unwrap()
+            .iter()
+            .any(|e| e.action == "display.pairing_codes_cleared")
+    );
+    // A new screen gets a code again, and the paired one is still paired.
+    let fresh = get(&app, "/d/kitchen-panel", None).await;
+    assert!(fresh.cookie("dd_pairing").is_some());
+    let shown = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert!(shown.body.contains("Feed the cat"));
+}
