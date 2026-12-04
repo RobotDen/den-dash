@@ -1,0 +1,263 @@
+use super::*;
+use std::net::SocketAddr;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
+use tokio::net::TcpListener;
+
+/// Dials a local test server directly. The real dialer goes through egress.
+struct Local(SocketAddr);
+
+impl Dial for Local {
+    fn dial(&self) -> Pin<Box<dyn Future<Output = Result<BoxStream, String>> + Send + '_>> {
+        Box::pin(async move {
+            let s = tokio::net::TcpStream::connect(self.0)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Box::new(s) as BoxStream)
+        })
+    }
+}
+
+/// Records events; answers "ping?" with "pong!", and says "hello" on open.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<Event>>);
+
+impl Handler for Recorder {
+    fn on_event(&self, event: Event) -> Vec<String> {
+        self.0.lock().unwrap().push(event.clone());
+        match event {
+            Event::Open => vec!["hello".into()],
+            Event::Message(m) if m == "ping?" => vec!["pong!".into()],
+            _ => vec![],
+        }
+    }
+}
+
+impl Recorder {
+    fn events(&self) -> Vec<Event> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+fn fast() -> Timing {
+    Timing {
+        backoff_start: Duration::from_millis(20),
+        backoff_max: Duration::from_millis(100),
+        stable_after: Duration::from_secs(60),
+        ping_every: Duration::from_millis(50),
+        dead_after: Duration::from_millis(200),
+        connect_timeout: Duration::from_secs(2),
+    }
+}
+
+async fn until(what: &str, mut ok: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// A server that records what it receives and, per connection, runs `script`.
+async fn server<F, Fut>(script: F) -> (SocketAddr, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>)
+where
+    F: Fn(
+            tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+            Arc<Mutex<Vec<String>>>,
+        ) -> Fut
+        + Send
+        + Sync
+        + 'static,
+    Fut: Future<Output = ()> + Send,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let conns = Arc::new(AtomicUsize::new(0));
+    let (g, c, script) = (got.clone(), conns.clone(), Arc::new(script));
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            c.fetch_add(1, Ordering::SeqCst);
+            let (g, script) = (g.clone(), script.clone());
+            tokio::spawn(async move {
+                if let Ok(ws) = tokio_tungstenite::accept_async(tcp).await {
+                    script(ws, g).await;
+                }
+            });
+        }
+    });
+    (addr, got, conns)
+}
+
+/// Echo what arrives into `got`; on "say", send "ping?".
+async fn chatty(
+    mut ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    got: Arc<Mutex<Vec<String>>>,
+) {
+    ws.send(Message::text("ping?")).await.ok();
+    while let Some(Ok(m)) = ws.next().await {
+        if let Message::Text(t) = m {
+            got.lock().unwrap().push(t.to_string());
+        }
+    }
+}
+
+fn spec(addr: SocketAddr) -> Spec {
+    let mut s = Spec::new(format!("ws://{addr}/api/websocket"));
+    s.first_message = Some(r#"{"type":"auth","access_token":"s3cret"}"#.into());
+    s
+}
+
+#[tokio::test]
+async fn the_secret_goes_first_then_frames_flow_both_ways() {
+    let (addr, got, _) = server(chatty).await;
+    let rec = Arc::new(Recorder::default());
+    let conn = Connection::spawn(spec(addr), Arc::new(Local(addr)), rec.clone(), fast());
+
+    until("three frames at the server", || {
+        got.lock().unwrap().len() >= 3
+    })
+    .await;
+    let got = got.lock().unwrap().clone();
+    assert_eq!(
+        got[0], r#"{"type":"auth","access_token":"s3cret"}"#,
+        "the secret is first"
+    );
+    assert_eq!(got[1], "hello", "then the component's open frames");
+    assert_eq!(got[2], "pong!", "then its answer to the server's frame");
+    assert_eq!(rec.events()[0], Event::Open);
+    assert!(rec.events().contains(&Event::Message("ping?".into())));
+    assert!(
+        rec.events()
+            .iter()
+            .all(|e| !format!("{e:?}").contains("s3cret")),
+        "the component never sees the first message"
+    );
+    assert!(conn.is_connected());
+    conn.send(vec!["later".into()]).unwrap();
+}
+
+#[tokio::test]
+async fn a_dropped_server_is_reconnected_with_a_fresh_open() {
+    // The first connection is closed by the server at once; later ones stay up.
+    let first = Arc::new(AtomicBool::new(true));
+    let f = first.clone();
+    let (addr, _, conns) = server(move |mut ws, got| {
+        let close_now = f.swap(false, Ordering::SeqCst);
+        async move {
+            if close_now {
+                ws.close(None).await.ok();
+            } else {
+                chatty(ws, got).await;
+            }
+        }
+    })
+    .await;
+    let rec = Arc::new(Recorder::default());
+    let conn = Connection::spawn(spec(addr), Arc::new(Local(addr)), rec.clone(), fast());
+    until("a second connection", || conns.load(Ordering::SeqCst) >= 2).await;
+    until("connected again", || conn.is_connected()).await;
+    let ev = rec.events();
+    let opens = ev.iter().filter(|e| **e == Event::Open).count();
+    assert!(opens >= 2, "{ev:?}");
+    assert!(ev.iter().any(|e| matches!(e, Event::Closed(_))), "{ev:?}");
+}
+
+#[tokio::test]
+async fn nothing_is_sent_while_down() {
+    // Nothing listens on this address.
+    let addr: SocketAddr = {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        l.local_addr().unwrap()
+    };
+    let rec = Arc::new(Recorder::default());
+    let conn = Connection::spawn(spec(addr), Arc::new(Local(addr)), rec.clone(), fast());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!conn.is_connected());
+    assert_eq!(conn.send(vec!["x".into()]), Err("not connected".into()));
+    assert!(
+        rec.events().is_empty(),
+        "never opened, so never closed either"
+    );
+}
+
+#[tokio::test]
+async fn an_oversized_frame_drops_the_connection() {
+    let (addr, _, conns) = server(|mut ws, _| async move {
+        ws.send(Message::text("x".repeat(64 * 1024))).await.ok();
+        while ws.next().await.is_some() {}
+    })
+    .await;
+    let rec = Arc::new(Recorder::default());
+    let mut s = spec(addr);
+    s.max_message = 1024;
+    let _conn = Connection::spawn(s, Arc::new(Local(addr)), rec.clone(), fast());
+    until("a reconnect", || conns.load(Ordering::SeqCst) >= 2).await;
+    let ev = rec.events();
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, Event::Closed(r) if r.contains("read failed"))),
+        "{ev:?}"
+    );
+    assert!(
+        !ev.iter().any(|e| matches!(e, Event::Message(_))),
+        "the big frame never reaches the component"
+    );
+}
+
+#[tokio::test]
+async fn a_silent_server_counts_as_dead() {
+    // Accepts, then neither reads nor writes: no pongs come back.
+    let (addr, _, conns) = server(|ws, _| async move {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        drop(ws);
+    })
+    .await;
+    let rec = Arc::new(Recorder::default());
+    let _conn = Connection::spawn(spec(addr), Arc::new(Local(addr)), rec.clone(), fast());
+    until("a reconnect", || conns.load(Ordering::SeqCst) >= 2).await;
+    assert!(
+        rec.events()
+            .iter()
+            .any(|e| matches!(e, Event::Closed(r) if r == "no answer from the server"))
+    );
+}
+
+#[tokio::test]
+async fn dropping_the_connection_stops_reconnecting() {
+    let (addr, _, conns) = server(|mut ws, _| async move {
+        ws.close(None).await.ok();
+    })
+    .await;
+    let conn = Connection::spawn(
+        spec(addr),
+        Arc::new(Local(addr)),
+        Arc::new(Recorder::default()),
+        fast(),
+    );
+    until("a reconnect", || conns.load(Ordering::SeqCst) >= 2).await;
+    drop(conn);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let after = conns.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(conns.load(Ordering::SeqCst), after);
+}
+
+#[test]
+fn backoff_doubles_to_its_cap_and_resets() {
+    let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(60));
+    let steps: Vec<u64> = (0..8).map(|_| b.step().as_secs()).collect();
+    assert_eq!(steps, [1, 2, 4, 8, 16, 32, 60, 60]);
+    b.reset();
+    assert_eq!(b.step(), Duration::from_secs(1));
+    let mut b = Backoff::new(Duration::from_secs(10), Duration::from_secs(10));
+    for _ in 0..20 {
+        let d = b.jittered();
+        assert!(
+            d <= Duration::from_secs(10) && d >= Duration::from_secs(8),
+            "{d:?}"
+        );
+    }
+}

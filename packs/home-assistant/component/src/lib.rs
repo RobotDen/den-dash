@@ -1,0 +1,819 @@
+//! Home Assistant for Den Dash: the integration's logic, run by Den Dash's component host.
+//!
+//! The host owns the WebSocket to Home Assistant (a component can't hold a connection) and calls
+//! this with one JSON object per event. It sends the access token itself as the first message, so
+//! the token never reaches this code. Everything here is a pure function of its input:
+//!
+//! | `op` | Input | Output |
+//! |---|---|---|
+//! | `open` | the socket is up | `state` (fresh) |
+//! | `message` | `text`: one frame from Home Assistant | `state`, `send` (frames to write), `data` |
+//! | `closed` | the socket dropped | `state` |
+//! | `read` | `capability` | `data` |
+//! | `act` | `intent`, `params` | `send`, or `error` |
+//!
+//! Every input carries `now` (RFC 3339) and `state` (what this returned last time, or null).
+//! `data` maps capability ids to their Den Dash shapes; the host checks each before a card sees it.
+
+use serde_json::{Map, Value, json};
+
+#[cfg(target_arch = "wasm32")]
+mod component;
+
+/// The capabilities this integration provides.
+pub const PROVIDES: [&str; 6] = ["weather", "lights", "sensors", "presence", "tasks", "timers"];
+
+/// Handle one call. Never panics on bad input: anything unexpected comes back as `error`.
+pub fn handle(input: &str) -> String {
+    let out = match serde_json::from_str::<Value>(input) {
+        Ok(v) => dispatch(&v),
+        Err(e) => json!({ "error": format!("input is not JSON: {e}") }),
+    };
+    out.to_string()
+}
+
+fn dispatch(input: &Value) -> Value {
+    let mut st = State::load(input.get("state"));
+    let now = input.get("now").and_then(Value::as_str).unwrap_or("");
+    match input.get("op").and_then(Value::as_str) {
+        Some("open") => {
+            st = State::default();
+            json!({ "state": st.save() })
+        }
+        Some("closed") => {
+            st.authed = false;
+            st.pending = Map::new();
+            json!({ "state": st.save() })
+        }
+        Some("message") => {
+            let text = input.get("text").and_then(Value::as_str).unwrap_or("");
+            match serde_json::from_str::<Value>(text) {
+                Ok(msg) => {
+                    let mut send = Vec::new();
+                    let mut error = None;
+                    let changed = st.on_message(&msg, &mut send, &mut error);
+                    let mut out = json!({ "state": st.save(), "send": send });
+                    if changed && st.loaded {
+                        out["data"] = st.all_data(now);
+                    }
+                    if let Some(e) = error {
+                        out["error"] = e.into();
+                    }
+                    out
+                }
+                Err(_) => json!({ "state": st.save(), "error": "Home Assistant sent a frame that is not JSON" }),
+            }
+        }
+        Some("read") => {
+            let cap = input.get("capability").and_then(Value::as_str).unwrap_or("");
+            match st.data(cap, now) {
+                Some(d) => json!({ "data": { cap: d } }),
+                None => json!({ "error": format!("no {cap} data from Home Assistant yet") }),
+            }
+        }
+        Some("act") => {
+            let intent = input.get("intent").and_then(Value::as_str).unwrap_or("");
+            let empty = Map::new();
+            let params = input.get("params").and_then(Value::as_object).unwrap_or(&empty);
+            match st.act(intent, params) {
+                Ok(frame) => json!({ "state": st.save(), "send": [frame] }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        Some(op) => json!({ "error": format!("unknown op {op}") }),
+        None => json!({ "error": "no op" }),
+    }
+}
+
+// --- state ------------------------------------------------------------------------------------
+
+/// What the component remembers between calls. Kept small: only the entities and attributes the
+/// capabilities use.
+#[derive(Default)]
+struct State {
+    authed: bool,
+    /// All of the first round of answers has arrived.
+    loaded: bool,
+    next_id: u64,
+    /// Request id -> what it was for.
+    pending: Map<String, Value>,
+    /// entity_id -> { state, name, attrs, changed }
+    entities: Map<String, Value>,
+    /// area_id -> name
+    areas: Map<String, Value>,
+    /// entity_id -> { area } or { device }, from the entity registry
+    entity_area: Map<String, Value>,
+    /// device id -> area id, from the device registry
+    devices: Map<String, Value>,
+    /// todo entity_id -> items
+    todo: Map<String, Value>,
+    /// weather entity_id -> daily forecast
+    forecast: Map<String, Value>,
+}
+
+/// The attributes kept per entity.
+const KEEP: &[&str] = &[
+    "friendly_name",
+    "brightness",
+    "device_class",
+    "unit_of_measurement",
+    "temperature",
+    "apparent_temperature",
+    "humidity",
+    "temperature_unit",
+    "duration",
+    "remaining",
+    "finishes_at",
+];
+
+/// The entity domains used.
+const DOMAINS: &[&str] = &[
+    "weather",
+    "light",
+    "scene",
+    "sensor",
+    "binary_sensor",
+    "person",
+    "todo",
+    "timer",
+];
+
+impl State {
+    fn load(v: Option<&Value>) -> Self {
+        let Some(v) = v.and_then(Value::as_object) else {
+            return Self::default();
+        };
+        let map = |k: &str| v.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+        Self {
+            authed: v.get("authed").and_then(Value::as_bool).unwrap_or(false),
+            loaded: v.get("loaded").and_then(Value::as_bool).unwrap_or(false),
+            next_id: v.get("next_id").and_then(Value::as_u64).unwrap_or(0),
+            pending: map("pending"),
+            entities: map("entities"),
+            areas: map("areas"),
+            entity_area: map("entity_area"),
+            devices: map("devices"),
+            todo: map("todo"),
+            forecast: map("forecast"),
+        }
+    }
+
+    fn save(&self) -> Value {
+        json!({
+            "authed": self.authed,
+            "loaded": self.loaded,
+            "next_id": self.next_id,
+            "pending": self.pending,
+            "entities": self.entities,
+            "areas": self.areas,
+            "entity_area": self.entity_area,
+            "devices": self.devices,
+            "todo": self.todo,
+            "forecast": self.forecast,
+        })
+    }
+
+    /// A new request frame, remembered as `purpose` until its result arrives.
+    fn request(&mut self, purpose: Value, mut frame: Value) -> Value {
+        self.next_id += 1;
+        frame["id"] = self.next_id.into();
+        self.pending.insert(self.next_id.to_string(), purpose);
+        frame
+    }
+
+    /// Handle one message from Home Assistant. Returns whether the data changed.
+    fn on_message(&mut self, msg: &Value, send: &mut Vec<Value>, error: &mut Option<String>) -> bool {
+        match msg.get("type").and_then(Value::as_str) {
+            Some("auth_required") => false,
+            Some("auth_ok") => {
+                self.authed = true;
+                self.loaded = false;
+                for (purpose, frame) in [
+                    ("states", json!({ "type": "get_states" })),
+                    ("areas", json!({ "type": "config/area_registry/list" })),
+                    ("entity_registry", json!({ "type": "config/entity_registry/list" })),
+                    ("device_registry", json!({ "type": "config/device_registry/list" })),
+                    (
+                        "subscribe",
+                        json!({ "type": "subscribe_events", "event_type": "state_changed" }),
+                    ),
+                ] {
+                    let f = self.request(json!({ "kind": purpose }), frame);
+                    send.push(f);
+                }
+                false
+            }
+            Some("auth_invalid") => {
+                self.authed = false;
+                *error = Some("Home Assistant refused the access token".into());
+                false
+            }
+            Some("result") => self.on_result(msg, send, error),
+            Some("event") => self.on_event(msg, send),
+            _ => false,
+        }
+    }
+
+    fn on_result(&mut self, msg: &Value, send: &mut Vec<Value>, error: &mut Option<String>) -> bool {
+        let id = msg.get("id").map(|i| i.to_string()).unwrap_or_default();
+        let Some(purpose) = self.pending.remove(&id) else {
+            return false;
+        };
+        let kind = purpose.get("kind").and_then(Value::as_str).unwrap_or("");
+        if msg.get("success").and_then(Value::as_bool) != Some(true) {
+            if kind == "call" {
+                *error = Some(format!(
+                    "Home Assistant refused the command: {}",
+                    msg.pointer("/error/message").and_then(Value::as_str).unwrap_or("no reason given")
+                ));
+            }
+            return false;
+        }
+        let result = msg.get("result").cloned().unwrap_or(Value::Null);
+        match kind {
+            "states" => {
+                self.entities = Map::new();
+                for s in result.as_array().into_iter().flatten() {
+                    self.put_entity(s);
+                }
+                for id in self.entity_ids("todo") {
+                    send.push(self.items_request(&id));
+                }
+                for id in self.entity_ids("weather") {
+                    send.push(self.forecast_request(&id));
+                }
+                self.update_loaded();
+                true
+            }
+            "areas" => {
+                self.areas = Map::new();
+                for a in result.as_array().into_iter().flatten() {
+                    if let (Some(id), Some(name)) = (a.get("area_id"), a.get("name")) {
+                        self.areas.insert(id.as_str().unwrap_or_default().into(), name.clone());
+                    }
+                }
+                self.update_loaded();
+                true
+            }
+            "device_registry" => {
+                self.devices = Map::new();
+                for d in result.as_array().into_iter().flatten() {
+                    if let (Some(id), Some(area)) = (
+                        d.get("id").and_then(Value::as_str),
+                        d.get("area_id").and_then(Value::as_str),
+                    ) {
+                        self.devices.insert(id.into(), area.into());
+                    }
+                }
+                self.update_loaded();
+                true
+            }
+            "entity_registry" => {
+                self.entity_area = Map::new();
+                for e in result.as_array().into_iter().flatten() {
+                    let Some(id) = e.get("entity_id").and_then(Value::as_str) else { continue };
+                    if !DOMAINS.contains(&domain(id)) {
+                        continue;
+                    }
+                    if let Some(area) = e.get("area_id").and_then(Value::as_str) {
+                        self.entity_area.insert(id.into(), json!({ "area": area }));
+                    } else if let Some(dev) = e.get("device_id").and_then(Value::as_str) {
+                        self.entity_area.insert(id.into(), json!({ "device": dev }));
+                    }
+                }
+                self.update_loaded();
+                true
+            }
+            "items" => {
+                let entity = purpose.get("entity").and_then(Value::as_str).unwrap_or("");
+                let items = result
+                    .pointer(&format!("/response/{}/items", json_pointer_escape(entity)))
+                    .cloned()
+                    .unwrap_or(Value::Array(vec![]));
+                self.todo.insert(entity.into(), items);
+                true
+            }
+            "forecast" => {
+                let entity = purpose.get("entity").and_then(Value::as_str).unwrap_or("");
+                let days = result
+                    .pointer(&format!("/response/{}/forecast", json_pointer_escape(entity)))
+                    .cloned()
+                    .unwrap_or(Value::Array(vec![]));
+                self.forecast.insert(entity.into(), days);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The first round is in once nothing but the event subscription and command results is pending.
+    fn update_loaded(&mut self) {
+        self.loaded = !self.pending.values().any(|p| {
+            matches!(
+                p.get("kind").and_then(Value::as_str),
+                Some("states" | "areas" | "entity_registry" | "device_registry")
+            )
+        });
+    }
+
+    fn on_event(&mut self, msg: &Value, send: &mut Vec<Value>) -> bool {
+        let Some(data) = msg.pointer("/event/data") else {
+            return false;
+        };
+        let Some(id) = data.get("entity_id").and_then(Value::as_str) else {
+            return false;
+        };
+        if !DOMAINS.contains(&domain(id)) {
+            return false;
+        }
+        match data.get("new_state") {
+            Some(s) if s.is_object() => self.put_entity(s),
+            _ => {
+                self.entities.remove(id);
+                self.todo.remove(id);
+                self.forecast.remove(id);
+            }
+        }
+        // A to-do list's state is its open-item count; a weather entity's forecast moves with it.
+        match domain(id) {
+            "todo" if self.entities.contains_key(id) => send.push(self.items_request(id)),
+            "weather" if self.entities.contains_key(id) => send.push(self.forecast_request(id)),
+            _ => {}
+        }
+        true
+    }
+
+    fn put_entity(&mut self, s: &Value) {
+        let Some(id) = s.get("entity_id").and_then(Value::as_str) else {
+            return;
+        };
+        if !DOMAINS.contains(&domain(id)) {
+            return;
+        }
+        let mut attrs = Map::new();
+        if let Some(a) = s.get("attributes").and_then(Value::as_object) {
+            for k in KEEP {
+                if let Some(v) = a.get(*k) {
+                    attrs.insert((*k).into(), v.clone());
+                }
+            }
+        }
+        self.entities.insert(
+            id.into(),
+            json!({
+                "state": s.get("state").cloned().unwrap_or(Value::Null),
+                "attrs": attrs,
+                "changed": s.get("last_changed").cloned().unwrap_or(Value::Null),
+            }),
+        );
+    }
+
+    fn items_request(&mut self, entity: &str) -> Value {
+        self.request(
+            json!({ "kind": "items", "entity": entity }),
+            json!({
+                "type": "call_service", "domain": "todo", "service": "get_items",
+                "target": { "entity_id": entity }, "return_response": true,
+            }),
+        )
+    }
+
+    fn forecast_request(&mut self, entity: &str) -> Value {
+        self.request(
+            json!({ "kind": "forecast", "entity": entity }),
+            json!({
+                "type": "call_service", "domain": "weather", "service": "get_forecasts",
+                "target": { "entity_id": entity }, "service_data": { "type": "daily" },
+                "return_response": true,
+            }),
+        )
+    }
+
+    fn entity_ids(&self, dom: &str) -> Vec<String> {
+        self.entities.keys().filter(|k| domain(k) == dom).cloned().collect()
+    }
+
+    fn entity(&self, id: &str) -> Option<&Value> {
+        self.entities.get(id)
+    }
+
+    fn name(&self, id: &str) -> String {
+        self.entity(id)
+            .and_then(|e| e.pointer("/attrs/friendly_name"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| id.split_once('.').map(|(_, n)| n).unwrap_or(id).replace('_', " "))
+    }
+
+    /// The entity's own area, else its device's.
+    fn area(&self, id: &str) -> Option<String> {
+        let e = self.entity_area.get(id)?;
+        let area = match e.get("area").and_then(Value::as_str) {
+            Some(a) => a,
+            None => self.devices.get(e.get("device")?.as_str()?)?.as_str()?,
+        };
+        self.areas.get(area).and_then(Value::as_str).map(str::to_string)
+    }
+
+    // --- capability data ---------------------------------------------------------------------
+
+    fn all_data(&self, now: &str) -> Value {
+        let mut out = Map::new();
+        for cap in PROVIDES {
+            if let Some(d) = self.data(cap, now) {
+                out.insert(cap.into(), d);
+            }
+        }
+        Value::Object(out)
+    }
+
+    fn data(&self, cap: &str, now: &str) -> Option<Value> {
+        if !self.loaded {
+            return None;
+        }
+        match cap {
+            "weather" => self.weather(),
+            "lights" => Some(self.lights()),
+            "sensors" => Some(self.sensors()),
+            "presence" => Some(self.presence()),
+            "tasks" => Some(self.tasks()),
+            "timers" => Some(self.timers(now)),
+            _ => None,
+        }
+    }
+
+    fn weather(&self) -> Option<Value> {
+        let mut ids = self.entity_ids("weather");
+        ids.sort();
+        let id = ids.first()?;
+        let e = self.entity(id)?;
+        let attr = |k: &str| e.pointer(&format!("/attrs/{k}"));
+        let unit = match attr("temperature_unit").and_then(Value::as_str) {
+            Some(u) if u.contains('F') => "f",
+            _ => "c",
+        };
+        let mut current = json!({
+            "condition": condition(e.get("state").and_then(Value::as_str).unwrap_or("")),
+            "temperature": attr("temperature").and_then(Value::as_f64).unwrap_or(0.0),
+        });
+        if let Some(f) = attr("apparent_temperature").and_then(Value::as_f64) {
+            current["feels_like"] = f.into();
+        }
+        if let Some(h) = attr("humidity").and_then(Value::as_f64) {
+            current["humidity"] = (h.round().clamp(0.0, 100.0) as u64).into();
+        }
+        let mut forecast = Vec::new();
+        let mut days = Vec::new();
+        for f in self.forecast.get(id).and_then(Value::as_array).into_iter().flatten() {
+            let Some(day) = f.get("datetime").and_then(Value::as_str).and_then(date_part) else {
+                continue;
+            };
+            if days.contains(&day) {
+                continue;
+            }
+            let Some(high) = f.get("temperature").and_then(Value::as_f64) else { continue };
+            let low = f.get("templow").and_then(Value::as_f64).unwrap_or(high).min(high);
+            let mut d = json!({
+                "day": day,
+                "condition": condition(f.get("condition").and_then(Value::as_str).unwrap_or("")),
+                "high": high,
+                "low": low,
+            });
+            if let Some(p) = f.get("precipitation_probability").and_then(Value::as_f64) {
+                d["precipitation_chance"] = (p.round().clamp(0.0, 100.0) as u64).into();
+            }
+            days.push(day);
+            forecast.push(d);
+        }
+        Some(json!({ "location": self.name(id), "unit": unit, "current": current, "forecast": forecast }))
+    }
+
+    fn lights(&self) -> Value {
+        let mut lights = Vec::new();
+        for id in sorted(self.entity_ids("light")) {
+            let e = &self.entities[&id];
+            let state = e.get("state").and_then(Value::as_str).unwrap_or("");
+            if state == "unavailable" {
+                continue;
+            }
+            let on = state == "on";
+            let mut l = json!({ "id": id, "name": self.name(&id), "on": on });
+            if let Some(b) = e.pointer("/attrs/brightness").and_then(Value::as_f64).filter(|_| on) {
+                l["brightness"] = ((b * 100.0 / 255.0).round().clamp(0.0, 100.0) as u64).into();
+            }
+            if let Some(a) = self.area(&id) {
+                l["area"] = a.into();
+            }
+            lights.push(l);
+        }
+        let mut scenes = Vec::new();
+        for id in sorted(self.entity_ids("scene")) {
+            let mut s = json!({ "id": id, "name": self.name(&id) });
+            if let Some(a) = self.area(&id) {
+                s["area"] = a.into();
+            }
+            scenes.push(s);
+        }
+        json!({ "lights": lights, "scenes": scenes })
+    }
+
+    fn sensors(&self) -> Value {
+        let mut sensors = Vec::new();
+        let mut ids = self.entity_ids("sensor");
+        ids.extend(self.entity_ids("binary_sensor"));
+        for id in sorted(ids) {
+            let e = &self.entities[&id];
+            let class = e.pointer("/attrs/device_class").and_then(Value::as_str).unwrap_or("");
+            let Some(kind) = sensor_kind(domain(&id), class) else { continue };
+            let raw = e.get("state").and_then(Value::as_str).unwrap_or("");
+            if raw == "unavailable" || raw == "unknown" || raw.is_empty() {
+                continue;
+            }
+            let value = if domain(&id) == "binary_sensor" {
+                Value::Bool(raw == "on")
+            } else {
+                raw.parse::<f64>()
+                    .ok()
+                    .filter(|f| f.is_finite())
+                    .map(Value::from)
+                    .unwrap_or_else(|| Value::String(raw.into()))
+            };
+            let mut s = json!({ "id": id, "name": self.name(&id), "kind": kind, "value": value });
+            if let Some(u) = e.pointer("/attrs/unit_of_measurement").and_then(Value::as_str) {
+                s["unit"] = u.into();
+            }
+            if let Some(a) = self.area(&id) {
+                s["area"] = a.into();
+            }
+            if let Some(t) = e.get("changed").and_then(Value::as_str) {
+                s["updated"] = t.into();
+            }
+            sensors.push(s);
+        }
+        json!({ "sensors": sensors })
+    }
+
+    fn presence(&self) -> Value {
+        let mut people = Vec::new();
+        for id in sorted(self.entity_ids("person")) {
+            let e = &self.entities[&id];
+            let raw = e.get("state").and_then(Value::as_str).unwrap_or("unknown");
+            let (state, place) = match raw {
+                "home" => ("home", None),
+                "not_home" => ("away", None),
+                "unknown" | "unavailable" | "" => ("unknown", None),
+                zone => ("away", Some(zone)),
+            };
+            let mut p = json!({
+                "person": id.split_once('.').map(|(_, n)| n).unwrap_or(&id),
+                "name": self.name(&id),
+                "state": state,
+            });
+            if let Some(z) = place {
+                p["place"] = z.into();
+            }
+            if let Some(t) = e.get("changed").and_then(Value::as_str) {
+                p["since"] = t.into();
+            }
+            people.push(p);
+        }
+        json!({ "people": people })
+    }
+
+    fn tasks(&self) -> Value {
+        let mut lists = Vec::new();
+        for id in sorted(self.entity_ids("todo")) {
+            let mut items = Vec::new();
+            let mut seen = Vec::new();
+            for it in self.todo.get(&id).and_then(Value::as_array).into_iter().flatten() {
+                let (Some(uid), Some(text)) = (
+                    it.get("uid").and_then(Value::as_str),
+                    it.get("summary").and_then(Value::as_str).filter(|s| !s.trim().is_empty()),
+                ) else {
+                    continue;
+                };
+                if seen.contains(&uid) {
+                    continue;
+                }
+                seen.push(uid);
+                let mut t = json!({
+                    "id": uid,
+                    "text": text,
+                    "done": it.get("status").and_then(Value::as_str) == Some("completed"),
+                });
+                if let Some(d) = it.get("due").and_then(Value::as_str).and_then(date_part) {
+                    t["due"] = d.into();
+                }
+                items.push(t);
+            }
+            lists.push(json!({ "id": id, "name": self.name(&id), "items": items }));
+        }
+        json!({ "lists": lists })
+    }
+
+    fn timers(&self, now: &str) -> Value {
+        let mut timers = Vec::new();
+        for id in sorted(self.entity_ids("timer")) {
+            let e = &self.entities[&id];
+            let attr = |k: &str| e.pointer(&format!("/attrs/{k}")).and_then(Value::as_str);
+            let duration = attr("duration").and_then(hms).unwrap_or(0);
+            let mut t = json!({ "id": id, "name": self.name(&id), "duration_seconds": duration });
+            match e.get("state").and_then(Value::as_str) {
+                Some("active") => match attr("finishes_at") {
+                    Some(end) => {
+                        t["state"] = "running".into();
+                        t["ends_at"] = end.into();
+                        if let Some(left) = seconds_between(now, end) {
+                            t["remaining_seconds"] = left.into();
+                        }
+                    }
+                    // Running, but Home Assistant didn't say until when: show it as paused rather
+                    // than invent an end.
+                    None => t["state"] = "paused".into(),
+                },
+                Some("paused") => {
+                    t["state"] = "paused".into();
+                    if let Some(r) = attr("remaining").and_then(hms) {
+                        t["remaining_seconds"] = r.into();
+                    }
+                }
+                _ => t["state"] = "done".into(),
+            }
+            timers.push(t);
+        }
+        json!({ "timers": timers })
+    }
+
+    // --- actions -----------------------------------------------------------------------------
+
+    /// The command frame for an intent.
+    fn act(&mut self, intent: &str, p: &Map<String, Value>) -> Result<Value, String> {
+        if !self.authed {
+            return Err("not connected to Home Assistant".into());
+        }
+        let param = |k: &str| p.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+        let need = |k: &str| param(k).ok_or_else(|| format!("{intent} needs {k}"));
+        let known = |id: &str, dom: &str| -> Result<String, String> {
+            if domain(id) == dom && self.entities.contains_key(id) {
+                Ok(id.to_string())
+            } else {
+                Err(format!("Home Assistant has no {dom} {id}"))
+            }
+        };
+        let (dom, service, target, data): (&str, &str, String, Value) = match intent {
+            "lights.turn_on" => ("light", "turn_on", known(need("light")?, "light")?, json!({})),
+            "lights.turn_off" => ("light", "turn_off", known(need("light")?, "light")?, json!({})),
+            "lights.set_brightness" => {
+                let b = p.get("brightness").and_then(Value::as_f64).ok_or("brightness is a number from 0 to 100")?;
+                if !(0.0..=100.0).contains(&b) {
+                    return Err("brightness is a number from 0 to 100".into());
+                }
+                ("light", "turn_on", known(need("light")?, "light")?, json!({ "brightness_pct": b.round() as u64 }))
+            }
+            "lights.activate_scene" => ("scene", "turn_on", known(need("scene")?, "scene")?, json!({})),
+            "tasks.add_item" => ("todo", "add_item", known(need("list")?, "todo")?, json!({ "item": need("text")? })),
+            "tasks.complete_item" => (
+                "todo",
+                "update_item",
+                known(need("list")?, "todo")?,
+                json!({ "item": need("item")?, "status": "completed" }),
+            ),
+            "tasks.remove_item" => ("todo", "remove_item", known(need("list")?, "todo")?, json!({ "item": need("item")? })),
+            "timers.start" => {
+                let name = need("name")?;
+                let seconds = p.get("seconds").and_then(Value::as_u64).ok_or("seconds is a whole number")?;
+                // Home Assistant can't create timers: start the one with this name (or id).
+                let id = self
+                    .entity_ids("timer")
+                    .into_iter()
+                    .find(|id| id == name || self.name(id).eq_ignore_ascii_case(name))
+                    .ok_or_else(|| format!("Home Assistant has no timer named {name}"))?;
+                ("timer", "start", id, json!({ "duration": seconds }))
+            }
+            "timers.pause" => ("timer", "pause", known(need("timer")?, "timer")?, json!({})),
+            "timers.cancel" => ("timer", "cancel", known(need("timer")?, "timer")?, json!({})),
+            _ => return Err(format!("Home Assistant doesn't carry out {intent}")),
+        };
+        let mut frame = json!({
+            "type": "call_service", "domain": dom, "service": service,
+            "target": { "entity_id": target },
+        });
+        if data.as_object().is_some_and(|d| !d.is_empty()) {
+            frame["service_data"] = data;
+        }
+        Ok(self.request(json!({ "kind": "call" }), frame))
+    }
+}
+
+// --- helpers ------------------------------------------------------------------------------------
+
+fn domain(entity_id: &str) -> &str {
+    entity_id.split_once('.').map(|(d, _)| d).unwrap_or("")
+}
+
+fn sorted(mut v: Vec<String>) -> Vec<String> {
+    v.sort();
+    v
+}
+
+fn json_pointer_escape(s: &str) -> String {
+    s.replace('~', "~0").replace('/', "~1")
+}
+
+/// Home Assistant's weather conditions in Den Dash's set.
+fn condition(ha: &str) -> &'static str {
+    match ha {
+        "sunny" | "clear-night" => "clear",
+        "partlycloudy" => "partly_cloudy",
+        "cloudy" => "cloudy",
+        "fog" => "fog",
+        "rainy" | "pouring" => "rain",
+        "lightning" | "lightning-rainy" => "thunderstorm",
+        "snowy" => "snow",
+        "snowy-rainy" | "hail" => "sleet",
+        "windy" | "windy-variant" => "wind",
+        _ => "unknown",
+    }
+}
+
+/// Which sensors are shown, and as what. Sensors without a known class are left out: a household's
+/// Home Assistant has hundreds of diagnostic ones.
+fn sensor_kind(dom: &str, class: &str) -> Option<&'static str> {
+    Some(match (dom, class) {
+        ("sensor", "temperature") => "temperature",
+        ("sensor", "humidity") => "humidity",
+        ("sensor", "power") => "power",
+        ("sensor", "energy") => "energy",
+        ("sensor", "battery") => "battery",
+        ("sensor", "carbon_dioxide") => "co2",
+        ("sensor", "illuminance") => "illuminance",
+        ("binary_sensor", "motion") => "motion",
+        ("binary_sensor", "occupancy" | "presence") => "occupancy",
+        ("binary_sensor", "door" | "window" | "opening" | "garage_door") => "contact",
+        _ => return None,
+    })
+}
+
+/// `YYYY-MM-DD` from a date or an RFC 3339 time.
+fn date_part(s: &str) -> Option<String> {
+    let d = s.get(..10)?;
+    let b = d.as_bytes();
+    let ok = b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && d.chars().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
+    ok.then(|| d.to_string())
+}
+
+/// Seconds from `H:MM:SS` (Home Assistant's timer durations).
+fn hms(s: &str) -> Option<u64> {
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let n: Vec<u64> = parts.iter().map(|p| p.parse::<u64>().ok()).collect::<Option<_>>()?;
+    Some(n[0] * 3600 + n[1] * 60 + n[2])
+}
+
+/// Whole seconds from `a` until `b` (both RFC 3339), or 0 if `b` is past.
+fn seconds_between(a: &str, b: &str) -> Option<u64> {
+    Some((epoch(b)? - epoch(a)?).max(0) as u64)
+}
+
+/// Seconds since 1970 for an RFC 3339 time with an offset. Enough for Home Assistant's timestamps.
+fn epoch(s: &str) -> Option<i64> {
+    let (date, rest) = (s.get(..10)?, s.get(11..)?);
+    let y: i64 = date.get(..4)?.parse().ok()?;
+    let m: i64 = date.get(5..7)?.parse().ok()?;
+    let d: i64 = date.get(8..10)?.parse().ok()?;
+    let h: i64 = rest.get(..2)?.parse().ok()?;
+    let mi: i64 = rest.get(3..5)?.parse().ok()?;
+    let sec: i64 = rest.get(6..8)?.parse().ok()?;
+    let tz = &rest[8..];
+    let tz = tz.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    let offset = if tz == "Z" || tz == "z" {
+        0
+    } else {
+        let sign = match tz.get(..1)? {
+            "+" => 1,
+            "-" => -1,
+            _ => return None,
+        };
+        let oh: i64 = tz.get(1..3)?.parse().ok()?;
+        let om: i64 = tz.get(4..6)?.parse().ok()?;
+        sign * (oh * 3600 + om * 60)
+    };
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some(days * 86400 + h * 3600 + mi * 60 + sec - offset)
+}
+
+#[cfg(test)]
+mod tests;
