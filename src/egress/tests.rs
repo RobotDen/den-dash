@@ -68,6 +68,10 @@ async fn server() -> (u16, Arc<AtomicUsize>) {
             get(|| async { redirect("http://127.0.0.1:PORT/secret") }), // privacy-scan: allow-private-ip
         )
         .route("/loop", get(|| async { redirect("/loop") }))
+        .route(
+            "/to-relative",
+            get(|| async { redirect("next?token=invented-token") }),
+        )
         .route("/big", get(|| async { "x".repeat(2 * 1024 * 1024) }))
         .route(
             "/secret",
@@ -552,4 +556,23 @@ async fn a_local_response_is_capped() {
 #[test]
 fn local_endpoints_poll_faster_than_public_ones_but_not_freely() {
     assert_eq!(egress::LOCAL_MIN_POLL_SECS, 15);
+}
+
+#[tokio::test]
+async fn refused_public_urls_never_show_userinfo_path_or_query() {
+    let (port, _) = server().await;
+    for url in [
+        "https://approved.example/a b?token=invented-token".to_string(),
+        "https:///path?token=invented-token".to_string(),
+        "approved.example/path?token=invented-token".to_string(),
+        format!("http://approved.example:{port}/to-relative"),
+    ] {
+        let err = egress::get(&policy(), local_dns(), &url).await.unwrap_err();
+        assert!(matches!(err, Refused::BadUrl(_)), "{url}: {err:?}");
+        let text = err.to_string();
+        assert!(
+            !text.contains("invented") && !text.contains("/path") && !text.contains("next"),
+            "{url}: {text}"
+        );
+    }
 }
