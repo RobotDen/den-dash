@@ -60,6 +60,9 @@ enum PackCmd {
         /// Replace an installed pack with the same id (for example, to move it to a newer commit).
         #[arg(long)]
         replace: bool,
+        /// The most the fetch may download, in MiB. A repository larger than this is refused.
+        #[arg(long, env = "DEN_DASH_PACK_MAX_DOWNLOAD_MB", default_value_t = 32, value_parser = clap::value_parser!(u64).range(1..=4096))]
+        max_download_mb: u64,
     },
     /// List the packs: built in and installed.
     List,
@@ -214,6 +217,7 @@ fn pack_cmd(cmd: PackCmd, store: &Store, packs_dir: &Path) -> CliResult {
             commit,
             yes,
             replace,
+            max_download_mb,
         } => {
             let mut confirm = |f: &install::Fetched, previous: Option<&pack::Installed>| {
                 let m = &f.pack.manifest;
@@ -258,7 +262,10 @@ fn pack_cmd(cmd: PackCmd, store: &Store, packs_dir: &Path) -> CliResult {
                 &url,
                 &commit,
                 replace,
-                &install::Options::default(),
+                &install::Options {
+                    max_download_bytes: max_download_mb * 1024 * 1024,
+                    ..install::Options::default()
+                },
                 "cli",
                 &mut confirm,
             )?;

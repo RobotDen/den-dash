@@ -190,6 +190,12 @@ jobs:
         run: |
           # A real https fetch of a commit of this repository, which has no den-pack.toml: reaching that
           # message means the fetch, the TLS and the tree read all worked with no git program present.
+          # Only an outage seen from the runner itself skips this; if GitHub answers the runner, the
+          # check inside the image is strict, so a TLS or fetch regression still fails.
+          if ! curl -fsS -o /dev/null --max-time 20 https://github.com/RobotDen/den-dash/info/refs?service=git-upload-pack; then
+            echo "::warning title=pack install check skipped::GitHub was unreachable from the runner"
+            exit 0
+          fi
           out=$(docker run --rm den-dash:ci pack install https://github.com/RobotDen/den-dash \
             --commit b9bbc7434b0fd5e7d24a00d72ff8756f3eef61f2 --yes 2>&1 || true)
           echo "$out"

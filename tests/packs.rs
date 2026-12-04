@@ -363,6 +363,59 @@ fn refuses_unsafe_or_invalid_pack_contents() {
     }
 }
 
+/// Text that doesn't compress much: pseudo-random hex (about half a byte of entropy per character).
+fn noise(bytes: usize) -> String {
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    (0..bytes)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            char::from_digit((x & 0xf) as u32, 16).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn a_fetch_larger_than_the_download_cap_is_refused_and_leaves_nothing() {
+    let e = env();
+    // A valid pack, plus a large file the manifest never names: the cap is about what the fetch
+    // downloads, not only what the pack uses.
+    let big = noise(6 * 1024 * 1024);
+    let (url, shas) = repo(
+        &e.root,
+        &[&[
+            ("den-pack.toml", THEME_MANIFEST),
+            ("tokens.toml", &tokens("#101318")),
+            ("assets/noise.txt", &big),
+        ]],
+    );
+    let capped = Options {
+        max_download_bytes: 1024 * 1024,
+        ..local()
+    };
+    let err = install::install(
+        &e.store,
+        &e.packs,
+        &url,
+        &shas[0],
+        false,
+        &capped,
+        "test",
+        &mut |_, _| true,
+    )
+    .unwrap_err();
+    assert!(err.contains("larger than 1048576 bytes"), "{err}");
+    assert!(e.store.installed_packs().unwrap().is_empty());
+    let leftovers: Vec<_> = std::fs::read_dir(&e.packs)
+        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    assert!(leftovers.is_empty(), "scratch left behind: {leftovers:?}");
+
+    // The same repository installs under the default cap, so the cap is what refused it.
+    install(&e, &url, &shas[0], false).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn refuses_a_symbolic_link_in_place_of_a_file() {

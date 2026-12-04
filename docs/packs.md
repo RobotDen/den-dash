@@ -174,6 +174,8 @@ A pasted link is untrusted input, so an install is deliberately narrow:
   needed or used. The fetch uses a fresh bare repository that reads no user, system or environment configuration,
   sends no credentials, ignores proxy settings, asks for one commit at depth one, and has a time limit. Nothing is
   checked out, so no hooks, filters, submodules or symbolic links are involved.
+- **A download cap.** The fetch stops once it has downloaded more than 32 MiB (`--max-download-mb` or
+  `DEN_DASH_PACK_MAX_DOWNLOAD_MB` changes it) and stores nothing, as well as at its time limit.
 - **Public hosts only.** Den Dash resolves the host name itself and refuses it if any address it resolves to is not
   public: loopback, private, link-local, carrier-grade NAT, unique-local and other special ranges, including an
   address given directly in the URL. The connection goes to an address from that same answer, not to a fresh lookup.
@@ -186,7 +188,6 @@ A pasted link is untrusted input, so an install is deliberately narrow:
 
 Not yet covered:
 
-- a cap on how much the fetch itself may download, beyond the time limit;
 - installing from the browser, which waits for sign-in.
 
 Because no `git` program is involved, `den-dash pack install` works the same inside the container image, for example
