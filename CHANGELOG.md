@@ -7,6 +7,12 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- A `local_url` setting kind: the one way an integration reaches a service on the house network. Den Dash connects
+  to exactly the scheme, host and port the admin bound, follows no redirects off it, checks the address again before
+  every connection, and never contacts link-local, multicast, broadcast or unspecified addresses.
+
 ## [0.1.0-alpha.1] - 2026-12-04
 
 The first pre-release, so the installer, the image and the Helm chart can be tried and the signed release
