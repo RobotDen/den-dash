@@ -1,0 +1,225 @@
+//! The restore drill (D21), through the real binary: an install with the sample household, a
+//! binding with a secret, a safe-mode PIN, an admin session and a paired screen is exported, wiped
+//! and restored. Everything comes back but what must not leave the install, and the export file
+//! holds none of that either.
+
+use den_dash::capability::{Binding, Capability};
+use den_dash::store::{self, Store};
+use den_dash::{fixture, samples};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::process::Command;
+
+const SECRET: &str = "invented-api-key-7f3c";
+const PIN_PHC: &str = "$argon2id$v=19$m=19456,t=2,p=1$aW52ZW50ZWQ$aW52ZW50ZWQtcGluLWhhc2g";
+
+fn den_dash(args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_den-dash"))
+        .args(args)
+        .env("DEN_DASH_LOG", "warn")
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+/// What a restore must bring back: displays with their scenes, people, places and bindings.
+fn snapshot(dir: &Path) -> Value {
+    let s = Store::open(&dir.join(store::DB_FILE)).unwrap();
+    let displays: Vec<Value> = s
+        .displays()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            let v = serde_json::to_value(d).unwrap();
+            let id = v["id"].as_str().unwrap().to_string();
+            json!({ "summary": v, "view": serde_json::to_value(s.display(&id).unwrap()).unwrap() })
+        })
+        .collect();
+    json!({
+        "displays": displays,
+        "people": serde_json::to_value(s.people().unwrap()).unwrap(),
+        "places": serde_json::to_value(s.places().unwrap()).unwrap(),
+        "bindings": serde_json::to_value(s.bindings().unwrap()).unwrap(),
+    })
+}
+
+fn install(dir: &Path) {
+    let db = store::prepare_data_dir(dir).unwrap();
+    let s = Store::open(&db).unwrap();
+    s.install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    let mut settings = serde_json::Map::new();
+    settings.insert("address".into(), "http://photos.example:2283".into());
+    settings.insert("api_key".into(), SECRET.into());
+    s.save_binding(
+        &Binding {
+            id: "family-photos".into(),
+            capability: Capability::Photos,
+            provider: "immich/photos".into(),
+            label: "Family photos".into(),
+            settings,
+            is_default: false,
+            secret_keys: vec!["api_key".into()],
+        },
+        "test",
+    )
+    .unwrap();
+    assert!(
+        s.set_display_pin("kitchen-panel", Some(PIN_PHC), "test")
+            .unwrap()
+    );
+    s.add_admin_session("invented-session-token", 3600).unwrap();
+    drop(s);
+    // A paired screen, as pairing leaves it.
+    let c = rusqlite::Connection::open(&db).unwrap();
+    c.execute(
+        "INSERT INTO display_devices (token_hash, display, paired_at) VALUES ('invented-device-hash', 'kitchen-panel', 1)",
+        [],
+    )
+    .unwrap();
+    // An installed pack's files.
+    let pack = dir.join("packs").join("invented-pack");
+    std::fs::create_dir_all(pack.join("cards")).unwrap();
+    std::fs::write(pack.join("den-pack.toml"), "id = \"invented-pack\"\n").unwrap();
+    std::fs::write(pack.join("cards/a.toml"), "[view]\n").unwrap();
+}
+
+#[test]
+fn export_wipe_restore_brings_back_everything_but_what_must_not_leave() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    install(&dir);
+    let before = snapshot(&dir);
+    let file = tmp.path().join("export.db");
+    let d = dir.to_str().unwrap();
+    let f = file.to_str().unwrap();
+
+    let (ok, out) = den_dash(&["--data-dir", d, "export", "--to", f]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("binding family-photos: enter api_key again"),
+        "{out}"
+    );
+    assert!(
+        out.contains("display kitchen-panel: set its safe-mode PIN again"),
+        "{out}"
+    );
+    assert!(out.contains("1 paired screen must pair again"), "{out}");
+    // Nothing secret in the file, not even in its free pages.
+    let bytes = std::fs::read(&file).unwrap();
+    let has = |needle: &str| bytes.windows(needle.len()).any(|w| w == needle.as_bytes());
+    assert!(
+        has("family-photos") && has("photos.example"),
+        "the search finds what is there"
+    );
+    for needle in [SECRET, PIN_PHC, "invented-device-hash"] {
+        assert!(
+            !bytes.windows(needle.len()).any(|w| w == needle.as_bytes()),
+            "{needle} is in the export"
+        );
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "the export is private to its owner");
+    }
+    // Not over an existing file.
+    let (ok, out) = den_dash(&["--data-dir", d, "export", "--to", f]);
+    assert!(!ok && out.contains("already exists"), "{out}");
+
+    // Wipe, then restore.
+    std::fs::remove_dir_all(&dir).unwrap();
+    let (ok, out) = den_dash(&["--data-dir", d, "restore", f]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("To do now:") && out.contains("api_key"),
+        "{out}"
+    );
+
+    let mut want = before.clone();
+    for b in want["bindings"].as_array_mut().unwrap() {
+        if b["id"] == "family-photos" {
+            b["settings"].as_object_mut().unwrap().remove("api_key");
+        }
+    }
+    let after = snapshot(&dir);
+    assert_eq!(after["people"], want["people"]);
+    assert_eq!(after["places"], want["places"]);
+    assert_eq!(after["bindings"], want["bindings"]);
+    // Displays come back, but without the PIN and with no paired screen.
+    let s = Store::open(&dir.join(store::DB_FILE)).unwrap();
+    assert_eq!(s.display_pin("kitchen-panel").unwrap(), None);
+    assert_eq!(s.paired_devices("kitchen-panel").unwrap(), 0);
+    let strip = |v: &Value| {
+        let mut v = v.clone();
+        for d in v.as_array_mut().unwrap() {
+            for k in ["summary", "view"] {
+                if let Some(o) = d[k].as_object_mut() {
+                    o.remove("paired");
+                    o.remove("has_pin");
+                }
+            }
+        }
+        v
+    };
+    assert_eq!(strip(&after["displays"]), strip(&want["displays"]));
+    // The pack files.
+    let pack = dir.join("packs").join("invented-pack");
+    assert_eq!(
+        std::fs::read_to_string(pack.join("cards/a.toml")).unwrap(),
+        "[view]\n"
+    );
+
+    // A restore never lands on an install.
+    let (ok, out) = den_dash(&["--data-dir", d, "restore", f]);
+    assert!(!ok && out.contains("already holds an install"), "{out}");
+}
+
+#[test]
+fn an_export_from_a_newer_den_dash_is_refused_and_nothing_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    install(&dir);
+    let file = tmp.path().join("export.db");
+    let (ok, out) = den_dash(&[
+        "--data-dir",
+        dir.to_str().unwrap(),
+        "export",
+        "--to",
+        file.to_str().unwrap(),
+    ]);
+    assert!(ok, "{out}");
+    let c = rusqlite::Connection::open(&file).unwrap();
+    c.pragma_update(None, "user_version", store::schema_version() + 1)
+        .unwrap();
+    drop(c);
+
+    let empty = tmp.path().join("empty");
+    let (ok, out) = den_dash(&[
+        "--data-dir",
+        empty.to_str().unwrap(),
+        "restore",
+        file.to_str().unwrap(),
+    ]);
+    assert!(!ok && out.contains("newer than this build"), "{out}");
+    assert!(!empty.join(store::DB_FILE).exists());
+
+    // And a file that isn't an export at all.
+    let junk = tmp.path().join("junk.db");
+    std::fs::write(&junk, b"not a database").unwrap();
+    let (ok, out) = den_dash(&[
+        "--data-dir",
+        empty.to_str().unwrap(),
+        "restore",
+        junk.to_str().unwrap(),
+    ]);
+    assert!(!ok && out.contains("not a Den Dash export"), "{out}");
+}
