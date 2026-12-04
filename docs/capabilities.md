@@ -23,7 +23,7 @@ them before a card sees it: unknown fields, duplicate ids, bad times and out-of-
 | `calendar` | `calendars` and `events` (start and end: a time, or a date when all day) | none |
 | `photos` | `albums` and `photos` (caption, taken at, size, a portal address) | none |
 | `media_player` | `players` (state, title, artist, album, art, volume) | `play`, `pause`, `next`, `previous`, `set_volume` |
-| `status` | `groups` (a cluster, the hardware, the agents, the running jobs) and `items`, each in a group with a state (`ok`, `warning`, `failing`, `running`, `idle` or `unknown`), a one-line detail, since when, and progress 0 to 100 | none (read-only) |
+| `status` | `groups` (a cluster, the hardware, the agents, the running jobs) and `items`, each in a group with a state (`ok`, `warning`, `failing`, `running`, `idle`, `offline` or `unknown`), a one-line detail, since when, and progress 0 to 100 | none (read-only) |
 
 - Times are RFC 3339 with an offset; dates are `YYYY-MM-DD`.
 - Images are addresses on the portal itself (`/…`). A capability never makes the page load something from elsewhere.

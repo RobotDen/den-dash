@@ -317,12 +317,18 @@ async fn the_capabilities_api_lists_interfaces_actions_and_providers() {
         .find(|a| a["name"] == "remove_item")
         .unwrap();
     assert_eq!(remove["sensitive"], true);
+    // Every capability has its sample provider: the lab for status lists, the household for the rest.
     assert!(caps.iter().all(|c| {
+        let sample = if c["id"] == "status" {
+            "sample-data/lab"
+        } else {
+            "sample-data/household"
+        };
         c["providers"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p["id"] == "sample-data/household" || p["id"] == "sample-data/lab")
+            .any(|p| p["id"] == sample)
     }));
 }
 

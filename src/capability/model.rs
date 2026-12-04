@@ -609,6 +609,8 @@ pub enum StatusState {
     Failing,
     Running,
     Idle,
+    /// Not reachable: a machine that is down, an agent that stopped reporting.
+    Offline,
     Unknown,
 }
 
@@ -740,7 +742,8 @@ mod tests {
             Data::parse(
                 Capability::Status,
                 json!({ "groups": group, "items": [{ "id": "a", "name": "A", "group": "machines", "state": "running",
-                        "detail": "training run 3 of 5", "since": "2026-12-04T03:00:00Z", "progress": 60 }] })
+                        "detail": "training run 3 of 5", "since": "2026-12-04T03:00:00Z", "progress": 60 },
+                      { "id": "b", "name": "B", "group": "machines", "state": "offline" }] })
             )
             .is_ok()
         );
