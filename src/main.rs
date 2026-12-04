@@ -31,6 +31,12 @@ struct Args {
     #[arg(long, env = "DEN_DASH_FIXTURE")]
     fixture: Option<String>,
 
+    /// Write the first-run setup code to this file (created private to this user) instead of
+    /// printing it, and remove the file once setup is done. For a service whose output goes to a
+    /// log others may read, such as the system journal. The one-line installer sets it.
+    #[arg(long, env = "DEN_DASH_SETUP_CODE_FILE")]
+    setup_code_file: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -50,14 +56,15 @@ enum Cmd {
     /// installed packs. Secrets, PINs and paired screens are left out (they are entered and paired
     /// again after a restore). Safe while Den Dash is running.
     Export {
-        /// The file to write; it must not exist. Default: den-dash-export-<date>-<time>.db here.
+        /// The file to write; it must not exist. `-` writes it to standard output. Default:
+        /// den-dash-export-<date>-<time>.db here.
         #[arg(long)]
         to: Option<PathBuf>,
     },
     /// Restore an export into an empty data directory (stop Den Dash first). Prints what to enter
     /// or do again.
     Restore {
-        /// The export file.
+        /// The export file; `-` reads it from standard input.
         file: PathBuf,
     },
 }
@@ -182,11 +189,26 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             None => {
                 let code = web::new_setup_code();
-                // Printed, never stored: whoever can read this process's output can set it up.
-                println!(
-                    "Den Dash is not set up yet. Open http://{}/setup and enter the setup code: {code}",
-                    args.listen
-                );
+                match &args.setup_code_file {
+                    // Into a file only this user (and root) can read, not into the output: a
+                    // service's output may land in a log that others can read.
+                    Some(path) => {
+                        write_private(path, &format!("{code}\n")).map_err(|e| {
+                            format!("writing the setup code to {}: {e}", path.display())
+                        })?;
+                        println!(
+                            "Den Dash is not set up yet. Open http://{}/setup and enter the setup code \
+                             from {} (on the one-line install: sudo den-dash-admin setup-code)",
+                            args.listen,
+                            path.display()
+                        );
+                    }
+                    // Printed, never stored: whoever can read this process's output can set it up.
+                    None => println!(
+                        "Den Dash is not set up yet. Open http://{}/setup and enter the setup code: {code}",
+                        args.listen
+                    ),
+                }
                 setup_code = Some(code);
             }
         }
@@ -212,6 +234,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             std::sync::Arc::new(den_dash::integration_host::Integrations::inert())
         }
     };
+    let waiting = setup_code.is_some();
     let state = web::AppState::with_integrations(
         store,
         setup_code,
@@ -219,6 +242,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(den_dash::intent::Providers::new(integrations.clone())),
         integrations,
     );
+    if let Some(path) = &args.setup_code_file {
+        if waiting {
+            state.keep_setup_code_in(path.clone());
+        } else {
+            // Set up already: an old code is no use to anyone.
+            let _ = std::fs::remove_file(path);
+        }
+    }
     {
         let state = state.clone();
         tokio::spawn(async move {
@@ -250,7 +281,54 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 type CliResult = Result<(), Box<dyn std::error::Error>>;
 
+/// Write `text` to a new file only this user can read (replacing one that is there).
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(path);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)?.write_all(text.as_bytes())
+}
+
+/// A private scratch file for a stream (`-`), in the temporary directory.
+fn scratch_file(what: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    std::env::temp_dir().join(format!("den-dash-{what}-{}-{nanos}.db", std::process::id()))
+}
+
 fn export_cmd(data_dir: &Path, to: Option<PathBuf>) -> CliResult {
+    if to.as_deref() == Some(Path::new("-")) {
+        // To standard output: written to a private scratch file first, then copied out, so
+        // the stream is a whole export or nothing. What it says goes to standard error.
+        let tmp = scratch_file("export");
+        let result = den_dash::ops::export(data_dir, &tmp).and_then(|e| {
+            let mut f = std::fs::File::open(&tmp).map_err(|e| e.to_string())?;
+            let mut out = std::io::stdout().lock();
+            std::io::copy(&mut f, &mut out)
+                .and_then(|_| out.flush())
+                .map_err(|e| format!("writing the export: {e}"))?;
+            Ok(e)
+        });
+        let _ = std::fs::remove_file(&tmp);
+        let e = result?;
+        eprintln!(
+            "Exported (data version {}, {} pack file{}).",
+            e.schema,
+            e.pack_files,
+            if e.pack_files == 1 { "" } else { "s" }
+        );
+        for l in e.left_out.to_do() {
+            eprintln!("  left out: {l}");
+        }
+        return Ok(());
+    }
     let to = to.unwrap_or_else(|| {
         let now = time::OffsetDateTime::now_utc();
         let stamp = now
@@ -276,6 +354,27 @@ fn export_cmd(data_dir: &Path, to: Option<PathBuf>) -> CliResult {
 }
 
 fn restore_cmd(file: &Path, data_dir: &Path) -> CliResult {
+    if file == Path::new("-") {
+        // From standard input: kept in a private scratch file, then restored like a file.
+        let tmp = scratch_file("restore");
+        let result = write_private(&tmp, "")
+            .and_then(|_| {
+                let mut out = std::fs::OpenOptions::new().write(true).open(&tmp)?;
+                std::io::copy(&mut std::io::stdin().lock(), &mut out)?;
+                out.sync_all()
+            })
+            .map_err(|e| format!("reading the export from standard input: {e}"))
+            .and_then(|_| den_dash::ops::restore(&tmp, data_dir));
+        let _ = std::fs::remove_file(&tmp);
+        let r = result?;
+        println!(
+            "Restored the export (from Den Dash {}) into {}.",
+            r.from,
+            data_dir.display()
+        );
+        left_out(&r.left_out.to_do(), "To do now:");
+        return Ok(());
+    }
     let r = den_dash::ops::restore(file, data_dir)?;
     println!(
         "Restored {} (exported by Den Dash {}) into {}.",
