@@ -100,6 +100,28 @@ pub struct Connection {
     /// How the host signs in, before the component hears of the connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<ConnectionAuth>,
+    /// The frames the component may send when it hears from the service (open, message, closed),
+    /// as patterns: a frame must be a JSON object whose fields equal every field of one pattern,
+    /// like `{ type = "call_service", domain = "todo", service = "get_items" }`. Anything else is
+    /// refused. Empty, nothing may be sent on an event. Frames that carry out an intent (op
+    /// `act`) are not held to these: they only follow an intent that passed its grants (D44).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_events: Vec<BTreeMap<String, String>>,
+}
+
+/// The most `on_events` patterns a connection may declare.
+pub const MAX_EVENT_PATTERNS: usize = 32;
+
+/// Whether a frame a component sends on an event matches one of the declared patterns.
+pub fn frame_allowed(frame: &str, patterns: &[BTreeMap<String, String>]) -> bool {
+    let Ok(serde_json::Value::Object(f)) = serde_json::from_str::<serde_json::Value>(frame) else {
+        return false;
+    };
+    patterns.iter().any(|p| {
+        !p.is_empty()
+            && p.iter()
+                .all(|(k, v)| f.get(k).and_then(serde_json::Value::as_str) == Some(v.as_str()))
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -460,6 +482,28 @@ impl IntegrationEntry {
                 ));
             }
         }
+        if c.on_events.len() > MAX_EVENT_PATTERNS {
+            return Err(format!(
+                "integration {id}: connection on_events has more than {MAX_EVENT_PATTERNS} patterns"
+            ));
+        }
+        for p in &c.on_events {
+            let ok = !p.is_empty()
+                && p.len() <= 8
+                && p.iter().all(|(k, v)| {
+                    !k.is_empty()
+                        && k.len() <= 64
+                        && k.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                        && !v.is_empty()
+                        && v.len() <= 128
+                        && !v.contains(char::is_control)
+                });
+            if !ok {
+                return Err(format!(
+                    "integration {id}: each connection on_events pattern is 1 to 8 fields of plain names and text"
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -620,6 +664,46 @@ mod tests {
     }
 
     #[test]
+    fn event_frames_must_match_a_declared_pattern_exactly() {
+        let p = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let allowed = [
+            p(&[("type", "get_states")]),
+            p(&[
+                ("type", "call_service"),
+                ("domain", "todo"),
+                ("service", "get_items"),
+            ]),
+        ];
+        let ok = |f: &str| frame_allowed(f, &allowed);
+        assert!(ok(r#"{"id":1,"type":"get_states"}"#));
+        assert!(ok(
+            r#"{"id":2,"type":"call_service","domain":"todo","service":"get_items","target":{}}"#
+        ));
+        // Another service, a missing field, another type, not an object, not JSON: refused.
+        assert!(!ok(
+            r#"{"type":"call_service","domain":"lock","service":"unlock"}"#
+        ));
+        assert!(!ok(r#"{"type":"call_service","domain":"todo"}"#));
+        assert!(!ok(
+            r#"{"type":"call_service","domain":"todo","service":"remove_item"}"#
+        ));
+        assert!(!ok(r#"{"type":1}"#));
+        assert!(!ok(r#"["get_states"]"#));
+        assert!(!ok("get_states"));
+        // No patterns: nothing at all; an empty pattern matches nothing either.
+        assert!(!frame_allowed(r#"{"type":"get_states"}"#, &[]));
+        assert!(!frame_allowed(
+            r#"{"type":"get_states"}"#,
+            &[BTreeMap::new()]
+        ));
+    }
+
+    #[test]
     fn a_connection_names_a_local_address_and_signs_in_with_a_secret() {
         let comp = |conn: &str| {
             format!(
@@ -675,6 +759,14 @@ mod tests {
             (
                 "connection = { kind = \"tcp\", setting = \"address\" }",
                 "unknown variant",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", on_events = [{}] }",
+                "on_events",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", on_events = [{ \"bad key\" = \"x\" }] }",
+                "on_events",
             ),
         ] {
             let e = entry(&comp(conn)).unwrap_err();

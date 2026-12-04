@@ -165,6 +165,26 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
   answers with the frames to send, or an `error`, which the request returns. While the connection is down, actions
   fail rather than wait.
 - An integration either polls or holds a connection, not both.
+- **What it may send on events.** The connection's `on_events` lists the frames a component may send when it hears
+  from the service (`open`, `message`, `closed`). Each entry is a pattern of exact string fields:
+
+  ```toml
+  on_events = [
+    { type = "get_states" },
+    { type = "call_service", domain = "todo", service = "get_items" },
+  ]
+  ```
+
+  - **Matching.** A frame passes only if it is a JSON object whose fields equal every field of one pattern. Anything
+    else is refused: not sent, logged by its `type`, and reported on the binding's cards for as long as the
+    connection lasts.
+  - **Limits.** With no `on_events`, nothing may be sent on an event. At most 32 patterns of up to 8 fields each.
+  - **Actions are separate.** Frames that carry out an action (op `act`) are not held to `on_events`. They only follow
+    an intent that passed its grants, and a sensitive one only after an adult confirmed it (D44). So a component
+    can't make a service call that changes anything without an intent.
+- **Built-in packs only, for now (a hard gate).** Only built-in packs may run connection components. Nothing may let
+  an installed pack's connection component load (an installer permission screen, D6, or anything else) without the
+  `on_events` gate above. Any change that loosens it must keep that gate, and say so.
 
 The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistant](home-assistant.md)).
 

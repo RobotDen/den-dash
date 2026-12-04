@@ -453,6 +453,12 @@ impl Registry {
         Self::new(packs, theme)
     }
 
+    /// A registry of exactly these packs, with the default theme: for tools and tests that need
+    /// a pack the binary doesn't ship.
+    pub fn from_packs(packs: Vec<Pack>) -> Self {
+        Self::new(packs, None)
+    }
+
     fn new(packs: Vec<Pack>, theme: Option<&str>) -> Self {
         let packs: BTreeMap<String, Pack> = packs
             .into_iter()

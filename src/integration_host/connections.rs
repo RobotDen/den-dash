@@ -24,7 +24,7 @@ use crate::egress::{self, LocalEndpoint, Resolve};
 use crate::integration_socket::{
     self as socket, BoxStream, Dial, Event, Handler, Reply, Spec, Timing,
 };
-use crate::pack::integration::{Connection, SECRET_PLACEHOLDER};
+use crate::pack::integration::{Connection, SECRET_PLACEHOLDER, frame_allowed};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::future::Future;
@@ -57,6 +57,10 @@ pub(super) struct Shared {
     /// The settings the component sees (no secrets).
     settings: Value,
     provides: Vec<Capability>,
+    /// The binding's provider, for the log.
+    provider: String,
+    /// What the component may send when it hears from the service (the manifest's `on_events`).
+    on_events: Vec<std::collections::BTreeMap<String, String>>,
     /// One component call at a time, so each sees the state the last one left.
     calls: Mutex<()>,
     inner: Mutex<Inner>,
@@ -68,6 +72,9 @@ struct Inner {
     data: HashMap<Capability, Data>,
     updated: Option<String>,
     error: Option<String>,
+    /// Set once the component tried to send something its manifest doesn't allow; it stays for
+    /// the life of the connection, so a card keeps saying so.
+    refused: Option<String>,
     open: bool,
 }
 
@@ -78,6 +85,7 @@ impl Socket {
         runtime: Arc<Runtime>,
         loaded: Arc<component::Loaded>,
         conn: &Connection,
+        provider: &str,
         provides: Vec<Capability>,
         settings: &serde_json::Map<String, Value>,
         visible: Value,
@@ -89,6 +97,8 @@ impl Socket {
             loaded,
             settings: visible,
             provides,
+            provider: provider.to_string(),
+            on_events: conn.on_events.clone(),
             calls: Mutex::default(),
             inner: Mutex::default(),
         });
@@ -130,13 +140,17 @@ impl Socket {
         };
         let inner = shared.lock();
         let data = inner.data.get(&cap).cloned();
-        let error = inner.error.clone().or_else(|| match (inner.open, &data) {
-            (false, _) if self.connection.is_some() => {
-                Some("not connected to the service right now".into())
-            }
-            (true, None) => Some("connected; no data yet".into()),
-            _ => None,
-        });
+        let error = inner
+            .error
+            .clone()
+            .or_else(|| inner.refused.clone())
+            .or_else(|| match (inner.open, &data) {
+                (false, _) if self.connection.is_some() => {
+                    Some("not connected to the service right now".into())
+                }
+                (true, None) => Some("connected; no data yet".into()),
+                _ => None,
+            });
         Read {
             data,
             updated: inner.updated.clone(),
@@ -281,11 +295,47 @@ impl Handler for ComponentHandler {
                 .error
                 .get_or_insert_with(|| "the integration stopped the connection".into());
         }
+        // Only what the manifest lets it send on an event: a component can't make a service call
+        // here that no intent asked for.
+        let mut send = Vec::with_capacity(out.send.len());
+        let mut refused = 0usize;
+        for frame in out.send {
+            if frame_allowed(&frame, &self.0.on_events) {
+                send.push(frame);
+            } else {
+                refused += 1;
+                tracing::warn!(
+                    "integration {}: refused a frame sent on an event ({}): not in its manifest's on_events",
+                    self.0.provider,
+                    frame_type(&frame)
+                );
+            }
+        }
+        if refused > 0 {
+            self.0.lock().refused = Some(format!(
+                "the integration tried to send {refused} message{} it isn't allowed to; not sent",
+                if refused == 1 { "" } else { "s" }
+            ));
+        }
         Reply {
-            send: out.send,
+            send,
             stop: out.stop,
         }
     }
+}
+
+/// A frame's `type` for the log, bounded and plain; never the frame itself, which can hold data.
+fn frame_type(frame: &str) -> String {
+    serde_json::from_str::<Value>(frame)
+        .ok()
+        .and_then(|v| v.get("type").and_then(Value::as_str).map(str::to_string))
+        .map(|t| {
+            t.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || "_/.-".contains(*c))
+                .take(64)
+                .collect()
+        })
+        .unwrap_or_else(|| "no type".into())
 }
 
 #[derive(Default)]
