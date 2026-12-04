@@ -27,6 +27,10 @@ if you trust everyone on it.
 curl -fsSL https://github.com/RobotDen/den-dash/releases/latest/download/install.sh | sh
 ```
 
+The script is plain POSIX `sh`, and the command runs it with `sh` (it never reads `$SHELL`), so it works the same
+whatever your login shell is: bash, zsh, fish or another. Keep the `| sh`; options go after `sh -s --`, as in the
+pre-release commands above.
+
 It needs `curl`. It downloads the binary for this machine over https only (redirects included), checks it against the release's `SHA256SUMS`, installs it as
 `/usr/local/bin/den-dash`, and registers a `den-dash` systemd service (with `sudo` when not run as root). The
 service runs as an unprivileged dynamic user and keeps its database in `/var/lib/den-dash`.
