@@ -22,12 +22,14 @@ cards = [
   { id = "photo", kind = "photo", x = 8, y = 4, w = 4, h = 2 },
 ]
 
+# The picture show keeps a strip of timers, so a timer that finishes while it shows still chimes.
 [[scenes]]
 id = "pictures"
 name = "Picture show"
-grid = { columns = 1, rows = 1 }
+grid = { columns = 12, rows = 6 }
 cards = [
-  { id = "show", kind = "photo", x = 0, y = 0, w = 1, h = 1, settings = { show = "slideshow" } },
+  { id = "show", kind = "photo", x = 0, y = 0, w = 12, h = 5, settings = { show = "slideshow" } },
+  { id = "show-timers", kind = "timers", x = 0, y = 5, w = 12, h = 1 },
 ]
 
 [[scenes]]

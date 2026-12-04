@@ -23,7 +23,8 @@ is not available.
 person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
 
 **A timer that is done chimes** once, on the screen, with a short tone the page makes itself (there is no sound file).
-Browsers only play sound after someone has touched the page, unless told otherwise: on a kiosk, start Chromium with
+Every scene of the day board shows the timers (the picture show as a strip), since a screen only hears the timers of
+the scene it shows. Browsers only play sound after someone has touched the page, unless told otherwise: on a kiosk, start Chromium with
 `--autoplay-policy=no-user-gesture-required`, and give the device a speaker or HDMI audio. Without sound, the timer
 still shows "done". Writing a template of your own is covered in [packs](packs.md#display-templates).
 
