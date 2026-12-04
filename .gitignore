@@ -3,3 +3,5 @@ __pycache__/
 /target/
 /den-dash-data/
 /ui/node_modules/
+# Build output of the first-party components (components/build.sh)
+/components/*/target

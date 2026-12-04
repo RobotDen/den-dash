@@ -33,6 +33,8 @@ pub struct AppState {
     registry: Mutex<Option<(i64, Arc<Registry>)>>,
     /// Carries out intents that may run (D44).
     pub executor: Box<dyn crate::intent::Executor>,
+    /// Runs component integrations and caches what they read.
+    pub integrations: Arc<crate::integration_host::Integrations>,
 }
 
 impl AppState {
@@ -62,12 +64,30 @@ impl AppState {
         packs_dir: Option<PathBuf>,
         executor: Box<dyn crate::intent::Executor>,
     ) -> Arc<Self> {
+        Self::with_integrations(
+            store,
+            setup_code,
+            packs_dir,
+            executor,
+            Arc::new(crate::integration_host::Integrations::inert()),
+        )
+    }
+
+    /// A server with everything given: the one `den-dash` runs, with integrations polling.
+    pub fn with_integrations(
+        store: Store,
+        setup_code: Option<String>,
+        packs_dir: Option<PathBuf>,
+        executor: Box<dyn crate::intent::Executor>,
+        integrations: Arc<crate::integration_host::Integrations>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             store,
             setup_code: Mutex::new(setup_code),
             packs_dir,
             registry: Mutex::new(None),
             executor,
+            integrations,
         })
     }
 
@@ -362,7 +382,14 @@ async fn display_page(
         )
             .into_response());
     };
-    let body = render_scene(&st.store, &reg, &d, &scene.id, &scene.layout)?;
+    let body = render_scene(
+        &st.store,
+        &reg,
+        &st.integrations,
+        &d,
+        &scene.id,
+        &scene.layout,
+    )?;
     Ok(ui::with_display_csp(
         Html(display_doc(&d.name, &body)).into_response(),
     ))
@@ -390,6 +417,7 @@ async fn theme_css(State(st): State<Arc<AppState>>) -> Result<Response, AppError
 fn render_scene(
     store: &Store,
     reg: &Registry,
+    ints: &crate::integration_host::Integrations,
     d: &DisplayView,
     scene_id: &str,
     layout: &Layout,
@@ -435,7 +463,7 @@ fn render_scene(
             y = card.y + 1,
             h = card.h,
         );
-        match card_view(store, reg, card)? {
+        match card_view(store, reg, ints, card)? {
             Some(view) => draw(&view, &mut out),
             None => out.push_str("<p class=\"v-text v-caption\">This card is not available.</p>"),
         }
@@ -450,6 +478,7 @@ fn render_scene(
 fn card_view(
     store: &Store,
     reg: &Registry,
+    ints: &crate::integration_host::Integrations,
     card: &fixture::Card,
 ) -> Result<Option<View>, StoreError> {
     let Some(c) = reg.card(&card.kind) else {
@@ -469,7 +498,7 @@ fn card_view(
             };
             serde_json::json!({ "list": list })
         }
-        DataSource::Capability(cap) => capability_data(store, reg, cap, &card.settings)?,
+        DataSource::Capability(cap) => capability_data(store, reg, ints, cap, &card.settings)?,
     };
     let data = pack::card_data(&card.id, &card.settings, extra);
     Ok(Some(c.template.render(&data)))
@@ -482,6 +511,7 @@ fn card_view(
 fn capability_data(
     store: &Store,
     reg: &Registry,
+    ints: &crate::integration_host::Integrations,
     cap: Capability,
     settings: &serde_json::Value,
 ) -> Result<serde_json::Value, StoreError> {
@@ -491,6 +521,7 @@ fn capability_data(
     };
     let (data, source) = match &binding {
         None => (serde_json::Value::Null, provider::source_json(None, None)),
+        Some(b) if is_component(reg, b) => live_data(ints, b),
         Some(b) => match provider::read(reg, b) {
             Ok(d) => (
                 serde_json::to_value(d).unwrap_or_default(),
@@ -509,6 +540,40 @@ fn capability_data(
     out.insert(cap.id().into(), data);
     out.insert("source".into(), source);
     Ok(serde_json::Value::Object(out))
+}
+
+fn is_component(reg: &Registry, b: &crate::capability::Binding) -> bool {
+    reg.integration(&b.provider)
+        .is_some_and(|i| i.entry.source == pack::IntegrationSource::Component)
+}
+
+/// A component binding's data comes from the integrations host's cache, never from a call made
+/// while the page waits. `source.updated` says when it was fetched; `source.stale` is true when
+/// the last poll failed and the card shows older data. Before the first poll, there is no data.
+fn live_data(
+    ints: &crate::integration_host::Integrations,
+    b: &crate::capability::Binding,
+) -> (serde_json::Value, serde_json::Value) {
+    let read = ints.read(b);
+    let data = read.as_ref().and_then(|r| r.data.as_ref());
+    let error = match (&read, data) {
+        (_, Some(_)) => None,
+        (Some(r), None) => Some(r.error.clone().unwrap_or_else(|| "no data yet".into())),
+        (None, None) => Some("not read yet".to_string()),
+    };
+    if let Some(e) = read.as_ref().and_then(|r| r.error.as_ref()) {
+        tracing::debug!("binding {}: {e}", b.id);
+    }
+    let mut source = provider::source_json(Some(b), error.as_deref());
+    if let Some(r) = &read {
+        source["updated"] = serde_json::json!(r.updated);
+        source["stale"] = serde_json::json!(data.is_some() && r.error.is_some());
+    }
+    (
+        data.map(|d| serde_json::to_value(d).unwrap_or_default())
+            .unwrap_or(serde_json::Value::Null),
+        source,
+    )
 }
 
 /// Draw a view tree as HTML. Every string is escaped; the class names come from this module only.
@@ -610,7 +675,7 @@ async fn api_scene(
     for c in &s.layout.cards {
         cards.push(serde_json::json!({
             "id": c.id, "kind": c.kind, "x": c.x, "y": c.y, "w": c.w, "h": c.h,
-            "view": card_view(&st.store, &reg, c)?,
+            "view": card_view(&st.store, &reg, &st.integrations, c)?,
         }));
     }
     Ok(Json(serde_json::json!({
@@ -780,9 +845,14 @@ mod tests {
         let reg = Registry::builtin_only();
 
         // No binding yet: the card shows its empty state, and nothing fails.
-        let v = card_view(&store, &reg, &agenda(serde_json::json!({})))
-            .unwrap()
-            .unwrap();
+        let v = card_view(
+            &store,
+            &reg,
+            &crate::integration_host::Integrations::inert(),
+            &agenda(serde_json::json!({})),
+        )
+        .unwrap()
+        .unwrap();
         assert!(
             texts(&v).contains("No calendar is connected"),
             "{}",
@@ -791,9 +861,14 @@ mod tests {
 
         // Bound to the sample data by default: the events come through, sorted by start.
         crate::settings::bind_samples(&store, "test").unwrap();
-        let v = card_view(&store, &reg, &agenda(serde_json::json!({ "max_items": 2 })))
-            .unwrap()
-            .unwrap();
+        let v = card_view(
+            &store,
+            &reg,
+            &crate::integration_host::Integrations::inert(),
+            &agenda(serde_json::json!({ "max_items": 2 })),
+        )
+        .unwrap()
+        .unwrap();
         let t = texts(&v);
         assert!(
             t.contains("Sample calendar") && t.contains("Swimming lesson"),
@@ -823,6 +898,7 @@ mod tests {
         let v = card_view(
             &store,
             &reg,
+            &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({ "binding": "school" })),
         )
         .unwrap()
@@ -832,6 +908,7 @@ mod tests {
         let v = card_view(
             &store,
             &reg,
+            &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({ "binding": "sample-weather" })),
         )
         .unwrap()
@@ -853,9 +930,14 @@ mod tests {
                 "test",
             )
             .unwrap();
-        let v = card_view(&store, &reg, &agenda(serde_json::json!({})))
-            .unwrap()
-            .unwrap();
+        let v = card_view(
+            &store,
+            &reg,
+            &crate::integration_host::Integrations::inert(),
+            &agenda(serde_json::json!({})),
+        )
+        .unwrap()
+        .unwrap();
         assert!(texts(&v).contains("No calendar is connected"));
     }
 

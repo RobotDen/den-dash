@@ -3,9 +3,10 @@
 //! (D14, [`integration`]). Nothing in a pack runs: the portal reads its files and checks every one
 //! of them before using it.
 //!
-//! First-party packs use the same format and the same checks as everyone else's (D1). Three ship
+//! First-party packs use the same format and the same checks as everyone else's (D1). Four ship
 //! inside the binary, from `packs/` in this repository: `basic-cards` (a clock and a static list),
-//! `sample-theme`, and `sample-data` (the invented sample household's data for every capability).
+//! `sample-theme`, `sample-data` (the invented sample household's data for every capability) and
+//! `ical` (calendars from iCal feeds, a component integration).
 //! Others are installed from a Git URL pinned to a commit ([`install`]).
 
 pub mod install;
@@ -340,7 +341,26 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
         "sample-data",
         ["den-pack.toml", "data/household.toml", "data/lab.toml"]
     ),
+    builtin_pack!("ical", ["den-pack.toml"]),
 ];
+
+/// The prebuilt components inside the binary: (pack id, path, bytes). Each is built from
+/// `components/` in this repository by `components/build.sh`, and CI checks that the bytes are
+/// what the source builds to and what the manifest pins (D5).
+const BUILTIN_COMPONENTS: &[(&str, &str, &[u8])] = &[(
+    "ical",
+    "ical.wasm",
+    include_bytes!("../../packs/ical/ical.wasm"),
+)];
+
+/// A component's bytes, for a built-in pack. Components in installed packs are not run yet: they
+/// arrive with the installer's permission screen (D6).
+pub fn builtin_component(pack: &str, path: &str) -> Option<&'static [u8]> {
+    BUILTIN_COMPONENTS
+        .iter()
+        .find(|(p, f, _)| *p == pack && *f == path)
+        .map(|(_, _, b)| *b)
+}
 
 /// The ids of the packs inside the binary; an installed pack can't take one of these ids.
 pub fn builtin_ids() -> Vec<&'static str> {
@@ -582,7 +602,7 @@ mod tests {
     #[test]
     fn an_installed_pack_may_bring_data_integrations_but_nothing_that_runs_yet() {
         let component = format!(
-            "{HEAD}[[integrations]]\nid = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"component\"\ncomponent = \"hub.wasm\"\nhosts = [\"hub.example\"]\n"
+            "{HEAD}[[integrations]]\nid = \"hub\"\nname = \"Hub\"\nprovides = [\"lights\"]\nsource = \"component\"\ncomponent = \"hub.wasm\"\ncomponent_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\nhosts = [\"hub.example\"]\n"
         );
         let e = load_git(&[("den-pack.toml", &component)]).unwrap_err();
         assert!(e.contains("not supported yet"), "{e}");

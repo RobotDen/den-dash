@@ -1,0 +1,36 @@
+format = "den-dash/pack@0"
+id = "ical"
+name = "iCal calendars"
+version = "0.1.0"
+description = "Calendars from iCal feed addresses: Google Calendar, Nextcloud, Outlook and most calendar apps publish one."
+license = "Apache-2.0"
+
+# A component integration (D3): the portal fetches the feeds; the component, built from
+# components/ical in this repository, turns them into calendar data in its sandbox.
+[[integrations]]
+id = "feeds"
+name = "iCal feeds"
+provides = ["calendar"]
+source = "component"
+component = "ical.wasm"
+component_sha256 = "84cec3f2305eba8cce2931a8f2639b5290fcfe1a2a81b71661d94637f9e56655"
+poll = { settings = ["feeds"], every_secs = 900 }
+
+[[integrations.settings]]
+key = "feeds"
+label = "Feed addresses"
+kind = "secret"
+required = true
+help = "One or more iCal addresses (https://...), separated by spaces. Kept secret: a calendar's private address works like a password."
+
+[[integrations.settings]]
+key = "time_zone"
+label = "Time zone"
+kind = "text"
+help = "The household's time zone, like Europe/Berlin (UTC if empty). Times are shown in it."
+
+[[integrations.settings]]
+key = "days"
+label = "Days ahead"
+kind = "number"
+help = "How many days of events to show, from today: 1 to 366 (30 if empty)."

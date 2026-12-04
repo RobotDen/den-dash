@@ -72,6 +72,20 @@ async fn server() -> (u16, Arc<AtomicUsize>) {
             "/to-relative",
             get(|| async { redirect("next?token=invented-token") }),
         )
+        .route(
+            "/auth",
+            get(|h: axum::http::HeaderMap| async move {
+                h.get("x-token")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("none")
+                    .to_string()
+            }),
+        )
+        .route(
+            "/to-other-auth",
+            get(|| async { redirect("http://also-approved.example:PORT/auth") }),
+        )
+        .route("/to-same-auth", get(|| async { redirect("/auth") }))
         .route("/big", get(|| async { "x".repeat(2 * 1024 * 1024) }))
         .route(
             "/secret",
@@ -575,4 +589,20 @@ async fn refused_public_urls_never_show_userinfo_path_or_query() {
             "{url}: {text}"
         );
     }
+}
+
+#[tokio::test]
+async fn extra_headers_stay_with_the_host_they_were_meant_for() {
+    let (port, _) = server().await;
+    let token = [("x-token".to_string(), "sample-token".to_string())];
+    let mut got = Vec::new();
+    for path in ["/auth", "/to-same-auth", "/to-other-auth"] {
+        let url = format!("http://approved.example:{port}{path}");
+        let res = egress::get_with(&policy(), local_dns(), &url, &token)
+            .await
+            .unwrap();
+        got.push(String::from_utf8_lossy(&res.body).to_string());
+    }
+    // Redirected to another approved host, the token is not sent there.
+    assert_eq!(got, ["sample-token", "sample-token", "none"]);
 }

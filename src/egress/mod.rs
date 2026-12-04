@@ -160,7 +160,18 @@ pub async fn get(
     resolver: Arc<dyn Resolve>,
     url: &str,
 ) -> Result<Response, Refused> {
-    tokio::time::timeout(policy.timeout, follow(policy, resolver, url))
+    get_with(policy, resolver, url, &[]).await
+}
+
+/// `GET` a URL under the policy, with extra request headers (a token, say). The headers go only
+/// to the host the request started at: a redirect to any other approved host drops them.
+pub async fn get_with(
+    policy: &Policy,
+    resolver: Arc<dyn Resolve>,
+    url: &str,
+    headers: &[(String, String)],
+) -> Result<Response, Refused> {
+    tokio::time::timeout(policy.timeout, follow(policy, resolver, url, headers))
         .await
         .unwrap_or(Err(Refused::Timeout))
 }
@@ -169,12 +180,28 @@ async fn follow(
     policy: &Policy,
     resolver: Arc<dyn Resolve>,
     url: &str,
+    headers: &[(String, String)],
 ) -> Result<Response, Refused> {
+    // Parsed once; a header that isn't valid is refused without echoing it (it may be a token).
+    let mut parsed = Vec::with_capacity(headers.len());
+    for (k, v) in headers {
+        let name = hyper::header::HeaderName::from_bytes(k.as_bytes())
+            .map_err(|_| Refused::Connection("a request header name is not valid".into()))?;
+        let value = hyper::header::HeaderValue::from_str(v)
+            .map_err(|_| Refused::Connection("a request header value is not valid".into()))?;
+        parsed.push((name, value));
+    }
     let mut url = url.to_string();
+    // Headers stay with the exact origin they were given for: scheme, host and port.
+    let mut first_origin: Option<(bool, String, u16)> = None;
     for _ in 0..=policy.max_redirects {
         let target = Target::check(policy, &url)?;
+        let here = (target.https, target.hostname.clone(), target.port);
+        let first_origin = first_origin.get_or_insert_with(|| here.clone());
+        let extra: &[(hyper::header::HeaderName, hyper::header::HeaderValue)] =
+            if *first_origin == here { &parsed } else { &[] };
         let addr = vet(policy, resolver.clone(), &target).await?;
-        let (status, location, body) = fetch(policy.max_body, &target, addr, &[]).await?;
+        let (status, location, body) = fetch(policy.max_body, &target, addr, extra).await?;
         match location {
             Some(next) if (300..400).contains(&status) => url = target.join(&next)?,
             _ => {

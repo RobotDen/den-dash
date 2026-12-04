@@ -81,12 +81,55 @@ kind = "secret"
 | `source` | Where the data comes from | Status |
 |---|---|---|
 | `static` | A TOML file in the pack with one table per capability it provides, exactly those, each in its shape. Nothing runs. | Works now. Installable from a Git URL like any pack. |
-| `component` | A WebAssembly component (`component = "….wasm"`) that may reach only the exact host names in `hosts` (its permission list, D4). | Checked in manifests. Installs and runs with the Home Assistant step. |
+| `component` | A WebAssembly component (`component = "….wasm"`, pinned by `component_sha256`) run in the sandbox. The host fetches for it (see [component integrations](#component-integrations)). | Runs for the built-in packs (`ical`). Components in installed packs come with the installer's permission screen (D6). |
 | `connector` | A program outside the portal that sends data with a token. | Checked in manifests. Comes with the API for it. |
 
 A provider's id is `pack-id/integration-id`. The built-in `sample-data` pack's `household` integration provides every
 capability but `status` with the invented sample household's data, and its `lab` integration provides `status` with
 the invented sample lab's machines, agents and jobs. An install started from a sample is bound to them from the start.
+The built-in `ical` pack's `feeds` integration provides calendars from iCal addresses ([iCal](ical.md)).
+
+## Component integrations
+
+A component integration runs in the WebAssembly sandbox with no network, files or secrets (D29). **The host does the
+fetching for it**, so what it may reach is decided by the admin's binding, not by the component:
+
+```toml
+[[integrations]]
+id = "feeds"
+name = "iCal feeds"
+provides = ["calendar"]
+source = "component"
+component = "ical.wasm"
+component_sha256 = "…"                              # D5: the host refuses other bytes
+poll = { settings = ["feeds"], every_secs = 900 }    # what the host fetches, and how often (at least 60 s)
+expose_secrets = []                                  # secrets the component may see (none by default)
+auth = { setting = "token", header = "Authorization", prefix = "Bearer " }   # optional: added by the host
+```
+
+- **Fetching.** Each setting `poll` names holds one or more `https://` addresses with host names, separated by spaces
+  (at most 10). Every fetch goes through the egress layer: https only, **that address's own host and nothing else**
+  (a redirect off it is refused), public addresses only (every resolved address is checked, in every spelling), at
+  most 8 MiB, within 20 seconds. An `auth` header goes only to the host the request started at.
+- **Addresses can be secrets.** A calendar's private address works like a password, so a polled setting can be
+  `kind = "secret"`. Addresses are never logged, shown or passed to the component's error messages: a failure says
+  which setting and position failed ("feed 2: HTTP 404"), and why, in fixed words.
+- **The call.** The host calls the component's `render(input: string) -> string` with JSON:
+  `{ "op": "fetched", "now", "settings", "state", "responses": [{ "setting", "index", "status", "body" } | { "setting", "index", "error" }] }`.
+  `settings` leaves out every secret unless `expose_secrets` names it. The component answers
+  `{ "data": { "<capability>": … }, "state": …, "error": … }`, each part optional; `state` (up to 256 KiB) comes back
+  on the next call.
+- **Checked, then cached.** `data` is checked against the capability's shape, like a static pack's, and cached per
+  binding. Cards read the cache and never wait on the sandbox. A poll that fails keeps the last good data; the card
+  then sees `source.stale = true` and `source.updated` (when the data was fetched). Before the first poll, a card
+  shows its empty state.
+- **Limits per call:** 5 seconds, 256 MiB of memory, 4 MiB of answer, and the component host's other limits (D30). The
+  component is compiled once, in a separate process, and cached under its hash (D28).
+- **Prebuilt (D5).** First-party components are built from `components/` in this repository by
+  `components/build.sh`, with the compiler version pinned and paths remapped, and CI checks that each committed `.wasm`
+  is byte for byte what its source builds to and what its manifest pins.
+
+Integrations that keep a connection open (Home Assistant), and actions through a component, extend this same host.
 
 ## Binding, on the settings page
 

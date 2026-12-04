@@ -68,6 +68,33 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --locked --all-targets
 
+  # First-party components ship prebuilt (D5). Rebuild each with its pinned compiler and check that the
+  # committed .wasm, and its manifest's pin, are exactly what the source builds to; test the
+  # component and check its dependencies like the core's.
+  components:
+    name: components (ical)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - id: toolchain
+        run: echo "version=$(cat components/TOOLCHAIN)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable branch
+        with:
+          toolchain: ${{ steps.toolchain.outputs.version }}
+          targets: wasm32-wasip2
+          components: rustfmt, clippy
+      - run: cargo fmt --check --manifest-path components/ical/Cargo.toml
+      - run: cargo clippy --locked --all-targets --manifest-path components/ical/Cargo.toml
+      - run: cargo test --locked --manifest-path components/ical/Cargo.toml
+      - run: components/build.sh ical --check
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          manifest-path: components/ical/Cargo.toml
+          command: check advisories bans licenses sources
+
   cargo-deny:
     name: cargo deny
     runs-on: ubuntu-24.04
