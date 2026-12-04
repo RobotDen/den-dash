@@ -75,6 +75,8 @@ can reach that address then sees the display pages, which have no sign-in yet, s
 For the settings pages, get an admin code with `sudo den-dash-admin code` ([getting an admin
 code](#getting-an-admin-code)).
 
+To make a Pi with a screen show a display full screen from start-up, see [kiosk.md](kiosk.md).
+
 To remove it: `sudo systemctl disable --now den-dash`, then delete `/etc/systemd/system/den-dash.service`,
 `/usr/local/bin/den-dash`, `/usr/local/sbin/den-dash-admin` and, if you no longer want the data,
 `/var/lib/private/den-dash`.
