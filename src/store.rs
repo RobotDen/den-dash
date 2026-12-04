@@ -246,7 +246,8 @@ const MIGRATIONS: [&str; 6] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
 ];
 
-/// The most pairing codes one display may have waiting at once; asking for more drops the oldest.
+/// The most pairing codes one display may have waiting at once; past that, no new ones until one
+/// is used or expires.
 pub const MAX_PAIRINGS_PER_DISPLAY: i64 = 5;
 
 pub struct Store {
@@ -1235,24 +1236,29 @@ impl Store {
 
     /// Remember a pairing code shown on an unpaired screen of `display`, by its hash and the hash
     /// of the browser's pairing token. Expired codes go, and a display keeps at most
-    /// [`MAX_PAIRINGS_PER_DISPLAY`] waiting: the oldest is dropped.
+    /// [`MAX_PAIRINGS_PER_DISPLAY`] waiting: past that, no new code is made (false) until one is
+    /// used or expires.
     pub fn add_pairing(
         &self,
         display: &str,
         code: &str,
         request: &str,
         ttl_secs: i64,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let now = now_unix();
         tx.execute("DELETE FROM display_pairings WHERE expires_at <= ?1", [now])?;
-        tx.execute(
-            "DELETE FROM display_pairings WHERE display = ?1 AND code_hash NOT IN \
-             (SELECT code_hash FROM display_pairings WHERE display = ?1 \
-              ORDER BY created_at DESC, rowid DESC LIMIT ?2)",
-            params![display, MAX_PAIRINGS_PER_DISPLAY - 1],
+        // Full: no new code until one is used or expires. Waiting codes are never pushed out,
+        // so a flood of new screens can't make the admin's code vanish.
+        let waiting: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM display_pairings WHERE display = ?1",
+            [display],
+            |r| r.get(0),
         )?;
+        if waiting >= MAX_PAIRINGS_PER_DISPLAY {
+            return Ok(false);
+        }
         tx.execute(
             "INSERT INTO display_pairings (code_hash, request_hash, display, created_at, expires_at) \
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -1265,7 +1271,7 @@ impl Store {
             ],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(true)
     }
 
     /// Where a screen's pairing stands, by its pairing token and the code it was shown.

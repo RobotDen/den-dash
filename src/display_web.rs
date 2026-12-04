@@ -39,15 +39,38 @@ const PAIRING_COOKIE: &str = "dd_pairing";
 /// Browsers keep a cookie for at most 400 days; the display page renews it.
 const DEVICE_MAX_AGE: i64 = 400 * 24 * 60 * 60;
 
-/// Wrong tries allowed before a lock-out, and the window they are counted in.
-const MAX_FAILURES: u32 = 5;
-const FAILURE_WINDOW: Duration = Duration::from_secs(10 * 60);
-const FIRST_LOCKOUT: Duration = Duration::from_secs(5 * 60);
-const MAX_LOCKOUT: Duration = Duration::from_secs(60 * 60);
+/// How many wrong tries a key allows, and what happens then.
+#[derive(Debug, Clone, Copy)]
+pub struct Policy {
+    pub max_failures: u32,
+    /// Wrong tries older than this are forgotten.
+    pub window: Duration,
+    pub first_lockout: Duration,
+    /// Each lock-out after the first is twice as long, up to this.
+    pub max_lockout: Duration,
+}
 
-/// Counts wrong codes and PINs per key ("pair:{display}", "pin:{display}"). After
-/// [`MAX_FAILURES`] in [`FAILURE_WINDOW`], the key is locked out, for 5 minutes the first time and
-/// twice as long each time after, up to an hour. In memory: a restart forgets it, which an
+/// PINs on a screen: 5 wrong in 10 minutes lock the display's unlocking for 5 minutes, doubling
+/// to an hour. Per display, so any of its screens can trigger it (docs/displays.md).
+pub const PIN_POLICY: Policy = Policy {
+    max_failures: 5,
+    window: Duration::from_secs(10 * 60),
+    first_lockout: Duration::from_secs(5 * 60),
+    max_lockout: Duration::from_secs(60 * 60),
+};
+
+/// Codes the admin enters: only a signed-in admin can try one, so this only slows a stolen
+/// session. 10 wrong in 10 minutes lock pairing that display for a minute; it never grows.
+pub const PAIR_POLICY: Policy = Policy {
+    max_failures: 10,
+    window: Duration::from_secs(10 * 60),
+    first_lockout: Duration::from_secs(60),
+    max_lockout: Duration::from_secs(60),
+};
+
+/// Counts wrong codes and PINs per key ("pair:{display}", "pin:{display}"). One try per key is
+/// in flight at a time, and it is counted as wrong before it is checked: parallel guesses can't
+/// all pass the count while the (slow) check runs. In memory: a restart forgets it, which an
 /// attacker on the network can't cause.
 #[derive(Default)]
 pub struct Limiter {
@@ -59,48 +82,99 @@ struct Window {
     since: Instant,
     locked_until: Option<Instant>,
     lockouts: u32,
+    in_flight: bool,
+}
+
+/// Why a try can't start now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Busy {
+    /// Locked out for this many more seconds.
+    Locked(u64),
+    /// Another try for the same key is being checked.
+    InFlight,
+}
+
+impl Busy {
+    pub fn retry_after(self) -> u64 {
+        match self {
+            Busy::Locked(s) => s,
+            Busy::InFlight => 1,
+        }
+    }
+}
+
+/// A try in progress. Dropped without [`Attempt::succeeded`], it counts as wrong.
+pub struct Attempt<'a> {
+    limiter: &'a Limiter,
+    key: String,
+    policy: Policy,
+    ok: bool,
 }
 
 impl Limiter {
-    /// `Err(seconds)` while `key` is locked out.
-    pub fn check(&self, key: &str) -> Result<(), u64> {
-        let keys = self.keys.lock().unwrap_or_else(|p| p.into_inner());
-        match keys.get(key).and_then(|w| w.locked_until) {
-            Some(t) if t > Instant::now() => Err((t - Instant::now()).as_secs().max(1)),
-            _ => Ok(()),
-        }
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Window>> {
+        self.keys.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    pub fn failed(&self, key: &str) {
-        let mut keys = self.keys.lock().unwrap_or_else(|p| p.into_inner());
+    /// Start a try for `key`, already counted as wrong, unless the key is locked out or another
+    /// try for it is in flight.
+    pub fn begin(&self, key: &str, policy: Policy) -> Result<Attempt<'_>, Busy> {
+        let mut keys = self.lock();
         let now = Instant::now();
         let w = keys.entry(key.to_string()).or_insert(Window {
             failures: 0,
             since: now,
             locked_until: None,
             lockouts: 0,
+            in_flight: false,
         });
-        if now.duration_since(w.since) > FAILURE_WINDOW {
+        if let Some(t) = w.locked_until.filter(|t| *t > now) {
+            return Err(Busy::Locked((t - now).as_secs().max(1)));
+        }
+        if w.in_flight {
+            return Err(Busy::InFlight);
+        }
+        if now.duration_since(w.since) > policy.window {
             w.failures = 0;
             w.since = now;
         }
         w.failures += 1;
-        if w.failures >= MAX_FAILURES {
-            let lock = FIRST_LOCKOUT
+        w.in_flight = true;
+        Ok(Attempt {
+            limiter: self,
+            key: key.to_string(),
+            policy,
+            ok: false,
+        })
+    }
+}
+
+impl Attempt<'_> {
+    /// The answer was right: the count starts over (the lock-out history stays).
+    pub fn succeeded(mut self) {
+        self.ok = true;
+    }
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        let mut keys = self.limiter.lock();
+        let Some(w) = keys.get_mut(&self.key) else {
+            return;
+        };
+        w.in_flight = false;
+        if self.ok {
+            w.failures = 0;
+        } else if w.failures >= self.policy.max_failures {
+            let lock = self
+                .policy
+                .first_lockout
                 .saturating_mul(1 << w.lockouts.min(8))
-                .min(MAX_LOCKOUT);
-            w.locked_until = Some(now + lock);
+                .min(self.policy.max_lockout);
+            w.locked_until = Some(Instant::now() + lock);
             w.lockouts += 1;
             w.failures = 0;
-            w.since = now;
-        }
-    }
-
-    /// A right answer clears the count (not the lock-out history).
-    pub fn succeeded(&self, key: &str) {
-        let mut keys = self.keys.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(w) = keys.get_mut(key) {
-            w.failures = 0;
+            w.since = Instant::now();
         }
     }
 }
@@ -176,6 +250,30 @@ pub fn access(
     })
 }
 
+/// The guard for anything a display's page fetches besides its own API (pictures, media): may
+/// this request see data from `binding`? The signed-in admin may. A paired screen may if its
+/// display's audience may see the binding (D37); its device token names exactly one display, so
+/// the request needs no display id. Anyone else may not.
+pub fn request_may_see(
+    st: &AppState,
+    headers: &HeaderMap,
+    binding: &crate::capability::Binding,
+) -> Result<bool, StoreError> {
+    if session_token(headers).is_some() && crate::settings::signed_in(st, headers)? {
+        return Ok(true);
+    }
+    let Some(token) = device_token(headers) else {
+        return Ok(false);
+    };
+    let Some(device) = st.store.device(&token)? else {
+        return Ok(false);
+    };
+    let Some(d) = st.store.display(&device.display)? else {
+        return Ok(false);
+    };
+    crate::web::audience_may_see(&st.store, &d, binding)
+}
+
 fn cookie(headers: &HeaderMap, name: &str, value: &str, path: &str, max_age: i64) -> String {
     format!(
         "{name}={value}; HttpOnly; SameSite=Strict; Path={path}; Max-Age={max_age}{}",
@@ -239,7 +337,9 @@ pub fn pair_screen(
     // A new code for this screen.
     let code = normalize_code(&crate::web::new_setup_code());
     let req = crate::settings::new_token();
-    st.store.add_pairing(&d.id, &code, &req, PAIRING_TTL_SECS)?;
+    if !st.store.add_pairing(&d.id, &code, &req, PAIRING_TTL_SECS)? {
+        return Ok(pairing_busy_page(&reg, d));
+    }
     let set = cookie(
         headers,
         PAIRING_COOKIE,
@@ -248,6 +348,27 @@ pub fn pair_screen(
         PAIRING_TTL_SECS,
     );
     Ok(pairing_page(&reg, d, &code, Some(set)))
+}
+
+/// Too many screens are already waiting with a code for this display.
+fn pairing_busy_page(reg: &crate::pack::Registry, d: &DisplayView) -> Response {
+    let body = format!(
+        "<h1>Pair this screen</h1><p>Several screens are already waiting to be paired with \
+         <strong>{}</strong>. Their codes expire within 10 minutes; this page tries again by \
+         itself.</p>",
+        esc(&d.name)
+    );
+    let html = page(reg, &format!("Pair: {}", d.name), &body).replacen(
+        "<head>",
+        "<head><meta http-equiv=\"refresh\" content=\"30\">",
+        1,
+    );
+    let mut res = (StatusCode::SERVICE_UNAVAILABLE, Html(html)).into_response();
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    res
 }
 
 fn pairing_page(
@@ -483,20 +604,23 @@ async fn pair_submit(
         return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
     }
     let key = format!("pair:{id}");
-    if let Err(secs) = st.limits.check(&key) {
-        let msg = format!(
-            "Too many wrong codes for this display. Try again in {} minutes.",
-            secs.div_ceil(60)
-        );
-        return Ok((
-            StatusCode::TOO_MANY_REQUESTS,
-            Html(displays_html(&st, Some(("error", &msg)))?),
-        )
-            .into_response());
-    }
+    let attempt = match st.limits.begin(&key, PAIR_POLICY) {
+        Ok(a) => a,
+        Err(busy) => {
+            let msg = format!(
+                "Too many wrong codes for this display. Try again in {} seconds.",
+                busy.retry_after()
+            );
+            return Ok((
+                StatusCode::TOO_MANY_REQUESTS,
+                Html(displays_html(&st, Some(("error", &msg)))?),
+            )
+                .into_response());
+        }
+    };
     let code = normalize_code(&form.code);
     if code.len() > 32 || !st.store.approve_pairing(&id, &code, "admin")? {
-        st.limits.failed(&key);
+        drop(attempt);
         tracing::warn!("display {id}: a pairing code was refused");
         return Ok((
             StatusCode::FORBIDDEN,
@@ -507,7 +631,7 @@ async fn pair_submit(
         )
             .into_response());
     }
-    st.limits.succeeded(&key);
+    attempt.succeeded();
     Ok(Html(displays_html(
         &st,
         Some((
@@ -629,20 +753,29 @@ async fn unlock(
     let Some(Access::Device { token, .. }) = access(&st, &headers, &id)? else {
         return Ok(not_paired());
     };
-    let key = format!("pin:{id}");
-    if let Err(secs) = st.limits.check(&key) {
-        return Ok((
-            StatusCode::TOO_MANY_REQUESTS,
-            [(header::RETRY_AFTER, secs.to_string())],
-            Json(serde_json::json!({ "error": "too many wrong PINs", "retry_after": secs })),
-        )
-            .into_response());
-    }
     let Some(phc) = st.store.display_pin(&id)? else {
         return Ok(json_error(
             StatusCode::CONFLICT,
             "this display has no PIN: an admin sets one in Settings",
         ));
+    };
+    // One try per display at a time, counted before the (slow) check.
+    let key = format!("pin:{id}");
+    let attempt = match st.limits.begin(&key, PIN_POLICY) {
+        Ok(a) => a,
+        Err(busy) => {
+            let secs = busy.retry_after();
+            let error = match busy {
+                Busy::Locked(_) => "too many wrong PINs",
+                Busy::InFlight => "another PIN is being checked",
+            };
+            return Ok((
+                StatusCode::TOO_MANY_REQUESTS,
+                [(header::RETRY_AFTER, secs.to_string())],
+                Json(serde_json::json!({ "error": error, "retry_after": secs })),
+            )
+                .into_response());
+        }
     };
     let pin = body.pin;
     let ok = pin_ok(&pin)
@@ -650,7 +783,7 @@ async fn unlock(
             .await
             .unwrap_or(false);
     if !ok {
-        st.limits.failed(&key);
+        drop(attempt);
         tracing::warn!("display {id}: a wrong PIN");
         st.store.log(
             "display",
@@ -660,7 +793,7 @@ async fn unlock(
         )?;
         return Ok(json_error(StatusCode::FORBIDDEN, "wrong PIN"));
     }
-    st.limits.succeeded(&key);
+    attempt.succeeded();
     st.store.set_unlocked(&token, UNLOCK_SECS)?;
     Ok(Json(serde_json::json!({ "unlocked_for": UNLOCK_SECS })).into_response())
 }
@@ -849,30 +982,56 @@ async fn rules(
 mod tests {
     use super::*;
 
+    fn wrong(l: &Limiter, key: &str, p: Policy) {
+        drop(l.begin(key, p).unwrap());
+    }
+
     #[test]
-    fn five_wrong_tries_lock_a_key_out_and_others_are_untouched() {
+    fn five_wrong_pins_lock_a_key_out_and_others_are_untouched() {
         let l = Limiter::default();
-        for _ in 0..4 {
-            l.failed("pin:hall");
-            assert!(l.check("pin:hall").is_ok());
+        for _ in 0..5 {
+            wrong(&l, "pin:hall", PIN_POLICY);
         }
-        l.failed("pin:hall");
-        let secs = l.check("pin:hall").unwrap_err();
-        assert!((290..=300).contains(&secs), "{secs}");
-        assert!(l.check("pin:kitchen").is_ok());
+        match l.begin("pin:hall", PIN_POLICY) {
+            Err(Busy::Locked(secs)) => assert!((290..=300).contains(&secs), "{secs}"),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        assert!(l.begin("pin:kitchen", PIN_POLICY).is_ok());
+    }
+
+    #[test]
+    fn one_try_at_a_time_and_it_counts_before_the_check() {
+        let l = Limiter::default();
+        let first = l.begin("pin:hall", PIN_POLICY).unwrap();
+        // A second try while the first is being checked is refused, not queued.
+        assert_eq!(l.begin("pin:hall", PIN_POLICY).err(), Some(Busy::InFlight));
+        first.succeeded();
+        assert!(l.begin("pin:hall", PIN_POLICY).is_ok());
     }
 
     #[test]
     fn a_right_answer_resets_the_count() {
         let l = Limiter::default();
         for _ in 0..4 {
-            l.failed("pair:hall");
+            wrong(&l, "pin:hall", PIN_POLICY);
         }
-        l.succeeded("pair:hall");
+        l.begin("pin:hall", PIN_POLICY).unwrap().succeeded();
         for _ in 0..4 {
-            l.failed("pair:hall");
+            wrong(&l, "pin:hall", PIN_POLICY);
         }
-        assert!(l.check("pair:hall").is_ok());
+        assert!(l.begin("pin:hall", PIN_POLICY).is_ok());
+    }
+
+    #[test]
+    fn wrong_pairing_codes_lock_briefly_and_never_longer() {
+        let l = Limiter::default();
+        for _ in 0..PAIR_POLICY.max_failures {
+            wrong(&l, "pair:hall", PAIR_POLICY);
+        }
+        match l.begin("pair:hall", PAIR_POLICY) {
+            Err(Busy::Locked(secs)) => assert!(secs <= 60, "{secs}"),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
     }
 
     #[test]

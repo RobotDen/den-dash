@@ -265,7 +265,7 @@ async fn wrong_codes_lock_a_display_out_for_a_while() {
     let first = get(&app, "/d/kitchen-panel", None).await;
     let pairing = first.cookie("dd_pairing").unwrap();
     let code = pairing.split_once('.').unwrap().1.to_string();
-    for _ in 0..5 {
+    for _ in 0..den_dash::display_web::PAIR_POLICY.max_failures {
         let r = admin_form(
             &app,
             "/settings/displays/kitchen-panel/pair",
@@ -743,4 +743,102 @@ async fn a_display_cant_act_on_what_its_audience_may_not_see() {
     )
     .await;
     assert!(r.body.contains("not shown on this display"), "{}", r.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parallel_pin_guesses_are_held_to_the_limit() {
+    let (_, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    // 60 guesses at once, the right one among them: one check at a time, each counted first.
+    let mut tasks = Vec::new();
+    for i in 0..60 {
+        let (app, device) = (app.clone(), device.clone());
+        let pin = if i == 37 {
+            "2468".to_string()
+        } else {
+            format!("{:04}", 1000 + i)
+        };
+        tasks.push(tokio::spawn(async move {
+            screen_json(
+                &app,
+                "/api/v0/displays/kitchen-panel/unlock",
+                &device,
+                serde_json::json!({ "pin": pin }),
+            )
+            .await
+            .status
+        }));
+    }
+    let mut checked = 0;
+    let mut refused_busy = 0;
+    for t in tasks {
+        match t.await.unwrap() {
+            StatusCode::OK | StatusCode::FORBIDDEN => checked += 1,
+            StatusCode::TOO_MANY_REQUESTS => refused_busy += 1,
+            other => panic!("{other}"),
+        }
+    }
+    assert!(checked <= 5, "at most five PINs were checked: {checked}");
+    assert!(refused_busy >= 55, "{refused_busy}");
+}
+
+#[tokio::test]
+async fn a_flood_of_new_screens_cant_push_out_a_waiting_code() {
+    let (_, app) = household();
+    // The admin's screen asks first.
+    let first = get(&app, "/d/kitchen-panel", None).await;
+    let pairing = first.cookie("dd_pairing").unwrap();
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    // Twenty more cookieless requests: four more codes, then no more until one goes.
+    let mut busy = 0;
+    for _ in 0..20 {
+        let r = get(&app, "/d/kitchen-panel", None).await;
+        if r.status == StatusCode::SERVICE_UNAVAILABLE {
+            assert!(r.cookie("dd_pairing").is_none());
+            busy += 1;
+        }
+    }
+    assert_eq!(busy, 16);
+    // The first code still works.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+#[tokio::test]
+async fn the_media_guard_follows_the_screen_and_its_audience() {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    let photos = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "photos" && b.is_default)
+        .expect("the sample binds every capability");
+    let headers = |cookie: &str| {
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, cookie.parse().unwrap());
+        h
+    };
+    let screen = headers(&format!("dd_display={device}"));
+    let admin = headers(&format!("dd_admin={ADMIN}"));
+    let nobody = HeaderMap::new();
+    let guard = den_dash::display_web::request_may_see;
+    assert!(guard(&st, &screen, &photos).unwrap());
+    assert!(guard(&st, &admin, &photos).unwrap());
+    assert!(!guard(&st, &nobody, &photos).unwrap());
+    st.store
+        .set_binding_audience(&photos.id, Some(&[Role::Adult]), "test")
+        .unwrap();
+    assert!(
+        !guard(&st, &screen, &photos).unwrap(),
+        "guests may stand there"
+    );
+    assert!(guard(&st, &admin, &photos).unwrap());
 }

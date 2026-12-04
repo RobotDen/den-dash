@@ -29,9 +29,10 @@ A display shows only to the screens paired with it, and to the signed-in admin (
 
 **Security notes:**
 - A code works once, for 10 minutes. Codes are stored hashed and compared in constant time.
-- Five wrong codes for a display lock that display's pairing for 5 minutes. Each further lock-out lasts twice as
-  long, up to an hour.
-- A display keeps at most five codes waiting.
+- Only a signed-in admin can enter a code. Ten wrong codes in 10 minutes for a display pause its pairing for a
+  minute; the pause never grows.
+- A display keeps at most five codes waiting. Past that, a new screen is asked to wait until one is used or
+  expires: a waiting code is never pushed out by newer ones.
 - A screen can be paired with one display at a time.
 - **Forget its paired screens** unpairs every screen of a display.
 
@@ -42,8 +43,11 @@ A display in safe mode (D37) is read-only until someone unlocks it with its PIN.
 - **Setting the PIN.** The admin sets the PIN on **Settings → Displays**: 4 to 12 digits, stored as an Argon2id
   hash. Changing it ends every unlock.
 - **Unlocking.** On the screen, tap **safe mode: read-only** and enter the PIN. The unlock lasts 5 minutes on that
-  screen, or until **lock** is tapped. Five wrong PINs lock the screen out for 5 minutes; each further lock-out
-  lasts twice as long, up to an hour.
+  screen, or until **lock** is tapped.
+- **Wrong PINs.** A display checks one PIN at a time, and counts each try before checking it, so guesses sent in
+  parallel are held to the same limit. Five wrong PINs in 10 minutes lock out the display's unlocking for 5
+  minutes; each further lock-out lasts twice as long, up to an hour. The lock-out is per display: any one of its
+  screens, or anyone holding one, can trigger it for all of them.
 - **Acting while locked.** A locked display refuses every action. The refusal is written to the event log.
 - **Acting while unlocked.** A display acts with the grants of the roles its audience lets act there
   (`audience.act`). A display with `act = []` can't act at all.
@@ -61,6 +65,13 @@ By default:
 - everything else is for everyone.
 
 So a guest-facing screen never shows lab detail.
+
+**Lists are not audience-checked.** List cards show the install's own lists (from the setup fixture), which have no
+audience. Don't put anything on a list that a display's audience shouldn't see.
+
+**Pictures and media.** Anything else a display's page fetches for a binding, such as pictures, is held to the same
+rule by `display_web::request_may_see`. The signed-in admin may fetch it, and so may a paired screen whose
+display's audience may see the binding.
 
 ## Scene rules
 
