@@ -1,0 +1,18 @@
+# Status lists from whichever status binding the card is bound to (the default status binding, or
+# the one settings.binding names): machines, hardware, agents and running jobs, each with its state.
+# Read-only. settings: group = one group id to show (optional; every group when unset);
+# title = the card's heading (optional); max_items = how many entries to show at most.
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ settings.title | default \"Status\" }}" },
+  { type = "text", style = "caption", when = "!source.connected", text = "No status source is connected." },
+  { type = "list", when = "source.connected", each = "status.items", limit = "settings.max_items", empty = "Nothing to show.", item = { type = "stack", direction = "row", when = "!has(settings.group) || item.group == settings.group", children = [
+    { type = "badge", tone = "warning", when = "item.state == \"failing\" || item.state == \"warning\" || item.state == \"offline\"", text = "{{ item.state }}" },
+    { type = "badge", tone = "accent", when = "item.state == \"running\"", text = "{{ item.state }}" },
+    { type = "badge", when = "item.state == \"ok\" || item.state == \"idle\" || item.state == \"unknown\"", text = "{{ item.state }}" },
+    { type = "text", text = "{{ item.name }}" },
+    { type = "text", style = "caption", when = "has(item.detail)", text = "{{ item.detail }}" },
+    { type = "text", style = "caption", when = "has(item.progress)", text = "{{ item.progress }}%" },
+  ] } },
+]

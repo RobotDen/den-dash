@@ -50,7 +50,8 @@ when it loads the pack.
 A `list` widget repeats its `item` widget for every entry of the list at `each`:
 - inside `item`, `item` names the current entry;
 - `sort` takes a path starting with `item`;
-- `limit` takes a number or a path;
+- `limit` takes a number or a path, and counts the entries shown: an entry whose `item` has a `when` that is false
+  is skipped first;
 - `empty` is the text shown when there is nothing to list.
 
 ```toml

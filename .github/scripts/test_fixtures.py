@@ -23,7 +23,7 @@ ROLES = {"adult", "child", "guest", "service"}
 SERVICE_KINDS = {"agent", "robot"}
 INPUTS = {"touch", "remote", "none", "e-paper"}
 ORIENTATIONS = {"landscape", "portrait"}
-CARD_KINDS = {"clock", "list"}
+CARD_KINDS = {"clock", "list", "status"}
 DOC_NETS = [
     ipaddress.ip_network(n)
     for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
@@ -71,7 +71,10 @@ class Fixtures(unittest.TestCase):
             fx["machines"][0]["hostname"] = ".".join(["atlas", "sample-lab", "io"])
 
         def dangling_list(fx):
-            fx["displays"][0]["scenes"][0]["cards"][1]["settings"]["list"] = "missing"
+            cards = fx["displays"][0]["scenes"][0]["cards"]
+            next(c for c in cards if c["kind"] == "list")["settings"]["list"] = (
+                "missing"
+            )
 
         def one_scene(fx):
             del fx["displays"][1]["scenes"][1]

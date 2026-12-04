@@ -679,9 +679,10 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                     .unwrap_or(MAX_EACH),
             }
             .min(MAX_EACH);
+            // An item whose `when` is false is skipped before the limit is counted, so a
+            // filtered list still shows up to `limit` entries.
             let rendered: Vec<View> = items
                 .into_iter()
-                .take(cap)
                 .filter_map(|v| {
                     let s = Scope {
                         root: scope.root,
@@ -691,6 +692,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                     };
                     render(item, &s, budget)
                 })
+                .take(cap)
                 .collect();
             match (rendered.is_empty(), empty) {
                 (true, Some(e)) => View::Text {
@@ -885,6 +887,35 @@ mod tests {
             texts(tpl.render(&data("12h", false))),
             ["2:05 PM", "12h", "none"]
         );
+    }
+
+    #[test]
+    fn a_limit_counts_the_entries_shown_not_the_ones_a_when_skips() {
+        let tpl = t(r#"
+            [view]
+            type = "list"
+            each = "list.items"
+            limit = 2
+            empty = "None in {{ settings.group }}"
+            item = { type = "text", when = "item.group == settings.group", text = "{{ item.text }}" }
+        "#);
+        let items: Vec<_> = (0..6)
+            .map(|i| json!({ "text": format!("x{i}"), "group": if i < 4 { "a" } else { "b" } }))
+            .collect();
+        let shown = |group: &str| match tpl
+            .render(&json!({ "list": { "items": items }, "settings": { "group": group } }))
+        {
+            View::List { items } => items.len(),
+            View::Text { text, .. } => {
+                assert_eq!(text, format!("None in {group}"));
+                0
+            }
+            other => panic!("{other:?}"),
+        };
+        // Group b's two entries come after four skipped ones, and the limit still lets both show.
+        assert_eq!(shown("a"), 2);
+        assert_eq!(shown("b"), 2);
+        assert_eq!(shown("c"), 0);
     }
 
     #[test]

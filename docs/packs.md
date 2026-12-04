@@ -108,10 +108,10 @@ Any widget can take a `when` condition, and it is left out when the condition is
 
 Images, charts and buttons with actions (D13) arrive with the integrations that need them.
 
-A layout names a card by its kind. A bare name (`clock`, `list`) means that card from `basic-cards`, and
+A layout names a card by its kind. A bare name (`clock`, `list`, `status`) means that card from `basic-cards`, and
 `pack-id/card-id` means a card from another pack. An installed pack's cards are loaded, checked and rendered, but
 **placing one on a display waits for the layout editor (D12)**, which arrives with sign-in and write access. Until
-then, layouts come from fixtures, and fixture format v0 names only `clock` and `list`.
+then, layouts come from fixtures, and fixture format v0 names only `clock`, `list` and `status`.
 
 ### Bindings
 

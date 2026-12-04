@@ -823,6 +823,69 @@ mod tests {
         assert!(!st.setup_code_matches("ABCDE-FGH23"));
     }
 
+    fn status(settings: serde_json::Value) -> fixture::Card {
+        fixture::Card {
+            id: "status".into(),
+            kind: "status".into(),
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 4,
+            settings,
+        }
+    }
+
+    #[test]
+    fn a_status_card_shows_one_group_with_its_states() {
+        let store = Store::open_in_memory().unwrap();
+        let reg = Registry::builtin_only();
+        let ints = crate::integration_host::Integrations::inert();
+        let v = card_view(&store, &reg, &ints, &status(serde_json::json!({})))
+            .unwrap()
+            .unwrap();
+        assert!(texts(&v).contains("No status source is connected"));
+
+        crate::settings::bind_samples(&store, "test").unwrap();
+        let v = card_view(
+            &store,
+            &reg,
+            &ints,
+            &status(serde_json::json!({ "group": "tasks", "title": "Running tasks" })),
+        )
+        .unwrap()
+        .unwrap();
+        let t = texts(&v);
+        assert!(
+            t.contains("Running tasks") && t.contains("Nightly image build"),
+            "{t}"
+        );
+        assert!(
+            t.contains("60%") && t.contains("Stopped: gripper pad worn"),
+            "{t}"
+        );
+        assert!(!t.contains("atlas"), "only the tasks group: {t}");
+        // A failing task gets the warning tone, a running one the accent.
+        assert!(
+            t.contains(r#""tone":"warning""#) && t.contains(r#""tone":"accent""#),
+            "{t}"
+        );
+
+        // No group: every item, up to max_items.
+        let v = card_view(
+            &store,
+            &reg,
+            &ints,
+            &status(serde_json::json!({ "max_items": 3 })),
+        )
+        .unwrap()
+        .unwrap();
+        let t = texts(&v);
+        assert!(
+            t.contains("atlas") && !t.contains("Nightly image build"),
+            "{t}"
+        );
+    }
+
     fn agenda(settings: serde_json::Value) -> fixture::Card {
         fixture::Card {
             id: "agenda".into(),
