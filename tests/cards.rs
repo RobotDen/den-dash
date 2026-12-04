@@ -289,3 +289,19 @@ fn a_picture_never_comes_from_anywhere_but_the_portals_media_route() {
         assert!(!texts(&v).contains("[img"), "{url}: {}", texts(&v));
     }
 }
+
+#[test]
+fn a_list_card_says_when_its_list_was_removed() {
+    let shown = texts(&render(
+        "list",
+        json!({ "list": "chores" }),
+        json!({ "list": { "id": "chores", "name": "Chores", "items": [{ "text": "Water the plants" }] } }),
+    ));
+    assert_eq!(shown, "Chores | Water the plants");
+    let removed = texts(&render(
+        "list",
+        json!({ "list": "chores" }),
+        json!({ "list": { "id": "chores", "removed": true, "items": [] } }),
+    ));
+    assert_eq!(removed, "This list was removed.");
+}

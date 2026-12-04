@@ -1,8 +1,10 @@
 # A list from the install, by name, with its items.
 # settings: list = the list's id; max_items = how many items to show at most.
+# A list removed since the card was placed comes as { id, removed = true }: the card says so.
 [view]
 type = "stack"
 children = [
-  { type = "text", style = "title", text = "{{ list.name }}" },
-  { type = "list", each = "list.items", limit = "settings.max_items", empty = "Nothing on this list.", item = { type = "text", text = "{{ item.text }}" } },
+  { type = "text", style = "title", when = "!has(list.removed)", text = "{{ list.name }}" },
+  { type = "text", style = "caption", when = "has(list.removed)", text = "This list was removed." },
+  { type = "list", when = "!has(list.removed)", each = "list.items", limit = "settings.max_items", empty = "Nothing on this list.", item = { type = "text", text = "{{ item.text }}" } },
 ]
