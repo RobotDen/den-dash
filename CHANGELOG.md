@@ -12,6 +12,15 @@ checks all three.
 - The landing page says what to do next on a new install: get an admin code, sign in and pair the screen, connect
   Home Assistant and other services. It goes once the admin has signed in and a screen is paired or a service is
   connected.
+- The household can change after setup (docs/household.md):
+  - **Settings → Household** adds, renames and removes people (with their role), places and lists, and edits list
+    items. At least one adult always remains. A place with a display in it stays. A removed person's own grants go
+    with them. Each change is logged.
+  - **`den-dash admin household replace FILE`** (`--dry-run` first; `-` reads standard input) starts over from a
+    household file of your own. It replaces people, places, lists and machines, and keeps displays, pairings and
+    bindings. It refuses, with nothing changed, if a display would lose its place.
+  - A list card whose list was removed says so instead of showing an empty list.
+  - `--fixture` given to an install that's already set up logs that it is ignored and what to run instead.
 
 ### Changed
 
