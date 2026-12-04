@@ -9,6 +9,12 @@ checks all three.
 
 ### Added
 
+- The first-party cards (docs/packs.md): date, weather, tasks, groceries, dinner, timers, now playing and photo, next to
+  the clock, agenda, list and status cards. Each says when nothing is connected and marks data that isn't fresh.
+  Groceries and dinner use a tasks list and a calendar the admin picks.
+- An `image` widget for cards. Its picture comes only from the portal's `/media/` route; anything else is left out.
+- Template formatters: `duration`, and `date "short"` and `date "weekday"`; `date` also takes a plain date. Plain
+  lists (`plain = true`): no bullets and no "+N more".
 - A `local_url` setting can name an MQTT broker: `mqtt://` or `mqtts://` (ports 1883 and 8883 by default), held to the
   same rules as any bound address.
 - Read-only MQTT connections for component integrations (`connection = { kind = "mqtt", ... }`): the host signs in

@@ -1,0 +1,32 @@
+# The weather where the household is: now, and the days ahead. From whichever weather binding the
+# card is bound to (the default weather binding, or the one settings.binding names).
+# settings: binding (optional); days = how many forecast days to show (3 if unset).
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ weather.location | default \"Weather\" }}" },
+  { type = "text", style = "caption", when = "!source.connected", text = "No weather is connected." },
+  { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
+  { type = "stack", direction = "row", when = "source.connected && has(weather.current)", children = [
+    { type = "text", style = "display", text = "{{ weather.current.temperature | number 0 }}°" },
+    { type = "stack", children = [
+      { type = "text", when = "weather.current.condition == \"clear\"", text = "Clear" },
+      { type = "text", when = "weather.current.condition == \"partly_cloudy\"", text = "Partly cloudy" },
+      { type = "text", when = "weather.current.condition == \"cloudy\"", text = "Cloudy" },
+      { type = "text", when = "weather.current.condition == \"fog\"", text = "Fog" },
+      { type = "text", when = "weather.current.condition == \"rain\"", text = "Rain" },
+      { type = "text", when = "weather.current.condition == \"showers\"", text = "Showers" },
+      { type = "text", when = "weather.current.condition == \"thunderstorm\"", text = "Thunderstorms" },
+      { type = "text", when = "weather.current.condition == \"snow\"", text = "Snow" },
+      { type = "text", when = "weather.current.condition == \"sleet\"", text = "Sleet" },
+      { type = "text", when = "weather.current.condition == \"wind\"", text = "Windy" },
+      { type = "text", style = "caption", when = "has(weather.current.feels_like)", text = "feels like {{ weather.current.feels_like | number 0 }}°" },
+      { type = "text", style = "caption", when = "has(weather.current.humidity)", text = "{{ weather.current.humidity }}% humidity" },
+    ] },
+  ] },
+  { type = "list", when = "source.connected", each = "weather.forecast", limit = "settings.days", empty = "No forecast yet.", item = { type = "stack", direction = "row", children = [
+    { type = "text", text = "{{ item.day | date \"short\" }}" },
+    { type = "text", text = "{{ item.high | number 0 }}° / {{ item.low | number 0 }}°" },
+    { type = "badge", when = "has(item.precipitation_chance) && item.precipitation_chance >= 30", text = "{{ item.precipitation_chance }}% rain" },
+  ] } },
+]

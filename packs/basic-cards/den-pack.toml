@@ -1,10 +1,10 @@
-# A first-party card pack: the two cards the sample fixtures use. It uses the same format and the
+# The first-party card pack. It uses the same format and the
 # same checks as anyone else's pack (see docs/packs.md).
 format = "den-dash/pack@0"
 id = "basic-cards"
 name = "Basic cards"
 version = "0.1.0"
-description = "A clock, a static list, a calendar agenda and status lists, described as view trees."
+description = "The first-party cards: clock, date, weather, agenda, tasks, groceries, dinner, timers, now playing, photo, lists and status, described as view trees."
 license = "Apache-2.0"
 
 [[cards]]
@@ -30,3 +30,51 @@ id = "status"
 name = "Status"
 data = "status"
 template = "cards/status.toml"
+
+[[cards]]
+id = "date"
+name = "Date"
+data = "time"
+template = "cards/date.toml"
+
+[[cards]]
+id = "weather"
+name = "Weather"
+data = "weather"
+template = "cards/weather.toml"
+
+[[cards]]
+id = "tasks"
+name = "Tasks"
+data = "tasks"
+template = "cards/tasks.toml"
+
+[[cards]]
+id = "groceries"
+name = "Groceries"
+data = "tasks"
+template = "cards/groceries.toml"
+
+[[cards]]
+id = "dinner"
+name = "Dinner"
+data = "calendar"
+template = "cards/dinner.toml"
+
+[[cards]]
+id = "timers"
+name = "Timers"
+data = "timers"
+template = "cards/timers.toml"
+
+[[cards]]
+id = "now-playing"
+name = "Now playing"
+data = "media_player"
+template = "cards/now-playing.toml"
+
+[[cards]]
+id = "photo"
+name = "Photo"
+data = "photos"
+template = "cards/photo.toml"

@@ -18,8 +18,26 @@ export function ViewNode({ view }: { view: View }) {
       return <p class={`v-text v-${textStyle(view.style)}`}>{view.text}</p>;
     case "badge":
       return <span class={`v-badge v-${tone(view.tone)}`}>{view.text}</span>;
+    case "image":
+      // Only the portal's own media route, whatever the server sent (the page's policy allows
+      // nothing else either).
+      return mediaPath(view.src) ? (
+        <img
+          class={`v-image v-${view.fit === "contain" ? "contain" : "cover"}`}
+          src={view.src}
+          alt={view.alt}
+          loading="lazy"
+          draggable={false}
+        />
+      ) : null;
     case "list":
-      return <FitList items={view.items.map((item, i) => <ViewNode key={i} view={item} />)} />;
+      return (
+        <FitList
+          items={view.items.map((item, i) => (
+            <ViewNode key={i} view={item} />
+          ))}
+        />
+      );
     default:
       // A widget this build doesn't know yet (from a newer server or pack): draw nothing
       // rather than fail the whole card.
@@ -34,3 +52,14 @@ function textStyle(s: string): string {
 function tone(t: string): string {
   return t === "accent" || t === "warning" ? t : "neutral";
 }
+
+/** A path on the portal's media route: /media/..., nothing that could leave the portal. */
+export function mediaPath(src: string): boolean {
+  return MEDIA_PATH.test(src);
+}
+
+/** The /media route's exact shape: `/media/<binding>/<id>`, at most `?size=<size>`. Nothing
+ * encoded, no dot segment and no other query can get through. Same rule as the server's
+ * `is_media_path`. */
+const MEDIA_PATH =
+  /^\/media\/[a-z0-9][a-z0-9-]{0,63}\/[A-Za-z0-9_-]{1,100}(\?size=[a-z0-9_-]{1,32})?$/;

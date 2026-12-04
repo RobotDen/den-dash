@@ -1775,7 +1775,11 @@ mod tests {
 
         let displays = s.displays().unwrap();
         assert_eq!(displays.len(), 2);
-        assert!(displays.iter().all(|d| d.scenes.len() == 2));
+        // The kitchen panel: day board, night, and the family scene of first-party cards.
+        assert_eq!(
+            displays.iter().map(|d| d.scenes.len()).collect::<Vec<_>>(),
+            [3, 2]
+        );
 
         let panel = s.display("kitchen-panel").unwrap().unwrap();
         assert_eq!(panel.home_scene, "day-board");

@@ -104,14 +104,44 @@ Any widget can take a `when` condition, and it is left out when the condition is
 | `stack` | `children`; `direction`: `column` (default) or `row` |
 | `text` | `text`; `style`: `display`, `title`, `body` (default) or `caption` |
 | `badge` | `text`; `tone`: `neutral` (default), `accent` or `warning` |
-| `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path) and `empty` (text shown when there is nothing to list) |
+| `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path), `empty` (text shown when there is nothing to list) and `plain` (`true`: a column without bullets, and no "+N more" when it doesn't fit; for picking items out, or a list nested in a list) |
+| `image` | `src`: a binding that gives a picture on this portal's media route, `/media/<binding>/<id>` with at most `?size=<size>`; optional `alt` (text) and `fit`: `cover` (default) or `contain` |
 
-Images, charts and buttons with actions (D13) arrive with the integrations that need them.
+An image comes only from the portal's own `/media/` route, which checks on every request that the display may see
+the binding the picture comes from. When `src` gives anything else (another site, another path on the portal, a
+`data:` URL, a dot segment such as `..` or `%2e`, any other query), the widget is left out. Den Dash checks this where it renders the tree and again where it draws it.
 
-A layout names a card by its kind. A bare name (`clock`, `list`, `status`) means that card from `basic-cards`, and
+Charts and buttons with actions (D13) arrive with the integrations that need them.
+
+A layout names a card by its kind. A bare name (`clock`, `weather`, …) means that card from `basic-cards`, and
 `pack-id/card-id` means a card from another pack. An installed pack's cards are loaded, checked and rendered, but
 **placing one on a display waits for the layout editor (D12)**, which arrives with sign-in and write access. Until
-then, layouts come from fixtures, and fixture format v0 names only `clock`, `list` and `status`.
+then, layouts come from fixtures, and fixture format v0 names only the `basic-cards` kinds.
+
+### The first-party cards
+
+`basic-cards` has these cards. Each card bound to a capability says so when nothing is connected, and shows a
+"not updated since" badge over its last data when its binding's last update failed. Every capability card also
+takes an optional `binding` setting to pick a binding other than the default one.
+
+| Kind | Data | Settings | Shows |
+|---|---|---|---|
+| `clock` | time | `hour_cycle`, `show_date` | the time |
+| `date` | time | none | the weekday and the date, large |
+| `list` | list | `list`, `max_items` | a list from the install's own lists |
+| `status` | status | `group`, `title`, `max_items` | machines, hardware, agents and jobs, each with its state |
+| `agenda` | calendar | `max_items` | the next events, with their day and time |
+| `weather` | weather | `days` (3 if unset) | now, and the days ahead |
+| `tasks` | tasks | `list` (every list if unset), `title`, `max_items` | open to-dos; done ones are left out |
+| `groceries` | tasks | `list` (required), `max_items` | what's left to buy on one tasks list |
+| `dinner` | calendar | `calendar` (required), `max_items` | the next events on one calendar |
+| `timers` | timers | none | running and paused timers, with when they end or how long is left |
+| `now-playing` | media_player | `player` (the first playing or paused one if unset) | the track, the artist and the album art |
+| `photo` | photos | `album`, `caption` (`false` hides it) | the first picture the portal serves |
+
+Groceries and dinner have no capability of their own: each is a tasks list or a calendar the admin picks. Pictures
+(`photo`, and album art on `now-playing`) come only through `/media/`; until a provider serves album art there,
+`now-playing` shows a note symbol in its place.
 
 ### Bindings
 
@@ -130,8 +160,8 @@ A path starts with one of these names:
 | `source` | for a capability card: `connected`, and the binding's `label`, `binding` id and `provider` |
 | `item` | inside a `list` widget's `item` only: the current entry |
 
-A missing value renders as empty text, never as an error. The formatters are `time`, `date`, `number`, `plural`,
-`truncate`, `default` and `count` ([details](templates.md#formatters)).
+A missing value renders as empty text, never as an error. The formatters are `time`, `date`, `duration`, `number`,
+`plural`, `truncate`, `default` and `count` ([details](templates.md#formatters)).
 
 ### Conditions
 

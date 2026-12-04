@@ -3,7 +3,7 @@ import { renderToString } from "preact-render-to-string";
 import { Display, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
 import type { DisplayInfo, Scene, View } from "./types";
-import { ViewNode } from "./view";
+import { ViewNode, mediaPath } from "./view";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
@@ -39,13 +39,21 @@ describe("view tree", () => {
   });
 
   it("renders data as text, never as markup", () => {
-    const out = html({ type: "text", text: '<img src=x onerror="alert(1)">', style: "body" });
+    const out = html({
+      type: "text",
+      text: '<img src=x onerror="alert(1)">',
+      style: "body",
+    });
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img");
   });
 
   it("does not let data pick class names", () => {
-    const out = html({ type: "badge", text: "x", tone: 'warning" onclick="x' as "warning" });
+    const out = html({
+      type: "badge",
+      text: "x",
+      tone: 'warning" onclick="x' as "warning",
+    });
     expect(out).toBe('<span class="v-badge v-neutral">x</span>');
   });
 
@@ -83,7 +91,12 @@ const display: DisplayInfo = {
   safe_mode: true,
   locked: true,
   rules: [],
-  profile: { width: 1920, height: 860, orientation: "landscape", input: "touch" },
+  profile: {
+    width: 1920,
+    height: 860,
+    orientation: "landscape",
+    input: "touch",
+  },
   scenes: [
     { id: "day", name: "Day" },
     { id: "night", name: "Night" },
@@ -111,7 +124,12 @@ const scene: Scene = {
 
 describe("display", () => {
   const out = renderToString(
-    <Display display={display} scene={scene} stale={false} onScene={() => {}} />,
+    <Display
+      display={display}
+      scene={scene}
+      stale={false}
+      onScene={() => {}}
+    />,
   );
 
   it("places cards on the scene's grid", () => {
@@ -133,7 +151,12 @@ describe("display", () => {
 
   it("marks a board whose refresh failed", () => {
     const staleOut = renderToString(
-      <Display display={display} scene={scene} stale={true} onScene={() => {}} />,
+      <Display
+        display={display}
+        scene={scene}
+        stale={true}
+        onScene={() => {}}
+      />,
     );
     expect(staleOut).toContain("not updated");
   });
@@ -151,25 +174,36 @@ describe("scene rules", () => {
 
   it("moves to a rule's scene and remembers where it came from", () => {
     const m = afterAnswer("board", null, { holds: [true], show });
-    expect(m).toEqual({ scene: "pictures", ruled: { rule: 0, from: "board", back: "touch" } });
+    expect(m).toEqual({
+      scene: "pictures",
+      ruled: { rule: 0, from: "board", back: "touch" },
+    });
   });
 
   it("stays when nothing holds, or when already there", () => {
-    expect(afterAnswer("board", null, { holds: [false], show: null })).toBeNull();
+    expect(
+      afterAnswer("board", null, { holds: [false], show: null }),
+    ).toBeNull();
     expect(afterAnswer("pictures", null, { holds: [true], show })).toBeNull();
   });
 
   it("comes back on a touch for back = touch, and only then", () => {
     const ruled = { rule: 0, from: "board", back: "touch" as const };
-    expect(afterAnswer("pictures", ruled, { holds: [false], show: null })).toBeNull();
+    expect(
+      afterAnswer("pictures", ruled, { holds: [false], show: null }),
+    ).toBeNull();
     expect(afterTouch(ruled)).toEqual({ scene: "board", ruled: null });
     expect(afterTouch(null)).toBeNull();
   });
 
   it("comes back when the rule stops holding for back = clear", () => {
     const ruled = { rule: 1, from: "board", back: "clear" as const };
-    expect(afterAnswer("night", ruled, { holds: [false, true], show: null })).toBeNull();
-    expect(afterAnswer("night", ruled, { holds: [false, false], show: null })).toEqual({
+    expect(
+      afterAnswer("night", ruled, { holds: [false, true], show: null }),
+    ).toBeNull();
+    expect(
+      afterAnswer("night", ruled, { holds: [false, false], show: null }),
+    ).toEqual({
       scene: "board",
       ruled: null,
     });
@@ -177,7 +211,9 @@ describe("scene rules", () => {
   });
 
   it("reports idle seconds and the screen's local time", () => {
-    const q = new URLSearchParams(ruleQuery("board", 301_900, new Date(2026, 11, 4, 22, 5)));
+    const q = new URLSearchParams(
+      ruleQuery("board", 301_900, new Date(2026, 11, 4, 22, 5)),
+    );
     expect(q.get("scene")).toBe("board");
     expect(q.get("idle")).toBe("301");
     expect(q.get("hour")).toBe("22");
@@ -193,18 +229,85 @@ describe("safe mode", () => {
       name: "Panel",
       home_scene: "board",
       safe_mode: true,
-      profile: { width: 1, height: 1, orientation: "landscape" as const, input: "touch" },
+      profile: {
+        width: 1,
+        height: 1,
+        orientation: "landscape" as const,
+        input: "touch",
+      },
       scenes: [{ id: "board", name: "Board" }],
       rules: [],
     };
-    const scene = { display: "panel", scene: "board", name: "Board", grid: { columns: 1, rows: 1 }, cards: [] };
+    const scene = {
+      display: "panel",
+      scene: "board",
+      name: "Board",
+      grid: { columns: 1, rows: 1 },
+      cards: [],
+    };
     const locked = renderToString(
-      <Display display={{ ...base, locked: true }} scene={scene} stale={false} onScene={() => {}} />,
+      <Display
+        display={{ ...base, locked: true }}
+        scene={scene}
+        stale={false}
+        onScene={() => {}}
+      />,
     );
     expect(locked).toContain("safe mode: read-only");
     const open = renderToString(
-      <Display display={{ ...base, locked: false }} scene={scene} stale={false} onScene={() => {}} />,
+      <Display
+        display={{ ...base, locked: false }}
+        scene={scene}
+        stale={false}
+        onScene={() => {}}
+      />,
     );
     expect(open).toContain("unlocked: lock");
+  });
+});
+
+describe("image", () => {
+  it("draws a picture from the portal's media route", () => {
+    const out = html({
+      type: "image",
+      src: "/media/photos/p1",
+      alt: "First tomatoes",
+      fit: "contain",
+    });
+    expect(out).toContain('class="v-image v-contain"');
+    expect(out).toContain('src="/media/photos/p1"');
+    expect(out).toContain('alt="First tomatoes"');
+  });
+
+  it("draws nothing for any other address, whatever the server sent", () => {
+    for (const src of [
+      "https://elsewhere.example/a.jpg",
+      "//elsewhere.example/a.jpg",
+      "/api/v0/people",
+      "/media/../d/x",
+      "/media/a\\b",
+      "/media/%2F%2Felsewhere.example",
+      "/media/a b",
+      "javascript:alert(1)",
+      "/media/%2e%2e/api/v0/people",
+      "/media/.%2e/settings",
+      "/media/%2E./x",
+      "/media/..?x=1",
+      "/media/..#x",
+      "/media/a/.%2E",
+      "/media/photos",
+      "/media/photos/p1/x",
+      "/media/photos/p1?x=1",
+      "/media/photos/p1?size=small&x=1",
+      "/media/photos/p1#f",
+      "/media/Photos/p1",
+      "/media/photos/p1.jpg",
+      "/media/photos/p1?size=",
+    ]) {
+      expect(mediaPath(src)).toBe(false);
+      expect(html({ type: "image", src, alt: "x", fit: "cover" })).toBe("");
+    }
+    expect(mediaPath("/media/music/kitchen-speaker")).toBe(true);
+    expect(mediaPath("/media/immich-1/a_B-9?size=thumbnail")).toBe(true);
   });
 });

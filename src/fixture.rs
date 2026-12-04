@@ -9,8 +9,22 @@ use std::collections::HashSet;
 
 pub const FORMAT_V0: &str = "den-dash/fixture@0";
 
-/// The card kinds format v0 knows. Packs bring more in a later format.
-pub const CARD_KINDS: &[&str] = &["clock", "list", "status"];
+/// The card kinds format v0 knows: the first-party cards in `basic-cards`. Packs bring more in a
+/// later format.
+pub const CARD_KINDS: &[&str] = &[
+    "clock",
+    "list",
+    "status",
+    "date",
+    "agenda",
+    "weather",
+    "tasks",
+    "groceries",
+    "dinner",
+    "timers",
+    "now-playing",
+    "photo",
+];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -611,7 +625,7 @@ mod tests {
         rejects(&f, "no cards");
 
         let mut f = stub();
-        f.displays[0].scenes[0].cards[0].kind = "weather".into();
+        f.displays[0].scenes[0].cards[0].kind = "radar".into();
         rejects(&f, "kind must be one of");
 
         let mut f = stub();

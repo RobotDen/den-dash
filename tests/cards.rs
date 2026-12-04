@@ -1,0 +1,291 @@
+//! The first-party cards (milestone 1 step 9), rendered from their templates against the invented
+//! sample household's data: what they show, their empty state, their stale-data state, and that a
+//! picture only ever comes from the portal's /media route.
+
+use den_dash::pack::{self, Registry, View};
+use serde_json::{Value, json};
+
+const HOUSEHOLD: &str = include_str!("../packs/sample-data/data/household.toml");
+
+/// The sample household's data for one capability, as a card bound to it sees it.
+fn sample(cap: &str) -> Value {
+    let all: toml::Value = toml::from_str(HOUSEHOLD).unwrap();
+    serde_json::to_value(&all[cap]).unwrap()
+}
+
+fn connected() -> Value {
+    json!({ "connected": true, "binding": "sample", "label": "Sample", "provider": "sample-data/household" })
+}
+
+fn render(kind: &str, settings: Value, extra: Value) -> View {
+    let reg = Registry::builtin_only();
+    let card = reg
+        .card(kind)
+        .unwrap_or_else(|| panic!("basic-cards has {kind}"));
+    card.template
+        .render(&pack::card_data(kind, &settings, extra))
+}
+
+fn on(kind: &str, cap: &str, settings: Value) -> View {
+    render(
+        kind,
+        settings,
+        json!({ cap: sample(cap), "source": connected() }),
+    )
+}
+
+/// Every text and badge in a view, in order, with images as [img src].
+fn texts(v: &View) -> String {
+    let mut out = Vec::new();
+    fn walk(v: &View, out: &mut Vec<String>) {
+        match v {
+            View::Stack { children, .. } => children.iter().for_each(|c| walk(c, out)),
+            View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
+            View::Image { src, .. } => out.push(format!("[img {src}]")),
+            View::List { items } => items.iter().for_each(|c| walk(c, out)),
+        }
+    }
+    walk(v, &mut out);
+    out.join(" | ")
+}
+
+/// The card when nothing is bound: data null, source not connected.
+fn unbound(kind: &str, cap: &str, settings: Value) -> String {
+    texts(&render(
+        kind,
+        settings,
+        json!({ cap: null, "source": { "connected": false } }),
+    ))
+}
+
+/// The card with its last data, marked stale (a component binding whose last poll failed).
+fn stale(kind: &str, cap: &str, settings: Value) -> String {
+    let mut source = connected();
+    source["stale"] = json!(true);
+    source["updated"] = json!("2026-12-03T17:30:00Z");
+    texts(&render(
+        kind,
+        settings,
+        json!({ cap: sample(cap), "source": source }),
+    ))
+}
+
+#[test]
+fn date() {
+    let t = texts(&render(
+        "date",
+        json!({}),
+        json!({ "now": "2026-12-04T08:00:00Z" }),
+    ));
+    assert_eq!(t, "Friday | Fri 4 Dec");
+}
+
+#[test]
+fn weather() {
+    let t = texts(&on("weather", "weather", json!({ "days": 2 })));
+    assert!(
+        t.starts_with("Sample Town | 8° | Partly cloudy | feels like 5° | 72% humidity"),
+        "{t}"
+    );
+    assert!(t.contains("Fri 4 Dec | 9° / 3° | 60% rain"), "{t}");
+    assert!(t.contains("Sat 5 Dec | 8° / 2°"), "{t}");
+    assert!(!t.contains("Sun 6 Dec"), "days = 2: {t}");
+    assert!(!t.contains("20% rain"), "only a real chance of rain: {t}");
+    assert_eq!(
+        unbound("weather", "weather", json!({})),
+        "Weather | No weather is connected."
+    );
+    assert!(stale("weather", "weather", json!({})).contains("not updated since 17:30"));
+}
+
+#[test]
+fn tasks_and_groceries_bind_to_a_list() {
+    let t = texts(&on(
+        "tasks",
+        "tasks",
+        json!({ "list": "chores", "title": "Chores" }),
+    ));
+    assert_eq!(t, "Chores | Feed the cat | Thu 3 Dec | Water the plants");
+    // Every list, with its name, and done items left out.
+    let all = texts(&on("tasks", "tasks", json!({})));
+    assert!(all.contains("Groceries | Oats | Lemons | Chores"), "{all}");
+    assert!(!all.contains("Bread"), "{all}");
+
+    let g = texts(&on("groceries", "tasks", json!({ "list": "groceries" })));
+    assert_eq!(g, "Groceries | Oats | Lemons");
+    assert_eq!(
+        texts(&on("groceries", "tasks", json!({}))),
+        "Groceries | Choose a list for this card."
+    );
+    assert_eq!(
+        unbound("groceries", "tasks", json!({ "list": "groceries" })),
+        "Groceries | No shopping list is connected."
+    );
+    assert!(
+        stale("groceries", "tasks", json!({ "list": "groceries" })).contains("not updated since")
+    );
+    // An empty list says so.
+    let empty = render(
+        "groceries",
+        json!({ "list": "groceries" }),
+        json!({ "tasks": { "lists": [{ "id": "groceries", "name": "Groceries", "items": [] }] }, "source": connected() }),
+    );
+    assert_eq!(texts(&empty), "Groceries | Nothing to buy.");
+}
+
+#[test]
+fn dinner_binds_to_a_calendar() {
+    let t = texts(&on("dinner", "calendar", json!({ "calendar": "family" })));
+    assert_eq!(
+        t,
+        "Dinner | Sat 5 Dec | Grandpa Teo visits | Sun 6 Dec | Bike repair"
+    );
+    assert_eq!(
+        texts(&on("dinner", "calendar", json!({}))),
+        "Dinner | Choose a calendar for this card."
+    );
+    assert_eq!(
+        texts(&on("dinner", "calendar", json!({ "calendar": "nowhere" }))),
+        "Dinner | No dinners planned."
+    );
+    assert_eq!(
+        unbound("dinner", "calendar", json!({ "calendar": "family" })),
+        "Dinner | No dinner calendar is connected."
+    );
+}
+
+#[test]
+fn agenda() {
+    let t = texts(&on("agenda", "calendar", json!({})));
+    assert!(
+        t.contains("Fri 4 Dec | 16:00 | Swimming lesson | Sat 5 Dec | Grandpa Teo visits"),
+        "an all-day event has no time: {t}"
+    );
+    assert_eq!(
+        unbound("agenda", "calendar", json!({})),
+        "Calendar | No calendar is connected."
+    );
+    assert!(stale("agenda", "calendar", json!({})).contains("not updated since 17:30"));
+}
+
+#[test]
+fn status_marks_stale_data() {
+    let mut source = connected();
+    source["stale"] = json!(true);
+    source["updated"] = json!("2026-12-03T17:30:00Z");
+    let v = render(
+        "status",
+        json!({}),
+        json!({ "status": { "groups": [], "items": [] }, "source": source }),
+    );
+    assert!(
+        texts(&v).contains("not updated since 17:30"),
+        "{}",
+        texts(&v)
+    );
+}
+
+#[test]
+fn timers() {
+    let t = texts(&on("timers", "timers", json!({})));
+    assert_eq!(
+        t,
+        "Timers | Pasta | ends 18:12 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
+    );
+    assert_eq!(
+        unbound("timers", "timers", json!({})),
+        "Timers | No timers are connected."
+    );
+    assert!(stale("timers", "timers", json!({})).contains("not updated since 17:30"));
+}
+
+#[test]
+fn now_playing() {
+    let t = texts(&on("now-playing", "media_player", json!({})));
+    assert_eq!(
+        t,
+        "Now playing | ♪ | Rainy Day Waltz | The Sample Quartet | playing | Kitchen speaker"
+    );
+    // Album art, when the provider serves it through the portal.
+    let mut players = sample("media_player");
+    players["players"][0]["art_url"] = json!("/media/music/kitchen-speaker");
+    let v = render(
+        "now-playing",
+        json!({}),
+        json!({ "media_player": players, "source": connected() }),
+    );
+    assert!(texts(&v).contains("[img /media/music/kitchen-speaker]"));
+    // Nothing playing.
+    let quiet = render(
+        "now-playing",
+        json!({}),
+        json!({ "media_player": { "players": [{ "id": "tv", "name": "TV", "state": "off" }] }, "source": connected() }),
+    );
+    assert_eq!(texts(&quiet), "Now playing | Nothing is playing.");
+    assert_eq!(
+        unbound("now-playing", "media_player", json!({})),
+        "Now playing | No music is connected."
+    );
+}
+
+#[test]
+fn photo() {
+    // The sample's photos have no picture the portal serves: the empty state.
+    assert_eq!(texts(&on("photo", "photos", json!({}))), "No pictures yet.");
+    let mut photos = sample("photos");
+    photos["photos"][1]["url"] = json!("/media/photos/p2");
+    let v = render(
+        "photo",
+        json!({}),
+        json!({ "photos": photos.clone(), "source": connected() }),
+    );
+    assert_eq!(texts(&v), "[img /media/photos/p2] | First tomatoes");
+    let v = render(
+        "photo",
+        json!({ "album": "summer" }),
+        json!({ "photos": photos, "source": connected() }),
+    );
+    assert_eq!(texts(&v), "No pictures yet.", "p2 is in another album");
+    assert_eq!(
+        unbound("photo", "photos", json!({})),
+        "No photos are connected."
+    );
+}
+
+#[test]
+fn a_picture_never_comes_from_anywhere_but_the_portals_media_route() {
+    for url in [
+        "https://elsewhere.example/p.jpg",
+        "//elsewhere.example/p.jpg",
+        "/d/kitchen-panel",
+        "/media/../api/v0/people",
+        "/media/x\\y",
+        "/media/%2f%2felsewhere.example",
+        "/media/a b",
+        "javascript:alert(1)",
+        "data:image/png;base64,AAAA",
+        "/media/%2e%2e/api/v0/people",
+        "/media/.%2e/settings",
+        "/media/%2E./x",
+        "/media/..?x=1",
+        "/media/..#x",
+        "/media/a/.%2E",
+        "/media/photos",
+        "/media/photos/p1/x",
+        "/media/photos/p1?x=1",
+        "/media/photos/p1?size=small&x=1",
+        "/media/photos/p1#f",
+        "/media/Photos/p1",
+        "/media/photos/p1.jpg",
+        "/media/photos/p1?size=",
+    ] {
+        let photos =
+            json!({ "albums": [], "photos": [{ "id": "p", "width": 1, "height": 1, "url": url }] });
+        let v = render(
+            "photo",
+            json!({}),
+            json!({ "photos": photos, "source": connected() }),
+        );
+        assert!(!texts(&v).contains("[img"), "{url}: {}", texts(&v));
+    }
+}

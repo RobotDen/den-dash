@@ -78,6 +78,17 @@ enum RawNode {
         #[serde(default)]
         tone: Tone,
     },
+    /// A picture the portal serves: `src` must render to a `/media/...` path on the portal, or the
+    /// widget is left out. `alt` is read aloud and shown while it loads.
+    Image {
+        #[serde(default)]
+        when: Option<String>,
+        src: String,
+        #[serde(default)]
+        alt: String,
+        #[serde(default)]
+        fit: Fit,
+    },
     List {
         #[serde(default)]
         when: Option<String>,
@@ -89,6 +100,10 @@ enum RawNode {
         item: Box<RawNode>,
         #[serde(default)]
         empty: Option<String>,
+        /// Render the items as a plain column: no bullets, and no "+N more" when they don't fit.
+        /// For a list that picks things out (the one shopping list, the player that's playing).
+        #[serde(default)]
+        plain: bool,
     },
 }
 
@@ -117,6 +132,16 @@ pub enum TextStyle {
     Caption,
 }
 
+/// How a picture fills its space: all of it, cropping the picture (`cover`), or all of the
+/// picture, leaving space around it (`contain`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    #[default]
+    Cover,
+    Contain,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tone {
@@ -143,6 +168,12 @@ pub enum View {
     Badge {
         text: String,
         tone: Tone,
+    },
+    /// `src` is always a `/media/...` path on the portal.
+    Image {
+        src: String,
+        alt: String,
+        fit: Fit,
     },
     List {
         items: Vec<View>,
@@ -174,6 +205,12 @@ enum Node {
         text: Interp,
         tone: Tone,
     },
+    Image {
+        when: Option<Cond>,
+        src: Interp,
+        alt: Interp,
+        fit: Fit,
+    },
     List {
         when: Option<Cond>,
         each: Path,
@@ -181,6 +218,7 @@ enum Node {
         limit: Option<Limit>,
         item: Box<Node>,
         empty: Option<Interp>,
+        plain: bool,
     },
 }
 
@@ -224,18 +262,20 @@ enum FormatterKind {
     Truncate,
     Default,
     Count,
+    Duration,
 }
 
 impl FormatterKind {
     const ALL: &[(&str, FormatterKind, usize, usize)] = &[
         // (name, kind, fewest arguments, most arguments)
         ("time", FormatterKind::Time, 0, 1),
-        ("date", FormatterKind::Date, 0, 0),
+        ("date", FormatterKind::Date, 0, 1),
         ("number", FormatterKind::Number, 0, 1),
         ("plural", FormatterKind::Plural, 2, 2),
         ("truncate", FormatterKind::Truncate, 1, 1),
         ("default", FormatterKind::Default, 1, 1),
         ("count", FormatterKind::Count, 0, 0),
+        ("duration", FormatterKind::Duration, 0, 0),
     ];
 }
 
@@ -310,6 +350,17 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             text: parse_interp(text, in_each)?,
             tone: *tone,
         },
+        RawNode::Image {
+            when,
+            src,
+            alt,
+            fit,
+        } => Node::Image {
+            when: cond(when)?,
+            src: parse_interp(src, in_each)?,
+            alt: parse_interp(alt, in_each)?,
+            fit: *fit,
+        },
         RawNode::List {
             when,
             each,
@@ -317,6 +368,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             limit,
             item,
             empty,
+            plain,
         } => {
             let each = parse_path(each, in_each).map_err(|e| format!("each \"{each}\": {e}"))?;
             let sort = sort
@@ -346,6 +398,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
                     .as_deref()
                     .map(|e| parse_interp(e, in_each))
                     .transpose()?,
+                plain: *plain,
             }
         }
     })
@@ -619,9 +672,16 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         Node::Stack { when, .. }
         | Node::Text { when, .. }
         | Node::Badge { when, .. }
+        | Node::Image { when, .. }
         | Node::List { when, .. } => when,
     };
     if !holds(when, scope) {
+        return None;
+    }
+    // A picture only from the portal's own media route; anything else leaves the widget out.
+    if let Node::Image { src, .. } = node
+        && !crate::capability::model::is_media_path(&interp(src, scope))
+    {
         return None;
     }
     *budget -= 1;
@@ -645,12 +705,18 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
             text: interp(text, scope),
             tone: *tone,
         },
+        Node::Image { src, alt, fit, .. } => View::Image {
+            src: interp(src, scope),
+            alt: interp(alt, scope),
+            fit: *fit,
+        },
         Node::List {
             each,
             sort,
             limit,
             item,
             empty,
+            plain,
             ..
         } => {
             let mut items: Vec<&Value> = match scope.get(each) {
@@ -698,6 +764,10 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                 (true, Some(e)) => View::Text {
                     text: interp(e, scope),
                     style: TextStyle::Caption,
+                },
+                _ if *plain => View::Stack {
+                    direction: Direction::Column,
+                    children: rendered,
                 },
                 _ => View::List { items: rendered },
             }
@@ -774,12 +844,37 @@ fn apply(f: &Formatter, v: Value, scope: &Scope) -> Value {
             s.map(Value::String).unwrap_or(Value::Null)
         }
         FormatterKind::Date => {
-            let Some(t) = when() else { return Value::Null };
-            t.format(time::macros::format_description!(
-                "[weekday], [day padding:none] [month repr:long] [year]"
-            ))
-            .map(Value::String)
-            .unwrap_or(Value::Null)
+            // A time (RFC 3339) or a plain date (YYYY-MM-DD, as all-day events and forecasts use).
+            let day = when().map(|t| t.date()).or_else(|| {
+                v.as_str().and_then(|s| {
+                    time::Date::parse(s, time::macros::format_description!("[year]-[month]-[day]"))
+                        .ok()
+                })
+            });
+            let Some(d) = day else { return Value::Null };
+            let s = match args.first().and_then(|a| a.as_str()) {
+                Some("short") => d.format(time::macros::format_description!(
+                    "[weekday repr:short] [day padding:none] [month repr:short]"
+                )),
+                Some("weekday") => d.format(time::macros::format_description!("[weekday]")),
+                _ => d.format(time::macros::format_description!(
+                    "[weekday], [day padding:none] [month repr:long] [year]"
+                )),
+            };
+            s.map(Value::String).unwrap_or(Value::Null)
+        }
+        FormatterKind::Duration => {
+            // Seconds as M:SS, or H:MM:SS from an hour up.
+            let Some(n) = v.as_f64().filter(|n| n.is_finite() && *n >= 0.0) else {
+                return Value::Null;
+            };
+            let s = n.round() as u64;
+            let (h, m, sec) = (s / 3600, (s % 3600) / 60, s % 60);
+            Value::String(if h > 0 {
+                format!("{h}:{m:02}:{sec:02}")
+            } else {
+                format!("{m}:{sec:02}")
+            })
         }
         FormatterKind::Number => {
             let Some(n) = v.as_f64() else {
@@ -828,6 +923,81 @@ mod tests {
 
     fn err(src: &str) -> String {
         Template::parse(src).expect_err("must be refused")
+    }
+
+    #[test]
+    fn an_image_comes_only_from_the_portals_media_route() {
+        let tpl = t(r#"
+[view]
+type = "image"
+src = "{{ settings.src }}"
+alt = "{{ settings.alt | default \"A photo\" }}"
+fit = "contain"
+"#);
+        let ok = tpl.render(&json!({ "settings": { "src": "/media/photos/p1" } }));
+        assert_eq!(
+            ok,
+            View::Image {
+                src: "/media/photos/p1".into(),
+                alt: "A photo".into(),
+                fit: Fit::Contain
+            }
+        );
+        for bad in [
+            "https://elsewhere.example/a.jpg",
+            "//elsewhere.example/a.jpg",
+            "/api/v0/people",
+            "/media/../d/x",
+            "/media/a\tb",
+            "",
+            // Dot segments browsers resolve, encoded or before a query or fragment.
+            "/media/%2e%2e/api/v0/people",
+            "/media/.%2e/settings",
+            "/media/%2E./x",
+            "/media/..?x=1",
+            "/media/..#x",
+            "/media/a/.%2E",
+            // Anything but the route's own shape.
+            "/media/photos",
+            "/media/photos/p1/x",
+            "/media/photos/p1?x=1",
+            "/media/photos/p1?size=small&x=1",
+            "/media/photos/p1#f",
+            "/media/Photos/p1",
+            "/media/photos/p1.jpg",
+            "/media/photos/p1?size=",
+        ] {
+            let v = tpl.render(&json!({ "settings": { "src": bad } }));
+            assert!(!matches!(v, View::Image { .. }), "{bad:?}");
+        }
+        for good in ["/media/photos/p1", "/media/immich-1/a_B-9?size=thumbnail"] {
+            let v = tpl.render(&json!({ "settings": { "src": good } }));
+            assert!(matches!(v, View::Image { .. }), "{good:?}");
+        }
+        // As JSON, for the browser renderer.
+        assert_eq!(
+            serde_json::to_value(ok).unwrap(),
+            json!({ "type": "image", "src": "/media/photos/p1", "alt": "A photo", "fit": "contain" })
+        );
+    }
+
+    #[test]
+    fn dates_and_durations() {
+        let tpl = t(r#"
+[view]
+type = "text"
+text = "{{ settings.d | date \"short\" }}; {{ settings.t | date \"weekday\" }}; {{ settings.d | date }}; {{ settings.s | duration }}; {{ settings.h | duration }}; {{ settings.x | duration }}"
+"#);
+        let v = tpl.render(&json!({ "settings": {
+            "d": "2026-12-05", "t": "2026-12-04T23:30:00Z", "s": 75, "h": 3725, "x": "soon",
+        } }));
+        assert_eq!(
+            v,
+            View::Text {
+                text: "Sat 5 Dec; Friday; Saturday, 5 December 2026; 1:15; 1:02:05; ".into(),
+                style: TextStyle::Body
+            }
+        );
     }
 
     #[test]

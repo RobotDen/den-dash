@@ -249,6 +249,30 @@ fn date(what: &str, s: &str) -> Result<(), String> {
         .map_err(|_| format!("{what} {s:?} is not a date (YYYY-MM-DD)"))
 }
 
+/// Whether `s` is a picture on the portal's own media route: the only source a card's image may
+/// have. It must have the route's exact shape, `/media/<binding>/<id>` with at most `?size=<size>`,
+/// so nothing encoded, no dot segment (`..`, `%2e`) and no other query or fragment can steer a
+/// display's request anywhere else on the portal. `ui/src/view.tsx` `mediaPath` is the same rule.
+pub fn is_media_path(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("/media/") else {
+        return false;
+    };
+    let (path, query) = match rest.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (rest, None),
+    };
+    let size_ok = |v: &str| {
+        !v.is_empty()
+            && v.len() <= 32
+            && v.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    };
+    path.split_once('/').is_some_and(|(binding, id)| {
+        crate::capability::provider::is_binding_id(binding)
+            && crate::pack::integration::media_id_ok(id)
+    }) && query.is_none_or(|q| q.strip_prefix("size=").is_some_and(size_ok))
+}
+
 fn portal_path(what: &str, s: &str) -> Result<(), String> {
     // Browsers drop tabs and line breaks from addresses, so "/<tab>/elsewhere.example" would turn
     // into "//elsewhere.example": control characters and whitespace are refused, as are encoded
@@ -260,6 +284,15 @@ fn portal_path(what: &str, s: &str) -> Result<(), String> {
         && !s.contains(|c: char| c.is_control() || c.is_whitespace())
         && !lower.contains("%2f")
         && !lower.contains("%5c")
+        // Browsers resolve "..", "%2e%2e", ".%2e" and the like as dot segments, also just before
+        // a query or fragment: none of them, so a path can't climb out of where it points.
+        && !lower.contains("%2e")
+        && !s
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .split('/')
+            .any(|seg| seg == "." || seg == "..")
         && s.len() <= 500
     {
         Ok(())
@@ -693,6 +726,16 @@ mod tests {
             "/ /x.example/a.png",
             "/%2F/x.example/a.png",
             "/%5cx.example/a.png",
+            // Dot segments, as browsers resolve them: they would climb out to any portal path.
+            "/media/%2e%2e/api/v0/people",
+            "/media/.%2e/settings",
+            "/media/%2E./x",
+            "/media/..?x=1",
+            "/media/..#x",
+            "/media/a/.%2E",
+            "/media/a/..",
+            "/media/./a",
+            "/media/%2e/a",
         ] {
             bad(
                 Capability::Photos,
