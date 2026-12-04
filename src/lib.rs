@@ -4,6 +4,8 @@ pub mod capability;
 pub mod component;
 pub mod egress;
 pub mod fixture;
+pub mod intent;
+pub mod intent_web;
 pub mod pack;
 pub mod samples;
 pub mod settings;

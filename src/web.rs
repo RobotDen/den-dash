@@ -31,6 +31,8 @@ pub struct AppState {
     packs_dir: Option<PathBuf>,
     /// The packs in use, and the store's `packs_rev` they were loaded at.
     registry: Mutex<Option<(i64, Arc<Registry>)>>,
+    /// Carries out intents that may run (D44).
+    pub executor: Box<dyn crate::intent::Executor>,
 }
 
 impl AppState {
@@ -45,11 +47,27 @@ impl AppState {
         setup_code: Option<String>,
         packs_dir: Option<PathBuf>,
     ) -> Arc<Self> {
+        Self::with_executor(
+            store,
+            setup_code,
+            packs_dir,
+            Box::new(crate::intent::Providers),
+        )
+    }
+
+    /// A server that carries out intents with `executor` (tests use a recording one).
+    pub fn with_executor(
+        store: Store,
+        setup_code: Option<String>,
+        packs_dir: Option<PathBuf>,
+        executor: Box<dyn crate::intent::Executor>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             store,
             setup_code: Mutex::new(setup_code),
             packs_dir,
             registry: Mutex::new(None),
+            executor,
         })
     }
 
@@ -140,6 +158,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v0/displays/{display}/scenes/{scene}", get(api_scene))
         .route("/api/v0/packs", get(api_packs))
         .merge(crate::settings::routes())
+        .merge(crate::intent_web::routes())
         .with_state(state)
 }
 
