@@ -1,0 +1,15 @@
+# Timers: the ones running and paused, with when they end or how long is left. From whichever timers
+# binding the card is bound to (the default, or settings.binding). settings: binding (optional).
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "Timers" },
+  { type = "text", style = "caption", when = "!source.connected", text = "No timers are connected." },
+  { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
+  { type = "list", when = "source.connected", each = "timers.timers", empty = "No timers.", item = { type = "stack", direction = "row", when = "item.state != \"done\"", children = [
+    { type = "text", text = "{{ item.name }}" },
+    { type = "badge", tone = "accent", when = "item.state == \"running\" && has(item.ends_at)", text = "ends {{ item.ends_at | time }}" },
+    { type = "badge", when = "item.state == \"paused\" && has(item.remaining_seconds)", text = "paused, {{ item.remaining_seconds | duration }} left" },
+    { type = "text", style = "caption", text = "{{ item.duration_seconds | duration }}" },
+  ] } },
+]

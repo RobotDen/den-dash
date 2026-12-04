@@ -687,6 +687,21 @@ fn draw(v: &View, out: &mut String) {
             };
             let _ = write!(out, "<span class=\"v-badge v-{tone}\">{}</span>", esc(text));
         }
+        View::Image { src, alt, fit } => {
+            // The renderer only makes these from /media paths; checked again here all the same.
+            if crate::capability::model::is_media_path(src) {
+                let fit = match fit {
+                    crate::pack::view::Fit::Cover => "cover",
+                    crate::pack::view::Fit::Contain => "contain",
+                };
+                let _ = write!(
+                    out,
+                    "<img class=\"v-image v-{fit}\" src=\"{}\" alt=\"{}\" loading=\"lazy\">",
+                    esc(src),
+                    esc(alt)
+                );
+            }
+        }
         View::List { items } => {
             out.push_str("<ul class=\"v-list\">");
             for i in items {
@@ -853,6 +868,7 @@ const STYLE: &str = "body{font-family:var(--dd-font-body);margin:0;padding:1rem;
     .v-text{margin:0}.v-display{font-family:var(--dd-font-display);font-size:clamp(1.5rem,6vw,5rem);font-variant-numeric:tabular-nums;line-height:1}\
     .v-title{font-family:var(--dd-font-display);font-weight:600;font-size:1.15rem}.v-caption{color:var(--dd-muted);font-size:.9rem}\
     .v-list{margin:0;padding-left:1.1rem}\
+    .v-image{display:block;width:100%;height:100%;object-fit:cover;border-radius:var(--dd-radius)}.v-image.v-contain{object-fit:contain}\
     .pair-code{font-family:var(--dd-font-display);font-size:clamp(2.5rem,12vw,7rem);letter-spacing:.08em;margin:2rem 0;font-variant-numeric:tabular-nums}";
 
 fn head(reg: &Registry, title: &str, extra: &str) -> String {

@@ -1,0 +1,7 @@
+# Today's date, large: the weekday and the day. settings: none.
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ now | date \"weekday\" }}" },
+  { type = "text", style = "display", text = "{{ now | date \"short\" }}" },
+]

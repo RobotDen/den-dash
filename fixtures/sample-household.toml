@@ -95,6 +95,22 @@ cards = [
   { id = "big-clock", kind = "clock", x = 2, y = 1, w = 8, h = 6, settings = { hour_cycle = "24h", show_date = false } },
 ]
 
+# The first-party cards on the family's data (bound to the sample data by default): groceries and
+# dinner are a tasks list and a calendar the admin picks, not capabilities of their own.
+[[displays.scenes]]
+id = "family"
+name = "Family"
+grid = { columns = 12, rows = 8 }
+cards = [
+  { id = "date", kind = "date", x = 0, y = 0, w = 3, h = 2 },
+  { id = "groceries", kind = "groceries", x = 0, y = 2, w = 3, h = 6, settings = { list = "groceries" } },
+  { id = "weather", kind = "weather", x = 3, y = 0, w = 5, h = 4, settings = { days = 3 } },
+  { id = "dinner", kind = "dinner", x = 3, y = 4, w = 5, h = 4, settings = { calendar = "family" } },
+  { id = "now-playing", kind = "now-playing", x = 8, y = 0, w = 4, h = 3 },
+  { id = "timers", kind = "timers", x = 8, y = 3, w = 4, h = 3 },
+  { id = "photo", kind = "photo", x = 8, y = 6, w = 4, h = 2 },
+]
+
 # Scene rules are data (D34): in the evening the panel dims to the big clock, and goes back to the
 # day board when the rule stops holding in the morning.
 [[displays.rules]]

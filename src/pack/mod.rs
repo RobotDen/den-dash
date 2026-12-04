@@ -393,7 +393,15 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
             "cards/clock.toml",
             "cards/list.toml",
             "cards/agenda.toml",
-            "cards/status.toml"
+            "cards/status.toml",
+            "cards/date.toml",
+            "cards/weather.toml",
+            "cards/tasks.toml",
+            "cards/groceries.toml",
+            "cards/dinner.toml",
+            "cards/timers.toml",
+            "cards/now-playing.toml",
+            "cards/photo.toml"
         ]
     ),
     builtin_pack!("sample-theme", ["den-pack.toml", "theme/tokens.toml"]),
@@ -641,7 +649,20 @@ mod tests {
             assert!(r.card(kind).is_some(), "basic-cards provides {kind}");
             assert!(r.card(&format!("basic-cards/{kind}")).is_some());
         }
-        assert!(r.card("weather").is_none());
+        // The first-party cards (milestone 1 step 9), and nothing that isn't there.
+        for kind in [
+            "date",
+            "weather",
+            "tasks",
+            "groceries",
+            "dinner",
+            "timers",
+            "now-playing",
+            "photo",
+        ] {
+            assert!(r.card(kind).is_some(), "basic-cards provides {kind}");
+        }
+        assert!(r.card("radar").is_none());
         assert!(r.card("nope/clock").is_none());
     }
 

@@ -3,7 +3,7 @@ import { renderToString } from "preact-render-to-string";
 import { Display, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
 import type { DisplayInfo, Scene, View } from "./types";
-import { ViewNode } from "./view";
+import { ViewNode, mediaPath } from "./view";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
@@ -206,5 +206,31 @@ describe("safe mode", () => {
       <Display display={{ ...base, locked: false }} scene={scene} stale={false} onScene={() => {}} />,
     );
     expect(open).toContain("unlocked: lock");
+  });
+});
+
+describe("image", () => {
+  it("draws a picture from the portal's media route", () => {
+    const out = html({ type: "image", src: "/media/photos/p1", alt: "First tomatoes", fit: "contain" });
+    expect(out).toContain('class="v-image v-contain"');
+    expect(out).toContain('src="/media/photos/p1"');
+    expect(out).toContain('alt="First tomatoes"');
+  });
+
+  it("draws nothing for any other address, whatever the server sent", () => {
+    for (const src of [
+      "https://elsewhere.example/a.jpg",
+      "//elsewhere.example/a.jpg",
+      "/api/v0/people",
+      "/media/../d/x",
+      "/media/a\\b",
+      "/media/%2F%2Felsewhere.example",
+      "/media/a b",
+      "javascript:alert(1)",
+    ]) {
+      expect(mediaPath(src)).toBe(false);
+      expect(html({ type: "image", src, alt: "x", fit: "cover" })).toBe("");
+    }
+    expect(mediaPath("/media/music/kitchen-speaker")).toBe(true);
   });
 });

@@ -249,6 +249,15 @@ fn date(what: &str, s: &str) -> Result<(), String> {
         .map_err(|_| format!("{what} {s:?} is not a date (YYYY-MM-DD)"))
 }
 
+/// Whether `s` is a picture on the portal's own media route (`/media/...`): the only source a
+/// card's image may have.
+pub fn is_media_path(s: &str) -> bool {
+    s.starts_with("/media/")
+        && portal_path("", s).is_ok()
+        && !s.contains("/../")
+        && !s.ends_with("/..")
+}
+
 fn portal_path(what: &str, s: &str) -> Result<(), String> {
     // Browsers drop tabs and line breaks from addresses, so "/<tab>/elsewhere.example" would turn
     // into "//elsewhere.example": control characters and whitespace are refused, as are encoded
