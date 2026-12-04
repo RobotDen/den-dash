@@ -223,6 +223,63 @@ jobs:
           status=$(curl -s -o /dev/null -w '%{http_code}' -d "code=$code" http://127.0.0.1:8080/admin)
           [ "$status" = 303 ] || { echo "admin sign-in after restore answered $status" >&2; exit 1; }
 
+  kiosk-setup:
+    # The Pi kiosk script (docs/kiosk.md): POSIX sh, documented as `sh kiosk-setup.sh`. Checked as sh, and
+    # run under dash and bash with stand-ins for Chromium and nmcli: a dry run writes nothing, a run writes
+    # the autostart entry, and a second run changes nothing.
+    name: kiosk-setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: shellcheck (POSIX sh)
+        run: shellcheck -s sh packaging/kiosk-setup.sh
+      - name: Install desktop-file-validate
+        run: sudo apt-get install -y --no-install-recommends desktop-file-utils
+      - name: Dry run, run, run again, under dash and bash
+        run: |
+          set -eu
+          for shell in dash bash; do
+            home="$RUNNER_TEMP/home-$shell"; bin="$RUNNER_TEMP/bin-$shell"
+            mkdir -p "$home" "$bin"
+            printf '#!/bin/sh\nexit 0\n' > "$bin/chromium"
+            cat > "$bin/nmcli" <<'EOF'
+          #!/bin/sh
+          f="$HOME/powersave"
+          case "$*" in
+            "-g 802-11-wireless.powersave connection show example-ssid") cat "$f" 2>/dev/null || echo "0 (default)" ;;
+            "connection modify example-ssid 802-11-wireless.powersave 2") echo "2 (disable)" > "$f" ;;
+            *) exit 10 ;;
+          esac
+          EOF
+            chmod +x "$bin/chromium" "$bin/nmcli"
+            run() { HOME="$home" PATH="$bin:$PATH" "$shell" packaging/kiosk-setup.sh --display kitchen-panel --ssid example-ssid "$@"; }
+            entry="$home/.config/autostart/den-dash-kiosk.desktop"
+            run --dry-run | tee out.txt
+            grep -q 'would write' out.txt && grep -q 'would turn Wi-Fi power save off' out.txt
+            test ! -e "$entry" && test ! -e "$home/powersave"
+            run | tee out.txt
+            grep -q '/d/kitchen-panel' "$entry"
+            desktop-file-validate "$entry"
+            grep -q 'user-data-dir=' "$entry"
+            if grep -q -- '--incognito' "$entry"; then exit 1; fi
+            grep -q '^2' "$home/powersave"
+            run | tee out.txt
+            grep -q 'nothing to change' out.txt
+            # Refusals: a bad display id, a URL an Exec line can't hold as is, and running as root.
+            if run --display 'x;y' 2>/dev/null; then exit 1; fi
+            # shellcheck disable=SC2016 # the $ is meant literally: a URL the script must refuse
+            for url in 'https://example.com/a%20b' 'https://example.com/~house' 'http://example.com/$x'; do
+              if run --url "$url" --dry-run 2>/dev/null; then echo "accepted $url"; exit 1; fi
+            done
+            # A host and port, with a path, as a desktop entry takes it.
+            run --url 'http://192.0.2.10:8080/' --dry-run | grep -q 'http://192.0.2.10:8080/d/kitchen-panel'
+          done
+          if sudo sh packaging/kiosk-setup.sh --display kitchen-panel --dry-run 2>err.txt; then exit 1; fi
+          grep -q 'not root' err.txt
+
   image:
     name: image
     needs: build
@@ -353,7 +410,7 @@ jobs:
   release:
     name: publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [validate, build, smoke, installer, image, chart]
+    needs: [validate, build, smoke, installer, image, chart, kiosk-setup]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -375,6 +432,7 @@ jobs:
       - name: Assemble assets and checksums
         run: |
           cp packaging/install.sh dist/install.sh
+          cp packaging/kiosk-setup.sh dist/kiosk-setup.sh
           helm package charts/den-dash -d dist
           (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           version="${GITHUB_REF_NAME#v}"
@@ -393,7 +451,7 @@ jobs:
   publish-image:
     name: publish image
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [validate, build, smoke, installer, image, chart]
+    needs: [validate, build, smoke, installer, image, chart, kiosk-setup]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
