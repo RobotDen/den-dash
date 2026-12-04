@@ -192,6 +192,11 @@ html.dd-app .v-more {
   min-height: 48px;
   min-width: 48px;
   font: inherit;
+  color: var(--dd-text);
+  background: var(--dd-surface);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+  padding: 0 0.75em;
 }
 
 .dd-unlock {

@@ -848,7 +848,8 @@ const STYLE: &str = "body{font-family:var(--dd-font-body);margin:0;padding:1rem;
     .v-stack{display:flex;gap:var(--dd-gap)}.v-column{flex-direction:column}.v-row{flex-direction:row;flex-wrap:wrap;align-items:baseline}\
     .v-text{margin:0}.v-display{font-family:var(--dd-font-display);font-size:clamp(1.5rem,6vw,5rem);font-variant-numeric:tabular-nums;line-height:1}\
     .v-title{font-family:var(--dd-font-display);font-weight:600;font-size:1.15rem}.v-caption{color:var(--dd-muted);font-size:.9rem}\
-    .v-list{margin:0;padding-left:1.1rem}";
+    .v-list{margin:0;padding-left:1.1rem}\
+    .pair-code{font-family:var(--dd-font-display);font-size:clamp(2.5rem,12vw,7rem);letter-spacing:.08em;margin:2rem 0;font-variant-numeric:tabular-nums}";
 
 fn head(reg: &Registry, title: &str, extra: &str) -> String {
     format!(
