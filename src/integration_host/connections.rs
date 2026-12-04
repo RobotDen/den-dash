@@ -1,4 +1,5 @@
-//! Component integrations that hold a connection (`connection = { kind = "websocket", ... }`).
+//! Component integrations that hold a connection (`connection = { kind = "websocket", ... }`,
+//! or `kind = "mqtt"` for a read-only broker subscription: see [`crate::integration_mqtt`]).
 //!
 //! The host opens the socket to the address the admin bound ([`LocalEndpoint`]), signs in with
 //! the secret, and keeps it up ([`integration_socket`]). The component is called once per event,
@@ -21,11 +22,12 @@ use super::{Read, Runtime, now_rfc3339, refused};
 use crate::capability::{Capability, Data};
 use crate::component;
 use crate::egress::{self, LocalEndpoint, Resolve};
+use crate::integration_mqtt as mqtt;
 use crate::integration_socket::{
     self as socket, BoxStream, Dial, Event, Handler, Reply, Spec, Timing,
 };
 use crate::pack::integration::{
-    Connection, SECRET_PLACEHOLDER, allowed_action_frame, allowed_frame,
+    Connection, ConnectionKind, SECRET_PLACEHOLDER, allowed_action_frame, allowed_frame,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -50,7 +52,22 @@ pub(super) struct Socket {
     shared: Option<Arc<Shared>>,
     failed: Option<String>,
     /// `None` when the connection could not be set up.
-    connection: Option<socket::Connection>,
+    connection: Option<Link>,
+}
+
+/// The live link: a WebSocket, or a read-only MQTT subscription.
+enum Link {
+    Ws(socket::Connection),
+    Mqtt(mqtt::Connection),
+}
+
+impl Link {
+    fn is_connected(&self) -> bool {
+        match self {
+            Link::Ws(c) => c.is_connected(),
+            Link::Mqtt(c) => c.is_connected(),
+        }
+    }
 }
 
 pub(super) struct Shared {
@@ -107,13 +124,27 @@ impl Socket {
             calls: Mutex::default(),
             inner: Mutex::default(),
         });
-        let connection = match spec(conn, settings) {
-            Ok((spec, endpoint)) => Some(socket::Connection::spawn(
-                spec,
-                Arc::new(EndpointDial { endpoint, resolver }),
-                Arc::new(ComponentHandler(shared.clone())),
-                timing,
-            )),
+        let handler = Arc::new(ComponentHandler(shared.clone()));
+        let started = match conn.kind {
+            ConnectionKind::Websocket => spec(conn, settings).map(|(spec, endpoint)| {
+                Link::Ws(socket::Connection::spawn(
+                    spec,
+                    Arc::new(EndpointDial { endpoint, resolver }),
+                    handler,
+                    timing,
+                ))
+            }),
+            ConnectionKind::Mqtt => mqtt_spec(conn, settings).map(|(spec, endpoint)| {
+                Link::Mqtt(mqtt::Connection::spawn(
+                    spec,
+                    Arc::new(EndpointDial { endpoint, resolver }),
+                    handler,
+                    timing,
+                ))
+            }),
+        };
+        let connection = match started {
+            Ok(link) => Some(link),
             Err(e) => {
                 shared.lock().error = Some(e);
                 None
@@ -169,11 +200,16 @@ impl Socket {
         intent: &str,
         params: &serde_json::Map<String, Value>,
     ) -> Result<Value, String> {
-        let conn = self
-            .connection
-            .as_ref()
-            .filter(|c| c.is_connected())
-            .ok_or("not connected to the service right now")?;
+        let conn = match self.connection.as_ref().filter(|c| c.is_connected()) {
+            Some(Link::Ws(c)) => c,
+            // Read-only: nothing an intent asks for is ever published to a broker.
+            Some(Link::Mqtt(_)) => {
+                return Err(format!(
+                    "{intent}: an MQTT connection only reads; it takes no actions"
+                ));
+            }
+            None => return Err("not connected to the service right now".into()),
+        };
         let shared = self
             .shared
             .as_ref()
@@ -241,6 +277,51 @@ fn spec(
         spec.first_message = Some(a.first_message.replacen(SECRET_PLACEHOLDER, escaped, 1));
     }
     Ok((spec, endpoint))
+}
+
+/// The sign-in, topic filters and broker to dial for an mqtt binding's settings.
+fn mqtt_spec(
+    conn: &Connection,
+    settings: &serde_json::Map<String, Value>,
+) -> Result<(mqtt::Spec, LocalEndpoint), String> {
+    let text = |key: &str| settings.get(key).and_then(Value::as_str);
+    let address = text(&conn.setting).ok_or("the broker's address is not set")?;
+    let endpoint = LocalEndpoint::parse(address).map_err(|e| refused(&e))?;
+    if !endpoint.is_mqtt() {
+        return Err("give the broker's mqtt:// or mqtts:// address".into());
+    }
+    let topics = conn.topics.as_deref().and_then(text).unwrap_or("");
+    let filters = mqtt::filters(topics)?;
+    let login = match &conn.login {
+        None => None,
+        Some(l) => match (text(&l.username), text(&l.password)) {
+            (Some(u), Some(p)) => Some((u.to_string(), p.to_string())),
+            (None, None) => None,
+            _ => return Err("give both the broker's user name and password, or neither".into()),
+        },
+    };
+    let spec = mqtt::Spec {
+        client_id: client_id(),
+        login,
+        filters,
+        max_payload: mqtt::MAX_PAYLOAD,
+    };
+    Ok((spec, endpoint))
+}
+
+/// A client id for one connection: unique, so two Den Dash links to one broker don't push each
+/// other off, and telling the broker nothing about the house.
+fn client_id() -> String {
+    let mut b = [0u8; 6];
+    if getrandom::fill(&mut b).is_err() {
+        use std::hash::{BuildHasher, Hasher};
+        let n = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        b.copy_from_slice(&n.to_le_bytes()[..6]);
+    }
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("den-dash-{hex}")
 }
 
 /// What one component call came to.
@@ -544,5 +625,48 @@ setting = "address""#,
             !err.contains("169.254") && !err.contains("invented"),
             "{err}"
         );
+    }
+
+    fn mqtt_conn(login: bool) -> Connection {
+        let login = if login {
+            r#"login = { username = "user", password = "password" }"#
+        } else {
+            ""
+        };
+        toml::from_str(&format!(
+            "kind = \"mqtt\"\nsetting = \"broker\"\ntopics = \"topics\"\n{login}"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_mqtt_binding_signs_in_and_subscribes_to_its_topics_only() {
+        let conn = mqtt_conn(true);
+        let settings = json!({ "broker": "mqtts://broker.example", "topics": "lab/status/+, lab/jobs/#",
+                               "user": "dash", "password": "in\"vented" });
+        let (spec, endpoint) = mqtt_spec(&conn, settings.as_object().unwrap()).unwrap();
+        assert!(endpoint.tls() && endpoint.is_mqtt());
+        assert_eq!(endpoint.port(), 8883);
+        assert_eq!(spec.filters, ["lab/status/+", "lab/jobs/#"]);
+        assert_eq!(spec.login, Some(("dash".into(), "in\"vented".into())));
+        assert_eq!(spec.max_payload, mqtt::MAX_PAYLOAD);
+        assert!(spec.client_id.starts_with("den-dash-"));
+        // Unique per connection, so two links to one broker don't push each other off.
+        let (again, _) = mqtt_spec(&conn, settings.as_object().unwrap()).unwrap();
+        assert_ne!(spec.client_id, again.client_id);
+
+        let half = json!({ "broker": "mqtt://broker.example", "topics": "lab/x", "user": "dash" });
+        let err = mqtt_spec(&conn, half.as_object().unwrap()).unwrap_err();
+        assert!(err.contains("neither"), "{err}");
+        for (broker, topics) in [
+            ("http://broker.example", "lab/x"),
+            ("mqtt://broker.example", "#"),
+        ] {
+            let s = json!({ "broker": broker, "topics": topics });
+            assert!(
+                mqtt_spec(&mqtt_conn(false), s.as_object().unwrap()).is_err(),
+                "{broker} {topics}"
+            );
+        }
     }
 }

@@ -11,6 +11,10 @@ checks all three.
 
 - A `local_url` setting can name an MQTT broker: `mqtt://` or `mqtts://` (ports 1883 and 8883 by default), held to the
   same rules as any bound address.
+- Read-only MQTT connections for component integrations (`connection = { kind = "mqtt", ... }`): the host signs in
+  (password from a secret setting), subscribes to the admin's allow-listed topic filters (each with at least one named level: never `#` or `+/#`),
+  caps each message at 64 KiB, verifies the broker's certificate for `mqtts`, and never publishes. A broker
+  address and a web address are told apart when the admin binds.
 - JSON feeds on the house network: the `json-feed` pack's `local` integration polls a `local_url` address every 15
   seconds.
 - Displays for real (docs/displays.md):

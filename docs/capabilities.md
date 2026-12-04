@@ -238,6 +238,33 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
   - `on_act`;
   - action targets pinned to the intent's parameters wherever the target matters.
 
+#### An MQTT broker (read-only)
+
+A connection of `kind = "mqtt"` subscribes to topics on a broker on the house network (a lab's status feed, say).
+It only reads: Den Dash never publishes.
+
+```toml
+connection = { kind = "mqtt", setting = "broker", topics = "topics",
+               login = { username = "user", password = "password" } }
+```
+
+- **Where it connects.** `setting` names a `local_url` setting holding `mqtt://` or `mqtts://` (ports 1883 and 8883
+  by default), with every rule of a bound address. The host resolves and checks the name before every connection;
+  for `mqtts` it verifies the broker's certificate, with no way to turn that off. A broker address is refused for
+  any other setting, and a web address for this one, when the admin binds.
+- **Which topics.** `topics` names a text setting where the admin lists the topic filters, separated by spaces or
+  commas: at most 16, each up to 128 bytes, `+` only as a whole level, `#` only as the last level, at least one named
+  level (`lab/+/temp` and `lab/#`, never `#`, `+/#` or `+`, which are the whole broker in disguise), and nothing
+  starting with `$`. Every message's topic is checked against them again,
+  whatever the broker sends.
+- **Signing in.** With `login`, the host signs in with the text user name and secret password settings it names; the
+  component never sees the password. Give both or neither.
+- **The calls.** The component hears `open`, `message` with `text` set to `{"topic", "payload"}` (the payload as
+  text), and `closed`, as above. A message over 64 KiB ends the connection (it is dialled again with backoff).
+  Subscriptions are at QoS 0; a QoS 1 message is acknowledged.
+- **Nothing goes out.** An mqtt connection takes no `path`, `auth`, `on_events` or `on_act`. Frames a component
+  answers with are refused and shown on its cards, and actions on such a binding fail.
+
   A manifest an installer accepts must declare them, and any change that loosens this must keep all three, and say
   so.
 - **Before installed packs run any component (polled ones too).** The paths a component asks the host to fetch

@@ -670,6 +670,9 @@ impl Integrations {
         // connection component load without all three checks in `connections`: frames on events
         // held to `on_events`, frames from actions held to `on_act`, and action targets pinned to
         // the intent's own parameters with `{params.<name>}` (docs/capabilities.md).
+        // An mqtt connection has none of the three by construction, and needs none: it sends
+        // nothing a component writes (ComponentHandler holds sends to its empty `on_events`, and
+        // `integration_mqtt` drops them), and its topic allow-list is the admin's.
         // And before installed packs run any component, the paths it may ask the host to fetch
         // (with the host's auth header) need a declared limit too.
         .ok_or_else(|| format!("{}: only built-in packs run components so far", b.provider))?;
