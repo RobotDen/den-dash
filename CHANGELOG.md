@@ -9,6 +9,10 @@ checks all three.
 
 ### Added
 
+- `packaging/measure-memory.py`: measures Den Dash's and the kiosk browser's idle memory on a Raspberry Pi by the
+  method in docs/operations.md (10 minutes' settle, three readings a minute apart, the worst kept), as PSS, with the
+  browser's processes summed. It prints one line and writes a JSON file, and names nothing about the device but its
+  model. The method now measures PSS rather than RSS.
 - A Raspberry Pi kiosk recipe (docs/kiosk.md) and `kiosk-setup.sh`. It's POSIX `sh`, run with
   `sh kiosk-setup.sh --display <display> [--ssid <ssid>] [--dry-run]`, and is also a release asset. It starts
   Chromium full screen on one display at desktop start, with a persistent profile of its own so the screen stays
