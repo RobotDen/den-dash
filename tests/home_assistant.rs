@@ -393,11 +393,11 @@ async fn frames_a_manifest_doesnt_allow_on_events_are_refused_and_reported() {
 /// send in place of the call its action names.
 fn mismatched_registry() -> Registry {
     const MANIFEST: &str = include_str!("../packs/home-assistant/den-pack.toml");
-    let line = r#""lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_on" }]"#;
+    let line = r#""lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_on", "target.entity_id" = "{params.light}", "service_data.brightness_pct" = "{params.brightness}" }]"#;
     assert!(MANIFEST.contains(line));
     let changed = MANIFEST.replacen(
         line,
-        r#""lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_off" }]"#,
+        r#""lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_off", "target.entity_id" = "{params.light}", "service_data.brightness_pct" = "{params.brightness}" }]"#,
         1,
     );
     let pack = den_dash::pack::Pack::load(den_dash::pack::Source::Builtin, &|p| {
@@ -439,4 +439,30 @@ async fn an_action_that_sends_another_call_than_its_manifest_allows_is_refused_w
     assert_eq!(f["service"], "turn_off");
     let error = ints.read(&b).unwrap().error.unwrap();
     assert!(error.contains("doesn't allow"), "{error}");
+}
+
+#[test]
+fn every_light_scene_list_and_timer_action_is_pinned_to_what_it_names() {
+    // The shipped manifest ties each targeted action to its own parameter (gate part 3).
+    const MANIFEST: &str = include_str!("../packs/home-assistant/den-pack.toml");
+    for (intent, param) in [
+        ("lights.turn_on", "light"),
+        ("lights.turn_off", "light"),
+        ("lights.set_brightness", "light"),
+        ("lights.activate_scene", "scene"),
+        ("tasks.add_item", "list"),
+        ("tasks.complete_item", "list"),
+        ("tasks.remove_item", "list"),
+        ("timers.pause", "timer"),
+        ("timers.cancel", "timer"),
+    ] {
+        let line = MANIFEST
+            .lines()
+            .find(|l| l.starts_with(&format!("\"{intent}\"")))
+            .unwrap_or_else(|| panic!("{intent} is listed"));
+        assert!(
+            line.contains(&format!("\"target.entity_id\" = \"{{params.{param}}}\"")),
+            "{line}"
+        );
+    }
 }

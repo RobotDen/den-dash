@@ -154,17 +154,27 @@ pub struct Connection {
 }
 
 /// At most [`MAX_EVENT_PATTERNS`] patterns, each 1 to 8 fields of plain names and text.
-fn check_patterns(patterns: &[BTreeMap<String, String>]) -> Result<(), String> {
+/// At most [`MAX_EVENT_PATTERNS`] patterns, each 1 to 8 fields. A field's key is a name, or a
+/// dotted path into nested objects (`target.entity_id`), of up to 4 names. A value is plain text,
+/// or, where `params` is given (`on_act`), `{params.<name>}` for one of the intent's parameters.
+fn check_patterns(
+    patterns: &[BTreeMap<String, String>],
+    params: Option<&[String]>,
+) -> Result<(), String> {
     if patterns.len() > MAX_EVENT_PATTERNS {
         return Err(format!("more than {MAX_EVENT_PATTERNS} patterns"));
     }
+    let name_ok = |n: &str| {
+        !n.is_empty()
+            && n.len() <= 64
+            && n.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    };
     for p in patterns {
         let ok = !p.is_empty()
             && p.len() <= 8
             && p.iter().all(|(k, v)| {
-                !k.is_empty()
-                    && k.len() <= 64
-                    && k.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                k.split('.').count() <= 4
+                    && k.split('.').all(name_ok)
                     && !v.is_empty()
                     && v.len() <= 128
                     && !v.contains(char::is_control)
@@ -172,8 +182,31 @@ fn check_patterns(patterns: &[BTreeMap<String, String>]) -> Result<(), String> {
         if !ok {
             return Err("each pattern is 1 to 8 fields of plain names and text".into());
         }
+        for v in p.values() {
+            if v == ANY && params.is_none() {
+                return Err(format!("{v}: only actions' patterns can use {ANY}"));
+            }
+            if let Some(name) = param_ref(v) {
+                match params {
+                    None => return Err(format!("{v}: only actions' patterns can name parameters")),
+                    Some(known) if !known.iter().any(|k| k == name) => {
+                        return Err(format!("{v}: the action has no parameter {name}"));
+                    }
+                    Some(_) => {}
+                }
+            } else if v.starts_with("{params.") {
+                return Err(format!("{v}: a parameter is written {{params.<name>}}"));
+            }
+        }
     }
     Ok(())
+}
+
+/// The parameter a pattern value names, for `{params.<name>}`.
+fn param_ref(v: &str) -> Option<&str> {
+    v.strip_prefix("{params.")?
+        .strip_suffix('}')
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
 }
 
 /// The most patterns a connection may declare in `on_events`, or per intent in `on_act`.
@@ -182,17 +215,120 @@ pub const MAX_EVENT_PATTERNS: usize = 32;
 /// The frame to send for one a component sent on an event, if it matches one of the declared
 /// patterns: the object that was checked, written out again, never the component's own text. A
 /// text with a key twice could otherwise be checked by its last value and read by a receiver
-/// that takes the first.
+/// that takes the first. Event patterns are open: a frame may carry fields they don't name.
 pub fn allowed_frame(frame: &str, patterns: &[BTreeMap<String, String>]) -> Option<String> {
-    let Ok(serde_json::Value::Object(f)) = serde_json::from_str::<serde_json::Value>(frame) else {
+    matches(frame, patterns, None, false)
+}
+
+/// Like [`allowed_frame`], for a frame an action sends, with two differences:
+/// - A pattern value `{params.<name>}` must equal the intent's own (already checked) parameter
+///   `<name>`, and `{any}` takes any text or number, so the call goes to the thing the intent
+///   names.
+/// - The pattern is closed: every field the frame carries (but its top-level `id`) must be one the
+///   pattern names. A second target (`target.area_id` next to a pinned `target.entity_id`) or an
+///   extra change (a new name on an item being completed) can't ride along.
+pub fn allowed_action_frame(
+    frame: &str,
+    patterns: &[BTreeMap<String, String>],
+    params: &serde_json::Map<String, serde_json::Value>,
+) -> Option<String> {
+    matches(frame, patterns, Some(params), true)
+}
+
+/// The placeholder an action pattern uses for "any text or number here".
+pub const ANY: &str = "{any}";
+
+fn matches(
+    frame: &str,
+    patterns: &[BTreeMap<String, String>],
+    params: Option<&serde_json::Map<String, serde_json::Value>>,
+    closed: bool,
+) -> Option<String> {
+    let Ok(f @ serde_json::Value::Object(_)) = serde_json::from_str::<serde_json::Value>(frame)
+    else {
         return None;
     };
-    let ok = patterns.iter().any(|p| {
-        !p.is_empty()
-            && p.iter()
-                .all(|(k, v)| f.get(k).and_then(serde_json::Value::as_str) == Some(v.as_str()))
+    // A field's text: a string, or a number by its text. Anything else matches nothing.
+    let text = |v: &serde_json::Value| match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
+    let field = |path: &str| {
+        path.split('.').try_fold(&f, |v, k| v.get(k)).and_then(|v| {
+            if closed {
+                text(v)
+            } else {
+                v.as_str().map(str::to_string)
+            }
+        })
+    };
+    let leaves = closed.then(|| {
+        let mut out = Vec::new();
+        leaf_paths(&f, String::new(), &mut out);
+        out
     });
-    ok.then(|| serde_json::Value::Object(f).to_string())
+    // A key with a dot in it would read like a path ("target.entity_id" next to a real
+    // target.entity_id): an action's frame may have none.
+    if closed && has_dotted_key(&f) {
+        return None;
+    }
+    let ok = patterns.iter().any(|p| {
+        let fields_match = !p.is_empty()
+            && p.iter().all(|(k, v)| {
+                let Some(got) = field(k) else {
+                    return false;
+                };
+                if closed && v == ANY {
+                    return true;
+                }
+                match param_ref(v) {
+                    Some(name) => params
+                        .and_then(|ps| ps.get(name))
+                        .and_then(text)
+                        .is_some_and(|w| w == got),
+                    None => *v == got,
+                }
+            });
+        let nothing_else = leaves
+            .as_ref()
+            .is_none_or(|ls| ls.iter().all(|l| l == "id" || p.contains_key(l)));
+        fields_match && nothing_else
+    });
+    ok.then(|| f.to_string())
+}
+
+/// Whether any key, at any depth (lists included), contains a dot.
+fn has_dotted_key(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => m.iter().any(|(k, c)| k.contains('.') || has_dotted_key(c)),
+        serde_json::Value::Array(a) => a.iter().any(has_dotted_key),
+        _ => false,
+    }
+}
+
+/// Every field path in a JSON object that isn't itself an object (strings, numbers, lists, ...).
+fn leaf_paths(v: &serde_json::Value, prefix: String, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::Object(m) => {
+            for (k, child) in m {
+                let path = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
+                leaf_paths(child, path, out);
+            }
+        }
+        _ => out.push(prefix),
+    }
+}
+
+/// The parameter names an intent declares.
+fn intent_params(intent: &str) -> Vec<String> {
+    crate::intent::find(intent)
+        .map(|i| i.params.into_iter().map(|(n, _)| n).collect())
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -603,7 +739,7 @@ impl IntegrationEntry {
                 ));
             }
         }
-        check_patterns(&c.on_events)
+        check_patterns(&c.on_events, None)
             .map_err(|e| format!("integration {id}: connection on_events: {e}"))?;
         for (intent, patterns) in &c.on_act {
             let known = crate::intent::find(intent)
@@ -619,7 +755,7 @@ impl IntegrationEntry {
                     "integration {id}: connection on_act {intent:?} lists no patterns"
                 ));
             }
-            check_patterns(patterns)
+            check_patterns(patterns, Some(&intent_params(intent)))
                 .map_err(|e| format!("integration {id}: connection on_act {intent:?}: {e}"))?;
         }
         Ok(())
@@ -827,6 +963,98 @@ mod tests {
     }
 
     #[test]
+    fn an_action_frame_must_name_what_its_intent_names() {
+        let p: BTreeMap<String, String> = [
+            ("type", "call_service"),
+            ("domain", "scene"),
+            ("service", "turn_on"),
+            ("target.entity_id", "{params.scene}"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let params = |scene: &str| {
+            let mut m = serde_json::Map::new();
+            m.insert("scene".into(), scene.into());
+            m
+        };
+        let frame = |entity: &str| {
+            serde_json::json!({
+                "id": 7, "type": "call_service", "domain": "scene", "service": "turn_on",
+                "target": { "entity_id": entity },
+            })
+            .to_string()
+        };
+        let pats = std::slice::from_ref(&p);
+        // The scene the intent named: allowed. Another scene, a missing target, or no params: not.
+        assert!(
+            allowed_action_frame(&frame("scene.movie"), pats, &params("scene.movie")).is_some()
+        );
+        assert!(
+            allowed_action_frame(&frame("scene.alarm_off"), pats, &params("scene.movie")).is_none()
+        );
+        let no_target = r#"{"type":"call_service","domain":"scene","service":"turn_on"}"#;
+        assert!(allowed_action_frame(no_target, pats, &params("scene.movie")).is_none());
+        assert!(allowed_frame(&frame("scene.movie"), pats).is_none());
+        // A nested key given twice: the checked object, one value, is what goes out.
+        let dup = r#"{"type":"call_service","domain":"scene","service":"turn_on","target":{"entity_id":"scene.alarm_off","entity_id":"scene.movie"}}"#;
+        let sent = allowed_action_frame(dup, pats, &params("scene.movie")).unwrap();
+        assert!(!sent.contains("alarm_off"), "{sent}");
+        // Closed: a second target, or anything else the pattern doesn't name, is refused (probes
+        // from the #33 review). Only the top-level id may be there unnamed.
+        for extra in [
+            r#""target":{"entity_id":"scene.movie","area_id":"hall"}"#,
+            r#""target":{"entity_id":"scene.movie","label_id":"all"}"#,
+            r#""target":{"entity_id":"scene.movie"},"service_data":{"entity_id":"scene.alarm_off"}"#,
+            r#""target":{"entity_id":["scene.movie","scene.alarm_off"]}"#,
+            // A literal dotted key that reads like the pinned path (#33 r2 probe).
+            r#""target.entity_id":"scene.alarm_off","target":{"entity_id":"scene.movie"}"#,
+            r#""target":{"entity_id":"scene.movie","x":[{"a.b":1}]}"#,
+        ] {
+            let f = format!(
+                r#"{{"id":3,"type":"call_service","domain":"scene","service":"turn_on",{extra}}}"#
+            );
+            assert!(
+                allowed_action_frame(&f, pats, &params("scene.movie")).is_none(),
+                "{extra}"
+            );
+        }
+        // An item being completed can't also be renamed; numbers match by their text; {any}
+        // takes any text or number.
+        let complete: BTreeMap<String, String> = [
+            ("type", "call_service"),
+            ("domain", "todo"),
+            ("service", "update_item"),
+            ("target.entity_id", "{params.list}"),
+            ("service_data.item", "{params.item}"),
+            ("service_data.status", "completed"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let mut ps = serde_json::Map::new();
+        ps.insert("list".into(), "todo.shopping".into());
+        ps.insert("item".into(), "a1".into());
+        let done = r#"{"id":4,"type":"call_service","domain":"todo","service":"update_item","target":{"entity_id":"todo.shopping"},"service_data":{"item":"a1","status":"completed"}}"#;
+        assert!(allowed_action_frame(done, std::slice::from_ref(&complete), &ps).is_some());
+        let renamed = r#"{"id":4,"type":"call_service","domain":"todo","service":"update_item","target":{"entity_id":"todo.shopping"},"service_data":{"item":"a1","status":"completed","rename":"Pay rent"}}"#;
+        assert!(allowed_action_frame(renamed, std::slice::from_ref(&complete), &ps).is_none());
+        let bright: BTreeMap<String, String> = [
+            ("service_data.brightness_pct", "{params.brightness}"),
+            ("target.entity_id", "{any}"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let mut bp = serde_json::Map::new();
+        bp.insert("brightness".into(), 30.into());
+        let ok = r#"{"target":{"entity_id":"light.x"},"service_data":{"brightness_pct":30}}"#;
+        let other = r#"{"target":{"entity_id":"light.x"},"service_data":{"brightness_pct":31}}"#;
+        assert!(allowed_action_frame(ok, std::slice::from_ref(&bright), &bp).is_some());
+        assert!(allowed_action_frame(other, std::slice::from_ref(&bright), &bp).is_none());
+    }
+
+    #[test]
     fn a_connection_names_a_local_address_and_signs_in_with_a_secret() {
         let comp = |conn: &str| {
             format!(
@@ -898,6 +1126,22 @@ mod tests {
             (
                 "connection = { kind = \"websocket\", setting = \"address\", on_act = { \"lights.turn_on\" = [] } }",
                 "no patterns",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", on_act = { \"lights.turn_on\" = [{ \"target.entity_id\" = \"{params.scene}\" }] } }",
+                "no parameter scene",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", on_events = [{ \"target.entity_id\" = \"{params.light}\" }] }",
+                "only actions",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", on_events = [{ type = \"{any}\" }] }",
+                "only actions",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", on_events = [{ \"a.b.c.d.e\" = \"x\" }] }",
+                "plain names",
             ),
             (
                 "connection = { kind = \"websocket\", setting = \"address\", on_events = [{ \"bad key\" = \"x\" }] }",
