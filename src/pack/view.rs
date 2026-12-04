@@ -100,6 +100,10 @@ enum RawNode {
         item: Box<RawNode>,
         #[serde(default)]
         empty: Option<String>,
+        /// Render the items as a plain column: no bullets, and no "+N more" when they don't fit.
+        /// For a list that picks things out (the one shopping list, the player that's playing).
+        #[serde(default)]
+        plain: bool,
     },
 }
 
@@ -214,6 +218,7 @@ enum Node {
         limit: Option<Limit>,
         item: Box<Node>,
         empty: Option<Interp>,
+        plain: bool,
     },
 }
 
@@ -363,6 +368,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             limit,
             item,
             empty,
+            plain,
         } => {
             let each = parse_path(each, in_each).map_err(|e| format!("each \"{each}\": {e}"))?;
             let sort = sort
@@ -392,6 +398,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
                     .as_deref()
                     .map(|e| parse_interp(e, in_each))
                     .transpose()?,
+                plain: *plain,
             }
         }
     })
@@ -709,6 +716,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
             limit,
             item,
             empty,
+            plain,
             ..
         } => {
             let mut items: Vec<&Value> = match scope.get(each) {
@@ -756,6 +764,10 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                 (true, Some(e)) => View::Text {
                     text: interp(e, scope),
                     style: TextStyle::Caption,
+                },
+                _ if *plain => View::Stack {
+                    direction: Direction::Column,
+                    children: rendered,
                 },
                 _ => View::List { items: rendered },
             }

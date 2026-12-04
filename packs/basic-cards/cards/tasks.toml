@@ -7,7 +7,7 @@ children = [
   { type = "text", style = "title", text = "{{ settings.title | default \"To do\" }}" },
   { type = "text", style = "caption", when = "!source.connected", text = "No to-do lists are connected." },
   { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
-  { type = "list", when = "source.connected", each = "tasks.lists", empty = "No lists.", item = { type = "stack", when = "!has(settings.list) || item.id == settings.list", children = [
+  { type = "list", when = "source.connected", each = "tasks.lists", plain = true, empty = "No lists.", item = { type = "stack", when = "!has(settings.list) || item.id == settings.list", children = [
     { type = "text", style = "caption", when = "!has(settings.list)", text = "{{ item.name }}" },
     { type = "list", each = "item.items", limit = "settings.max_items", empty = "Nothing to do.", item = { type = "stack", direction = "row", when = "!has(item.done) || !item.done", children = [
       { type = "text", text = "{{ item.text }}" },

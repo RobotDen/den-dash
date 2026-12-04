@@ -8,7 +8,7 @@ children = [
   { type = "text", style = "title", text = "Now playing" },
   { type = "text", style = "caption", when = "!source.connected", text = "No music is connected." },
   { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
-  { type = "list", when = "source.connected", each = "media_player.players", limit = 1, empty = "Nothing is playing.", item = { type = "stack", when = "has(settings.player) ? item.id == settings.player : (item.state == \"playing\" || item.state == \"paused\")", children = [
+  { type = "list", when = "source.connected", each = "media_player.players", plain = true, limit = 1, empty = "Nothing is playing.", item = { type = "stack", when = "has(settings.player) ? item.id == settings.player : (item.state == \"playing\" || item.state == \"paused\")", children = [
     { type = "image", when = "has(item.art_url)", src = "{{ item.art_url }}", alt = "{{ item.album | default \"Album art\" }}", fit = "contain" },
     { type = "text", style = "caption", when = "!has(item.art_url)", text = "♪" },
     { type = "text", style = "title", text = "{{ item.title | default \"Nothing playing\" }}" },
