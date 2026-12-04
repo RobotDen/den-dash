@@ -1,0 +1,449 @@
+//! Component integrations that hold a connection (`connection = { kind = "websocket", ... }`).
+//!
+//! The host opens the socket to the address the admin bound ([`LocalEndpoint`]), signs in with
+//! the secret, and keeps it up ([`integration_socket`]). The component is called once per event,
+//! as for polling, with the op `open`, `message` (with `text`) or `closed` (with `reason`), and
+//! answers with `data` (for any of the capabilities it provides), `state` and `send` (frames to
+//! write). Actions call it with the op `act` (with `intent` and `params`) and write what it sends.
+//!
+//! Bindings of the same integration with the same settings share one connection: a Home
+//! Assistant bound for lights and for weather is one socket. While the socket is down, cards keep
+//! the last data, marked stale.
+//!
+//! ```text
+//! input:  { "op": "open" | "message" | "closed" | "act", "now", "settings", "state",
+//!           "text"? , "reason"?, "intent"?, "params"? }
+//! output: { "data"?: { "<capability id>": <its shape>, ... }, "state"?, "send"?: [text, ...],
+//!           "error"? }
+//! ```
+
+use super::{MAX_STATE_BYTES, Read, Runtime, now_rfc3339, refused};
+use crate::capability::{Capability, Data};
+use crate::component;
+use crate::egress::{self, LocalEndpoint, Resolve};
+use crate::integration_socket::{self as socket, BoxStream, Dial, Event, Handler, Spec, Timing};
+use crate::pack::integration::{Connection, SECRET_PLACEHOLDER};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+/// The largest frame accepted from a connected service. A large home's full state can run to
+/// several megabytes.
+pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+/// The most frames one component call may ask to send.
+const MAX_SEND_FRAMES: usize = 256;
+/// The largest frame a component may ask to send.
+const MAX_SEND_BYTES: usize = 64 * 1024;
+
+/// One held connection and what it has produced.
+pub(super) struct Socket {
+    /// `None` when the component could not be loaded (see `failed`).
+    shared: Option<Arc<Shared>>,
+    failed: Option<String>,
+    /// `None` when the connection could not be set up.
+    connection: Option<socket::Connection>,
+}
+
+pub(super) struct Shared {
+    runtime: Arc<Runtime>,
+    loaded: Arc<component::Loaded>,
+    /// The settings the component sees (no secrets).
+    settings: Value,
+    provides: Vec<Capability>,
+    /// One component call at a time, so each sees the state the last one left.
+    calls: Mutex<()>,
+    inner: Mutex<Inner>,
+}
+
+#[derive(Default)]
+struct Inner {
+    state: Value,
+    data: HashMap<Capability, Data>,
+    updated: Option<String>,
+    error: Option<String>,
+    open: bool,
+}
+
+impl Socket {
+    /// Set up and start the connection for an integration's binding settings.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn start(
+        runtime: Arc<Runtime>,
+        loaded: Arc<component::Loaded>,
+        conn: &Connection,
+        provides: Vec<Capability>,
+        settings: &serde_json::Map<String, Value>,
+        visible: Value,
+        resolver: Arc<dyn Resolve>,
+        timing: Timing,
+    ) -> Self {
+        let shared = Arc::new(Shared {
+            runtime,
+            loaded,
+            settings: visible,
+            provides,
+            calls: Mutex::default(),
+            inner: Mutex::default(),
+        });
+        let connection = match spec(conn, settings) {
+            Ok((spec, endpoint)) => Some(socket::Connection::spawn(
+                spec,
+                Arc::new(EndpointDial { endpoint, resolver }),
+                Arc::new(ComponentHandler(shared.clone())),
+                timing,
+            )),
+            Err(e) => {
+                shared.lock().error = Some(e);
+                None
+            }
+        };
+        Self {
+            shared: Some(shared),
+            failed: None,
+            connection,
+        }
+    }
+
+    /// A socket that could not be set up, so reads say why.
+    pub(super) fn failed(error: String) -> Self {
+        Self {
+            shared: None,
+            failed: Some(error),
+            connection: None,
+        }
+    }
+
+    pub(super) fn read(&self, cap: Capability) -> Read {
+        let Some(shared) = &self.shared else {
+            return Read {
+                data: None,
+                updated: None,
+                error: self.failed.clone(),
+            };
+        };
+        let inner = shared.lock();
+        let data = inner.data.get(&cap).cloned();
+        let error = inner.error.clone().or_else(|| match (inner.open, &data) {
+            (false, _) if self.connection.is_some() => {
+                Some("not connected to the service right now".into())
+            }
+            (true, None) => Some("connected; no data yet".into()),
+            _ => None,
+        });
+        Read {
+            data,
+            updated: inner.updated.clone(),
+            error,
+        }
+    }
+
+    /// Ask the component to turn an intent into frames, and write them.
+    pub(super) fn act(
+        &self,
+        intent: &str,
+        params: &serde_json::Map<String, Value>,
+    ) -> Result<Value, String> {
+        let conn = self
+            .connection
+            .as_ref()
+            .filter(|c| c.is_connected())
+            .ok_or("not connected to the service right now")?;
+        let shared = self
+            .shared
+            .as_ref()
+            .ok_or("not connected to the service right now")?;
+        let out = shared.call(
+            json!({ "op": "act", "intent": intent, "params": params }),
+            false,
+        );
+        if let Some(e) = out.error {
+            return Err(e);
+        }
+        let n = out.send.len();
+        conn.send(out.send)?;
+        Ok(json!({ "sent": n }))
+    }
+}
+
+/// The handshake URL and first frame for a binding's settings, and the endpoint to dial.
+fn spec(
+    conn: &Connection,
+    settings: &serde_json::Map<String, Value>,
+) -> Result<(Spec, LocalEndpoint), String> {
+    let address = settings
+        .get(&conn.setting)
+        .and_then(Value::as_str)
+        .ok_or("the service's address is not set")?;
+    let endpoint = LocalEndpoint::parse(address).map_err(|e| refused(&e))?;
+    let mut spec = Spec::new(
+        endpoint
+            .websocket_url(&conn.path)
+            .map_err(|e| refused(&e))?,
+    );
+    spec.max_message = MAX_MESSAGE_BYTES;
+    if let Some(a) = &conn.auth {
+        let secret = settings
+            .get(&a.setting)
+            .and_then(Value::as_str)
+            .ok_or("the sign-in secret is not set")?;
+        // Escaped as JSON string text, so a secret can't change the frame's shape.
+        let escaped = serde_json::to_string(secret).map_err(|e| e.to_string())?;
+        let escaped = &escaped[1..escaped.len() - 1];
+        spec.first_message = Some(a.first_message.replacen(SECRET_PLACEHOLDER, escaped, 1));
+    }
+    Ok((spec, endpoint))
+}
+
+/// What one component call came to.
+struct Outcome {
+    send: Vec<String>,
+    error: Option<String>,
+}
+
+impl Shared {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Call the component with `input` plus the common fields, and keep its state and data.
+    /// `record_error`: whether an error it reports describes the connection (events) rather than
+    /// one request (actions).
+    fn call(&self, mut input: Value, record_error: bool) -> Outcome {
+        let _one = self.calls.lock().unwrap_or_else(|p| p.into_inner());
+        input["now"] = json!(now_rfc3339());
+        input["settings"] = self.settings.clone();
+        input["state"] = self.lock().state.clone();
+        let text = input.to_string();
+        let out = match self.runtime.host.render(&self.loaded, &text) {
+            Ok(t) => interpret_all(&t, &self.provides),
+            Err(e) => Answer {
+                error: Some(e.to_string()),
+                ..Answer::default()
+            },
+        };
+        let mut inner = self.lock();
+        if let Some(s) = out.state {
+            inner.state = s;
+        }
+        if !out.data.is_empty() {
+            inner.data.extend(out.data);
+            inner.updated = Some(now_rfc3339());
+        }
+        if record_error {
+            inner.error = out.error.clone();
+        }
+        Outcome {
+            send: out.send,
+            error: out.error,
+        }
+    }
+}
+
+struct ComponentHandler(Arc<Shared>);
+
+impl Handler for ComponentHandler {
+    fn on_event(&self, event: Event) -> Vec<String> {
+        let input = match event {
+            Event::Open => {
+                self.0.lock().open = true;
+                json!({ "op": "open" })
+            }
+            Event::Message(text) => json!({ "op": "message", "text": text }),
+            Event::Closed(reason) => {
+                self.0.lock().open = false;
+                json!({ "op": "closed", "reason": reason })
+            }
+        };
+        let closed = input["op"] == "closed";
+        let out = self.0.call(input, !closed);
+        if closed {
+            // The link is down: keep the data, marked stale. A reason the service gave (a refused
+            // token, say) says more than "not connected", so it stays.
+            self.0
+                .lock()
+                .error
+                .get_or_insert_with(|| "not connected to the service right now".into());
+        }
+        out.send
+    }
+}
+
+#[derive(Default)]
+struct Answer {
+    data: HashMap<Capability, Data>,
+    state: Option<Value>,
+    send: Vec<String>,
+    error: Option<String>,
+}
+
+/// Read a connected component's answer: checked data for each capability it provides, new state,
+/// frames to send and an error.
+fn interpret_all(text: &str, provides: &[Capability]) -> Answer {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return Answer {
+            error: Some("the component's answer is not JSON".into()),
+            ..Answer::default()
+        };
+    };
+    let mut a = Answer {
+        error: v
+            .get("error")
+            .and_then(Value::as_str)
+            .map(|e| e.chars().take(300).collect()),
+        ..Answer::default()
+    };
+    if let Some(s) = v.get("state") {
+        if s.to_string().len() <= MAX_STATE_BYTES {
+            a.state = Some(s.clone());
+        } else {
+            a.error
+                .get_or_insert_with(|| "the component's state is too large".into());
+        }
+    }
+    for &cap in provides {
+        if let Some(d) = v.get("data").and_then(|d| d.get(cap.id())) {
+            match Data::parse(cap, d.clone()) {
+                Ok(d) => {
+                    a.data.insert(cap, d);
+                }
+                Err(e) => {
+                    a.error.get_or_insert_with(|| {
+                        format!(
+                            "the component's {cap} data is not valid: {}",
+                            e.chars().take(200).collect::<String>()
+                        )
+                    });
+                }
+            }
+        }
+    }
+    match v.get("send") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(frames)) if frames.len() <= MAX_SEND_FRAMES => {
+            for f in frames {
+                let f = match f {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                if f.len() > MAX_SEND_BYTES {
+                    a.error
+                        .get_or_insert_with(|| "the component asked to send too much".into());
+                    a.send.clear();
+                    break;
+                }
+                a.send.push(f);
+            }
+        }
+        Some(_) => {
+            a.error.get_or_insert_with(|| {
+                format!("the component's send must be a list of up to {MAX_SEND_FRAMES} frames")
+            });
+        }
+    }
+    a
+}
+
+/// Dials the admin-bound address: resolved and checked before every connection, then TLS when
+/// the address is `https` or `wss`.
+struct EndpointDial {
+    endpoint: LocalEndpoint,
+    resolver: Arc<dyn Resolve>,
+}
+
+impl Dial for EndpointDial {
+    fn dial(&self) -> Pin<Box<dyn Future<Output = Result<BoxStream, String>> + Send + '_>> {
+        Box::pin(async move {
+            let addr = self
+                .endpoint
+                .resolve(self.resolver.clone())
+                .await
+                .map_err(|e| refused(&e))?;
+            let tcp = tokio::net::TcpStream::connect(addr)
+                .await
+                .map_err(|_| "could not connect".to_string())?;
+            if !self.endpoint.tls() {
+                return Ok(Box::new(tcp) as BoxStream);
+            }
+            let tls = tokio_rustls::TlsConnector::from(egress::client_config()?);
+            let name = rustls::pki_types::ServerName::try_from(self.endpoint.host().to_string())
+                .map_err(|_| "not a usable address".to_string())?;
+            let stream = tls
+                .connect(name, tcp)
+                .await
+                .map_err(|_| "the service's certificate is not trusted".to_string())?;
+            Ok(Box::new(stream) as BoxStream)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answers_are_checked_per_capability() {
+        let a = interpret_all(
+            r#"{"data":{"presence":{"people":[]},"lights":{"bad":1}},"send":["x",{"id":1}],"state":{"n":1}}"#,
+            &[Capability::Presence, Capability::Lights],
+        );
+        assert!(a.data.contains_key(&Capability::Presence));
+        assert!(!a.data.contains_key(&Capability::Lights));
+        assert!(a.error.unwrap().contains("lights"));
+        assert_eq!(a.send, ["x", r#"{"id":1}"#]);
+        assert_eq!(a.state, Some(json!({"n": 1})));
+    }
+
+    #[test]
+    fn a_capability_it_does_not_provide_is_ignored() {
+        let a = interpret_all(
+            r#"{"data":{"presence":{"people":[]}}}"#,
+            &[Capability::Lights],
+        );
+        assert!(a.data.is_empty() && a.error.is_none());
+    }
+
+    #[test]
+    fn too_many_or_too_large_frames_are_refused() {
+        let big = "x".repeat(MAX_SEND_BYTES + 1);
+        let a = interpret_all(&json!({ "send": [big] }).to_string(), &[]);
+        assert!(a.send.is_empty() && a.error.is_some());
+        let a = interpret_all(r#"{"send":"not a list"}"#, &[]);
+        assert!(a.send.is_empty() && a.error.is_some());
+    }
+
+    #[test]
+    fn the_secret_is_escaped_into_the_first_frame() {
+        let conn: Connection = toml::from_str(
+            r#"
+            kind = "websocket"
+            setting = "address"
+            path = "/api/websocket"
+            auth = { setting = "token", first_message = '{"type":"auth","access_token":"{secret}"}' }
+            "#,
+        )
+        .unwrap();
+        let settings = json!({ "address": "http://hub.example:8123", "token": "in\"vented" });
+        let (spec, _) = spec(&conn, settings.as_object().unwrap()).unwrap();
+        assert_eq!(spec.url, "ws://hub.example:8123/api/websocket");
+        let first: Value = serde_json::from_str(spec.first_message.as_deref().unwrap()).unwrap();
+        assert_eq!(first["access_token"], "in\"vented");
+        assert_eq!(first.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_bad_address_is_reported_without_echoing_it() {
+        let conn: Connection = toml::from_str(
+            r#"kind = "websocket"
+setting = "address""#,
+        )
+        .unwrap();
+        let settings = json!({ "address": "http://169.254.169.254/invented" });
+        let err = spec(&conn, settings.as_object().unwrap()).unwrap_err();
+        assert!(
+            !err.contains("169.254") && !err.contains("invented"),
+            "{err}"
+        );
+    }
+}

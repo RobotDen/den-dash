@@ -23,7 +23,7 @@ cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 export RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$here=/components"
 export CARGO_TARGET_DIR="$here/$name/target"
 cargo build --quiet --locked --release --target wasm32-wasip2 --manifest-path "$here/$name/Cargo.toml"
-built="$CARGO_TARGET_DIR/wasm32-wasip2/release/den_$name.wasm"
+built="$CARGO_TARGET_DIR/wasm32-wasip2/release/den_$(echo "$name" | tr - _).wasm"
 sum=$(sha256sum "$built" | cut -d' ' -f1)
 dest="$root/packs/$name/$name.wasm"
 if [ "$mode" = "--check" ]; then

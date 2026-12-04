@@ -129,7 +129,39 @@ auth = { setting = "token", header = "Authorization", prefix = "Bearer " }   # o
   `components/build.sh`, with the compiler version pinned and paths remapped, and CI checks that each committed `.wasm`
   is byte for byte what its source builds to and what its manifest pins.
 
-Integrations that keep a connection open (Home Assistant), and actions through a component, extend this same host.
+### Holding a connection
+
+Some services push changes as they happen instead of being polled (Home Assistant). A component can't hold a socket:
+every call is a fresh instance with no network. So **the host holds the connection** and offers it to any component
+the same way (D1: a first-party integration gets nothing a third-party one couldn't):
+
+```toml
+connection = { kind = "websocket", setting = "address", path = "/api/websocket",
+               auth = { setting = "token", first_message = '{"type":"auth","access_token":"{secret}"}' } }
+```
+
+- **Where it connects.** `setting` names a `local_url` setting, so the address is the one the admin bound, with all of
+  its rules (below). The host adds `path` and dials `ws://` or `wss://` to exactly that scheme, host and port,
+  resolving and checking the name again before every connection.
+- **Signing in.** With `auth`, the host writes `first_message` right after the handshake, with `{secret}` replaced by
+  the secret setting's value (escaped as JSON string text, so a token can't change the frame's shape). The component
+  never sees the token, and is told of the connection only after it.
+- **The calls.** The component is called once per event: `{ "op": "open" }`, `{ "op": "message", "text" }` for each
+  frame that arrives, and `{ "op": "closed", "reason" }`. Each call also carries `now`, `settings` (without secrets)
+  and `state`, as for polling. It answers `{ "data", "state", "send": [frame, …], "error" }`, each part optional;
+  the host writes the `send` frames (at most 256, each up to 64 KiB). Inbound frames over 16 MiB close the connection.
+- **One connection per service.** `data` may hold every capability the integration provides. Bindings of the same
+  integration with the same settings share one connection (lights and weather from one Home Assistant are one
+  socket), and each reads its own capability from it.
+- **Staying up.** After a drop, the host dials again with jittered backoff (1 s doubling to 60 s). A ping every 30 s,
+  and no traffic for 75 s, counts as a dead link. While the connection is down, cards keep the last data, marked
+  stale, and the reason (a refused token, say) is shown in fixed words.
+- **Actions.** A card's intent on such a binding calls the component with `{ "op": "act", "intent", "params" }`; it
+  answers with the frames to send, or an `error`, which the request returns. While the connection is down, actions
+  fail rather than wait.
+- An integration either polls or holds a connection, not both.
+
+The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistant](home-assistant.md)).
 
 ## Binding, on the settings page
 

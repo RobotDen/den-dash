@@ -1,0 +1,512 @@
+//! A whole Home Assistant session with invented data: authentication, the first round of answers,
+//! live events, reads and actions.
+
+use super::*;
+
+const NOW: &str = "2026-12-04T08:00:00+00:00";
+
+/// Calls the component the way the host does, carrying its state from call to call.
+struct Session {
+    state: Value,
+    sent: Vec<Value>,
+    data: Value,
+    error: Option<String>,
+}
+
+impl Session {
+    fn new() -> Self {
+        let mut s = Session {
+            state: Value::Null,
+            sent: vec![],
+            data: Value::Null,
+            error: None,
+        };
+        s.call(json!({ "op": "open" }));
+        s
+    }
+
+    fn call(&mut self, mut input: Value) -> Value {
+        input["now"] = NOW.into();
+        input["state"] = self.state.clone();
+        let out: Value = serde_json::from_str(&handle(&input.to_string())).unwrap();
+        if let Some(st) = out.get("state") {
+            self.state = st.clone();
+        }
+        if let Some(send) = out.get("send").and_then(Value::as_array) {
+            self.sent.extend(send.iter().cloned());
+        }
+        if let Some(d) = out.get("data") {
+            self.data = d.clone();
+        }
+        self.error = out.get("error").and_then(Value::as_str).map(str::to_string);
+        out
+    }
+
+    fn message(&mut self, msg: Value) -> Value {
+        self.call(json!({ "op": "message", "text": msg.to_string() }))
+    }
+
+    /// Answer the last request of this type with `result`.
+    fn answer(&mut self, ty: &str, result: Value) {
+        let id = self
+            .sent
+            .iter()
+            .rev()
+            .find(|f| f["type"] == ty)
+            .and_then(|f| f["id"].as_u64())
+            .unwrap_or_else(|| panic!("no {ty} request sent: {:?}", self.sent));
+        self.message(json!({ "id": id, "type": "result", "success": true, "result": result }));
+    }
+
+    fn answer_service(&mut self, service: &str, entity: &str, response: Value) {
+        let id = self
+            .sent
+            .iter()
+            .rev()
+            .find(|f| f["service"] == service && f["target"]["entity_id"] == entity)
+            .and_then(|f| f["id"].as_u64())
+            .unwrap_or_else(|| panic!("no {service} for {entity} sent"));
+        self.message(json!({
+            "id": id, "type": "result", "success": true,
+            "result": { "response": { entity: response } },
+        }));
+    }
+}
+
+fn state(id: &str, st: &str, attrs: Value) -> Value {
+    json!({
+        "entity_id": id, "state": st, "attributes": attrs,
+        "last_changed": "2026-12-04T07:30:00.123456+00:00",
+    })
+}
+
+/// The invented sample household's Home Assistant.
+fn states() -> Value {
+    json!([
+        state(
+            "weather.forecast_home",
+            "partlycloudy",
+            json!({
+                "friendly_name": "Home", "temperature": 7.5, "apparent_temperature": 5.0,
+                "humidity": 81, "temperature_unit": "°C", "attribution": "ignored",
+            })
+        ),
+        state(
+            "light.kitchen",
+            "on",
+            json!({ "friendly_name": "Kitchen", "brightness": 128 })
+        ),
+        state("light.hall", "off", json!({ "friendly_name": "Hall" })),
+        state(
+            "light.garage",
+            "unavailable",
+            json!({ "friendly_name": "Garage" })
+        ),
+        state(
+            "scene.movie_night",
+            "2026-12-01T20:00:00+00:00",
+            json!({ "friendly_name": "Movie night" })
+        ),
+        state(
+            "sensor.living_room_temperature",
+            "21.4",
+            json!({
+                "friendly_name": "Living room", "device_class": "temperature", "unit_of_measurement": "°C",
+            })
+        ),
+        state(
+            "sensor.router_uptime",
+            "1234",
+            json!({ "friendly_name": "Router uptime" })
+        ),
+        state(
+            "sensor.broken",
+            "unavailable",
+            json!({ "device_class": "temperature" })
+        ),
+        state(
+            "binary_sensor.front_door",
+            "off",
+            json!({ "friendly_name": "Front door", "device_class": "door" })
+        ),
+        state("person.sam", "home", json!({ "friendly_name": "Sam" })),
+        state("person.robin", "Work", json!({ "friendly_name": "Robin" })),
+        state("person.kit", "not_home", json!({ "friendly_name": "Kit" })),
+        state("todo.shopping", "2", json!({ "friendly_name": "Shopping" })),
+        state(
+            "timer.pasta",
+            "active",
+            json!({
+                "friendly_name": "Pasta", "duration": "0:10:00", "finishes_at": "2026-12-04T08:04:00+00:00",
+            })
+        ),
+        state(
+            "timer.laundry",
+            "paused",
+            json!({
+                "friendly_name": "Laundry", "duration": "1:00:00", "remaining": "0:20:30",
+            })
+        ),
+        state(
+            "timer.tea",
+            "idle",
+            json!({ "friendly_name": "Tea", "duration": "0:04:00" })
+        ),
+        state(
+            "climate.lounge",
+            "heat",
+            json!({ "friendly_name": "Lounge" })
+        ),
+    ])
+}
+
+/// Authenticated, with the first round answered.
+fn loaded() -> Session {
+    let mut s = Session::new();
+    s.message(json!({ "type": "auth_required", "ha_version": "2026.12.0" }));
+    s.message(json!({ "type": "auth_ok", "ha_version": "2026.12.0" }));
+    s.answer("get_states", states());
+    s.answer(
+        "config/area_registry/list",
+        json!([
+            { "area_id": "kitchen", "name": "Kitchen" },
+            { "area_id": "lounge", "name": "Lounge" },
+        ]),
+    );
+    s.answer("config/entity_registry/list", json!([
+        { "entity_id": "light.kitchen", "area_id": "kitchen", "device_id": null },
+        { "entity_id": "sensor.living_room_temperature", "area_id": null, "device_id": "dev-1" },
+        { "entity_id": "switch.ignored", "area_id": "kitchen" },
+    ]));
+    s.answer(
+        "config/device_registry/list",
+        json!([{ "id": "dev-1", "area_id": "lounge" }]),
+    );
+    s.answer_service(
+        "get_items",
+        "todo.shopping",
+        json!({ "items": [
+            { "uid": "a1", "summary": "Oat milk", "status": "needs_action", "due": "2026-12-05" },
+            { "uid": "a2", "summary": "Apples", "status": "completed" },
+            { "uid": "a3", "summary": "  ", "status": "needs_action" },
+        ]}),
+    );
+    s.answer_service("get_forecasts", "weather.forecast_home", json!({ "forecast": [
+        { "datetime": "2026-12-04T12:00:00+00:00", "condition": "rainy", "temperature": 9, "templow": 4, "precipitation_probability": 70 },
+        { "datetime": "2026-12-05T12:00:00+00:00", "condition": "sunny", "temperature": 6, "templow": 8 },
+    ]}));
+    s
+}
+
+#[test]
+fn authenticates_then_asks_for_everything_once() {
+    let mut s = Session::new();
+    assert!(
+        s.sent.is_empty(),
+        "the host sends the token; the component waits"
+    );
+    s.message(json!({ "type": "auth_required" }));
+    assert!(s.sent.is_empty());
+    s.message(json!({ "type": "auth_ok" }));
+    let types: Vec<&str> = s.sent.iter().map(|f| f["type"].as_str().unwrap()).collect();
+    assert_eq!(
+        types,
+        [
+            "get_states",
+            "config/area_registry/list",
+            "config/entity_registry/list",
+            "config/device_registry/list",
+            "subscribe_events"
+        ]
+    );
+    let ids: Vec<u64> = s.sent.iter().map(|f| f["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids, [1, 2, 3, 4, 5], "ids increase");
+    assert_eq!(s.sent[4]["event_type"], "state_changed");
+    assert!(s.data.is_null(), "no data before the first round is in");
+}
+
+#[test]
+fn a_refused_token_is_reported() {
+    let mut s = Session::new();
+    s.message(json!({ "type": "auth_invalid", "message": "Invalid access token" }));
+    assert_eq!(
+        s.error.as_deref(),
+        Some("Home Assistant refused the access token")
+    );
+    s.call(
+        json!({ "op": "act", "intent": "lights.turn_on", "params": { "light": "light.kitchen" } }),
+    );
+    assert_eq!(s.error.as_deref(), Some("not connected to Home Assistant"));
+}
+
+#[test]
+fn the_first_round_becomes_every_capability() {
+    let s = loaded();
+    let d = &s.data;
+    assert_eq!(
+        d["weather"],
+        json!({
+            "location": "Home", "unit": "c",
+            "current": { "condition": "partly_cloudy", "temperature": 7.5, "feels_like": 5.0, "humidity": 81 },
+            "forecast": [
+                { "day": "2026-12-04", "condition": "rain", "high": 9.0, "low": 4.0, "precipitation_chance": 70 },
+                { "day": "2026-12-05", "condition": "clear", "high": 6.0, "low": 6.0 },
+            ],
+        })
+    );
+    assert_eq!(
+        d["lights"],
+        json!({
+            "lights": [
+                { "id": "light.hall", "name": "Hall", "on": false },
+                { "id": "light.kitchen", "name": "Kitchen", "on": true, "brightness": 50, "area": "Kitchen" },
+            ],
+            "scenes": [{ "id": "scene.movie_night", "name": "Movie night" }],
+        })
+    );
+    assert_eq!(
+        d["sensors"],
+        json!({ "sensors": [
+            { "id": "binary_sensor.front_door", "name": "Front door", "kind": "contact", "value": false,
+              "updated": "2026-12-04T07:30:00.123456+00:00" },
+            { "id": "sensor.living_room_temperature", "name": "Living room", "kind": "temperature",
+              "value": 21.4, "unit": "°C", "area": "Lounge", "updated": "2026-12-04T07:30:00.123456+00:00" },
+        ]})
+    );
+    assert_eq!(
+        d["presence"]["people"],
+        json!([
+            { "person": "kit", "name": "Kit", "state": "away", "since": "2026-12-04T07:30:00.123456+00:00" },
+            { "person": "robin", "name": "Robin", "state": "away", "place": "Work", "since": "2026-12-04T07:30:00.123456+00:00" },
+            { "person": "sam", "name": "Sam", "state": "home", "since": "2026-12-04T07:30:00.123456+00:00" },
+        ])
+    );
+    assert_eq!(
+        d["tasks"],
+        json!({ "lists": [{ "id": "todo.shopping", "name": "Shopping", "items": [
+            { "id": "a1", "text": "Oat milk", "done": false, "due": "2026-12-05" },
+            { "id": "a2", "text": "Apples", "done": true },
+        ]}]})
+    );
+    assert_eq!(
+        d["timers"],
+        json!({ "timers": [
+            { "id": "timer.laundry", "name": "Laundry", "duration_seconds": 3600, "state": "paused", "remaining_seconds": 1230 },
+            { "id": "timer.pasta", "name": "Pasta", "duration_seconds": 600, "state": "running",
+              "ends_at": "2026-12-04T08:04:00+00:00", "remaining_seconds": 240 },
+            { "id": "timer.tea", "name": "Tea", "duration_seconds": 240, "state": "done" },
+        ]})
+    );
+}
+
+#[test]
+fn live_changes_update_the_data_and_refresh_lists() {
+    let mut s = loaded();
+    s.sent.clear();
+    s.message(json!({ "type": "event", "event": { "event_type": "state_changed", "data": {
+        "entity_id": "light.hall",
+        "new_state": state("light.hall", "on", json!({ "friendly_name": "Hall", "brightness": 255 })),
+    }}}));
+    assert_eq!(
+        s.data["lights"]["lights"][0],
+        json!({ "id": "light.hall", "name": "Hall", "on": true, "brightness": 100 })
+    );
+
+    // A list's count changed: its items are fetched again.
+    s.message(json!({ "type": "event", "event": { "event_type": "state_changed", "data": {
+        "entity_id": "todo.shopping", "new_state": state("todo.shopping", "3", json!({ "friendly_name": "Shopping" })),
+    }}}));
+    assert!(s.sent.iter().any(|f| f["service"] == "get_items"));
+
+    // A removed entity disappears.
+    s.message(
+        json!({ "type": "event", "event": { "event_type": "state_changed", "data": {
+            "entity_id": "person.kit", "new_state": null,
+        }}}),
+    );
+    assert_eq!(s.data["presence"]["people"].as_array().unwrap().len(), 2);
+
+    // Entities outside the capabilities are ignored.
+    let before = s.data.clone();
+    let out = s.message(
+        json!({ "type": "event", "event": { "event_type": "state_changed", "data": {
+            "entity_id": "climate.lounge", "new_state": state("climate.lounge", "off", json!({})),
+        }}}),
+    );
+    assert!(out.get("data").is_none());
+    assert_eq!(s.data, before);
+}
+
+#[test]
+fn a_reconnect_starts_over() {
+    let mut s = loaded();
+    s.call(json!({ "op": "closed", "reason": "server went away" }));
+    s.sent.clear();
+    s.call(json!({ "op": "open" }));
+    s.message(json!({ "type": "auth_ok" }));
+    assert_eq!(s.sent.len(), 5, "everything is asked for again");
+    let out = s.call(json!({ "op": "read", "capability": "lights" }));
+    assert!(
+        out.get("error").is_some(),
+        "no data until the new first round is in"
+    );
+}
+
+#[test]
+fn reads_answer_from_the_state() {
+    let mut s = loaded();
+    let out = s.call(json!({ "op": "read", "capability": "timers" }));
+    assert_eq!(out["data"]["timers"]["timers"].as_array().unwrap().len(), 3);
+    let out = s.call(json!({ "op": "read", "capability": "calendar" }));
+    assert!(out["error"].as_str().unwrap().contains("calendar"));
+}
+
+#[test]
+fn intents_become_service_calls() {
+    let mut s = loaded();
+    let mut act = |intent: &str, params: Value| {
+        s.sent.clear();
+        let out = s.call(json!({ "op": "act", "intent": intent, "params": params }));
+        (out, s.sent.first().cloned())
+    };
+    let (_, f) = act(
+        "lights.set_brightness",
+        json!({ "light": "light.kitchen", "brightness": 40 }),
+    );
+    let f = f.unwrap();
+    assert_eq!(
+        (f["domain"].as_str(), f["service"].as_str()),
+        (Some("light"), Some("turn_on"))
+    );
+    assert_eq!(f["target"]["entity_id"], "light.kitchen");
+    assert_eq!(f["service_data"]["brightness_pct"], 40);
+
+    let (_, f) = act(
+        "lights.activate_scene",
+        json!({ "scene": "scene.movie_night" }),
+    );
+    assert_eq!(f.unwrap()["domain"], "scene");
+
+    let (_, f) = act(
+        "tasks.add_item",
+        json!({ "list": "todo.shopping", "text": "Rice" }),
+    );
+    assert_eq!(f.unwrap()["service_data"]["item"], "Rice");
+
+    let (_, f) = act(
+        "tasks.complete_item",
+        json!({ "list": "todo.shopping", "item": "a1" }),
+    );
+    let f = f.unwrap();
+    assert_eq!(
+        (f["service"].as_str(), f["service_data"]["status"].as_str()),
+        (Some("update_item"), Some("completed"))
+    );
+
+    let (_, f) = act("timers.start", json!({ "name": "pasta", "seconds": 300 }));
+    let f = f.unwrap();
+    assert_eq!(
+        (
+            f["target"]["entity_id"].as_str(),
+            f["service_data"]["duration"].as_u64()
+        ),
+        (Some("timer.pasta"), Some(300))
+    );
+}
+
+#[test]
+fn bad_intents_are_refused_without_sending() {
+    let mut s = loaded();
+    for (intent, params, why) in [
+        (
+            "lights.turn_on",
+            json!({ "light": "light.nowhere" }),
+            "no light light.nowhere",
+        ),
+        (
+            "lights.turn_on",
+            json!({ "light": "switch.kitchen" }),
+            "no light switch.kitchen",
+        ),
+        ("lights.turn_on", json!({}), "needs light"),
+        (
+            "lights.set_brightness",
+            json!({ "light": "light.kitchen", "brightness": 140 }),
+            "0 to 100",
+        ),
+        (
+            "timers.start",
+            json!({ "name": "boiled eggs", "seconds": 300 }),
+            "no timer named",
+        ),
+        (
+            "media_player.play",
+            json!({ "player": "x" }),
+            "doesn't carry out",
+        ),
+    ] {
+        s.sent.clear();
+        s.call(json!({ "op": "act", "intent": intent, "params": params }));
+        assert!(
+            s.error.as_deref().unwrap_or("").contains(why),
+            "{intent}: {:?}",
+            s.error
+        );
+        assert!(s.sent.is_empty(), "{intent} sent nothing");
+    }
+}
+
+#[test]
+fn a_failed_command_is_reported() {
+    let mut s = loaded();
+    s.sent.clear();
+    s.call(
+        json!({ "op": "act", "intent": "lights.turn_off", "params": { "light": "light.kitchen" } }),
+    );
+    let id = s.sent[0]["id"].as_u64().unwrap();
+    s.message(json!({ "id": id, "type": "result", "success": false, "error": { "code": "home_assistant_error", "message": "Device offline" } }));
+    assert_eq!(
+        s.error.as_deref(),
+        Some("Home Assistant refused the command: Device offline")
+    );
+}
+
+#[test]
+fn bad_input_never_panics() {
+    for input in [
+        "",
+        "null",
+        "[]",
+        "{}",
+        r#"{"op":"message","text":"not json"}"#,
+        r#"{"op":"message","text":"{\"type\":\"result\",\"id\":99}"}"#,
+        r#"{"op":"act"}"#,
+    ] {
+        let out: Value = serde_json::from_str(&handle(input)).unwrap();
+        assert!(out.is_object(), "{input}");
+    }
+}
+
+#[test]
+fn time_helpers() {
+    assert_eq!(epoch("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(
+        epoch("2026-12-04T08:00:00+01:00"),
+        epoch("2026-12-04T07:00:00Z")
+    );
+    assert_eq!(
+        epoch("2026-12-04T08:00:00.5-00:30"),
+        epoch("2026-12-04T08:30:00Z")
+    );
+    assert_eq!(
+        seconds_between("2026-12-04T08:00:00+00:00", "2026-12-04T07:00:00+00:00"),
+        Some(0)
+    );
+    assert_eq!(hms("1:02:03"), Some(3723));
+    assert_eq!(hms("90"), None);
+    assert_eq!(
+        date_part("2026-12-05T10:00:00+00:00").as_deref(),
+        Some("2026-12-05")
+    );
+    assert_eq!(date_part("tomorrow"), None);
+}

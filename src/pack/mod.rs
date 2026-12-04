@@ -342,16 +342,24 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
         ["den-pack.toml", "data/household.toml", "data/lab.toml"]
     ),
     builtin_pack!("ical", ["den-pack.toml"]),
+    builtin_pack!("home-assistant", ["den-pack.toml"]),
 ];
 
 /// The prebuilt components inside the binary: (pack id, path, bytes). Each is built from
 /// `components/` in this repository by `components/build.sh`, and CI checks that the bytes are
 /// what the source builds to and what the manifest pins (D5).
-const BUILTIN_COMPONENTS: &[(&str, &str, &[u8])] = &[(
-    "ical",
-    "ical.wasm",
-    include_bytes!("../../packs/ical/ical.wasm"),
-)];
+const BUILTIN_COMPONENTS: &[(&str, &str, &[u8])] = &[
+    (
+        "ical",
+        "ical.wasm",
+        include_bytes!("../../packs/ical/ical.wasm"),
+    ),
+    (
+        "home-assistant",
+        "home-assistant.wasm",
+        include_bytes!("../../packs/home-assistant/home-assistant.wasm"),
+    ),
+];
 
 /// A component's bytes, for a built-in pack. Components in installed packs are not run yet: they
 /// arrive with the installer's permission screen (D6).

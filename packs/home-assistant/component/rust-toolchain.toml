@@ -1,7 +1,0 @@
-# Den Dash's component host (wasmtime 36) provides WASI 0.2.6. A component built by a newer Rust imports
-# newer WASI interfaces and fails to load, so this crate builds with Rust 1.88, whose wasm32-wasip2
-# output imports WASI 0.2.3. Raise this together with the host's wasmtime.
-[toolchain]
-channel = "1.88"
-targets = ["wasm32-wasip2"]
-profile = "minimal"

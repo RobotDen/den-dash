@@ -45,3 +45,291 @@ fn the_shipped_component_loads_and_answers() {
     assert_eq!(sent[0], "get_states");
     assert!(sent.contains(&"subscribe_events"));
 }
+
+// --- End to end: the built-in pack against a local fake Home Assistant ---------------------------
+
+use den_dash::capability::{Binding, Capability};
+use den_dash::egress::Resolve;
+use den_dash::integration_host::Integrations;
+use den_dash::integration_socket::Timing;
+use den_dash::pack::Registry;
+use futures_util::{SinkExt, StreamExt};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+use tokio::sync::{Notify, mpsc};
+use tokio_tungstenite::tungstenite::Message;
+
+const TOKEN: &str = "invented-token";
+
+/// Points every name at the fake server on loopback.
+struct Loopback;
+
+impl Resolve for Loopback {
+    fn resolve(&self, _host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+        Ok(vec![SocketAddr::from(([127, 0, 0, 1], port))])
+    }
+}
+
+/// What the fake Home Assistant saw and can be told to do.
+struct Fake {
+    port: u16,
+    connections: Arc<AtomicUsize>,
+    /// Every frame after sign-in, and every sign-in token presented.
+    frames: mpsc::UnboundedReceiver<Value>,
+    /// Drops the current connection.
+    drop_now: Arc<Notify>,
+}
+
+/// A local server that speaks enough of Home Assistant's WebSocket API, with invented data: a
+/// reading lamp that is off, turned on by an event once the client subscribes.
+async fn fake_home_assistant() -> Fake {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let drop_now = Arc::new(Notify::new());
+    let (tx, frames) = mpsc::unbounded_channel();
+    let (count, dropper) = (connections.clone(), drop_now.clone());
+    tokio::spawn(async move {
+        loop {
+            let (tcp, _) = listener.accept().await.unwrap();
+            count.fetch_add(1, Ordering::SeqCst);
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            let tx = tx.clone();
+            let dropper = dropper.clone();
+            let send = |v: Value| Message::text(v.to_string());
+            ws.send(send(json!({ "type": "auth_required" })))
+                .await
+                .unwrap();
+            let Some(Ok(Message::Text(auth))) = ws.next().await else {
+                continue;
+            };
+            let auth: Value = serde_json::from_str(&auth).unwrap();
+            tx.send(auth.clone()).ok();
+            if auth["access_token"] != TOKEN {
+                ws.send(send(
+                    json!({ "type": "auth_invalid", "message": "Invalid access token" }),
+                ))
+                .await
+                .ok();
+                continue;
+            }
+            ws.send(send(json!({ "type": "auth_ok" }))).await.unwrap();
+            loop {
+                let frame = tokio::select! {
+                    f = ws.next() => f,
+                    _ = dropper.notified() => break,
+                };
+                let Some(Ok(Message::Text(text))) = frame else {
+                    break;
+                };
+                let f: Value = serde_json::from_str(&text).unwrap();
+                tx.send(f.clone()).ok();
+                let id = f["id"].clone();
+                let result = |r: Value| {
+                    send(json!({ "id": id, "type": "result", "success": true, "result": r }))
+                };
+                match f["type"].as_str().unwrap_or("") {
+                    "get_states" => ws
+                        .send(result(json!([{
+                            "entity_id": "light.reading_lamp", "state": "off",
+                            "attributes": { "friendly_name": "Reading lamp" },
+                            "last_changed": "2026-12-04T07:30:00+00:00",
+                        }])))
+                        .await
+                        .unwrap(),
+                    "subscribe_events" => {
+                        ws.send(result(Value::Null)).await.unwrap();
+                        ws.send(send(json!({
+                            "id": id, "type": "event",
+                            "event": { "event_type": "state_changed", "data": {
+                                "entity_id": "light.reading_lamp",
+                                "new_state": {
+                                    "entity_id": "light.reading_lamp", "state": "on",
+                                    "attributes": { "friendly_name": "Reading lamp", "brightness": 128 },
+                                    "last_changed": "2026-12-04T07:31:00+00:00",
+                                },
+                            } },
+                        })))
+                        .await
+                        .unwrap();
+                    }
+                    _ => ws.send(result(json!([]))).await.unwrap(),
+                }
+            }
+        }
+    });
+    Fake {
+        port,
+        connections,
+        frames,
+        drop_now,
+    }
+}
+
+fn hub_binding(port: u16, token: &str) -> Binding {
+    let mut settings = serde_json::Map::new();
+    settings.insert(
+        "address".into(),
+        format!("http://hub.example:{port}").into(),
+    );
+    settings.insert("token".into(), token.into());
+    Binding {
+        id: "house-lights".into(),
+        capability: Capability::Lights,
+        provider: "home-assistant/hub".into(),
+        label: "House".into(),
+        settings,
+        is_default: true,
+        secret_keys: vec!["token".into()],
+    }
+}
+
+fn hub_host(dir: &Path) -> Integrations {
+    Integrations::new(
+        &dir.join("components"),
+        Path::new(env!("CARGO_BIN_EXE_den-dash")),
+        Arc::new(den_dash::integration_host::Egress {
+            resolver: Arc::new(Loopback),
+        }),
+    )
+    .unwrap()
+    .with_resolver(Arc::new(Loopback))
+    .with_socket_timing(Timing {
+        backoff_start: Duration::from_millis(50),
+        backoff_max: Duration::from_millis(200),
+        ..Timing::default()
+    })
+}
+
+/// Wait until `check` holds for the binding's lights, or fail after a few seconds.
+async fn until(
+    ints: &Integrations,
+    b: &Binding,
+    what: &str,
+    check: impl Fn(&Value) -> bool,
+) -> Value {
+    for _ in 0..200 {
+        if let Some(d) = ints.read(b).and_then(|r| r.data)
+            && let Ok(v) = serde_json::to_value(d)
+            && check(&v)
+        {
+            return v;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("{what}: {:?}", ints.read(b));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn home_assistant_signs_in_updates_live_acts_and_reconnects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fake = fake_home_assistant().await;
+    let ints = hub_host(tmp.path());
+    let reg = Registry::builtin_only();
+    let b = hub_binding(fake.port, TOKEN);
+    ints.hold_connections(&reg, std::slice::from_ref(&b));
+
+    // The host signs in with the token, then the component asks for everything it shows.
+    let auth = fake.frames.recv().await.unwrap();
+    assert_eq!(auth, json!({ "type": "auth", "access_token": TOKEN }));
+    assert_eq!(fake.frames.recv().await.unwrap()["type"], "get_states");
+
+    // The lamp was off; the event after subscribing turned it on at half brightness.
+    let lights = until(&ints, &b, "the event's update", |v| {
+        v["lights"][0]["on"] == true
+    })
+    .await;
+    assert_eq!(lights["lights"][0]["id"], "light.reading_lamp");
+    assert_eq!(lights["lights"][0]["brightness"], 50);
+    assert!(ints.read(&b).unwrap().error.is_none());
+
+    // A card's action becomes a service call on the same socket.
+    let mut params = serde_json::Map::new();
+    params.insert("light".into(), "light.reading_lamp".into());
+    params.insert("brightness".into(), 30.into());
+    ints.act(&b, "lights.set_brightness", &params).unwrap();
+    let call = loop {
+        let f = fake.frames.recv().await.unwrap();
+        if f["type"] == "call_service" {
+            break f;
+        }
+    };
+    assert_eq!(call["domain"], "light");
+    assert_eq!(call["service"], "turn_on");
+    assert_eq!(call["target"]["entity_id"], "light.reading_lamp");
+    assert_eq!(call["service_data"]["brightness_pct"], 30);
+    // An entity Home Assistant never reported is refused, and nothing is sent.
+    params.insert("light".into(), "light.not_there".into());
+    assert!(ints.act(&b, "lights.turn_on", &params).is_err());
+
+    // The link drops: the last data stays, marked as not connected, until the host dials again.
+    fake.drop_now.notify_one();
+    for _ in 0..200 {
+        if fake.connections.load(Ordering::SeqCst) == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(
+        fake.connections.load(Ordering::SeqCst),
+        2,
+        "the host reconnects"
+    );
+    let again = loop {
+        let f = fake.frames.recv().await.unwrap();
+        if f["type"] == "auth" {
+            break f;
+        }
+    };
+    assert_eq!(again["access_token"], TOKEN);
+    until(&ints, &b, "data after reconnecting", |v| {
+        v["lights"][0]["on"] == true
+    })
+    .await;
+    for _ in 0..200 {
+        if ints.read(&b).unwrap().error.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        ints.read(&b).unwrap().error.is_none(),
+        "{:?}",
+        ints.read(&b)
+    );
+
+    // Unbinding closes the connection.
+    ints.hold_connections(&reg, &[]);
+    assert!(ints.read(&b).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_token_is_reported_without_showing_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fake = fake_home_assistant().await;
+    let ints = hub_host(tmp.path());
+    let reg = Registry::builtin_only();
+    let b = hub_binding(fake.port, "invented-wrong-token");
+    ints.hold_connections(&reg, std::slice::from_ref(&b));
+    assert_eq!(
+        fake.frames.recv().await.unwrap()["access_token"],
+        "invented-wrong-token"
+    );
+    for _ in 0..200 {
+        if ints
+            .read(&b)
+            .and_then(|r| r.error)
+            .is_some_and(|e| e.contains("token"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let read = ints.read(&b).unwrap();
+    let error = read.error.unwrap();
+    assert_eq!(error, "Home Assistant refused the access token");
+    assert!(read.data.is_none());
+    assert!(!error.contains("invented"), "{error}");
+}

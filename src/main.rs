@@ -194,7 +194,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         store,
         setup_code,
         Some(packs_dir),
-        Box::new(den_dash::intent::Providers),
+        Box::new(den_dash::intent::Providers::new(integrations.clone())),
         integrations,
     );
     {
