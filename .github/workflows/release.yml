@@ -180,7 +180,12 @@ jobs:
           status=$(curl -s -o /dev/null -w '%{http_code}' -d "code=$code" http://127.0.0.1:8080/admin)
           [ "$status" = 303 ] || { echo "admin sign-in answered $status" >&2; exit 1; }
           if den-dash-admin code 2>/dev/null; then echo "den-dash-admin ran without root" >&2; exit 1; fi
-          test -z "$(sudo find /var/lib/private/den-dash ! -user den-dash)"
+          # Every file belongs to the running service's (dynamic, non-root) uid.
+          pid=$(systemctl show -p MainPID --value den-dash)
+          uid=$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")
+          [ -n "$uid" ] && [ "$uid" != 0 ]
+          others=$(sudo find /var/lib/private/den-dash ! -uid "$uid")
+          test -z "$others" || { echo "not the service's: $others" >&2; exit 1; }
       - name: Export, wipe and restore through den-dash-admin
         run: |
           sudo den-dash-admin export "$RUNNER_TEMP/den-export.db"
@@ -194,7 +199,11 @@ jobs:
           sudo systemctl start den-dash
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
           curl -fsS http://127.0.0.1:8080/readyz
-          test -z "$(sudo find /var/lib/private/den-dash ! -user den-dash)"
+          pid=$(systemctl show -p MainPID --value den-dash)
+          uid=$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")
+          [ -n "$uid" ] && [ "$uid" != 0 ]
+          others=$(sudo find /var/lib/private/den-dash ! -uid "$uid")
+          test -z "$others" || { echo "not the service's after the restore: $others" >&2; exit 1; }
           # Restored set up: no setup code waiting, and an admin code still signs in.
           if sudo den-dash-admin setup-code 2>/dev/null; then echo "setup code after restore" >&2; exit 1; fi
           code=$(sudo den-dash-admin code | sed -n 's/^Admin code[^:]*: //p')
