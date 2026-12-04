@@ -1,0 +1,14 @@
+# A first-party display template (D36): start a display from it on the displays settings page.
+# It uses the same format and the same checks as anyone else's pack (see docs/packs.md).
+format = "den-dash/pack@0"
+id = "day-board"
+name = "Day board"
+version = "0.1.0"
+description = "The family's day on a wall: the time, the calendar and pictures, drifting into a picture show when nobody has touched it for a while."
+license = "Apache-2.0"
+
+[[displays]]
+id = "day-board"
+name = "Day board"
+description = "The time, the calendar and a picture; after five idle minutes, a full-screen picture show until someone touches it."
+template = "displays/day-board.toml"

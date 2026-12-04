@@ -19,7 +19,7 @@ use crate::settings::{admin, over_https, same_origin, session_token};
 use crate::store::{DisplayView, Pairing, StoreError};
 use crate::web::{AppError, AppState, esc, normalize_code, page};
 use axum::Router;
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Json, Redirect, Response};
 use axum::routing::{get, post};
@@ -108,12 +108,14 @@ impl Limiter {
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/settings/displays", get(displays_page))
+        .route("/settings/displays/new", post(new_display))
         .route("/settings/displays/{id}/pair", post(pair_submit))
         .route("/settings/displays/{id}/unpair", post(unpair_submit))
         .route("/settings/displays/{id}/pin", post(pin_submit))
         .route("/api/v0/displays/{id}/unlock", post(unlock))
         .route("/api/v0/displays/{id}/lock", post(lock))
         .route("/api/v0/displays/{id}/intents", post(display_intent))
+        .route("/api/v0/displays/{id}/rules", get(rules))
 }
 
 // --- access ---------------------------------------------------------------------------------------
@@ -304,6 +306,37 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
     if let Some((class, msg)) = notice {
         let _ = write!(body, "<p class=\"{class}\">{}</p>", esc(msg));
     }
+    // A new display starts from a template a pack provides (D36).
+    let templates = reg.display_templates();
+    let places = st.store.places()?;
+    if !templates.is_empty() && !places.is_empty() {
+        body.push_str(
+            "<section><h2>New display</h2><form method=\"post\" action=\"/settings/displays/new\">\
+             <p><label>Name <input name=\"name\" maxlength=\"80\" required></label></p><p><label>Place \
+             <select name=\"place\">",
+        );
+        for p in &places {
+            let _ = write!(
+                body,
+                "<option value=\"{}\">{}</option>",
+                esc(&p.id),
+                esc(&p.name)
+            );
+        }
+        body.push_str("</select></label></p><fieldset><legend>Start from</legend>");
+        for (i, (id, t)) in templates.iter().enumerate() {
+            let _ = write!(
+                body,
+                "<p><label><input type=\"radio\" name=\"template\" value=\"{}\"{}> <strong>{}</strong> \
+                 <span class=\"muted\">{}</span></label></p>",
+                esc(id),
+                if i == 0 { " checked" } else { "" },
+                esc(&t.entry.name),
+                esc(&t.entry.description),
+            );
+        }
+        body.push_str("</fieldset><p><button type=\"submit\">Create</button></p></form></section>");
+    }
     for s in st.store.displays()? {
         let Some(d) = st.store.display(&s.id)? else {
             continue;
@@ -355,6 +388,81 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
         );
     }
     Ok(page(&reg, "Displays", &body))
+}
+
+#[derive(Deserialize)]
+struct NewDisplayForm {
+    name: String,
+    place: String,
+    template: String,
+}
+
+/// A display id from its name: lower-case letters, digits and dashes, made unique.
+fn display_id(st: &AppState, name: &str) -> Result<String, StoreError> {
+    let mut base: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    while base.contains("--") {
+        base = base.replace("--", "-");
+    }
+    let base = base.trim_matches('-').chars().take(48).collect::<String>();
+    let base = if base.is_empty() {
+        "display".to_string()
+    } else {
+        base
+    };
+    let mut id = base.clone();
+    let mut n = 2;
+    while st.store.display(&id)?.is_some() {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    Ok(id)
+}
+
+async fn new_display(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<NewDisplayForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let name = form.name.trim();
+    let bad = |msg: &str| -> Result<Response, AppError> {
+        Ok((
+            StatusCode::BAD_REQUEST,
+            Html(displays_html(&st, Some(("error", msg)))?),
+        )
+            .into_response())
+    };
+    if name.is_empty() || name.chars().count() > 80 || name.contains(char::is_control) {
+        return bad("A display's name is 1 to 80 characters.");
+    }
+    let reg = st.registry()?;
+    let Some(t) = reg.display_template(&form.template) else {
+        return bad("There is no such template.");
+    };
+    let id = display_id(&st, name)?;
+    match st
+        .store
+        .create_display(&t.template.display(&id, name, &form.place), "admin")
+    {
+        Ok(()) => {}
+        Err(StoreError::Invalid(e)) => return bad(&e),
+        Err(e) => return Err(e.into()),
+    }
+    tracing::info!("display {id} created from {}", form.template);
+    Ok(Html(displays_html(
+        &st,
+        Some((
+            "muted",
+            &format!("{name} is ready. Open /d/{id} on its screen to pair it."),
+        )),
+    )?)
+    .into_response())
 }
 
 #[derive(Deserialize)]
@@ -652,6 +760,86 @@ async fn display_intent(
         Outcome::Denied { .. } => StatusCode::FORBIDDEN,
     };
     Ok((status, Json(o)).into_response())
+}
+
+// --- scene rules (D34) -------------------------------------------------------------------------
+
+/// What a screen reports when it asks which rule holds: its scene, how long since it was last
+/// touched, and its local time. A screen decides only what it shows itself, so its word is taken.
+#[derive(Deserialize)]
+struct RuleQuery {
+    scene: String,
+    #[serde(default)]
+    idle: u64,
+    #[serde(default)]
+    hour: u8,
+    #[serde(default)]
+    minute: u8,
+    #[serde(default)]
+    weekday: u8,
+}
+
+/// How long all of a display's rules together may take to evaluate.
+const RULES_BUDGET: Duration = Duration::from_millis(50);
+
+/// Parsed rule expressions, by source: a screen asks every few seconds.
+static PARSED: std::sync::LazyLock<Mutex<HashMap<String, crate::expr::Expr>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn parsed(source: &str) -> Result<crate::expr::Expr, String> {
+    let mut cache = PARSED.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(e) = cache.get(source) {
+        return Ok(e.clone());
+    }
+    let e = crate::expr::Expr::parse(source, crate::fixture::RULE_VARIABLES)?;
+    if cache.len() >= 256 {
+        cache.clear();
+    }
+    cache.insert(source.to_string(), e.clone());
+    Ok(e)
+}
+
+/// Which of a display's rules hold now, and the first that would move the screen elsewhere:
+/// `{ "holds": [bool, ...], "show": { "rule", "scene", "back" } | null }`. The screen goes back by
+/// itself: on a touch, or, for `back = "clear"`, once its rule no longer holds.
+async fn rules(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<RuleQuery>,
+) -> Result<Response, AppError> {
+    if access(&st, &headers, &id)?.is_none() {
+        return Ok(not_paired());
+    }
+    let rules: Vec<crate::fixture::SceneRule> = match st.store.display_rules(&id)? {
+        Some(v) => serde_json::from_value(v).map_err(|e| AppError(e.into()))?,
+        None => return Ok(json_error(StatusCode::NOT_FOUND, "no such display")),
+    };
+    if q.hour > 23 || q.minute > 59 || q.weekday > 6 {
+        return Ok(json_error(
+            StatusCode::BAD_REQUEST,
+            "hour, minute or weekday out of range",
+        ));
+    }
+    let vars = crate::expr::Vars::from_object(&serde_json::json!({
+        "idle_seconds": q.idle,
+        "scene": q.scene,
+        "hour": q.hour,
+        "minute": q.minute,
+        "weekday": q.weekday,
+    }));
+    let deadline = crate::expr::Deadline::after(RULES_BUDGET);
+    let mut holds = Vec::with_capacity(rules.len());
+    let mut show = serde_json::Value::Null;
+    for (i, r) in rules.iter().enumerate() {
+        // A rule that can't be read or evaluated never holds, so a screen never jumps on an error.
+        let h = parsed(&r.when).is_ok_and(|e| e.matches(&vars, deadline).unwrap_or(false));
+        if h && show.is_null() && r.show != q.scene {
+            show = serde_json::json!({ "rule": i, "scene": r.show, "back": r.back });
+        }
+        holds.push(h);
+    }
+    Ok(Json(serde_json::json!({ "holds": holds, "show": show })).into_response())
 }
 
 #[cfg(test)]

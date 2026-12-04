@@ -20,6 +20,7 @@ format is a draft that the first milestone's core reads directly, and it will ch
 | `[[people]]` | `id`, `name`, `role` (`adult`, `child`, `guest`, `service`); service actors also give `kind` (`agent` or `robot`) |
 | `[[displays]]` | `id`, `name`, `place`, `purpose`, `home_scene`, `safe_mode`; `profile` (`width`, `height`, `orientation`, `input`: `touch`, `remote`, `none` or `e-paper`); `audience` (`see` and `act`, lists of roles); `scenes` |
 | `[[displays.scenes]]` | `id`, `name`, `grid` (`columns`, `rows`), `cards` |
+| `[[displays.rules]]` | optional scene rules (D34): `when` (a CEL expression over `idle_seconds`, `scene`, `hour`, `minute`, `weekday`), `show` (one of the display's scenes), `back` (`touch`, the default, or `clear`); at most 16 |
 | card | `id`, `kind` (`clock`, `list` or `status` for now), `x`, `y`, `w`, `h` in grid cells, `settings` |
 | `[[lists]]` | `id`, `name`, `items` (`text`, and optionally the `person` or `machine` it concerns) |
 | `[[machines]]` | lab only: `id`, `hostname`, `address`, `role` |

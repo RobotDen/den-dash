@@ -537,3 +537,163 @@ async fn data_outside_a_displays_audience_is_never_sent() {
         Some(vec![Role::Adult, Role::Service])
     );
 }
+
+#[tokio::test]
+async fn scene_rules_are_data_and_the_server_says_which_hold() {
+    let (_, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    let ask = |q: &str| {
+        let app = app.clone();
+        let device = device.clone();
+        let q = q.to_string();
+        async move {
+            let r = get(
+                &app,
+                &format!("/api/v0/displays/kitchen-panel/rules?{q}"),
+                Some(&format!("dd_display={device}")),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+            serde_json::from_str::<serde_json::Value>(&r.body).unwrap()
+        }
+    };
+    // The sample's rule: from 21:00 to 06:00 the panel shows its night scene, until it clears.
+    let v = ask("scene=day-board&idle=0&hour=22&minute=5&weekday=3").await;
+    assert_eq!(v["holds"], serde_json::json!([true]));
+    assert_eq!(v["show"]["scene"], "night");
+    assert_eq!(v["show"]["back"], "clear");
+    // Already there: nothing to move to, but the rule still holds.
+    let v = ask("scene=night&idle=0&hour=22&minute=5&weekday=3").await;
+    assert!(v["show"].is_null() && v["holds"][0] == true);
+    // In the morning it no longer holds: the screen goes back by itself.
+    let v = ask("scene=night&idle=0&hour=7&minute=0&weekday=3").await;
+    assert_eq!(v["holds"], serde_json::json!([false]));
+    // Out-of-range times are refused; an unpaired screen gets nothing.
+    let r = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/rules?scene=night&hour=24",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/rules?scene=night",
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[test]
+fn a_rule_must_parse_and_name_a_scene_of_its_display() {
+    let base = samples::SAMPLE_HOUSEHOLD;
+    for (bad, needle) in [
+        (
+            "when = \"hour >= 21 || hour < 6\"\nshow = \"nowhere\"",
+            "unknown scene nowhere",
+        ),
+        (
+            "when = \"temperature > 20\"\nshow = \"night\"",
+            "unknown name",
+        ),
+        ("when = \"hour >=\"\nshow = \"night\"", "when"),
+    ] {
+        let text = base.replacen(
+            "when = \"hour >= 21 || hour < 6\"\nshow = \"night\"",
+            bad,
+            1,
+        );
+        let err = fixture::parse(&text).unwrap_err();
+        assert!(err.contains(needle), "{bad}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
+    let (st, app) = household();
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(page.body.contains("value=\"day-board/day-board\""));
+    assert!(page.body.contains("value=\"picture-frame/picture-frame\""));
+
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Dining+room&place=kitchen&template=day-board%2Fday-board",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let d = st.store.display("dining-room").unwrap().expect("created");
+    assert_eq!(d.place, "kitchen");
+    assert!(d.safe_mode);
+    assert_eq!(d.scenes.len(), 2);
+    let rules = st.store.display_rules("dining-room").unwrap().unwrap();
+    assert_eq!(rules[0]["show"], "pictures");
+    assert!(
+        st.store
+            .recent_events(5)
+            .unwrap()
+            .iter()
+            .any(|e| e.action == "display.created" && e.subject == "dining-room")
+    );
+
+    // A second one with the same name gets its own id; a bad place or template is refused.
+    admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Dining+room&place=kitchen&template=picture-frame%2Fpicture-frame",
+    )
+    .await;
+    assert!(st.store.display("dining-room-2").unwrap().is_some());
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Attic&place=attic&template=day-board%2Fday-board",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("unknown place"), "{}", r.body);
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Attic&place=kitchen&template=day-board%2Fnothing",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+
+    // It pairs like any display, and idling for five minutes moves it to the picture show.
+    let device = pair(&app, "dining-room").await;
+    let shown = get(
+        &app,
+        "/d/dining-room",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert_eq!(shown.status, StatusCode::OK);
+    let v = get(
+        &app,
+        "/api/v0/displays/dining-room/rules?scene=board&idle=301&hour=12&minute=0&weekday=2",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&v.body).unwrap();
+    assert_eq!(v["show"]["scene"], "pictures");
+    assert_eq!(v["show"]["back"], "touch");
+    // Creating needs the admin.
+    let r = send(
+        &app,
+        Request::post("/settings/displays/new")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(
+                "name=X&place=kitchen&template=day-board%2Fday-board",
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}

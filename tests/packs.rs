@@ -611,9 +611,11 @@ async fn a_display_switches_to_an_installed_theme_without_a_restart() {
         ids,
         [
             "basic-cards",
+            "day-board",
             "home-assistant",
             "ical",
             "night",
+            "picture-frame",
             "push",
             "sample-data",
             "sample-theme"

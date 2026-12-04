@@ -454,30 +454,7 @@ impl Store {
             )?;
         }
         for d in &f.displays {
-            tx.execute(
-                "INSERT INTO displays (id, name, place, purpose, home_scene, safe_mode, profile, audience) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    d.id,
-                    d.name,
-                    d.place,
-                    d.purpose,
-                    d.home_scene,
-                    d.safe_mode,
-                    serde_json::to_string(&d.profile)?,
-                    serde_json::to_string(&d.audience)?,
-                ],
-            )?;
-            for (pos, s) in d.scenes.iter().enumerate() {
-                let layout = Layout {
-                    grid: s.grid,
-                    cards: s.cards.clone(),
-                };
-                tx.execute(
-                    "INSERT INTO scenes (display, id, name, position, layout) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![d.id, s.id, s.name, pos as i64, serde_json::to_string(&layout)?],
-                )?;
-            }
+            insert_display(&tx, d)?;
         }
         for l in &f.lists {
             tx.execute(
@@ -1204,6 +1181,56 @@ impl Store {
         Ok(())
     }
 
+    /// Add a display (from a template, D36). It must be valid for this install: a known place,
+    /// lists that exist, and an id not taken.
+    pub fn create_display(&self, d: &fixture::Display, actor: &str) -> Result<()> {
+        let places: Vec<String> = self.places()?.into_iter().map(|p| p.id).collect();
+        let lists: Vec<String> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare("SELECT id FROM lists")?;
+            stmt.query_map([], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        let place_ids = places.iter().map(String::as_str).collect();
+        let list_ids = lists.iter().map(String::as_str).collect();
+        let mut errs = Vec::new();
+        fixture::check_display(
+            d,
+            Some(&place_ids),
+            &list_ids,
+            fixture::CardKinds::AnyPackCard,
+            &mut errs,
+        );
+        if !crate::pack::is_id(&d.id) {
+            errs.push(format!("display id {:?}: a-z, 0-9 and -", d.id));
+        }
+        if !errs.is_empty() {
+            return Err(StoreError::Invalid(errs.join("; ")));
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let taken: bool = tx
+            .query_row("SELECT 1 FROM displays WHERE id = ?1", [&d.id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if taken {
+            return Err(StoreError::Invalid(format!(
+                "display {} exists already",
+                d.id
+            )));
+        }
+        insert_display(&tx, d)?;
+        log_event(
+            &tx,
+            actor,
+            "display.created",
+            &d.id,
+            &serde_json::json!({ "name": d.name, "place": d.place }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     // --- pairing and paired screens (D32) ------------------------------------------------------
 
     /// Remember a pairing code shown on an unpaired screen of `display`, by its hash and the hash
@@ -1592,6 +1619,42 @@ fn proposal_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Proposal>> {
             status: r.get(6)?,
         })
     })())
+}
+
+/// Write one display and its scenes.
+fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
+    tx.execute(
+        "INSERT INTO displays (id, name, place, purpose, home_scene, safe_mode, profile, audience, rules) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            d.id,
+            d.name,
+            d.place,
+            d.purpose,
+            d.home_scene,
+            d.safe_mode,
+            serde_json::to_string(&d.profile)?,
+            serde_json::to_string(&d.audience)?,
+            serde_json::to_string(&d.rules)?,
+        ],
+    )?;
+    for (pos, s) in d.scenes.iter().enumerate() {
+        let layout = Layout {
+            grid: s.grid,
+            cards: s.cards.clone(),
+        };
+        tx.execute(
+            "INSERT INTO scenes (display, id, name, position, layout) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                d.id,
+                s.id,
+                s.name,
+                pos as i64,
+                serde_json::to_string(&layout)?
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

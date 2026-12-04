@@ -1,0 +1,29 @@
+# A picture frame. It uses the photo card of the first-party card pack; until that pack is
+# installed, the card says it is not available.
+purpose = "Pictures, and the time at night."
+home_scene = "pictures"
+safe_mode = true
+profile = { width = 1280, height = 800, orientation = "landscape", input = "touch" }
+audience = { see = ["adult", "child", "guest"], act = [] }
+
+[[scenes]]
+id = "pictures"
+name = "Pictures"
+grid = { columns = 1, rows = 1 }
+cards = [
+  { id = "show", kind = "photo", x = 0, y = 0, w = 1, h = 1, settings = { show = "slideshow" } },
+]
+
+[[scenes]]
+id = "night"
+name = "Night clock"
+grid = { columns = 12, rows = 8 }
+cards = [
+  { id = "clock", kind = "clock", x = 2, y = 1, w = 8, h = 6, settings = { hour_cycle = "24h", show_date = false } },
+]
+
+# At night, the clock; back to the pictures when the rule stops holding (D34).
+[[rules]]
+when = "hour >= 22 || hour < 7"
+show = "night"
+back = "clear"

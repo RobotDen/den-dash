@@ -110,6 +110,56 @@ pub struct Display {
     pub profile: Profile,
     pub audience: Audience,
     pub scenes: Vec<Scene>,
+    /// When to move to another scene by itself, and how to come back (D34).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<SceneRule>,
+}
+
+/// A scene rule (D34), stored as data: while `when` holds, show the scene `show`; come back on a
+/// touch (`back = "touch"`, the default) or when `when` no longer holds (`back = "clear"`).
+/// `when` is a CEL expression (D43) over [`RULE_VARIABLES`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneRule {
+    pub when: String,
+    pub show: String,
+    #[serde(default)]
+    pub back: Back,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Back {
+    #[default]
+    Touch,
+    Clear,
+}
+
+/// What a scene rule may read: seconds since the screen was last touched, the scene showing, and
+/// the screen's local time (hour 0 to 23, minute, weekday 0 = Sunday to 6).
+pub const RULE_VARIABLES: &[&str] = &["idle_seconds", "scene", "hour", "minute", "weekday"];
+/// The most rules one display may have.
+pub const MAX_RULES: usize = 16;
+
+/// Check a display's scene rules: each `when` parses, reads only [`RULE_VARIABLES`], and each
+/// `show` is one of the display's scenes.
+pub fn check_rules(
+    rules: &[SceneRule],
+    scene_ids: &HashSet<&str>,
+    where_: &str,
+    errs: &mut Vec<String>,
+) {
+    if rules.len() > MAX_RULES {
+        errs.push(format!("{where_}: at most {MAX_RULES} scene rules"));
+    }
+    for (i, r) in rules.iter().enumerate() {
+        if let Err(e) = crate::expr::Expr::parse(&r.when, RULE_VARIABLES) {
+            errs.push(format!("{where_} rule {}: when: {e}", i + 1));
+        }
+        if !scene_ids.contains(r.show.as_str()) {
+            errs.push(format!("{where_} rule {}: unknown scene {}", i + 1, r.show));
+        }
+    }
 }
 
 /// A screen profile (D12).
@@ -247,95 +297,13 @@ impl Fixture {
         }
 
         for d in &self.displays {
-            if !place_ids.contains(d.place.as_str()) {
-                errs.push(format!("display {}: unknown place {}", d.id, d.place));
-            }
-            if d.purpose.trim().is_empty() {
-                errs.push(format!("display {}: purpose is empty", d.id));
-            }
-            let p = &d.profile;
-            if p.width == 0 || p.height == 0 {
-                errs.push(format!(
-                    "display {}: width and height must be above 0",
-                    d.id
-                ));
-            } else if matches!(p.orientation, Orientation::Landscape) != (p.width >= p.height) {
-                errs.push(format!(
-                    "display {}: orientation does not match {}x{}",
-                    d.id, p.width, p.height
-                ));
-            }
-            // Acting on a display implies seeing it (D37).
-            if let Some(r) = d.audience.act.iter().find(|r| !d.audience.see.contains(r)) {
-                errs.push(format!(
-                    "display {}: role {} may act but not see",
-                    d.id,
-                    r.as_str()
-                ));
-            }
-            let scene_ids = unique_ids(
-                &format!("scene in display {}", d.id),
-                d.scenes.iter().map(|s| &s.id),
+            check_display(
+                d,
+                Some(&place_ids),
+                &list_ids,
+                CardKinds::Fixture,
                 &mut errs,
             );
-            if !scene_ids.contains(d.home_scene.as_str()) {
-                errs.push(format!(
-                    "display {}: unknown home scene {}",
-                    d.id, d.home_scene
-                ));
-            }
-            for s in &d.scenes {
-                let where_ = format!("display {} scene {}", d.id, s.id);
-                if s.grid.columns == 0 || s.grid.rows == 0 {
-                    errs.push(format!(
-                        "{where_}: the grid needs at least one column and one row"
-                    ));
-                }
-                if s.cards.is_empty() {
-                    errs.push(format!("{where_}: no cards"));
-                }
-                unique_ids(
-                    &format!("card in {where_}"),
-                    s.cards.iter().map(|c| &c.id),
-                    &mut errs,
-                );
-                for (i, c) in s.cards.iter().enumerate() {
-                    if !CARD_KINDS.contains(&c.kind.as_str()) {
-                        errs.push(format!(
-                            "{where_} card {}: kind must be one of {}",
-                            c.id,
-                            CARD_KINDS.join(", ")
-                        ));
-                    }
-                    if c.w == 0 || c.h == 0 {
-                        errs.push(format!("{where_} card {}: size must be at least 1x1", c.id));
-                    }
-                    // u64 so an absurd x + w can't overflow.
-                    if u64::from(c.x) + u64::from(c.w) > u64::from(s.grid.columns)
-                        || u64::from(c.y) + u64::from(c.h) > u64::from(s.grid.rows)
-                    {
-                        errs.push(format!("{where_} card {}: outside the grid", c.id));
-                    }
-                    for other in &s.cards[..i] {
-                        if overlaps(c, other) {
-                            errs.push(format!("{where_}: cards {} and {} overlap", other.id, c.id));
-                        }
-                    }
-                    // A list card must name an existing list.
-                    if c.kind == "list" {
-                        match c.settings.get("list").and_then(|v| v.as_str()) {
-                            None => errs.push(format!(
-                                "{where_} card {}: a list card needs settings.list",
-                                c.id
-                            )),
-                            Some(list) if !list_ids.contains(list) => {
-                                errs.push(format!("{where_} card {}: unknown list {list}", c.id))
-                            }
-                            Some(_) => {}
-                        }
-                    }
-                }
-            }
         }
 
         for l in &self.lists {
@@ -360,6 +328,134 @@ impl Fixture {
             Ok(())
         } else {
             Err(errs.join("; "))
+        }
+    }
+}
+
+/// Which card kinds a display may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardKinds {
+    /// Format v0 fixtures: only [`CARD_KINDS`].
+    Fixture,
+    /// Display templates in packs (D36): any card a pack may provide, by `card-id` or
+    /// `pack-id/card-id`. A card whose pack isn't installed shows as not available.
+    AnyPackCard,
+}
+
+fn card_kind_ok(kind: &str) -> bool {
+    let mut parts = kind.split('/');
+    let ok = |p: Option<&str>| p.is_some_and(crate::pack::is_id);
+    match (parts.next(), parts.next(), parts.next()) {
+        (a, None, None) => ok(a),
+        (a, b @ Some(_), None) => ok(a) && ok(b),
+        _ => false,
+    }
+}
+
+/// Check one display: its profile, audience, scenes, cards and rules. `place_ids`, when given,
+/// are the places it may be in; `list_ids` the lists its list cards may name.
+pub fn check_display(
+    d: &Display,
+    place_ids: Option<&HashSet<&str>>,
+    list_ids: &HashSet<&str>,
+    kinds: CardKinds,
+    errs: &mut Vec<String>,
+) {
+    if let Some(places) = place_ids
+        && !places.contains(d.place.as_str())
+    {
+        errs.push(format!("display {}: unknown place {}", d.id, d.place));
+    }
+    if d.purpose.trim().is_empty() {
+        errs.push(format!("display {}: purpose is empty", d.id));
+    }
+    let p = &d.profile;
+    if p.width == 0 || p.height == 0 {
+        errs.push(format!(
+            "display {}: width and height must be above 0",
+            d.id
+        ));
+    } else if matches!(p.orientation, Orientation::Landscape) != (p.width >= p.height) {
+        errs.push(format!(
+            "display {}: orientation does not match {}x{}",
+            d.id, p.width, p.height
+        ));
+    }
+    // Acting on a display implies seeing it (D37).
+    if let Some(r) = d.audience.act.iter().find(|r| !d.audience.see.contains(r)) {
+        errs.push(format!(
+            "display {}: role {} may act but not see",
+            d.id,
+            r.as_str()
+        ));
+    }
+    let scene_ids = unique_ids(
+        &format!("scene in display {}", d.id),
+        d.scenes.iter().map(|s| &s.id),
+        errs,
+    );
+    check_rules(&d.rules, &scene_ids, &format!("display {}", d.id), errs);
+    if !scene_ids.contains(d.home_scene.as_str()) {
+        errs.push(format!(
+            "display {}: unknown home scene {}",
+            d.id, d.home_scene
+        ));
+    }
+    for s in &d.scenes {
+        let where_ = format!("display {} scene {}", d.id, s.id);
+        if s.grid.columns == 0 || s.grid.rows == 0 {
+            errs.push(format!(
+                "{where_}: the grid needs at least one column and one row"
+            ));
+        }
+        if s.cards.is_empty() {
+            errs.push(format!("{where_}: no cards"));
+        }
+        unique_ids(
+            &format!("card in {where_}"),
+            s.cards.iter().map(|c| &c.id),
+            errs,
+        );
+        for (i, c) in s.cards.iter().enumerate() {
+            match kinds {
+                CardKinds::Fixture if !CARD_KINDS.contains(&c.kind.as_str()) => errs.push(format!(
+                    "{where_} card {}: kind must be one of {}",
+                    c.id,
+                    CARD_KINDS.join(", ")
+                )),
+                CardKinds::AnyPackCard if !card_kind_ok(&c.kind) => errs.push(format!(
+                    "{where_} card {}: kind is a card id, or pack-id/card-id",
+                    c.id
+                )),
+                _ => {}
+            }
+            if c.w == 0 || c.h == 0 {
+                errs.push(format!("{where_} card {}: size must be at least 1x1", c.id));
+            }
+            // u64 so an absurd x + w can't overflow.
+            if u64::from(c.x) + u64::from(c.w) > u64::from(s.grid.columns)
+                || u64::from(c.y) + u64::from(c.h) > u64::from(s.grid.rows)
+            {
+                errs.push(format!("{where_} card {}: outside the grid", c.id));
+            }
+            for other in &s.cards[..i] {
+                if overlaps(c, other) {
+                    errs.push(format!("{where_}: cards {} and {} overlap", other.id, c.id));
+                }
+            }
+            // A list card must name an existing list.
+            if c.kind == "list" {
+                match c.settings.get("list").and_then(|v| v.as_str()) {
+                    None => errs.push(format!(
+                        "{where_} card {}: a list card needs settings.list",
+                        c.id
+                    )),
+                    Some(list) if !list_ids.contains(list) => {
+                        errs.push(format!("{where_} card {}: unknown list {list}", c.id))
+                    }
+                    Some(_) => {}
+                }
+            }
         }
     }
 }

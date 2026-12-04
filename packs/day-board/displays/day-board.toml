@@ -1,0 +1,31 @@
+# A day board for a touch panel. The picture show uses the photo card of the first-party card
+# pack; until that pack is installed, the card says it is not available.
+purpose = "The family's day: the time, the calendar and pictures."
+home_scene = "board"
+safe_mode = true
+profile = { width = 1920, height = 860, orientation = "landscape", input = "touch" }
+audience = { see = ["adult", "child", "guest"], act = ["adult", "child"] }
+
+[[scenes]]
+id = "board"
+name = "Day board"
+grid = { columns = 12, rows = 6 }
+cards = [
+  { id = "clock", kind = "clock", x = 0, y = 0, w = 4, h = 3, settings = { hour_cycle = "24h", show_date = true } },
+  { id = "photo", kind = "photo", x = 0, y = 3, w = 4, h = 3 },
+  { id = "agenda", kind = "agenda", x = 4, y = 0, w = 8, h = 6, settings = { max_items = 8 } },
+]
+
+[[scenes]]
+id = "pictures"
+name = "Picture show"
+grid = { columns = 1, rows = 1 }
+cards = [
+  { id = "show", kind = "photo", x = 0, y = 0, w = 1, h = 1, settings = { show = "slideshow" } },
+]
+
+# Idle, then the picture show; a touch, then back (D34).
+[[rules]]
+when = "idle_seconds >= 300"
+show = "pictures"
+back = "touch"
