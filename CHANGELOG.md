@@ -13,8 +13,9 @@ checks all three.
   refused, logged and shown on its cards; actions stay behind intents. The Home Assistant pack declares its
   read-only requests. Only built-in packs run connection components, and none may load without this gate and a
   constraint on the frames actions send.
-- A connection's `on_act` patterns: what each intent may send. An action that sends anything else is refused whole,
-  logged and shown on its cards. The Home Assistant pack declares its ten actions.
+- A connection's `on_act` patterns: which call each intent may make. An action that sends anything else is refused
+  whole, logged and shown on its cards. The Home Assistant pack declares its ten actions. The call's target isn't
+  pinned yet, so installed connection components stay off.
 - Pushing data in: `POST /api/v0/push/<binding>` takes a capability's data as JSON from any program, proven with the
   binding's push secret as a bearer token or an HMAC signature with a timestamp. The built-in `push` pack's webhook
   connector takes any capability, so a status script can feed the command center.

@@ -184,15 +184,25 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
     each intent may send, by intent name. An action whose frames don't all match is refused, nothing is sent, and
     the refusal is logged and shown on the cards. An intent with no entry can't send anything. Actions only run
     after the intent passed its grants, and a sensitive one only after an adult confirmed it (D44). So a component
-    can't turn a granted intent into another call.
+    can't turn a granted intent into another kind of call.
+  - **The target isn't pinned yet.** `on_act` fixes which call an action makes, not what it acts on: a component
+    could answer a granted `lights.activate_scene` with `scene.turn_on` for another scene (and a scene can set a
+    lock or an alarm). Tying frames to the intent's own parameters, such as the entity it names, is still to come.
+    That's acceptable for built-in components only.
 
     ```toml
     [integrations.connection.on_act]
     "lights.turn_on" = [{ type = "call_service", domain = "light", service = "turn_on" }]
     ```
 - **Built-in packs only, for now (a hard gate).** Only built-in packs may run connection components. Nothing may let
-  an installed pack's connection component load (an installer permission screen, D6, or anything else) without both
-  `on_events` and `on_act` above. Any change that loosens this must keep both, and say so.
+  an installed pack's connection component load (an installer permission screen, D6, or anything else) until all
+  three are in place:
+  - `on_events` above;
+  - `on_act` above;
+  - frames tied to the intent's parameters (for example a target that must equal the entity the intent names), at
+    least for intents whose target matters.
+
+  Any change that loosens this must keep all three, and say so.
 
 The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistant](home-assistant.md)).
 
