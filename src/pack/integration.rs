@@ -69,6 +69,11 @@ pub enum SettingKind {
     Text,
     /// An http or https address.
     Url,
+    /// The address of a service on the house network, bound by the admin: the one setting whose
+    /// host may be private. The host reaches exactly its scheme, host and port
+    /// ([`crate::egress::LocalEndpoint`]); `http`, `https`, `ws` or `wss`.
+    #[serde(rename = "local_url")]
+    LocalUrl,
     Number,
     /// A token or password: stored, never shown again.
     Secret,
@@ -227,11 +232,17 @@ impl IntegrationEntry {
                         && (v.starts_with("https://") || v.starts_with("http://"))
                         && !v.contains(char::is_whitespace)
                 }
+                SettingKind::LocalUrl => crate::egress::LocalEndpoint::parse(v).is_ok(),
                 SettingKind::Number => v.parse::<f64>().is_ok_and(f64::is_finite),
                 SettingKind::Secret => v.len() <= 4096 && !v.contains(char::is_control),
                 SettingKind::Choice => f.choices.iter().any(|c| c == v),
             };
             if !ok {
+                if f.kind == SettingKind::LocalUrl
+                    && let Err(e) = crate::egress::LocalEndpoint::parse(v)
+                {
+                    return Err(format!("{}: {e}", f.label));
+                }
                 return Err(format!("{}: not a valid {:?} value", f.label, f.kind).to_lowercase());
             }
             let value = match f.kind {
@@ -424,5 +435,36 @@ mod tests {
                 .unwrap_err()
                 .contains("no setting")
         );
+    }
+
+    #[test]
+    fn a_local_url_setting_takes_a_house_address_but_nothing_dangerous() {
+        let e = entry(
+            "id = \"music\"\nname = \"Music\"\nprovides = [\"media_player\"]\nsource = \"connector\"\n\
+             [[settings]]\nkey = \"server\"\nlabel = \"Server\"\nkind = \"local_url\"\nrequired = true\n",
+        )
+        .unwrap();
+        assert_eq!(e.settings[0].kind, SettingKind::LocalUrl);
+        let s = |v: &str| BTreeMap::from([("server".to_string(), v.to_string())]);
+        let private = std::net::Ipv4Addr::new(10, 0, 0, 5);
+        for ok in [
+            format!("http://{private}:8095"),
+            "ws://music.example:8095/ws".into(),
+            "https://music.example".into(),
+        ] {
+            assert_eq!(e.check_settings(&s(&ok)).unwrap()["server"], ok.as_str());
+        }
+        let metadata = std::net::Ipv4Addr::new(169, 254, 169, 254);
+        let err = e
+            .check_settings(&s(&format!("http://{metadata}")))
+            .unwrap_err();
+        assert!(err.contains("never contacts"), "{err}");
+        for bad in [
+            "ftp://music.example",
+            "http://u:p@music.example",
+            "music.example",
+        ] {
+            assert!(e.check_settings(&s(bad)).is_err(), "{bad}");
+        }
     }
 }
