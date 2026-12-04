@@ -9,22 +9,32 @@ repository = "https://github.com/RobotDen/den-dash"
 publish = false
 
 [dependencies]
+anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "query", "tokio", "tracing"] }
 clap = { version = "4", features = ["derive", "env"] }
 getrandom = "0.3"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+wasmtime = { version = "36.0.23", default-features = false, features = ["cranelift", "component-model", "runtime", "std"] }
+wasmtime-wasi = { version = "36.0.23", default-features = false }
 
 [dev-dependencies]
-http-body-util = "0.1"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
+wat = "1.264.0"
 
 [profile.release]
 codegen-units = 1
