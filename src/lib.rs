@@ -3,6 +3,7 @@
 pub mod capability;
 pub mod component;
 pub mod egress;
+pub mod expr;
 pub mod fixture;
 pub mod pack;
 pub mod samples;

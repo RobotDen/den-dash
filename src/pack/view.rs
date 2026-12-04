@@ -6,9 +6,9 @@
 //! theme. A template never runs code: the only operations are path lookups, a fixed set of pure
 //! formatters, `each` over a list (with a sort key and a limit) and `when` conditions.
 //!
-//! Conditions are plain comparisons for now (`path`, `!path`, `path == literal`,
-//! `path != literal`). D43 names CEL for conditions; the two first-party cards need nothing more
-//! than these, so CEL arrives with scene rules (D34), which do.
+//! `when` conditions are CEL expressions ([`crate::expr`]), held to a cost limit: one card's
+//! conditions share [`CONDITION_BUDGET`] of time, and each evaluation a bounded number of loop
+//! iterations. A condition that fails, or runs out of budget, counts as false.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,6 +21,8 @@ pub const MAX_NODES: usize = 1000;
 pub const MAX_TEXT: usize = 2000;
 /// How many items `each` may repeat at most, whatever the limit says.
 pub const MAX_EACH: usize = 200;
+/// How long all of one card's `when` conditions may take together.
+pub const CONDITION_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The names a binding may start with. `item` is only valid inside a list's `item` template.
 pub const ROOTS: &[&str] = &[
@@ -242,13 +244,7 @@ enum Arg {
     Path(Path),
 }
 
-#[derive(Debug, Clone)]
-enum Cond {
-    Truthy(Path),
-    Not(Path),
-    Eq(Path, Value),
-    Ne(Path, Value),
-}
+type Cond = crate::expr::Expr;
 
 /// The formatter names a binding may use.
 pub fn formatter_names() -> Vec<&'static str> {
@@ -267,9 +263,12 @@ impl Template {
     /// card that would exceed the size limits is cut short.
     pub fn render(&self, data: &Value) -> View {
         let mut budget = MAX_NODES;
+        let vars = crate::expr::Vars::from_object(data);
         let scope = Scope {
             root: data,
             item: None,
+            vars: &vars,
+            deadline: crate::expr::Deadline::after(CONDITION_BUDGET),
         };
         render(&self.root, &scope, &mut budget).unwrap_or(View::Stack {
             direction: Direction::Column,
@@ -558,25 +557,12 @@ fn parse_interp(s: &str, in_each: bool) -> Result<Interp, String> {
 }
 
 fn parse_cond(s: &str, in_each: bool) -> Result<Cond, String> {
-    let toks = lex(s)?;
-    let path = |t: &Tok| match t {
-        Tok::Word(w) if literal(t).is_none() => parse_path(w, in_each),
-        _ => Err("a condition compares a path".into()),
-    };
-    match toks.as_slice() {
-        [t] => Ok(Cond::Truthy(path(t)?)),
-        [Tok::Bang, t] => Ok(Cond::Not(path(t)?)),
-        [t, op @ (Tok::EqEq | Tok::NotEq), lit] => {
-            let p = path(t)?;
-            let v = literal(lit).ok_or("compare with a string, a number, true or false")?;
-            Ok(if *op == Tok::EqEq {
-                Cond::Eq(p, v)
-            } else {
-                Cond::Ne(p, v)
-            })
-        }
-        _ => Err("a condition is path, !path, path == value or path != value".into()),
-    }
+    let roots: Vec<&str> = ROOTS
+        .iter()
+        .copied()
+        .filter(|r| in_each || *r != "item")
+        .collect();
+    crate::expr::Expr::parse(s, &roots)
 }
 
 // --- rendering ------------------------------------------------------------------------------------
@@ -584,6 +570,9 @@ fn parse_cond(s: &str, in_each: bool) -> Result<Cond, String> {
 struct Scope<'a> {
     root: &'a Value,
     item: Option<&'a Value>,
+    /// The card's data as CEL variables, converted once per render.
+    vars: &'a crate::expr::Vars,
+    deadline: crate::expr::Deadline,
 }
 
 impl<'a> Scope<'a> {
@@ -609,31 +598,15 @@ impl<'a> Scope<'a> {
     }
 }
 
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(_) => true,
-    }
-}
-
-fn same(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
-        _ => a == b,
-    }
-}
-
 fn holds(c: &Option<Cond>, scope: &Scope) -> bool {
-    match c {
-        None => true,
-        Some(Cond::Truthy(p)) => truthy(scope.get(p)),
-        Some(Cond::Not(p)) => !truthy(scope.get(p)),
-        Some(Cond::Eq(p, v)) => same(scope.get(p), v),
-        Some(Cond::Ne(p, v)) => !same(scope.get(p), v),
+    let Some(c) = c else { return true };
+    match scope.item {
+        Some(item) if c.uses("item") => {
+            let mut vars = scope.vars.clone();
+            vars.set("item", item);
+            c.holds(&vars, scope.deadline)
+        }
+        _ => c.holds(scope.vars, scope.deadline),
     }
 }
 
@@ -688,6 +661,8 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                     let s = Scope {
                         root: scope.root,
                         item: Some(v),
+                        vars: scope.vars,
+                        deadline: scope.deadline,
                     };
                     s.get(key).clone()
                 };
@@ -710,6 +685,8 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                     let s = Scope {
                         root: scope.root,
                         item: Some(v),
+                        vars: scope.vars,
+                        deadline: scope.deadline,
                     };
                     render(item, &s, budget)
                 })
@@ -885,7 +862,7 @@ mod tests {
               { type = "text", text = "{{ now | time settings.hour_cycle }}" },
               { type = "text", when = "settings.show_date", text = "{{ now | date }}" },
               { type = "badge", when = "settings.hour_cycle == \"12h\"", tone = "accent", text = "12h" },
-              { type = "text", when = "!settings.missing", text = "{{ settings.missing | default \"none\" }}" },
+              { type = "text", when = "!has(settings.missing)", text = "{{ settings.missing | default \"none\" }}" },
             ]
         "#);
         let data = |cycle: &str, date: bool| json!({ "now": "2026-12-03T14:05:00Z", "settings": { "hour_cycle": cycle, "show_date": date } });
@@ -955,9 +932,10 @@ mod tests {
         );
         assert!(err("[view]\ntype = \"text\"\ntext = \"{{ now \"\n").contains("not closed"));
         assert!(
-            err("[view]\ntype = \"text\"\nwhen = \"now > 3\"\ntext = \"x\"\n")
-                .contains("unexpected")
+            err("[view]\ntype = \"text\"\nwhen = \"forecast.temp > 3\"\ntext = \"x\"\n")
+                .contains("unknown name")
         );
+        assert!(!err("[view]\ntype = \"text\"\nwhen = \"now >\"\ntext = \"x\"\n").is_empty());
         let mut deep = String::from("[view]\n");
         let mut node = String::from("{ type = \"text\", text = \"x\" }");
         for _ in 0..MAX_DEPTH {

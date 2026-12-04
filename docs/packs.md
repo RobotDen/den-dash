@@ -115,7 +115,8 @@ then, layouts come from fixtures, and fixture format v0 names only `clock` and `
 
 ### Bindings
 
-Text can contain `{{ path | formatter argument ... }}`.
+Text can contain `{{ path | formatter argument ... }}`. [The template language](templates.md) describes
+lookups, formatters, `each` and conditions in full.
 
 A path starts with one of these names:
 
@@ -129,36 +130,15 @@ A path starts with one of these names:
 | `source` | for a capability card: `connected`, and the binding's `label`, `binding` id and `provider` |
 | `item` | inside a `list` widget's `item` only: the current entry |
 
-A missing value renders as empty text, never as an error.
-
-| Formatter | Does |
-|---|---|
-| `time` | a time as `14:05`, or with the argument `"12h"`, as `2:05 PM` |
-| `date` | a date as `Thursday, 3 December 2026` |
-| `number` | a number, optionally with a number of decimal places |
-| `plural "one" "many"` | the first word for 1, the second otherwise |
-| `truncate n` | at most `n` characters, then an ellipsis |
-| `default "text"` | the text, when the value is missing or empty |
-| `count` | the length of a list |
-
-Arguments are strings in double quotes, numbers, `true`, `false`, or paths.
+A missing value renders as empty text, never as an error. The formatters are `time`, `date`, `number`, `plural`,
+`truncate`, `default` and `count` ([details](templates.md#formatters)).
 
 ### Conditions
 
-A `when` condition is one of: `path` (true when the value is set, non-zero and non-empty), `!path`,
-`path == value` or `path != value`. The value is a string, a number, `true` or `false`.
-
-The design decision (D43) names CEL for conditions. The two first-party cards need nothing more than these plain
-comparisons, so CEL is left until scene rules (D34) need it.
-
-### Limits
-
-| Limit | Value |
-|---|---|
-| Nesting depth of a template | 12 levels |
-| Widgets in one rendered card | 1000 |
-| Characters in one rendered text | 2000 |
-| Entries one `list` repeats, whatever its `limit` says | 200 |
+A `when` condition is a [CEL](https://github.com/google/cel-spec) expression over the same names, such as
+`settings.show_date` or `settings.hour_cycle == "12h"`. It is held to a cost limit, and a missing value, an error or
+running out of budget counts as false. To test for a missing value, use `!has(settings.x)`. See
+[conditions](templates.md#conditions-when) and [limits](templates.md#limits).
 
 ## Installing from a Git URL
 
