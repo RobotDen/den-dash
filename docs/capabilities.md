@@ -90,13 +90,15 @@ capability with the invented sample household's data. An install started from a 
 
 1. On the machine running Den Dash, run `den-dash admin code`. It prints a one-time code, valid for 15 minutes.
 2. Open `/admin` and enter it. That starts an admin session for 12 hours, kept in an `HttpOnly`, `SameSite=Strict`
-   cookie and stored only as a hash.
+   cookie and stored only as a hash. Behind a proxy that serves Den Dash over https and says so (`X-Forwarded-Proto:
+   https` or `Forwarded: proto=https`), the cookie is also `Secure`.
 3. `/settings` lists every capability with its bindings. Choose a provider for a capability, fill in the settings it
    asks for, and save. The first binding of a capability becomes its default.
 
 - Settings are checked against what the provider declares: required ones, kinds, and choices.
 - **A secret is stored, and never shown again**, not on the page, not in the API and not in the event log. Leaving a
-  secret empty when editing keeps the stored one.
+  secret empty when editing keeps the stored one. Den Dash remembers which settings were saved as secrets, so one stays
+  hidden even if a later version of the provider's manifest stops declaring it secret.
 - Every change is a same-origin form `POST` and is written to the event log with the provider's name, never the
   settings.
 - `GET /api/v0/bindings` lists the bindings, with secrets redacted, to a signed-in admin only.

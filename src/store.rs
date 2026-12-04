@@ -176,8 +176,14 @@ CREATE TABLE admin_sessions (
 );
 "#;
 
+/// Version 4: which of a binding's settings were saved as secrets (a JSON list of keys), so they
+/// stay hidden if a provider's manifest later stops declaring them secret.
+const SCHEMA_V4: &str = r#"
+ALTER TABLE bindings ADD COLUMN secret_keys TEXT NOT NULL DEFAULT '[]';
+"#;
+
 /// The numbered schema migrations, applied in order from a database's `user_version`.
-const MIGRATIONS: [&str; 3] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
+const MIGRATIONS: [&str; 4] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -705,7 +711,7 @@ impl Store {
     pub fn bindings(&self) -> Result<Vec<Binding>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, capability, provider, label, settings, is_default FROM bindings \
+            "SELECT id, capability, provider, label, settings, is_default, secret_keys FROM bindings \
              ORDER BY capability, is_default DESC, id",
         )?;
         let rows = stmt.query_map([], binding_row)?;
@@ -717,7 +723,7 @@ impl Store {
     pub fn binding(&self, id: &str) -> Result<Option<Binding>> {
         self.conn()
             .query_row(
-                "SELECT id, capability, provider, label, settings, is_default FROM bindings WHERE id = ?1",
+                "SELECT id, capability, provider, label, settings, is_default, secret_keys FROM bindings WHERE id = ?1",
                 [id],
                 binding_row,
             )
@@ -728,7 +734,7 @@ impl Store {
     pub fn default_binding(&self, cap: Capability) -> Result<Option<Binding>> {
         self.conn()
             .query_row(
-                "SELECT id, capability, provider, label, settings, is_default FROM bindings \
+                "SELECT id, capability, provider, label, settings, is_default, secret_keys FROM bindings \
                  WHERE capability = ?1 AND is_default = 1",
                 [cap.id()],
                 binding_row,
@@ -774,8 +780,9 @@ impl Store {
             )?;
         }
         tx.execute(
-            "INSERT OR REPLACE INTO bindings (id, capability, provider, label, settings, is_default) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT OR REPLACE INTO bindings \
+             (id, capability, provider, label, settings, is_default, secret_keys) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 b.id,
                 b.capability.id(),
@@ -783,6 +790,7 @@ impl Store {
                 b.label,
                 serde_json::Value::Object(b.settings.clone()).to_string(),
                 make_default,
+                serde_json::to_string(&b.secret_keys)?,
             ],
         )?;
         // The log names the provider, never the settings: they may hold a token.
@@ -957,6 +965,7 @@ fn binding_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Binding>> {
             label: r.get(3)?,
             settings,
             is_default: r.get(5)?,
+            secret_keys: serde_json::from_str(&r.get::<_, String>(6)?)?,
         })
     })())
 }
@@ -1193,6 +1202,7 @@ mod tests {
             label: id.into(),
             settings: Default::default(),
             is_default: default,
+            secret_keys: vec![],
         }
     }
 
@@ -1255,7 +1265,29 @@ mod tests {
             .conn()
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 3);
+        assert_eq!(v, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn a_version_3_binding_gains_an_empty_secret_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("den-dash.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!(
+                "{SCHEMA_V1} {SCHEMA_V2} {SCHEMA_V3} PRAGMA user_version = 3; \
+                 INSERT INTO bindings (id, capability, provider, label, settings, is_default) \
+                 VALUES ('cal', 'calendar', 'sample-data/household', 'Cal', '{{}}', 1);"
+            ))
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let b = s.binding("cal").unwrap().unwrap();
+        assert!(b.secret_keys.is_empty());
+        let mut b2 = b.clone();
+        b2.secret_keys = vec!["token".into()];
+        s.save_binding(&b2, "test").unwrap();
+        assert_eq!(s.binding("cal").unwrap().unwrap().secret_keys, ["token"]);
     }
 
     #[test]

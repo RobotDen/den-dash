@@ -496,3 +496,162 @@ kind = "secret"
     let o = st.store.binding("other-weather").unwrap().unwrap();
     assert!(o.settings.get("token").is_none());
 }
+
+#[tokio::test]
+async fn a_saved_secret_stays_hidden_when_the_manifest_stops_calling_it_secret() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(repo.join("data")).unwrap();
+    let manifest = |token_kind: &str| {
+        format!(
+            r#"format = "den-dash/pack@0"
+id = "weather-hub"
+name = "Weather hub"
+version = "0.1.0"
+description = "Invented weather for a test."
+license = "Apache-2.0"
+
+[[integrations]]
+id = "hub"
+name = "Weather hub"
+provides = ["weather"]
+source = "static"
+data = "data/weather.toml"
+
+[[integrations.settings]]
+key = "token"
+label = "Access token"
+kind = "{token_kind}"
+"#
+        )
+    };
+    std::fs::write(repo.join("den-pack.toml"), manifest("secret")).unwrap();
+    std::fs::write(
+        repo.join("data/weather.toml"),
+        "[weather]\nlocation = \"Test Town\"\nunit = \"c\"\ncurrent = { condition = \"fog\", temperature = 4.0 }\n",
+    )
+    .unwrap();
+    git(&repo, &["init", "--quiet"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "--quiet", "-m", "v1"]);
+    let v1 = git(&repo, &["rev-parse", "HEAD"]);
+    // A later version of the pack declares the same key as plain text.
+    std::fs::write(repo.join("den-pack.toml"), manifest("text")).unwrap();
+    git(&repo, &["commit", "--quiet", "-am", "v2"]);
+    let v2 = git(&repo, &["rev-parse", "HEAD"]);
+
+    let packs = tmp.path().join("packs");
+    let store = Store::open(&tmp.path().join("den-dash.db")).unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    let url = format!("file://{}", repo.display());
+    let opts = Options {
+        allow_file_urls: true,
+        ..Options::default()
+    };
+    install::install(
+        &store,
+        &packs,
+        &url,
+        &v1,
+        false,
+        &opts,
+        "test",
+        &mut |_, _| true,
+    )
+    .unwrap();
+    let st = web::AppState::with_packs(store, None, Some(packs.clone()));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+
+    const TOKEN: &str = "not-a-real-token-456";
+    let form = format!(
+        "capability=weather&provider=weather-hub%2Fhub&id=hub-weather&label=Hub&default=1&s_token={TOKEN}"
+    );
+    assert_eq!(
+        send(&app, post("/settings/bind", Some(&cookie), &form, None))
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        st.store
+            .binding("hub-weather")
+            .unwrap()
+            .unwrap()
+            .secret_keys,
+        ["token"]
+    );
+
+    // Upgrade the pack: `token` is now a text setting.
+    install::install(
+        &st.store,
+        &packs,
+        &url,
+        &v2,
+        true,
+        &opts,
+        "test",
+        &mut |_, _| true,
+    )
+    .unwrap();
+    for uri in [
+        "/settings",
+        "/settings/bind?binding=hub-weather",
+        "/api/v0/bindings",
+    ] {
+        let r = send(&app, get(uri, Some(&cookie))).await;
+        assert_eq!(r.status, StatusCode::OK, "{uri}");
+        assert!(
+            !r.body.contains(TOKEN),
+            "{uri} shows a secret after the manifest changed"
+        );
+    }
+    // Editing with it left empty keeps it, and it stays recorded as secret.
+    let edit = "capability=weather&provider=weather-hub%2Fhub&id=hub-weather&label=Hub+2&editing=1&s_token=";
+    assert_eq!(
+        send(&app, post("/settings/bind", Some(&cookie), edit, None))
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+    let after = st.store.binding("hub-weather").unwrap().unwrap();
+    assert_eq!(after.settings["token"].as_str(), Some(TOKEN));
+    assert_eq!(after.secret_keys, ["token"]);
+    let r = send(&app, get("/settings", Some(&cookie))).await;
+    assert!(!r.body.contains(TOKEN));
+}
+
+#[tokio::test]
+async fn the_session_cookie_is_secure_behind_https() {
+    let (app, st) = sample_app();
+    let signin = |extra: Option<(&'static str, &'static str)>| {
+        let code = den_dash::settings::new_token();
+        st.store.add_admin_code(&code, 900).unwrap();
+        let mut r = Request::post("/admin")
+            .header(header::HOST, "den.example")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if let Some((k, v)) = extra {
+            r = r.header(k, v);
+        }
+        r.body(Body::from(format!("code={code}"))).unwrap()
+    };
+    let plain = send(&app, signin(None)).await.cookie.unwrap();
+    assert!(!plain.contains("Secure"), "{plain}");
+    for h in [
+        ("x-forwarded-proto", "https"),
+        ("forwarded", "for=192.0.2.1;proto=https"),
+    ] {
+        let c = send(&app, signin(Some(h))).await.cookie.unwrap();
+        assert!(
+            c.contains("; Secure") && c.contains("HttpOnly"),
+            "{h:?}: {c}"
+        );
+    }
+    let c = send(&app, signin(Some(("x-forwarded-proto", "http"))))
+        .await
+        .cookie
+        .unwrap();
+    assert!(!c.contains("Secure"), "{c}");
+}

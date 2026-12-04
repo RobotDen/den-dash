@@ -69,6 +69,26 @@ fn signed_in(st: &AppState, headers: &HeaderMap) -> Result<bool, StoreError> {
     }
 }
 
+/// Whether the browser reached Den Dash over https. Den Dash serves plain HTTP itself, so https
+/// means a proxy in front that says so. A forged header can only make the cookie stricter.
+fn over_https(headers: &HeaderMap) -> bool {
+    let h = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).unwrap_or("");
+    h("x-forwarded-proto")
+        .split(',')
+        .next()
+        .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"))
+        || h("forwarded")
+            .split([';', ','])
+            .any(|p| p.trim().eq_ignore_ascii_case("proto=https"))
+}
+
+fn cookie(headers: &HeaderMap, value: &str, max_age: i64) -> String {
+    format!(
+        "{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{}",
+        if over_https(headers) { "; Secure" } else { "" }
+    )
+}
+
 /// A change must come from this site: if the browser says where the form came from, it must be
 /// this host. A request that names no origin at all is accepted on purpose: browsers send `Origin`
 /// on every form `POST`, so such a request comes from a non-browser client, and the session cookie
@@ -173,7 +193,7 @@ async fn admin_enter(
             (header::LOCATION, "/settings".to_string()),
             (
                 header::SET_COOKIE,
-                format!("{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECS}"),
+                cookie(&headers, &token, SESSION_TTL_SECS),
             ),
         ],
     )
@@ -192,10 +212,7 @@ async fn admin_sign_out(
         StatusCode::SEE_OTHER,
         [
             (header::LOCATION, "/".to_string()),
-            (
-                header::SET_COOKIE,
-                format!("{COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
-            ),
+            (header::SET_COOKIE, cookie(&headers, "", 0)),
         ],
     )
         .into_response())
@@ -211,7 +228,7 @@ fn provider_name(reg: &Registry, provider: &str) -> String {
 
 fn redacted(reg: &Registry, b: &Binding) -> serde_json::Map<String, serde_json::Value> {
     match reg.integration(&b.provider) {
-        Some(i) => i.entry.redact(&b.settings),
+        Some(i) => i.entry.redact(&b.settings, &b.secret_keys),
         // Without the manifest there's no telling which settings are secret: show none.
         None => serde_json::Map::new(),
     }
@@ -409,6 +426,9 @@ fn bind_form_html(
             })
             .unwrap_or_default();
         let field = format!("s_{}", f.key);
+        // Secret here, or saved as a secret before: never sent back to the browser.
+        let secret = f.kind == SettingKind::Secret
+            || existing.is_some_and(|b| b.secret_keys.contains(&f.key));
         let _ = write!(
             body,
             "<p><label>{}{} ",
@@ -416,6 +436,17 @@ fn bind_form_html(
             if f.required { " *" } else { "" }
         );
         match f.kind {
+            _ if secret => {
+                let _ = write!(
+                    body,
+                    "<input type=\"password\" name=\"{field}\" autocomplete=\"off\" placeholder=\"{}\">",
+                    if current.is_empty() {
+                        ""
+                    } else {
+                        "set; leave empty to keep"
+                    }
+                );
+            }
             SettingKind::Choice => {
                 let _ = write!(
                     body,
@@ -499,20 +530,24 @@ async fn bind_save(
         .filter_map(|(k, v)| k.strip_prefix("s_").map(|k| (k.to_string(), v.clone())))
         .collect();
     // An empty secret on an edit keeps the stored one, from the same provider only.
-    if let Some(old) = existing
+    let same_provider_edit = existing
         .as_ref()
-        .filter(|b| editing && b.provider == provider)
-    {
-        for f in i
+        .filter(|b| editing && b.provider == provider);
+    if let Some(old) = same_provider_edit {
+        let keys: Vec<&str> = i
             .entry
-            .settings
-            .iter()
-            .filter(|f| f.kind == SettingKind::Secret)
-        {
-            if settings.get(&f.key).is_none_or(|v| v.trim().is_empty())
-                && let Some(v) = old.settings.get(&f.key).and_then(|v| v.as_str())
+            .secret_keys()
+            .chain(old.secret_keys.iter().map(String::as_str))
+            .collect();
+        for key in keys {
+            if settings.get(key).is_none_or(|v| v.trim().is_empty())
+                && let Some(v) = old.settings.get(key)
             {
-                settings.insert(f.key.clone(), v.to_string());
+                let v = v
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| v.to_string());
+                settings.insert(key.to_string(), v);
             }
         }
     }
@@ -551,6 +586,22 @@ async fn bind_save(
                 .into_response());
         }
     };
+    // Remember which keys are secret: this manifest's, plus any saved as secret before.
+    let mut secret_keys: Vec<String> = i
+        .entry
+        .secret_keys()
+        .map(str::to_string)
+        .chain(
+            existing
+                .as_ref()
+                .filter(|b| b.provider == provider)
+                .map(|b| b.secret_keys.clone())
+                .unwrap_or_default(),
+        )
+        .filter(|k| settings.contains_key(k))
+        .collect();
+    secret_keys.sort();
+    secret_keys.dedup();
     st.store.save_binding(
         &Binding {
             id,
@@ -559,6 +610,7 @@ async fn bind_save(
             label,
             settings,
             is_default: get("default") == "1",
+            secret_keys,
         },
         ACTOR,
     )?;
@@ -660,6 +712,7 @@ pub fn bind_samples(store: &crate::store::Store, actor: &str) -> Result<(), Stor
                 label: format!("Sample {}", cap.label().to_lowercase()),
                 settings: Default::default(),
                 is_default: true,
+                secret_keys: vec![],
             },
             actor,
         )?;

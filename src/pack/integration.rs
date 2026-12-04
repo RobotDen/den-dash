@@ -243,18 +243,29 @@ impl IntegrationEntry {
         Ok(out)
     }
 
-    /// The settings with secrets replaced by a marker, for showing.
+    /// The setting keys that are secret in this manifest.
+    pub fn secret_keys(&self) -> impl Iterator<Item = &str> {
+        self.settings
+            .iter()
+            .filter(|f| f.kind == SettingKind::Secret)
+            .map(|f| f.key.as_str())
+    }
+
+    /// The settings with secrets replaced by a marker, for showing. A key is secret if this
+    /// manifest says so, or if it was saved as one (`saved_secret`).
     pub fn redact(
         &self,
         settings: &serde_json::Map<String, serde_json::Value>,
+        saved_secret: &[String],
     ) -> serde_json::Map<String, serde_json::Value> {
         settings
             .iter()
             .map(|(k, v)| {
-                let secret = self
-                    .settings
-                    .iter()
-                    .any(|f| &f.key == k && f.kind == SettingKind::Secret);
+                let secret = saved_secret.contains(k)
+                    || self
+                        .settings
+                        .iter()
+                        .any(|f| &f.key == k && f.kind == SettingKind::Secret);
                 (
                     k.clone(),
                     if secret {
@@ -391,8 +402,10 @@ mod tests {
             ]))
             .unwrap();
         assert_eq!(ok["poll"], 30.0);
-        assert_eq!(e.redact(&ok)["token"], "(set)");
-        assert_eq!(e.redact(&ok)["address"], "https://hub.example");
+        assert_eq!(e.redact(&ok, &[])["token"], "(set)");
+        assert_eq!(e.redact(&ok, &[])["address"], "https://hub.example");
+        // A key saved as a secret stays hidden even if the manifest no longer says so.
+        assert_eq!(e.redact(&ok, &["address".into()])["address"], "(set)");
         assert!(e.check_settings(&s(&[])).unwrap_err().contains("required"));
         assert!(
             e.check_settings(&s(&[("address", "ftp://hub.example")]))
