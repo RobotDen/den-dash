@@ -183,6 +183,9 @@ fn check_patterns(
             return Err("each pattern is 1 to 8 fields of plain names and text".into());
         }
         for v in p.values() {
+            if v == ANY && params.is_none() {
+                return Err(format!("{v}: only actions' patterns can use {ANY}"));
+            }
             if let Some(name) = param_ref(v) {
                 match params {
                     None => return Err(format!("{v}: only actions' patterns can name parameters")),
@@ -212,44 +215,99 @@ pub const MAX_EVENT_PATTERNS: usize = 32;
 /// The frame to send for one a component sent on an event, if it matches one of the declared
 /// patterns: the object that was checked, written out again, never the component's own text. A
 /// text with a key twice could otherwise be checked by its last value and read by a receiver
-/// that takes the first.
+/// that takes the first. Event patterns are open: a frame may carry fields they don't name.
 pub fn allowed_frame(frame: &str, patterns: &[BTreeMap<String, String>]) -> Option<String> {
-    allowed_action_frame(frame, patterns, None)
+    matches(frame, patterns, None, false)
 }
 
-/// Like [`allowed_frame`], for a frame an action sends: a pattern value `{params.<name>}` must
-/// equal the intent's own (already checked) parameter `<name>`, so the call goes to the thing the
-/// intent names and nothing else.
+/// Like [`allowed_frame`], for a frame an action sends, with two differences:
+/// - A pattern value `{params.<name>}` must equal the intent's own (already checked) parameter
+///   `<name>`, and `{any}` takes any text or number, so the call goes to the thing the intent
+///   names.
+/// - The pattern is closed: every field the frame carries (but its top-level `id`) must be one the
+///   pattern names. A second target (`target.area_id` next to a pinned `target.entity_id`) or an
+///   extra change (a new name on an item being completed) can't ride along.
 pub fn allowed_action_frame(
     frame: &str,
     patterns: &[BTreeMap<String, String>],
+    params: &serde_json::Map<String, serde_json::Value>,
+) -> Option<String> {
+    matches(frame, patterns, Some(params), true)
+}
+
+/// The placeholder an action pattern uses for "any text or number here".
+pub const ANY: &str = "{any}";
+
+fn matches(
+    frame: &str,
+    patterns: &[BTreeMap<String, String>],
     params: Option<&serde_json::Map<String, serde_json::Value>>,
+    closed: bool,
 ) -> Option<String> {
     let Ok(f @ serde_json::Value::Object(_)) = serde_json::from_str::<serde_json::Value>(frame)
     else {
         return None;
     };
+    // A field's text: a string, or a number by its text. Anything else matches nothing.
+    let text = |v: &serde_json::Value| match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
     let field = |path: &str| {
-        path.split('.')
-            .try_fold(&f, |v, k| v.get(k))
-            .and_then(serde_json::Value::as_str)
+        path.split('.').try_fold(&f, |v, k| v.get(k)).and_then(|v| {
+            if closed {
+                text(v)
+            } else {
+                v.as_str().map(str::to_string)
+            }
+        })
     };
-    let want = |v: &str| -> Option<String> {
-        match param_ref(v) {
-            Some(name) => match params?.get(name)? {
-                serde_json::Value::String(s) => Some(s.clone()),
-                serde_json::Value::Number(n) => Some(n.to_string()),
-                _ => None,
-            },
-            None => Some(v.to_string()),
-        }
-    };
+    let leaves = closed.then(|| {
+        let mut out = Vec::new();
+        leaf_paths(&f, String::new(), &mut out);
+        out
+    });
     let ok = patterns.iter().any(|p| {
-        !p.is_empty()
-            && p.iter()
-                .all(|(k, v)| want(v).is_some_and(|w| field(k) == Some(w.as_str())))
+        let fields_match = !p.is_empty()
+            && p.iter().all(|(k, v)| {
+                let Some(got) = field(k) else {
+                    return false;
+                };
+                if closed && v == ANY {
+                    return true;
+                }
+                match param_ref(v) {
+                    Some(name) => params
+                        .and_then(|ps| ps.get(name))
+                        .and_then(text)
+                        .is_some_and(|w| w == got),
+                    None => *v == got,
+                }
+            });
+        let nothing_else = leaves
+            .as_ref()
+            .is_none_or(|ls| ls.iter().all(|l| l == "id" || p.contains_key(l)));
+        fields_match && nothing_else
     });
     ok.then(|| f.to_string())
+}
+
+/// Every field path in a JSON object that isn't itself an object (strings, numbers, lists, ...).
+fn leaf_paths(v: &serde_json::Value, prefix: String, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::Object(m) => {
+            for (k, child) in m {
+                let path = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
+                leaf_paths(child, path, out);
+            }
+        }
+        _ => out.push(prefix),
+    }
 }
 
 /// The parameter names an intent declares.
@@ -916,24 +974,67 @@ mod tests {
         let pats = std::slice::from_ref(&p);
         // The scene the intent named: allowed. Another scene, a missing target, or no params: not.
         assert!(
-            allowed_action_frame(&frame("scene.movie"), pats, Some(&params("scene.movie")))
-                .is_some()
+            allowed_action_frame(&frame("scene.movie"), pats, &params("scene.movie")).is_some()
         );
         assert!(
-            allowed_action_frame(
-                &frame("scene.alarm_off"),
-                pats,
-                Some(&params("scene.movie"))
-            )
-            .is_none()
+            allowed_action_frame(&frame("scene.alarm_off"), pats, &params("scene.movie")).is_none()
         );
         let no_target = r#"{"type":"call_service","domain":"scene","service":"turn_on"}"#;
-        assert!(allowed_action_frame(no_target, pats, Some(&params("scene.movie"))).is_none());
+        assert!(allowed_action_frame(no_target, pats, &params("scene.movie")).is_none());
         assert!(allowed_frame(&frame("scene.movie"), pats).is_none());
         // A nested key given twice: the checked object, one value, is what goes out.
         let dup = r#"{"type":"call_service","domain":"scene","service":"turn_on","target":{"entity_id":"scene.alarm_off","entity_id":"scene.movie"}}"#;
-        let sent = allowed_action_frame(dup, pats, Some(&params("scene.movie"))).unwrap();
+        let sent = allowed_action_frame(dup, pats, &params("scene.movie")).unwrap();
         assert!(!sent.contains("alarm_off"), "{sent}");
+        // Closed: a second target, or anything else the pattern doesn't name, is refused (probes
+        // from the #33 review). Only the top-level id may be there unnamed.
+        for extra in [
+            r#""target":{"entity_id":"scene.movie","area_id":"hall"}"#,
+            r#""target":{"entity_id":"scene.movie","label_id":"all"}"#,
+            r#""target":{"entity_id":"scene.movie"},"service_data":{"entity_id":"scene.alarm_off"}"#,
+            r#""target":{"entity_id":["scene.movie","scene.alarm_off"]}"#,
+        ] {
+            let f = format!(
+                r#"{{"id":3,"type":"call_service","domain":"scene","service":"turn_on",{extra}}}"#
+            );
+            assert!(
+                allowed_action_frame(&f, pats, &params("scene.movie")).is_none(),
+                "{extra}"
+            );
+        }
+        // An item being completed can't also be renamed; numbers match by their text; {any}
+        // takes any text or number.
+        let complete: BTreeMap<String, String> = [
+            ("type", "call_service"),
+            ("domain", "todo"),
+            ("service", "update_item"),
+            ("target.entity_id", "{params.list}"),
+            ("service_data.item", "{params.item}"),
+            ("service_data.status", "completed"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let mut ps = serde_json::Map::new();
+        ps.insert("list".into(), "todo.shopping".into());
+        ps.insert("item".into(), "a1".into());
+        let done = r#"{"id":4,"type":"call_service","domain":"todo","service":"update_item","target":{"entity_id":"todo.shopping"},"service_data":{"item":"a1","status":"completed"}}"#;
+        assert!(allowed_action_frame(done, std::slice::from_ref(&complete), &ps).is_some());
+        let renamed = r#"{"id":4,"type":"call_service","domain":"todo","service":"update_item","target":{"entity_id":"todo.shopping"},"service_data":{"item":"a1","status":"completed","rename":"Pay rent"}}"#;
+        assert!(allowed_action_frame(renamed, std::slice::from_ref(&complete), &ps).is_none());
+        let bright: BTreeMap<String, String> = [
+            ("service_data.brightness_pct", "{params.brightness}"),
+            ("target.entity_id", "{any}"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let mut bp = serde_json::Map::new();
+        bp.insert("brightness".into(), 30.into());
+        let ok = r#"{"target":{"entity_id":"light.x"},"service_data":{"brightness_pct":30}}"#;
+        let other = r#"{"target":{"entity_id":"light.x"},"service_data":{"brightness_pct":31}}"#;
+        assert!(allowed_action_frame(ok, std::slice::from_ref(&bright), &bp).is_some());
+        assert!(allowed_action_frame(other, std::slice::from_ref(&bright), &bp).is_none());
     }
 
     #[test]
@@ -1015,6 +1116,10 @@ mod tests {
             ),
             (
                 "connection = { kind = \"websocket\", setting = \"address\", on_events = [{ \"target.entity_id\" = \"{params.light}\" }] }",
+                "only actions",
+            ),
+            (
+                "connection = { kind = \"websocket\", setting = \"address\", on_events = [{ type = \"{any}\" }] }",
                 "only actions",
             ),
             (

@@ -190,7 +190,7 @@ impl Socket {
         let patterns = shared.on_act.get(intent).map(Vec::as_slice).unwrap_or(&[]);
         let mut checked = Vec::with_capacity(out.send.len());
         for frame in &out.send {
-            match allowed_action_frame(frame, patterns, Some(params)) {
+            match allowed_action_frame(frame, patterns, params) {
                 Some(c) => checked.push(c),
                 None => {
                     tracing::warn!(

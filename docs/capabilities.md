@@ -212,8 +212,12 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
     "lights.activate_scene" = [{ type = "call_service", domain = "scene", service = "turn_on", "target.entity_id" = "{params.scene}" }]
     ```
 
-    Only `on_act` patterns may name parameters, and only ones the intent declares. An action whose target is found
-    some other way (Home Assistant's `timers.start` looks its timer up by name) stays pinned to its call only.
+    Only `on_act` patterns may name parameters, and only ones the intent declares.
+  - **Action patterns are closed.** Every field an action's frame carries, apart from a top-level `id`, must be one
+    its pattern names, so a second target (`target.area_id` next to a pinned `target.entity_id`) or an extra change
+    can't ride along. A field whose value the action can't fix in advance is named with `{any}` (any text or
+    number). Home Assistant's `timers.start` looks its timer up by name, so the timer is `{any}` and its duration is
+    pinned. Numbers match by their text: `{params.brightness}` matches `30`. Event patterns stay open.
 
     ```toml
     [integrations.connection.on_act]

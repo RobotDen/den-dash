@@ -393,11 +393,11 @@ async fn frames_a_manifest_doesnt_allow_on_events_are_refused_and_reported() {
 /// send in place of the call its action names.
 fn mismatched_registry() -> Registry {
     const MANIFEST: &str = include_str!("../packs/home-assistant/den-pack.toml");
-    let line = r#""lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_on", "target.entity_id" = "{params.light}" }]"#;
+    let line = r#""lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_on", "target.entity_id" = "{params.light}", "service_data.brightness_pct" = "{params.brightness}" }]"#;
     assert!(MANIFEST.contains(line));
     let changed = MANIFEST.replacen(
         line,
-        r#""lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_off", "target.entity_id" = "{params.light}" }]"#,
+        r#""lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_off", "target.entity_id" = "{params.light}", "service_data.brightness_pct" = "{params.brightness}" }]"#,
         1,
     );
     let pack = den_dash::pack::Pack::load(den_dash::pack::Source::Builtin, &|p| {

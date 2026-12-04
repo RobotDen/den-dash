@@ -36,17 +36,18 @@ on_events = [
 ]
 
 # What each action may send: one service call, in the domain and with the service the action names,
-# on the entity the action names ({params.<name>} must equal that parameter). timers.start finds
-# its timer by name, so only its domain and service are fixed.
+# on the entity (and item) the action names: {params.<name>} must equal that parameter. Action
+# patterns are closed, so every field a frame carries is named here; nothing else can ride along.
+# timers.start finds its timer by name, so the timer it starts is {any}; its duration is pinned.
 [integrations.connection.on_act]
 "lights.turn_on" = [{ type = "call_service", domain = "light", service = "turn_on", "target.entity_id" = "{params.light}" }]
 "lights.turn_off" = [{ type = "call_service", domain = "light", service = "turn_off", "target.entity_id" = "{params.light}" }]
-"lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_on", "target.entity_id" = "{params.light}" }]
+"lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_on", "target.entity_id" = "{params.light}", "service_data.brightness_pct" = "{params.brightness}" }]
 "lights.activate_scene" = [{ type = "call_service", domain = "scene", service = "turn_on", "target.entity_id" = "{params.scene}" }]
 "tasks.add_item" = [{ type = "call_service", domain = "todo", service = "add_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.text}" }]
-"tasks.complete_item" = [{ type = "call_service", domain = "todo", service = "update_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}" }]
+"tasks.complete_item" = [{ type = "call_service", domain = "todo", service = "update_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}", "service_data.status" = "completed" }]
 "tasks.remove_item" = [{ type = "call_service", domain = "todo", service = "remove_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}" }]
-"timers.start" = [{ type = "call_service", domain = "timer", service = "start" }]
+"timers.start" = [{ type = "call_service", domain = "timer", service = "start", "target.entity_id" = "{any}", "service_data.duration" = "{params.seconds}" }]
 "timers.pause" = [{ type = "call_service", domain = "timer", service = "pause", "target.entity_id" = "{params.timer}" }]
 "timers.cancel" = [{ type = "call_service", domain = "timer", service = "cancel", "target.entity_id" = "{params.timer}" }]
 
