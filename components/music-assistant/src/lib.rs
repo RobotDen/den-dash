@@ -1,0 +1,292 @@
+//! Den Dash's Music Assistant integration, as a component. The host holds the WebSocket to the
+//! server the admin bound (a `local_url` setting) and hands this component each event; the server's
+//! local API needs no sign-in. The component never sees the network, and
+//! treats everything the server sends as untrusted: names and titles are cut and cleaned, the
+//! number of players is capped, and anything it doesn't recognise is ignored.
+//!
+//! Input (JSON), one of:
+//!   { "op": "open", "state": … }                      the connection is up
+//!   { "op": "message", "text": "<frame>", "state": … } a frame from the server
+//!   { "op": "messages", "texts": ["<frame>", …], "state": … }  frames that arrived together
+//!   { "op": "closed", "state": … }                    the connection dropped
+//!   { "op": "act", "intent": "media_player.<action>", "params": {…}, "state": … }
+//! Output: { "state"?, "data"?, "send"?: [frames], "error"? }.
+//!
+//! The server's protocol: commands are `{ "message_id", "command", "args"? }` and answered with
+//! `{ "message_id", "result" }` or `{ "message_id", "error_code", "details" }`. Changes arrive as
+//! `{ "event", "object_id", "data" }`, with `player_added`, `player_updated` and `player_removed`.
+
+use serde_json::{Map, Value, json};
+
+/// The most players kept; a server reporting more is cut, in its order.
+const MAX_PLAYERS: usize = 64;
+/// The longest name, title, artist or album kept, in characters.
+const MAX_TEXT: usize = 200;
+/// The longest player id accepted.
+const MAX_ID: usize = 100;
+/// The message id of the command that lists the players.
+const LIST_ID: &str = "players";
+
+/// Handle one call.
+pub fn handle(input: &str) -> String {
+    let out = match serde_json::from_str::<Value>(input) {
+        Ok(v) => {
+            let state = State::from(&v["state"]);
+            match v["op"].as_str() {
+                Some("open") => open(),
+                Some("message") => message(state, v["text"].as_str().unwrap_or("")),
+                // Frames that arrived together while the last call ran: one answer for all.
+                Some("messages") => {
+                    let texts: Vec<&str> = v["texts"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    messages(state, &texts)
+                }
+                Some("closed") => closed(state),
+                Some("act") => act(state, &v),
+                Some(_) => json!({}),
+                None => json!({ "error": "no op" }),
+            }
+        }
+        Err(_) => json!({ "error": "the input is not JSON" }),
+    };
+    out.to_string()
+}
+
+/// What the component remembers between calls: the players it knows, as the capability shows
+/// them, in the server's order, and the next command number.
+#[derive(Default, Clone)]
+struct State {
+    players: Vec<Value>,
+    next: u64,
+}
+
+impl State {
+    fn from(v: &Value) -> Self {
+        Self {
+            players: v["players"]
+                .as_array()
+                .map(|a| a.iter().take(MAX_PLAYERS).cloned().collect())
+                .unwrap_or_default(),
+            next: v["next"].as_u64().unwrap_or(1),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({ "players": self.players, "next": self.next })
+    }
+
+    /// The state plus the capability's data, for any change to the players.
+    fn changed(&self) -> Value {
+        json!({
+            "state": self.to_json(),
+            "data": { "media_player": { "players": self.players } },
+        })
+    }
+
+    fn upsert(&mut self, p: Value) {
+        let id = p["id"].clone();
+        if let Some(i) = self.players.iter().position(|x| x["id"] == id) {
+            self.players[i] = p;
+        } else if self.players.len() < MAX_PLAYERS {
+            self.players.push(p);
+        }
+    }
+}
+
+/// Several frames in order, as if each came alone: one answer, with the data once.
+fn messages(mut state: State, texts: &[&str]) -> Value {
+    let (mut changed, mut error) = (false, None);
+    for t in texts {
+        let out = message(state.clone(), t);
+        if let Some(s) = out.get("state") {
+            state = State::from(s);
+            changed = true;
+        }
+        if let Some(e) = out.get("error") {
+            error = Some(e.clone());
+        }
+    }
+    let mut out = if changed { state.changed() } else { json!({}) };
+    if let Some(e) = error {
+        out["error"] = e;
+    }
+    out
+}
+
+/// The connection is up: ask for every player.
+fn open() -> Value {
+    json!({
+        "state": State::default().to_json(),
+        "send": [json!({ "message_id": LIST_ID, "command": "players/all" }).to_string()],
+    })
+}
+
+/// The connection dropped: show every player as off until it is back, rather than stale music.
+fn closed(mut state: State) -> Value {
+    for p in &mut state.players {
+        p["state"] = json!("off");
+        if let Some(m) = p.as_object_mut() {
+            for k in ["title", "artist", "album", "volume"] {
+                m.remove(k);
+            }
+        }
+    }
+    state.changed()
+}
+
+fn message(mut state: State, text: &str) -> Value {
+    let Ok(m) = serde_json::from_str::<Value>(text) else {
+        return json!({});
+    };
+    if m["message_id"] == LIST_ID {
+        if m.get("error_code").is_some() {
+            return json!({ "error": "the server refused to list its players" });
+        }
+        let Some(list) = m["result"].as_array() else {
+            return json!({});
+        };
+        state.players = list.iter().filter_map(player).take(MAX_PLAYERS).collect();
+        return state.changed();
+    }
+    if m.get("error_code").is_some() {
+        // A command we sent failed. Say so; the next player_updated event shows the real state.
+        if m["message_id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("act-"))
+        {
+            return json!({ "error": "the server refused a command" });
+        }
+        return json!({});
+    }
+    match m["event"].as_str() {
+        Some("player_added" | "player_updated") => match player(&m["data"]) {
+            Some(p) => {
+                state.upsert(p);
+                state.changed()
+            }
+            None => json!({}),
+        },
+        Some("player_removed") => {
+            let id = m["object_id"].as_str().or(m["data"]["player_id"].as_str());
+            match id {
+                Some(id) => {
+                    state.players.retain(|p| p["id"] != id);
+                    state.changed()
+                }
+                None => json!({}),
+            }
+        }
+        _ => json!({}),
+    }
+}
+
+/// One server player, as the media_player capability shows it. Players the server marks as
+/// unavailable are shown as off; ones without a usable id are skipped.
+fn player(p: &Value) -> Option<Value> {
+    let id = p["player_id"].as_str().filter(|s| valid_id(s))?;
+    let name = [&p["display_name"], &p["name"]]
+        .into_iter()
+        .find_map(|v| v.as_str().map(clean).filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| clean(id));
+    let available = p["available"].as_bool().unwrap_or(true);
+    let powered = p["powered"].as_bool().unwrap_or(true);
+    let state = if !available || !powered {
+        "off"
+    } else {
+        match p["state"].as_str() {
+            Some("playing") => "playing",
+            Some("paused") => "paused",
+            _ => "idle",
+        }
+    };
+    let mut out = Map::new();
+    out.insert("id".into(), json!(id));
+    out.insert("name".into(), json!(name));
+    out.insert("state".into(), json!(state));
+    if state != "off" {
+        let media = &p["current_media"];
+        for (from, to) in [("title", "title"), ("artist", "artist"), ("album", "album")] {
+            if let Some(s) = media[from].as_str().map(clean).filter(|s| !s.is_empty()) {
+                out.insert(to.into(), json!(s));
+            }
+        }
+        if let Some(v) = p["volume_level"].as_f64().filter(|v| v.is_finite()) {
+            out.insert("volume".into(), json!(v.clamp(0.0, 100.0).round() as u8));
+        }
+    }
+    Some(Value::Object(out))
+}
+
+fn valid_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= MAX_ID && !s.contains(char::is_control)
+}
+
+/// Text from the server: control characters dropped, surrounding space trimmed, cut to length.
+fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_TEXT)
+        .collect()
+}
+
+/// A media intent: one command to the server. Only players the component knows are addressed.
+fn act(mut state: State, v: &Value) -> Value {
+    let intent = v["intent"].as_str().unwrap_or("");
+    let params = &v["params"];
+    let Some(player) = params["player"].as_str() else {
+        return json!({ "error": "no player given" });
+    };
+    if !state.players.iter().any(|p| p["id"] == player) {
+        return json!({ "error": "no such player" });
+    }
+    let (command, mut args) = match intent {
+        "media_player.play" => ("players/cmd/play", Map::new()),
+        "media_player.pause" => ("players/cmd/pause", Map::new()),
+        "media_player.next" => ("players/cmd/next", Map::new()),
+        "media_player.previous" => ("players/cmd/previous", Map::new()),
+        "media_player.set_volume" => {
+            let volume = params["volume"]
+                .as_f64()
+                .or_else(|| {
+                    params["volume"]
+                        .as_str()
+                        .and_then(|s| s.trim().parse().ok())
+                })
+                .filter(|v| v.is_finite() && (0.0..=100.0).contains(v));
+            let Some(volume) = volume else {
+                return json!({ "error": "volume must be 0 to 100" });
+            };
+            let mut a = Map::new();
+            a.insert("volume_level".into(), json!(volume.round() as u8));
+            ("players/cmd/volume_set", a)
+        }
+        _ => return json!({ "error": "this integration doesn't do that" }),
+    };
+    args.insert("player_id".into(), json!(player));
+    let id = state.next;
+    state.next += 1;
+    json!({
+        "state": state.to_json(),
+        "send": [json!({ "message_id": format!("act-{id}"), "command": command, "args": args }).to_string()],
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+mod guest {
+    wit_bindgen::generate!({ world: "integration", path: "wit" });
+
+    struct MusicAssistant;
+
+    impl Guest for MusicAssistant {
+        fn render(input: String) -> String {
+            super::handle(&input)
+        }
+    }
+
+    export!(MusicAssistant);
+}

@@ -1,0 +1,43 @@
+format = "den-dash/pack@0"
+id = "music-assistant"
+name = "Music Assistant"
+version = "0.1.0"
+description = "What each player is playing, with play, pause, next, previous and volume, from a Music Assistant server on the house network, kept up to date live."
+license = "Apache-2.0"
+
+# A component integration (D3) that holds a connection: the portal keeps one WebSocket to the
+# Music Assistant server the admin binds and reconnects when it drops. The component, built from
+# components/music-assistant in this repository, turns the server's messages into media player
+# data and media intents into commands; it never sees the socket.
+[[integrations]]
+id = "server"
+name = "Music Assistant"
+provides = ["media_player"]
+source = "component"
+component = "music-assistant.wasm"
+component_sha256 = "09d8990d8752f63c509003cedf802da1ab20a0eb76af1a8198e2f0975ff9e550"
+
+# The connection the host holds. On events the component may send only this read-only request;
+# player commands go out only through actions, behind intents (D44), each limited by on_act below.
+[integrations.connection]
+kind = "websocket"
+setting = "address"
+path = "/ws"
+on_events = [
+  { command = "players/all" },
+]
+
+# Each action may send only the command it names. (The gate does not pin the target player yet.)
+[integrations.connection.on_act]
+"media_player.play" = [{ command = "players/cmd/play" }]
+"media_player.pause" = [{ command = "players/cmd/pause" }]
+"media_player.next" = [{ command = "players/cmd/next" }]
+"media_player.previous" = [{ command = "players/cmd/previous" }]
+"media_player.set_volume" = [{ command = "players/cmd/volume_set" }]
+
+[[integrations.settings]]
+key = "address"
+label = "Music Assistant address"
+kind = "local_url"
+required = true
+help = "Where Music Assistant answers on your network, like http://192.0.2.20:8095 (its default port is 8095). Den Dash connects to exactly this address and nothing else on your network."

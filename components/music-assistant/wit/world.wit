@@ -1,0 +1,7 @@
+package den-dash:integration@0.1.0;
+
+/// An integration component: JSON in, JSON out. The host does all fetching; the component never
+/// reaches the network, files or secrets.
+world integration {
+  export render: func(input: string) -> string;
+}
