@@ -839,7 +839,8 @@ mod tests {
     fn a_status_card_shows_one_group_with_its_states() {
         let store = Store::open_in_memory().unwrap();
         let reg = Registry::builtin_only();
-        let v = card_view(&store, &reg, &status(serde_json::json!({})))
+        let ints = crate::integration_host::Integrations::inert();
+        let v = card_view(&store, &reg, &ints, &status(serde_json::json!({})))
             .unwrap()
             .unwrap();
         assert!(texts(&v).contains("No status source is connected"));
@@ -848,6 +849,7 @@ mod tests {
         let v = card_view(
             &store,
             &reg,
+            &ints,
             &status(serde_json::json!({ "group": "tasks", "title": "Running tasks" })),
         )
         .unwrap()
@@ -869,9 +871,14 @@ mod tests {
         );
 
         // No group: every item, up to max_items.
-        let v = card_view(&store, &reg, &status(serde_json::json!({ "max_items": 3 })))
-            .unwrap()
-            .unwrap();
+        let v = card_view(
+            &store,
+            &reg,
+            &ints,
+            &status(serde_json::json!({ "max_items": 3 })),
+        )
+        .unwrap()
+        .unwrap();
         let t = texts(&v);
         assert!(
             t.contains("atlas") && !t.contains("Nightly image build"),
