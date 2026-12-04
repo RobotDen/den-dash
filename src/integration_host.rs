@@ -416,9 +416,10 @@ impl Integrations {
             pack::Source::Builtin => pack::builtin_component(pack_id, path),
             _ => None,
         }
-        // HARD GATE: only built-in packs run components. A connection component's frames on
-        // events are held to its manifest's `on_events` (see `connections`); nothing may let an
-        // installed pack's connection component load without that gate (docs/capabilities.md).
+        // HARD GATE: only built-in packs run components. Nothing may let an installed pack's
+        // connection component load until both its frames on events are held to `on_events` (see
+        // `connections`) and the frames its actions send are constrained too, e.g. by patterns
+        // per intent (docs/capabilities.md).
         .ok_or_else(|| format!("{}: only built-in packs run components so far", b.provider))?;
         let want = entry.component_sha256.as_deref().unwrap_or("");
         let have = sha256_hex(bytes);

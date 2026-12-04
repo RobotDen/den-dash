@@ -179,12 +179,18 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
     else is refused: not sent, logged by its `type`, and reported on the binding's cards for as long as the
     connection lasts.
   - **Limits.** With no `on_events`, nothing may be sent on an event. At most 32 patterns of up to 8 fields each.
-  - **Actions are separate.** Frames that carry out an action (op `act`) are not held to `on_events`. They only follow
-    an intent that passed its grants, and a sensitive one only after an adult confirmed it (D44). So a component
-    can't make a service call that changes anything without an intent.
+  - **What goes out** is the frame as checked, written out again (one value per key), not the component's own text.
+  - **Actions are separate, and not constrained yet.** Frames that carry out an action (op `act`) are not held to
+    `on_events`. They only follow an intent that passed its grants, and a sensitive one only after an adult confirmed
+    it (D44). But which frames an action sends is the component's choice, so an untrusted component could turn a
+    granted intent into another service call. That's acceptable for built-in components only.
 - **Built-in packs only, for now (a hard gate).** Only built-in packs may run connection components. Nothing may let
-  an installed pack's connection component load (an installer permission screen, D6, or anything else) without the
-  `on_events` gate above. Any change that loosens it must keep that gate, and say so.
+  an installed pack's connection component load (an installer permission screen, D6, or anything else) until both
+  are in place:
+  - the `on_events` gate above;
+  - a constraint on the frames an action may send, such as declared patterns per intent.
+
+  Any change that loosens the gate must keep both, and say so.
 
 The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistant](home-assistant.md)).
 

@@ -24,7 +24,7 @@ use crate::egress::{self, LocalEndpoint, Resolve};
 use crate::integration_socket::{
     self as socket, BoxStream, Dial, Event, Handler, Reply, Spec, Timing,
 };
-use crate::pack::integration::{Connection, SECRET_PLACEHOLDER, frame_allowed};
+use crate::pack::integration::{Connection, SECRET_PLACEHOLDER, allowed_frame};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::future::Future;
@@ -300,8 +300,8 @@ impl Handler for ComponentHandler {
         let mut send = Vec::with_capacity(out.send.len());
         let mut refused = 0usize;
         for frame in out.send {
-            if frame_allowed(&frame, &self.0.on_events) {
-                send.push(frame);
+            if let Some(checked) = allowed_frame(&frame, &self.0.on_events) {
+                send.push(checked);
             } else {
                 refused += 1;
                 tracing::warn!(
