@@ -387,3 +387,56 @@ async fn frames_a_manifest_doesnt_allow_on_events_are_refused_and_reported() {
     let error = ints.read(&b).unwrap().error.unwrap();
     assert!(error.contains("isn't allowed"), "{error}");
 }
+
+/// The Home Assistant pack with a manifest under which `lights.set_brightness` may only turn a
+/// light off: the component's real frame (`light.turn_on`) is then what a hostile component would
+/// send in place of the call its action names.
+fn mismatched_registry() -> Registry {
+    const MANIFEST: &str = include_str!("../packs/home-assistant/den-pack.toml");
+    let line = r#""lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_on" }]"#;
+    assert!(MANIFEST.contains(line));
+    let changed = MANIFEST.replacen(
+        line,
+        r#""lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_off" }]"#,
+        1,
+    );
+    let pack = den_dash::pack::Pack::load(den_dash::pack::Source::Builtin, &|p| {
+        (p == "den-pack.toml").then(|| changed.clone())
+    })
+    .unwrap();
+    Registry::from_packs(vec![pack])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_that_sends_another_call_than_its_manifest_allows_is_refused_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fake = fake_home_assistant().await;
+    let ints = hub_host(tmp.path());
+    let b = hub_binding(fake.port, TOKEN);
+    ints.hold_connections(&mismatched_registry(), std::slice::from_ref(&b));
+    until(&ints, &b, "the lamp", |v| v["lights"][0]["on"] == true).await;
+    // Drain what the start-up sent.
+    while let Ok(Some(_)) =
+        tokio::time::timeout(Duration::from_millis(300), fake.frames.recv()).await
+    {}
+
+    let mut params = serde_json::Map::new();
+    params.insert("light".into(), "light.reading_lamp".into());
+    params.insert("brightness".into(), 30.into());
+    let err = ints.act(&b, "lights.set_brightness", &params).unwrap_err();
+    assert!(err.contains("doesn't allow"), "{err}");
+    // Nothing reached Home Assistant.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), fake.frames.recv())
+            .await
+            .is_err(),
+        "no frame was sent"
+    );
+    // An intent the manifest lists nothing for sends nothing either; one it allows still works.
+    params.remove("brightness");
+    ints.act(&b, "lights.turn_off", &params).unwrap();
+    let f = fake.frames.recv().await.unwrap();
+    assert_eq!(f["service"], "turn_off");
+    let error = ints.read(&b).unwrap().error.unwrap();
+    assert!(error.contains("doesn't allow"), "{error}");
+}

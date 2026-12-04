@@ -61,6 +61,8 @@ pub(super) struct Shared {
     provider: String,
     /// What the component may send when it hears from the service (the manifest's `on_events`).
     on_events: Vec<std::collections::BTreeMap<String, String>>,
+    /// What each intent may send (the manifest's `on_act`).
+    on_act: std::collections::BTreeMap<String, Vec<std::collections::BTreeMap<String, String>>>,
     /// One component call at a time, so each sees the state the last one left.
     calls: Mutex<()>,
     inner: Mutex<Inner>,
@@ -99,6 +101,7 @@ impl Socket {
             provides,
             provider: provider.to_string(),
             on_events: conn.on_events.clone(),
+            on_act: conn.on_act.clone(),
             calls: Mutex::default(),
             inner: Mutex::default(),
         });
@@ -180,8 +183,31 @@ impl Socket {
         if let Some(e) = out.error {
             return Err(e);
         }
-        let n = out.send.len();
-        conn.send(out.send)?;
+        // Only what the manifest lets this intent send, or nothing at all: a component can't turn
+        // a granted intent into another call.
+        let patterns = shared.on_act.get(intent).map(Vec::as_slice).unwrap_or(&[]);
+        let mut checked = Vec::with_capacity(out.send.len());
+        for frame in &out.send {
+            match allowed_frame(frame, patterns) {
+                Some(c) => checked.push(c),
+                None => {
+                    tracing::warn!(
+                        "integration {}: refused an action ({intent}) that sent {}: not in its manifest's on_act",
+                        shared.provider,
+                        frame_type(frame)
+                    );
+                    shared.lock().refused = Some(
+                        "the integration tried to send something an action doesn't allow; not sent"
+                            .into(),
+                    );
+                    return Err(format!(
+                        "{intent}: the integration tried to send something this action doesn't allow; nothing was sent"
+                    ));
+                }
+            }
+        }
+        let n = checked.len();
+        conn.send(checked)?;
         Ok(json!({ "sent": n }))
     }
 }

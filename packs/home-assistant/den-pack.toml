@@ -18,7 +18,8 @@ component = "home-assistant.wasm"
 component_sha256 = "51ea11a4ee1e870c973972db790b315d09738942d79a14824fedc2752d710036"
 
 # The connection the host holds. On events the component may send only these read-only requests;
-# service calls that change anything go out only through actions, behind intents (D44).
+# service calls that change anything go out only through actions, behind intents (D44), and each
+# action only the call it names (on_act below).
 [integrations.connection]
 kind = "websocket"
 setting = "address"
@@ -33,6 +34,19 @@ on_events = [
   { type = "call_service", domain = "todo", service = "get_items" },
   { type = "call_service", domain = "weather", service = "get_forecasts" },
 ]
+
+# What each action may send: one service call, in the domain and with the service the action names.
+[integrations.connection.on_act]
+"lights.turn_on" = [{ type = "call_service", domain = "light", service = "turn_on" }]
+"lights.turn_off" = [{ type = "call_service", domain = "light", service = "turn_off" }]
+"lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_on" }]
+"lights.activate_scene" = [{ type = "call_service", domain = "scene", service = "turn_on" }]
+"tasks.add_item" = [{ type = "call_service", domain = "todo", service = "add_item" }]
+"tasks.complete_item" = [{ type = "call_service", domain = "todo", service = "update_item" }]
+"tasks.remove_item" = [{ type = "call_service", domain = "todo", service = "remove_item" }]
+"timers.start" = [{ type = "call_service", domain = "timer", service = "start" }]
+"timers.pause" = [{ type = "call_service", domain = "timer", service = "pause" }]
+"timers.cancel" = [{ type = "call_service", domain = "timer", service = "cancel" }]
 
 [[integrations.settings]]
 key = "address"
