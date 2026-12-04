@@ -112,6 +112,8 @@ refused, or stopped, instead of stalling or crashing the server:
 |---|---|---|
 | Length of one expression | 1000 bytes | at load |
 | Bracket nesting (`(`, `[`, `{`) | 8 deep | at load, before parsing |
+| Brackets in all | 12 | at load, before parsing |
+| Comments (`//`) | not allowed | at load, before parsing |
 | Unary operators in a row (`!`, `-`) | 4 | at load, before parsing |
 | Conditional (`? :`) operators | 8 | at load, before parsing |
 | Depth of the parsed expression | 64 levels | at load |
@@ -120,11 +122,15 @@ refused, or stopped, instead of stalling or crashing the server:
 
 **Why the checks before parsing.** The CEL parser recurses for every level of nesting. A few dozen nested brackets
 are enough to exhaust a thread's stack, and a stack overflow ends the process rather than returning an error. So
-Den Dash refuses deep nesting before the parser sees it, and runs the parser on a thread with a large stack of its
-own. Because the parsed expression's depth is capped, evaluating it stays shallow on any thread.
+Den Dash refuses deep nesting before the parser sees it. That check counts brackets everywhere, strings included, so
+no quoting can hide them. It also caps the total number of brackets, because a closing bracket inside a string could
+otherwise make the nesting look shallower than it is. Comments are refused, because one placed between unary
+operators would hide a long run of them. On top of that, Den Dash runs the parser on a thread with a large stack of
+its own. Because the parsed expression's depth is capped, evaluating it stays shallow on any thread.
 
 The tests try hostile expressions against these limits (`src/expr.rs`):
 - 200 nested brackets, `!` or `-`: refused at load;
+- nesting hidden behind a raw string, a comment, or closing brackets inside a string: refused at load;
 - 50 chained conditionals: refused at load;
 - five nested ten-item loops (100 000 iterations): stopped at the budget in well under a second;
 - text concatenated inside nested loops: stopped at the budget;

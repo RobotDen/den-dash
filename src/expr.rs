@@ -6,8 +6,9 @@
 //! I/O, no user-defined functions and no unbounded loops. Every expression here is also held to
 //! limits, so a hostile one is refused instead of stalling or crashing the portal:
 //!
-//! - **Before parsing**, the source is capped in length, bracket nesting, runs of unary operators
-//!   and conditional (`?:`) chains. The parser recurses on those, and running out of stack aborts
+//! - **Before parsing**, the source is capped in length, bracket nesting and total brackets, runs
+//!   of unary operators and conditional (`?:`) chains, counted everywhere (strings included, and
+//!   comments refused) so no quoting can hide them. The parser recurses on those, and running out of stack aborts
 //!   the process rather than returning an error.
 //! - **Parsing** runs on a thread of its own with a large stack, and the parsed expression's depth
 //!   is capped, so evaluation recursion stays small on any thread.
@@ -28,6 +29,10 @@ use std::time::{Duration, Instant};
 pub const MAX_SOURCE_BYTES: usize = 1000;
 /// How deeply brackets (`(`, `[`, `{`) may nest.
 pub const MAX_NESTING: usize = 8;
+/// How many opening brackets one expression may have in all. Brackets are counted everywhere,
+/// strings included, so closing brackets inside a string could make nesting look shallower than
+/// it is; this total bounds the real nesting whatever the strings hold.
+pub const MAX_BRACKETS: usize = 12;
 /// The longest run of unary operators (`!`, `-`).
 pub const MAX_UNARY_RUN: usize = 4;
 /// The most conditional (`?:`) operators in one expression.
@@ -217,28 +222,27 @@ fn first_line(s: &str) -> String {
 }
 
 /// Refuse what would make the parser recurse deeply, before it runs.
+///
+/// This doesn't tokenize: it counts brackets, `?` and unary operators everywhere, string
+/// literals included, so no quoting (raw strings, escapes) can hide code from it. Text in a
+/// string can only make it count more, never less, except closing brackets, which is why the
+/// total of opening brackets is capped too. Comments are refused: one between unary operators
+/// would break the run this counts.
 fn precheck(src: &str) -> Result<(), String> {
     if src.len() > MAX_SOURCE_BYTES {
         return Err(format!("longer than {MAX_SOURCE_BYTES} bytes"));
     }
-    let (mut depth, mut max_depth, mut unary, mut max_unary, mut conditionals) =
-        (0usize, 0, 0, 0, 0);
+    if src.contains("//") {
+        return Err("comments (//) are not allowed".into());
+    }
+    let (mut depth, mut max_depth, mut opened, mut unary, mut max_unary, mut conditionals) =
+        (0usize, 0, 0, 0, 0, 0);
     let mut chars = src.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
-            // Skip string literals; their contents are not syntax.
-            '"' | '\'' => {
-                while let Some(d) = chars.next() {
-                    if d == '\\' {
-                        chars.next();
-                    } else if d == c {
-                        break;
-                    }
-                }
-                unary = 0;
-            }
             '(' | '[' | '{' => {
                 depth += 1;
+                opened += 1;
                 max_depth = max_depth.max(depth);
                 unary = 0;
             }
@@ -264,6 +268,9 @@ fn precheck(src: &str) -> Result<(), String> {
     }
     if max_depth > MAX_NESTING {
         return Err(format!("brackets nest more than {MAX_NESTING} deep"));
+    }
+    if opened > MAX_BRACKETS {
+        return Err(format!("more than {MAX_BRACKETS} brackets"));
     }
     if max_unary > MAX_UNARY_RUN {
         return Err(format!(
@@ -419,6 +426,19 @@ mod tests {
             format!("{}1", "-".repeat(200)),
             vec!["true ? 1 :"; 50].join(" ") + " 0",
             "x".repeat(MAX_SOURCE_BYTES + 1),
+            // Quoting can't hide nesting from the precheck: a raw string has no escapes, a
+            // comment's quote opens nothing, and closing brackets inside a string don't make the
+            // real nesting shallower.
+            format!(r#"r"\" + {}1{} + "x""#, "(".repeat(16), ")".repeat(16)),
+            format!("// \"\n{}1{} // \"", "(".repeat(16), ")".repeat(16)),
+            format!(
+                r#"{}"{}" + {}1{}"#,
+                "(".repeat(8),
+                ")".repeat(8),
+                "(".repeat(8),
+                ")".repeat(16)
+            ),
+            "!!// x\n!!!true".to_string(),
         ] {
             assert!(
                 Expr::parse(&src, ROOTS).is_err(),
