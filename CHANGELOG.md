@@ -12,6 +12,12 @@ checks all three.
 - The upgrade drill runs from every published build: 0.1.0-alpha.1, 0.1.0-beta.1 and 0.1.0-beta.2. From a build that
   pairs screens, it first uses the install through its own pages (pairs a screen, sets a PIN, binds a service with a
   secret) and checks that those survive the upgrade and are left out of an export.
+- The day board template is made for a 1920x860 wall panel and fills it with nothing to scroll: the time and date,
+  the weather, the calendar, the chores with who does each, the timers, now playing and a picture; idle, the picture
+  show; from 21:00 to 06:00, a quiet clock with the timers. CI draws each scene at 1920x860 from the sample household,
+  fails if anything scrolls or is cut off, and keeps the screenshots.
+- A `chime` card widget: timers that are done show so, and a screen with sound chimes when one becomes done.
+- The to-do card says who does each item, and can show one person's items (`assignee`).
 - Walkthroughs for connecting Home Assistant, an iCal calendar, Immich and Music Assistant on the settings pages, from
   a new install to the cards showing the service's data (`docs/integrations/`), linked from the landing page's next
   steps and the install guide. A test follows each one through the real settings forms against a fake service with

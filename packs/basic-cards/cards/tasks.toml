@@ -1,6 +1,7 @@
 # A to-do list's open items. From whichever tasks binding the card is bound to (the default, or
 # settings.binding), and the list settings.list names (every list when unset).
-# settings: binding (optional); list = a list id (optional); title (optional); max_items (optional).
+# settings: binding (optional); list = a list id (optional); title (optional); max_items (optional);
+# assignee = only the items of this person (optional, one card per person). Each item says who does it.
 [view]
 type = "stack"
 children = [
@@ -9,8 +10,9 @@ children = [
   { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
   { type = "list", when = "source.connected", each = "tasks.lists", plain = true, empty = "No lists.", item = { type = "stack", when = "!has(settings.list) || item.id == settings.list", children = [
     { type = "text", style = "caption", when = "!has(settings.list)", text = "{{ item.name }}" },
-    { type = "list", each = "item.items", limit = "settings.max_items", empty = "Nothing to do.", item = { type = "stack", direction = "row", when = "!has(item.done) || !item.done", children = [
+    { type = "list", each = "item.items", limit = "settings.max_items", empty = "Nothing to do.", item = { type = "stack", direction = "row", when = "(!has(item.done) || !item.done) && (!has(settings.assignee) || (has(item.assignee) && item.assignee == settings.assignee))", children = [
       { type = "text", text = "{{ item.text }}" },
+      { type = "badge", tone = "accent", when = "has(item.assignee) && !has(settings.assignee)", text = "{{ item.assignee }}" },
       { type = "badge", when = "has(item.due)", text = "{{ item.due | date \"short\" }}" },
     ] } },
   ] } },

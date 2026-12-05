@@ -788,6 +788,8 @@ fn draw(v: &View, out: &mut String) {
             };
             let _ = write!(out, "<span class=\"v-badge v-{tone}\">{}</span>", esc(text));
         }
+        // Sound is the browser renderer's; the server-drawn page has none.
+        View::Chime { .. } => {}
         View::Image { src, alt, fit } => {
             // The renderer only makes these from /media paths; checked again here all the same.
             if crate::capability::model::is_media_path(src) {
