@@ -568,3 +568,59 @@ async fn a_working_server_is_never_called_still_waiting() {
     let r = ints.read(&b).unwrap();
     assert!(r.error.is_none() && r.data.is_some(), "{r:?}");
 }
+
+/// The field case: a token Music Assistant refuses, then the right one saved. The log says the
+/// binding isn't working, once, and then that it works, once; never the token or the address.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_log_says_once_when_a_binding_fails_and_when_it_works() {
+    let log = log();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fake = fake_music_assistant(65).await;
+    let ints = integrations(tmp.path());
+    let reg = Registry::builtin_only();
+    let mut wrong = binding(fake.port, Some("not-the-token"));
+    wrong.id = "logged-music".into();
+    let round = |b: &Binding| {
+        ints.hold_connections(&reg, std::slice::from_ref(b));
+        ints.log_changes(std::slice::from_ref(b));
+    };
+    round(&wrong);
+    assert_eq!(next_frame(&mut fake).await["command"], "auth");
+    error_of(&ints, &wrong).await;
+    for _ in 0..3 {
+        round(&wrong);
+    }
+    let said = lines_with(&log, "binding logged-music ");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("WARN")
+            && said[0].contains(
+                "integration music-assistant/server: binding logged-music is not working: Music Assistant refused the token"
+            ),
+        "{}",
+        said[0]
+    );
+
+    // The right token saved: new settings, a new connection, and one line that it works.
+    let mut right = binding(fake.port, Some(TOKEN));
+    right.id = "logged-music".into();
+    round(&right);
+    until(&ints, &right, "the players", |v| {
+        v["players"][0]["state"] == "playing"
+    })
+    .await;
+    for _ in 0..3 {
+        round(&right);
+    }
+    let said = lines_with(&log, "binding logged-music ");
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said[1].contains("INFO") && said[1].ends_with("binding logged-music is working"),
+        "{}",
+        said[1]
+    );
+    for l in String::from_utf8_lossy(&log.lock().unwrap()).lines() {
+        assert!(!l.contains(TOKEN) && !l.contains("not-the-token"), "{l}");
+        assert!(!l.contains("music.example"), "{l}");
+    }
+}

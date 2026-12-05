@@ -28,6 +28,15 @@ A card on a bound service shows one of three things when it has nothing to show:
   this machine: restart Den Dash (`sudo systemctl restart den-dash` on the one-line install), and update it if that
   doesn't help; `journalctl -u den-dash` has the details.
 
+The log (`journalctl -u den-dash` on the one-line install) has one line for each change in a binding, named by its
+integration and its id, never its address or secret:
+
+- `integration <provider>: binding <id> is working`: the first answer with its current settings, so a binding you
+  just saved (a new token, say) says it as soon as it works;
+- `… is not working: <why>` (a warning), once each time it stops working or the reason changes;
+- `… is working again`, when it comes back;
+- `… has had no answer and no error for 60 s: <stage>` (a warning), when it shows nothing at all for a minute.
+
 ## Record your result
 
 The tests run against fake services. When you bind a real one on a real panel, record what you saw here, so the next

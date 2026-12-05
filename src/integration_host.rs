@@ -113,6 +113,34 @@ struct Waiting {
     warned: bool,
 }
 
+/// What the log last said about a binding, with the settings it was said for.
+struct Logged {
+    fingerprint: u64,
+    last: Said,
+}
+
+impl Logged {
+    /// The error just said, if it is failing.
+    fn last_said(&self) -> Option<String> {
+        match &self.last {
+            Said::Failing(e) => Some(e.clone()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(PartialEq)]
+enum Said {
+    /// Nothing yet with these settings.
+    Nothing,
+    Working,
+    /// Not working, with the error said.
+    Failing(String),
+}
+
+/// The most of an error's text the log repeats.
+const LOGGED_ERROR_CHARS: usize = 200;
+
 /// How long to wait before polling again after a poll that failed to run at all.
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
@@ -375,6 +403,9 @@ pub struct Integrations {
     /// Polling and connected bindings, by id, until they first show something (see
     /// [`STILL_WAITING`]).
     waiting: Mutex<HashMap<String, Waiting>>,
+    /// What the log last said about each polling or connected binding (see
+    /// [`Self::log_changes`]).
+    logged: Mutex<HashMap<String, Logged>>,
     /// How long a binding may wait before it reads [`STILL_WAITING`] (tests shorten it).
     still_waiting: Duration,
     /// When the integrations loop last held the connections ([`Self::hold_connections`]).
@@ -427,6 +458,7 @@ impl Integrations {
             socket_timing: Default::default(),
             sockets: Mutex::default(),
             waiting: Mutex::default(),
+            logged: Mutex::default(),
             still_waiting: STILL_WAITING_AFTER,
             last_round: Mutex::default(),
             zone: Mutex::new("UTC".into()),
@@ -451,6 +483,7 @@ impl Integrations {
             socket_timing: Default::default(),
             sockets: Mutex::default(),
             waiting: Mutex::default(),
+            logged: Mutex::default(),
             still_waiting: STILL_WAITING_AFTER,
             last_round: Mutex::default(),
             zone: Mutex::new("UTC".into()),
@@ -735,6 +768,87 @@ impl Integrations {
         Some(r)
     }
 
+    /// Log each polling or connected binding's changes, once each: the first time it works with
+    /// its current settings (INFO), each time it stops working or its error changes (WARN), and
+    /// when it works again (INFO). Named by provider and binding id; the error is the binding's
+    /// own (fixed or component-made words, never an address or a secret), cut short. Nothing is
+    /// copied but the error. [`Self::poll_due`] calls it every round, after
+    /// [`Self::hold_connections`] (which notes the bindings it watches).
+    pub fn log_changes(&self, bindings: &[Binding]) {
+        let watched: Vec<&Binding> = {
+            let waiting = self.waiting();
+            bindings
+                .iter()
+                .filter(|b| waiting.contains_key(&b.id))
+                .collect()
+        };
+        let mut changes = Vec::new();
+        {
+            let mut logged = self.logged.lock().unwrap_or_else(|p| p.into_inner());
+            logged.retain(|id, _| watched.iter().any(|b| &b.id == id));
+            for b in watched {
+                let (has_data, error) = self.health(b);
+                let now = match error {
+                    Some(e) => Said::Failing(
+                        e.chars()
+                            .filter(|c| !c.is_control())
+                            .take(LOGGED_ERROR_CHARS)
+                            .collect(),
+                    ),
+                    None if has_data => Said::Working,
+                    None => continue,
+                };
+                let fp = fingerprint(b);
+                let entry = logged.entry(b.id.clone()).or_insert(Logged {
+                    fingerprint: fp,
+                    last: Said::Nothing,
+                });
+                if entry.fingerprint != fp {
+                    // New settings (a token saved, say): its first success is news again.
+                    *entry = Logged {
+                        fingerprint: fp,
+                        last: Said::Nothing,
+                    };
+                }
+                if entry.last != now {
+                    let before = std::mem::replace(&mut entry.last, now);
+                    changes.push((b, before, entry.last_said()));
+                }
+            }
+        }
+        for (b, before, now) in changes {
+            match now {
+                Some(e) => tracing::warn!(
+                    "integration {}: binding {} is not working: {e}",
+                    b.provider,
+                    b.id
+                ),
+                None if before == Said::Nothing => {
+                    tracing::info!("integration {}: binding {} is working", b.provider, b.id)
+                }
+                None => tracing::info!(
+                    "integration {}: binding {} is working again",
+                    b.provider,
+                    b.id
+                ),
+            }
+        }
+    }
+
+    /// Whether a binding has data now, and its error, without copying the data.
+    fn health(&self, b: &Binding) -> (bool, Option<String>) {
+        if let Some(h) = self.sockets().get(&socket_key(b)) {
+            return h.socket.health(b.capability);
+        }
+        let live = self.live();
+        match live.get(&b.id) {
+            Some(l) if l.fingerprint == fingerprint(b) => {
+                (l.read.data.is_some(), l.read.error.clone())
+            }
+            _ => (false, None),
+        }
+    }
+
     /// Where a binding that has shown nothing yet is stuck: one of the `STAGE_` words.
     fn stage(&self, b: &Binding, connects: bool) -> &'static str {
         let last_round = *self.last_round.lock().unwrap_or_else(|p| p.into_inner());
@@ -854,6 +968,7 @@ impl Integrations {
     pub fn poll_due(self: &Arc<Self>, reg: &Arc<Registry>, bindings: &[Binding]) -> usize {
         self.hold_connections(reg, bindings);
         self.log_still_waiting(bindings);
+        self.log_changes(bindings);
         // A deleted binding's cache goes with it.
         self.live()
             .retain(|id, _| bindings.iter().any(|b| &b.id == id));

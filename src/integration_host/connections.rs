@@ -247,11 +247,34 @@ impl Socket {
                     .map(|(id, _)| format!("/media/{binding}/{id}"));
             }
         }
-        let error = inner
+        let error = self.error(shared, &inner, data.is_some());
+        Read {
+            data,
+            updated: inner.updated.clone(),
+            error,
+            cause: None,
+            note: None,
+        }
+    }
+
+    /// Whether a binding of capability `cap` has data now, and its error, without copying the
+    /// data: what [`Self::read`] would say, for the log.
+    pub(super) fn health(&self, cap: Capability) -> (bool, Option<String>) {
+        let Some(shared) = &self.shared else {
+            return (false, self.failed.clone());
+        };
+        let inner = shared.lock();
+        let has = inner.data.contains_key(&cap);
+        (has, self.error(shared, &inner, has))
+    }
+
+    /// The error a binding reads, given whether it has data.
+    fn error(&self, shared: &Shared, inner: &Inner, has_data: bool) -> Option<String> {
+        inner
             .error
             .clone()
             .or_else(|| inner.refused.clone())
-            .or_else(|| match (inner.open, &data) {
+            .or_else(|| match (inner.open, has_data) {
                 // Down: why the last attempt failed, or, with data already shown, that the link
                 // dropped. Before any attempt has failed and with nothing shown yet, it's waiting
                 // for its first answer, not failing.
@@ -259,16 +282,13 @@ impl Socket {
                     .connection
                     .as_ref()
                     .and_then(|c| c.failure())
-                    .or_else(|| {
-                        data.is_some()
-                            .then(|| "not connected to the service right now".into())
-                    }),
+                    .or_else(|| has_data.then(|| "not connected to the service right now".into())),
                 // Up, but nothing at all from the service for too long: it took the connection and
                 // then never answered (a sign-in it didn't reply to, say). Said, rather than waiting
                 // for good; the connection stays, and data that arrives later clears it. Any
                 // capability's data counts, so a binding to one the service simply has none of
                 // (no timers in the house) isn't called silent.
-                (true, None)
+                (true, false)
                     if inner.data.is_empty()
                         && inner
                             .opened_at
@@ -277,14 +297,7 @@ impl Socket {
                     Some(NO_ANSWER.into())
                 }
                 _ => None,
-            });
-        Read {
-            data,
-            updated: inner.updated.clone(),
-            error,
-            cause: None,
-            note: None,
-        }
+            })
     }
 
     /// Ask the component to turn an intent into frames, and write them.
