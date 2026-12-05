@@ -40,7 +40,7 @@ own page at `/d/<display>`, with its scenes one click apart.
 
 `/healthz` and `/readyz` are the liveness and readiness probes. The settings pages need an admin code
 (`den-dash admin code`), a display shows only to the screens paired with it, agents use tokens, and the JSON API under
-`/api/v0/` answers only one of those ([who may read it](docs/api.md)). A display's page still shows its pairing screen to
+`/api/v0/` answers only the admin, a paired screen or an agent ([who may read it](docs/api.md)). A display's page still shows its pairing screen to
 anyone who opens it, so keep the default address, or put Den Dash on a network you trust.
 
 ## Packs
