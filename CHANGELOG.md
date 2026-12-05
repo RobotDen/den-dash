@@ -19,7 +19,8 @@ edit after setup, a kiosk recipe, an admin path that keeps codes out of the jour
   (`sudo systemctl stop den-dash && sudo cp -a /var/lib/private/den-dash /root/den-dash-beta1`); 0.1.0-beta.1 has
   no `den-dash-admin` to export with, and running `den-dash` as root on the service's data could leave files the
   service can't write. Then run the installer again with `--version v0.1.0-beta.2`, and with the same `--listen` you used
-  if any (without it the service goes back to `127.0.0.1:8080`). It keeps the data and adds `den-dash-admin`
+  if any (without it the service goes back to `127.0.0.1:8080`). It starts the service again on the new version,
+  keeps the data and adds `den-dash-admin`
   (`/usr/local/sbin`): get admin codes and exports with `sudo den-dash-admin code` and
   `sudo den-dash-admin export FILE` from now on.
 - **Container image:** export first (`docker exec den-dash /usr/local/bin/den-dash export --to /data/den-dash-beta1.db`,
