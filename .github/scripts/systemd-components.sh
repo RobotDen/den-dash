@@ -11,19 +11,15 @@
 # compiled component from its file.
 #
 # With NOEXEC_STATE=1, /var/lib/private (where systemd keeps a DynamicUser service's state) is made
-# a noexec mount first, as a machine's own mounts can make it: the condition that left every
-# component unloadable on such an install. The probe then also tries the operator's workaround, an
-# ExecPaths= drop-in on the state directory.
+# a noexec mount first. Where the kernel and filesystem support id-mapped mounts, systemd (257, as on
+# Raspberry Pi OS) gives such a service its state directory as an id-mapped noexec bind mount: the
+# condition that left every component unloadable there. The probe then also tries an ExecPaths=
+# drop-in on the state directory, for comparison.
 #
 # usage: systemd-components.sh RELEASE_DIR   (run as a user with sudo, on a machine with systemd)
 set -euo pipefail
 REL=$1
 NOEXEC_STATE=${NOEXEC_STATE:-0}
-# With VERSION=vX.Y.Z, that published release is installed instead of RELEASE_DIR's build; with
-# WORKAROUND=1, the operator's workaround for a noexec state directory is applied after installing:
-# a drop-in that lets the state directory be mapped executable (docs/install.md).
-VERSION=${VERSION:-}
-WORKAROUND=${WORKAROUND:-0}
 BASE=http://127.0.0.1:8080
 ORIGIN=(-H "Origin: $BASE")
 
@@ -38,18 +34,8 @@ if [ "$NOEXEC_STATE" = 1 ]; then
 fi
 
 echo "::group::install"
-if [ -n "$VERSION" ]; then
-  sudo sh packaging/install.sh --version "$VERSION"
-else
-  (cd "$REL" && sha256sum den-dash-*.tar.gz > SHA256SUMS)
-  sudo sh packaging/install.sh --base-url "file://$PWD/$REL"
-fi
-if [ "$WORKAROUND" = 1 ]; then
-  sudo mkdir -p /etc/systemd/system/den-dash.service.d
-  printf '[Service]\nExecPaths=/var/lib/private/den-dash\n' | sudo tee /etc/systemd/system/den-dash.service.d/exec.conf
-  sudo systemctl daemon-reload
-  sudo systemctl restart den-dash
-fi
+(cd "$REL" && sha256sum den-dash-*.tar.gz > SHA256SUMS)
+sudo sh packaging/install.sh --base-url "file://$PWD/$REL"
 for _ in $(seq 1 50); do curl -fsS "$BASE/readyz" >/dev/null 2>&1 && break; sleep 0.2; done
 systemctl --version | head -1
 uname -r

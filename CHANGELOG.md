@@ -72,14 +72,15 @@ Displays and the settings pages work as before.
 
 ### Fixed
 
-- Component integrations (iCal, Immich, Home Assistant, Music Assistant, the JSON feed) load on an install whose state
-  directory is on a `noexec` mount, as a systemd service's can be. Den Dash mapped each compiled component's cache file
-  and made part of it executable, which such a mount refuses, so every binding failed with "unable to make memory
-  executable: Permission denied" and its cards said nothing was connected. It now reads the file and lets the
-  WebAssembly runtime make its own copy executable. Components are still compiled once, at install, and only Den
-  Dash's own cache is loaded. CI installs on a real systemd (Ubuntu's and Debian trixie's, amd64 and arm64, and with a
-  noexec state directory) and checks that a component's data reaches a card. For 0.1.0-beta.4 there is a one-line
-  workaround ([install](docs/install.md#components-dont-load-unable-to-make-memory-executable)).
+- Component integrations (iCal, Immich, Home Assistant, Music Assistant, the JSON feed) load on the one-line install
+  again where systemd gives the service its state directory as an id-mapped `noexec` bind mount, as systemd 257 does
+  where the kernel and filesystem support id-mapped mounts (a Raspberry Pi OS install, for one). Den Dash mapped each
+  compiled component's cache file and made part of it executable, which such a mount refuses, so every binding failed
+  with "unable to make memory executable: Permission denied" and its cards said nothing was connected. It now reads
+  the file and lets the WebAssembly runtime make its own copy executable, in memory no mount governs. Components are
+  still compiled once, at install, and only Den Dash's own cache is loaded. CI installs on a real systemd (Ubuntu's
+  and Debian trixie's, amd64 and arm64, and with a noexec state directory) and checks that a component's data
+  reaches a card; a test loads a cached component from a noexec mount.
 
 ### Security
 
