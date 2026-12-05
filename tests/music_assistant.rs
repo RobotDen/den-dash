@@ -6,7 +6,9 @@
 use den_dash::capability::{Binding, Capability};
 use den_dash::component::{Host, Limits};
 use den_dash::egress::Resolve;
-use den_dash::integration_host::Integrations;
+use den_dash::integration_host::{
+    Integrations, STAGE_CONNECTING, STILL_WAITING, STILL_WAITING_AFTER,
+};
 use den_dash::integration_socket::Timing;
 use den_dash::pack::Registry;
 use futures_util::{SinkExt, StreamExt};
@@ -179,6 +181,11 @@ fn integrations(tmp: &Path) -> Integrations {
 
 /// The same, with how long a connection may stay silent before its binding says so.
 fn integrations_with(tmp: &Path, first_answer: Duration) -> Integrations {
+    integrations_waiting(tmp, first_answer, STILL_WAITING_AFTER)
+}
+
+/// The same, with how long a binding may show nothing at all before it says where it's stuck.
+fn integrations_waiting(tmp: &Path, first_answer: Duration, still: Duration) -> Integrations {
     Integrations::new(
         &tmp.join("components"),
         Path::new(env!("CARGO_BIN_EXE_den-dash")),
@@ -194,6 +201,7 @@ fn integrations_with(tmp: &Path, first_answer: Duration) -> Integrations {
         first_answer,
         ..Timing::default()
     })
+    .with_still_waiting(still)
 }
 
 /// The next frame the client sent, within 10 s: a test that waits for one fails rather than hangs.
@@ -395,4 +403,168 @@ async fn a_server_that_never_answers_the_sign_in_says_so() {
         p.what.contains("hasn't answered Den Dash's sign-in"),
         "{p:?}"
     );
+}
+
+/// What the service has logged, for every test in this file: the log is process-wide, so tests
+/// look only for lines about their own binding.
+fn log() -> Arc<std::sync::Mutex<Vec<u8>>> {
+    static LOG: std::sync::OnceLock<Arc<std::sync::Mutex<Vec<u8>>>> = std::sync::OnceLock::new();
+    LOG.get_or_init(|| {
+        let buf = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let w = buf.clone();
+        let sub = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .with_writer(move || Writer(w.clone()))
+            .finish();
+        tracing::subscriber::set_global_default(sub).expect("one log for the tests");
+        buf
+    })
+    .clone()
+}
+
+struct Writer(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Writer {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn lines_with(log: &Arc<std::sync::Mutex<Vec<u8>>>, needle: &str) -> Vec<String> {
+    String::from_utf8_lossy(&log.lock().unwrap())
+        .lines()
+        .filter(|l| l.contains(needle))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A server that takes the TCP connection and then says nothing at all, not even to the
+/// WebSocket handshake (a port that something holds open without serving Music Assistant).
+async fn silent_port() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        loop {
+            let (tcp, _) = listener.accept().await.unwrap();
+            held.push(tcp);
+        }
+    });
+    port
+}
+
+/// A connection that never comes up (the handshake is never answered, and the time limit on it is
+/// longer than the wait): rather than "waiting" for good, the binding says it can't finish
+/// connecting, with Music Assistant's next steps, and the log says so once, naming the binding and
+/// the stage but not the address or the token.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_that_never_comes_up_says_so_and_logs_once() {
+    let log = log();
+    let tmp = tempfile::tempdir().unwrap();
+    let port = silent_port().await;
+    let ints = integrations_waiting(
+        tmp.path(),
+        Timing::default().first_answer,
+        Duration::from_millis(600),
+    );
+    let mut b = binding(port, Some(TOKEN));
+    b.id = "quiet-music".into();
+    ints.hold_connections(&Registry::builtin_only(), std::slice::from_ref(&b));
+    // Before the limit: waiting, not failing.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(
+        ints.read(&b).and_then(|r| r.error).is_none(),
+        "{:?}",
+        ints.read(&b)
+    );
+    let e = error_of(&ints, &b).await;
+    assert_eq!(e, format!("{STILL_WAITING}: {STAGE_CONNECTING}"));
+    let p = den_dash::plain::binding("Music Assistant", "music-assistant/server", &e, None);
+    assert!(
+        p.what
+            .contains("can't finish connecting to Music Assistant")
+            && p.next.contains("add-on's Network settings"),
+        "{p:?}"
+    );
+    // Read again (Settings and every card do): still one line in the log.
+    for _ in 0..3 {
+        ints.read(&b);
+    }
+    let said = lines_with(&log, "binding quiet-music");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("WARN")
+            && said[0].contains("integration music-assistant/server")
+            && said[0].contains(STAGE_CONNECTING),
+        "{}",
+        said[0]
+    );
+    for l in String::from_utf8_lossy(&log.lock().unwrap()).lines() {
+        assert!(!l.contains(TOKEN) && !l.contains("music.example"), "{l}");
+    }
+}
+
+/// Nothing listens at the address: each failed attempt is logged with the integration's name, and
+/// the binding says the connection was refused (as before), not that it is still waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_attempt_is_logged_with_the_integration_s_name() {
+    let log = log();
+    let tmp = tempfile::tempdir().unwrap();
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let ints = integrations_waiting(
+        tmp.path(),
+        Timing::default().first_answer,
+        Duration::from_millis(300),
+    );
+    let mut b = binding(port, Some(TOKEN));
+    b.id = "nobody-home".into();
+    ints.hold_connections(&Registry::builtin_only(), std::slice::from_ref(&b));
+    let e = error_of(&ints, &b).await;
+    assert!(!e.starts_with(STILL_WAITING), "{e}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        !ints
+            .read(&b)
+            .and_then(|r| r.error)
+            .unwrap()
+            .starts_with(STILL_WAITING),
+        "an error is an answer"
+    );
+    let tried = lines_with(
+        &log,
+        "integration socket music-assistant/server: could not connect",
+    );
+    assert!(!tried.is_empty());
+    assert!(lines_with(&log, "binding nobody-home").is_empty());
+}
+
+/// The Music Assistant 2.10 path, with a short wait: the players come, and the binding never reads
+/// as still waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_working_server_is_never_called_still_waiting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fake = fake_music_assistant(65).await;
+    let ints = integrations_waiting(
+        tmp.path(),
+        Timing::default().first_answer,
+        Duration::from_millis(300),
+    );
+    let b = binding(fake.port, Some(TOKEN));
+    ints.hold_connections(&Registry::builtin_only(), std::slice::from_ref(&b));
+    assert_eq!(next_frame(&mut fake).await["command"], "auth");
+    until(&ints, &b, "the players", |v| {
+        v["players"][0]["state"] == "playing"
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let r = ints.read(&b).unwrap();
+    assert!(r.error.is_none() && r.data.is_some(), "{r:?}");
 }

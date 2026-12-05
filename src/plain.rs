@@ -279,9 +279,51 @@ fn explain(name: &str, service: Service, key: &str) -> Option<Plain> {
             ),
         ));
     }
+    // Nothing at all, neither data nor an error, for a minute (integration_host's STILL_WAITING),
+    // by where it's stuck.
+    if has("nothing has come from the service yet") {
+        use crate::integration_host as host;
+        let stage = |s: &str| has(s);
+        if stage(host::STAGE_STALLED) {
+            return Some(plain(
+                "Den Dash has stopped checking its integrations.",
+                "Restart Den Dash. If it happens again, its log says what it was doing; pass that to whoever looks \
+                 after it.",
+            ));
+        }
+        if stage(host::STAGE_CONNECTING) {
+            return Some(if service == Service::MusicAssistant {
+                plain(
+                    "Den Dash can't finish connecting to Music Assistant: there has been no answer at all.",
+                    "Check that the address is Music Assistant itself, with its port (8095 by default), and that it \
+                     opens in a browser on the same network as Den Dash. Running Music Assistant as a Home \
+                     Assistant add-on, check that port 8095 is exposed under the add-on's Network settings: the \
+                     Home Assistant address and port don't reach it.",
+                )
+            } else {
+                plain(
+                    format!(
+                        "Den Dash can't finish connecting to {name}: there has been no answer at all."
+                    ),
+                    format!(
+                        "Check that the address is {name} itself, with its port, and that it opens in a browser on \
+                         the same network as Den Dash. A firewall or proxy in between can hold the connection \
+                         without answering."
+                    ),
+                )
+            });
+        }
+        if !stage(host::STAGE_SILENT) {
+            return Some(plain(
+                format!("Den Dash hasn't been able to ask {name} for anything yet."),
+                "Restart Den Dash. If it lasts, its log has a line naming this binding and where it is stuck.",
+            ));
+        }
+        // Connected and silent: said as for NO_ANSWER, below.
+    }
     // Connected, then silence (integration_host's NO_ANSWER): it took the connection and never
     // answered, for Music Assistant most often a sign-in it didn't reply to.
-    if has("hasn't answered since connecting") {
+    if has("hasn't answered since connecting") || has(crate::integration_host::STAGE_SILENT) {
         return Some(if service == Service::MusicAssistant {
             plain(
                 "Music Assistant took the connection but hasn't answered Den Dash's sign-in.",
@@ -578,6 +620,58 @@ mod tests {
             p.what.starts_with("Home Assistant took the connection"),
             "{p:?}"
         );
+    }
+
+    #[test]
+    fn a_binding_still_waiting_says_where_it_is_stuck() {
+        use crate::integration_host as host;
+        let waiting = |stage: &str| format!("{}: {stage}", host::STILL_WAITING);
+        let p = binding(
+            "Music Assistant",
+            MA,
+            &waiting(host::STAGE_CONNECTING),
+            None,
+        );
+        assert!(
+            p.what
+                .contains("can't finish connecting to Music Assistant"),
+            "{p:?}"
+        );
+        assert!(
+            p.next.contains("8095") && p.next.contains("add-on's Network settings"),
+            "{p:?}"
+        );
+        let p = binding("Home Assistant", HA, &waiting(host::STAGE_CONNECTING), None);
+        assert!(
+            p.what.contains("can't finish connecting to Home Assistant"),
+            "{p:?}"
+        );
+        assert!(!p.next.contains("8095"), "{p:?}");
+        // Connected and silent reads as the service not answering.
+        let p = binding("Music Assistant", MA, &waiting(host::STAGE_SILENT), None);
+        assert!(
+            p.what.contains("hasn't answered Den Dash's sign-in"),
+            "{p:?}"
+        );
+        let p = binding("Music Assistant", MA, &waiting(host::STAGE_STALLED), None);
+        assert!(
+            p.what.contains("stopped checking its integrations"),
+            "{p:?}"
+        );
+        for stage in [
+            host::STAGE_NOT_STARTED,
+            host::STAGE_NO_CONNECTION,
+            host::STAGE_NOT_POLLED,
+            host::STAGE_POLLING,
+            host::STAGE_POLLED_EMPTY,
+        ] {
+            let p = binding("Immich", "immich/server", &waiting(stage), None);
+            assert!(
+                p.what.contains("hasn't been able to ask Immich"),
+                "{stage}: {p:?}"
+            );
+            assert!(p.next.contains("Restart Den Dash"), "{stage}: {p:?}");
+        }
     }
 
     #[test]

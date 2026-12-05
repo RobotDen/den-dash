@@ -157,7 +157,8 @@ impl Socket {
         });
         let handler = Arc::new(ComponentHandler(shared.clone()));
         let started = match conn.kind {
-            ConnectionKind::Websocket => spec(conn, settings).map(|(spec, endpoint)| {
+            ConnectionKind::Websocket => spec(conn, settings).map(|(mut spec, endpoint)| {
+                spec.label = provider.to_string();
                 Link::Ws(socket::Connection::spawn(
                     spec,
                     Arc::new(EndpointDial { endpoint, resolver }),
@@ -194,6 +195,20 @@ impl Socket {
             shared: None,
             failed: Some(error),
             connection: None,
+        }
+    }
+
+    /// Where a connection that has produced nothing yet stands, in fixed words for the log and
+    /// for [`super::STILL_WAITING`]: never an address or anything the service said.
+    pub(super) fn stage(&self) -> &'static str {
+        let Some(shared) = &self.shared else {
+            return super::STAGE_NOT_STARTED;
+        };
+        let open = shared.lock().open;
+        match &self.connection {
+            None => super::STAGE_NOT_STARTED,
+            Some(_) if open => super::STAGE_SILENT,
+            Some(_) => super::STAGE_CONNECTING,
         }
     }
 
