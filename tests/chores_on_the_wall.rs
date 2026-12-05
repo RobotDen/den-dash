@@ -564,3 +564,108 @@ async fn on_a_sample_install_an_undo_puts_the_chore_back() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(buttons(&app, &device).await.len(), 2, "the chore is back");
 }
+
+/// Every text of the scene's card `id`, joined.
+fn card_text(scene: &Value, id: &str) -> String {
+    fn walk(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(t) = m.get("text").and_then(Value::as_str) {
+                    out.push(t.to_string());
+                }
+                m.values().for_each(|x| walk(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let card = scene["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap_or_else(|| panic!("no card {id}"));
+    let mut out = vec![];
+    walk(&card["view"], &mut out);
+    out.join(" | ")
+}
+
+/// Coins an undo withdrew don't just vanish: the report, /ledger and the balances card say they
+/// were withdrawn, undone on the display, for a day. An adult's decline isn't shown that way.
+#[tokio::test]
+async fn coins_an_undo_withdrew_show_as_withdrawn() {
+    let (st, app, _) = household(|_| {});
+    let device = pair(&app).await;
+    unlock(&app, &device).await;
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let reg = st.registry().unwrap();
+
+    // Juniper's chore is ticked off; its coins wait; the tick is undone.
+    let tick = tick_feed_the_cat(&buttons(&app, &device).await);
+    let done = screen_json(&app, uri, &device, tick).await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap();
+    let r = screen_json(&app, uri, &device, undo_of(&done)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // The report: one withdrawn posting, from that display, and Juniper's row says so.
+    let report = den_dash::ledger::report(&st.store, &reg, 10).unwrap();
+    let w = &report["withdrawn"];
+    assert_eq!(w.as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(w[0]["person"], "juniper");
+    assert_eq!(w[0]["display"], "kitchen-panel");
+    assert_eq!(w[0]["amount"], 5);
+    let juniper = report["balances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["person"] == "juniper")
+        .expect("Juniper still has a row, though nothing landed");
+    assert_eq!(
+        (juniper["balance"].as_i64(), juniper["pending"].as_i64()),
+        (Some(0), Some(0))
+    );
+    assert_eq!(juniper["withdrawn"], 5);
+
+    // /ledger, for the admin.
+    let page = get(&app, "/ledger", Some(&format!("dd_admin={ADMIN}"))).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("<h2>Withdrawn</h2>"), "{}", page.body);
+    assert!(
+        page.body
+            .contains("withdrawn (undone on the display kitchen-panel)"),
+        "{}",
+        page.body
+    );
+
+    // The balances card on the chores scene, as the panel draws it.
+    let scene = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/scenes/chores",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert_eq!(scene.status, StatusCode::OK, "{}", scene.body);
+    let coins = card_text(&serde_json::from_str(&scene.body).unwrap(), "coins");
+    assert!(
+        coins.contains("5 withdrawn (undone on the display)"),
+        "{coins}"
+    );
+
+    // An adult declining a proposal is a decision, not a withdrawal: not listed.
+    let pip =
+        json!({ "intent": "tasks.complete_item", "params": { "list": "chores", "item": "c2" } });
+    let r = screen_json(&app, uri, &device, pip).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap();
+    let id = waiting_coins(&st)[0].id.clone();
+    let r = admin_form(&app, &format!("/settings/proposals/{id}/decline"), "").await;
+    assert!(
+        r.status.is_redirection() || r.status.is_success(),
+        "{}",
+        r.body
+    );
+    assert_eq!(st.store.proposal(&id).unwrap().unwrap().status, "declined");
+    let report = den_dash::ledger::report(&st.store, &reg, 10).unwrap();
+    assert_eq!(report["withdrawn"].as_array().unwrap().len(), 1, "{report}");
+}

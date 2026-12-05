@@ -30,12 +30,15 @@ ledger, with every posting and every proposal.
 
 ## Seeing it
 
-- **The Balances card** (`ledger/balances`, data `ledger`) shows each person's total in each unit, and what waits
-  for an adult. The sample household's kitchen panel has a **Chores** scene with the chores beside the coins.
+- **The Balances card** (`ledger/balances`, data `ledger`) shows each person's total in each unit, what waits
+  for an adult, and, for a day, coins an undo on the wall withdrew ("5 withdrawn (undone on the display)"), so coins
+  a child saw waiting don't just vanish. The sample household's kitchen panel has a **Chores** scene with the chores beside the coins.
   Whoever can see the card sees everyone's balances, as on a fridge door. Put it on displays whose audience that
   suits.
 - **The report**, `/ledger`, is for the signed-in admin. It has the balances, what waits (with a link to approve), the
-  latest postings and the rules in use. `/api/v0/ledger` is the same as JSON.
+  latest postings, what an undo withdrew in the last day (who, how much, the memo, which display and when), and the
+  rules in use. `/api/v0/ledger` is the same as JSON (`withdrawn`, and `withdrawn` on each balance). A proposal an
+  adult declines isn't shown as withdrawn: that is a decision, not an undo.
 
 ## A pack's ledger rules
 

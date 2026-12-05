@@ -1,5 +1,6 @@
-# Everyone's balances, as on a fridge: each person's total in each unit, and what waits for an
-# adult's approval. From the household's ledger (D16). settings: title (optional).
+# Everyone's balances, as on a fridge: each person's total in each unit, what waits for an adult's
+# approval, and what an undo on the wall withdrew in the last day. From the household's ledger
+# (D16). settings: title (optional).
 [view]
 type = "stack"
 children = [
@@ -10,5 +11,6 @@ children = [
     { type = "text", style = "display", text = "{{ item.balance }}" },
     { type = "text", style = "caption", text = "{{ item.unit_name }}" },
     { type = "badge", when = "item.pending > 0", text = "+{{ item.pending }} waiting" },
+    { type = "badge", tone = "neutral", when = "has(item.withdrawn) && item.withdrawn != 0", text = "{{ item.withdrawn }} withdrawn (undone on the display)" },
   ] } },
 ]
