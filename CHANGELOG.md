@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- [Behind an HTTPS reverse proxy](docs/reverse-proxy.md): what the proxy must do (pass the browser's `Host`, say
+  `X-Forwarded-Proto: https`, not buffer the assistant's stream, serve at the root), why Den Dash needs no
+  trusted-proxy setting, how to keep plain HTTP on port 8080 to the proxy alone, and Caddy and nginx examples. Linked
+  from the install and getting-started pages.
+
 ## [0.1.0-beta.8] - 2026-12-05
 
 The fixes from the first 0.1.0-beta.7 field run: a screen that recovers by itself after the server restarts or is

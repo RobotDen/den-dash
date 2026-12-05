@@ -1,0 +1,101 @@
+# Behind an HTTPS reverse proxy
+
+Den Dash serves plain HTTP. To reach it over HTTPS, for an agent calling `/mcp`, say, or a phone outside the
+kitchen, put a reverse proxy in front of it. Den Dash needs four things from the proxy, and has no proxy setting of its
+own.
+
+## 1. Listen where the proxy can reach
+
+Install with `--listen` set to an address the proxy reaches ([install](install.md#1-one-line-installer-a-pi-or-any-linux-machine-with-systemd)):
+
+- `0.0.0.0:8080`, every address of this machine;
+- this machine's address on the home network, such as `192.0.2.10:8080`;
+- `127.0.0.1:8080`, the default, only when the proxy runs on the same machine.
+
+**Give the same `--listen` on every reinstall and upgrade.** Without it, the service goes back to `127.0.0.1:8080`
+(`DEN_DASH_LISTEN` in `packaging/install.sh`), and the proxy can't reach it any more.
+
+> **Plain HTTP is still open.** A `--listen` other than `127.0.0.1` also answers plain HTTP on that address, to anyone
+> who can reach it, beside the proxy. Limit port 8080 to the proxy: with a firewall rule (for example
+> `sudo ufw allow from 192.0.2.1 to any port 8080 proto tcp`, then `sudo ufw deny 8080/tcp`), or by listening on an
+> address only the proxy reaches. The display pages have no sign-in of their own.
+
+## 2. Pass the original Host header
+
+The proxy **must** send the browser's own `Host` header on to Den Dash, port included if the address has one.
+Every change Den Dash accepts from a browser is checked against it:
+- each settings form;
+- a screen's unlock, lock and taps;
+- the assistant on a display;
+- `/mcp`, when a request carries an `Origin`.
+
+The check passes only when the request's `Origin` (or `Referer`) names the same host as `Host` (`same_origin` in
+`src/settings.rs`). `X-Forwarded-Host` isn't read. A proxy that sends its own upstream address as `Host` makes every
+change fail with **cross-site request refused**.
+
+A client that sends no `Origin`, such as an agent calling `/mcp` with its token, isn't affected: it isn't a browser,
+and its token is checked instead.
+
+## 3. Say it was HTTPS
+
+Send `X-Forwarded-Proto: https` (or `Forwarded: proto=https`). Den Dash then marks its cookies `Secure`, so a browser
+sends them over HTTPS only. That covers the admin's session and a screen's pairing and display cookies (`over_https` in
+`src/settings.rs`, and `cookie` in `src/display_web.rs`). This is all the header does. A forged one can only make a
+cookie stricter, so Den Dash needs no list of trusted proxies.
+
+Den Dash never uses the client's address either. Signing in, pairing a screen and a display's PIN don't depend on
+where a request comes from, so `X-Forwarded-For` changes nothing.
+
+## 4. Don't buffer the assistant's stream
+
+The assistant on a display answers as a stream of server-sent events (`text/event-stream`, from
+`POST /api/v0/displays/<id>/assistant`). A proxy that buffers it shows the answer all at once, or only at the end.
+- Den Dash sends `X-Accel-Buffering: no` with it, which nginx obeys.
+- Caddy passes event streams through as they come.
+- Other proxies need buffering turned off for that path.
+
+Nothing uses WebSockets: `/mcp` is plain HTTP POST, and `GET /mcp` answers 405 ([MCP](mcp.md)).
+
+## Serve it at the root
+
+Serve Den Dash at the root of its own host name (`https://dash.example.com/`), not under a path
+(`https://example.com/dash/`). Its pages and redirects use absolute paths such as `/settings` and `/admin`. A
+sub-path isn't supported yet.
+
+## Examples
+
+These use example names only: `dash.example.com` for the name the browser opens, and `192.0.2.10:8080` for Den Dash.
+
+**Caddy.** It keeps the browser's `Host` and sets `X-Forwarded-Proto` without being told, and it gets a certificate:
+
+```
+dash.example.com {
+    reverse_proxy 192.0.2.10:8080
+}
+```
+
+**nginx:**
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name dash.example.com;
+    # ssl_certificate and ssl_certificate_key as usual
+
+    location / {
+        proxy_pass http://192.0.2.10:8080;
+        proxy_set_header Host $http_host;               # the browser's Host, port included
+        proxy_set_header X-Forwarded-Proto $scheme;     # https here
+        proxy_http_version 1.1;
+        proxy_read_timeout 120s;                        # an assistant's answer can take a while
+    }
+}
+```
+
+## Checking it
+
+1. **Health.** `curl -sI https://dash.example.com/readyz` answers `200`, with `x-den-dash-version`.
+2. **Cookies and Host.** Sign in at `https://dash.example.com/admin`. The browser's cookie for the site is marked
+   *Secure*. Then save something on **Settings**: **cross-site request refused** means the proxy changed `Host`.
+3. **Plain HTTP is closed.** From another machine on the network, `curl -m 5 http://192.0.2.10:8080/healthz` should
+   fail, unless that machine is the proxy.
