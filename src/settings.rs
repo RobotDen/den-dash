@@ -372,7 +372,7 @@ fn settings_html(st: &AppState, time_zone_error: Option<&str>) -> Result<String,
                         )
                     },
                 );
-                body.push_str(&binding_status(&st, &reg, b));
+                body.push_str(&binding_status(st, &reg, b));
                 if !b.is_default {
                     let _ = write!(
                         body,
