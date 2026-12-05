@@ -32,13 +32,7 @@ export function ViewNode({ view }: { view: View }) {
       // Only the portal's own media route, whatever the server sent (the page's policy allows
       // nothing else either).
       return mediaPath(view.src) ? (
-        <img
-          class={`v-image v-${view.fit === "contain" ? "contain" : "cover"}`}
-          src={view.src}
-          alt={view.alt}
-          loading="lazy"
-          draggable={false}
-        />
+        <Picture key={view.src} src={view.src} alt={view.alt} fit={view.fit} />
       ) : null;
     case "list":
       return (
@@ -188,4 +182,37 @@ export function playChime(): void {
   } catch {
     // No sound on this screen: the "done" badge still shows.
   }
+}
+
+/** Told when a picture couldn't be loaded: the screen reads its scene again (see `missRefreshDue`),
+ * and the server, which now leaves that picture out for a while, sends the next one. */
+export const pictureMisses = new EventTarget();
+
+/** The least time between two refreshes asked for by missed pictures. */
+export const MISS_REFRESH_MS = 5_000;
+
+/** Whether a missed picture should make the screen read its scene again now: not more than once
+ * every `MISS_REFRESH_MS`, however many pictures miss at once. */
+export function missRefreshDue(last: number | undefined, now: number): boolean {
+  return last === undefined || now - last >= MISS_REFRESH_MS;
+}
+
+/** A picture from the portal's media route. One that can't be loaded is not drawn (no broken
+ * image), and the screen is told, so it moves on to the next picture straight away. */
+function Picture({ src, alt, fit }: { src: string; alt: string; fit?: string }) {
+  const [missed, setMissed] = useState(false);
+  if (missed) return null;
+  return (
+    <img
+      class={`v-image v-${fit === "contain" ? "contain" : "cover"}`}
+      src={src}
+      alt={alt}
+      loading="lazy"
+      draggable={false}
+      onError={() => {
+        setMissed(true);
+        pictureMisses.dispatchEvent(new Event("missed"));
+      }}
+    />
+  );
 }

@@ -76,6 +76,12 @@ With no album named and no favourites, there's nothing to show: the binding stil
 If Immich can't be reached or refuses the key, cards keep the last photos, marked stale, and the log says why
 ("Immich refused the API key (listing albums)"), never the address or the key.
 
+A single picture Immich doesn't give when a screen asks for it (not found, an error, an empty answer, no answer in
+time) doesn't break the card. The screen hides it and reads its scene again at once, and the portal leaves that
+picture out of the binding's photos for 5 minutes, so the card and the picture show move on to the next one. The
+portal doesn't ask Immich for it again until that wait is over, and the wait doubles each time it misses again, up to
+an hour. The log says so once per picture ("picture <id>: the service did not return it; showing the next one").
+
 ## The component
 
 Its source is `components/immich` in this repository. It is built by `components/build.sh immich`, shipped prebuilt
