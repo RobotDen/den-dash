@@ -372,6 +372,7 @@ fn settings_html(st: &AppState, time_zone_error: Option<&str>) -> Result<String,
                         )
                     },
                 );
+                body.push_str(&binding_status(st, &reg, b));
                 if !b.is_default {
                     let _ = write!(
                         body,
@@ -455,7 +456,7 @@ async fn bind_form(
     Ok(Html(page(
         &reg,
         "Bind",
-        &bind_form_html(cap, &provider, i, existing.as_ref(), None),
+        &bind_form_html(cap, &provider, i, existing.as_ref(), None, None),
     ))
     .into_response())
 }
@@ -472,11 +473,45 @@ fn not_found(reg: &Registry, msg: &str) -> Response {
         .into_response()
 }
 
+/// What the admin typed into a bind form that was refused, shown again so nothing but the secrets
+/// has to be typed twice.
+struct Typed<'a> {
+    id: &'a str,
+    label: &'a str,
+    settings: &'a BTreeMap<String, String>,
+    default: bool,
+}
+
+/// How a component binding is doing, for the settings page: working, not working and why, or not
+/// read yet. The reason is one of the host's fixed messages (never an address or a secret) or the
+/// component's own message, cut to 200 characters. Other bindings (sample
+/// data, pushed data) say nothing.
+fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {
+    let component = reg
+        .integration(&b.provider)
+        .is_some_and(|i| i.entry.source == crate::pack::IntegrationSource::Component);
+    if !component {
+        return String::new();
+    }
+    match st.integrations.read(b) {
+        Some(r) => match (&r.error, &r.data) {
+            (Some(e), _) => format!(
+                "<br><span class=\"error\">Not working: {}</span>",
+                esc(&e.chars().take(200).collect::<String>())
+            ),
+            (None, Some(_)) => "<br><span class=\"muted\">Working</span>".into(),
+            (None, None) => "<br><span class=\"muted\">Waiting for the first answer</span>".into(),
+        },
+        None => "<br><span class=\"muted\">Waiting for the first answer</span>".into(),
+    }
+}
+
 fn bind_form_html(
     cap: Capability,
     provider: &str,
     i: &Integration,
     existing: Option<&Binding>,
+    typed: Option<&Typed<'_>>,
     error: Option<&str>,
 ) -> String {
     let mut body = format!("<h1>{} from {}</h1>", esc(cap.label()), esc(&i.entry.name));
@@ -485,6 +520,7 @@ fn bind_form_html(
     }
     let id = existing
         .map(|b| b.id.clone())
+        .or_else(|| typed.map(|t| t.id.to_string()))
         .unwrap_or_else(|| format!("{}-{}", cap.id().replace('_', "-"), i.entry.id));
     let _ = write!(
         body,
@@ -499,7 +535,10 @@ fn bind_form_html(
         editing = if existing.is_some() { "1" } else { "" },
         id = esc(&id),
         ro = if existing.is_some() { "readonly" } else { "" },
-        label = esc(existing.map(|b| b.label.as_str()).unwrap_or(&i.entry.name)),
+        label = esc(typed
+            .map(|t| t.label)
+            .or(existing.map(|b| b.label.as_str()))
+            .unwrap_or(&i.entry.name)),
     );
     for f in &i.entry.settings {
         let current = existing
@@ -514,6 +553,11 @@ fn bind_form_html(
         // Secret here, or saved as a secret before: never sent back to the browser.
         let secret = f.kind == SettingKind::Secret
             || existing.is_some_and(|b| b.secret_keys.contains(&f.key));
+        // What was typed into a refused form comes back, secrets excepted.
+        let current = match typed.and_then(|t| t.settings.get(&f.key)) {
+            Some(v) if !secret => v.clone(),
+            _ => current,
+        };
         let _ = write!(
             body,
             "<p><label>{}{} ",
@@ -569,7 +613,10 @@ fn bind_form_html(
         }
         body.push_str("</p>");
     }
-    let checked = existing.is_none_or(|b| b.is_default);
+    let checked = match typed {
+        Some(t) => t.default,
+        None => existing.is_none_or(|b| b.is_default),
+    };
     let _ = write!(
         body,
         "<p><label><input type=\"checkbox\" name=\"default\" value=\"1\" {}> The default for {}</label></p>\
@@ -669,7 +716,19 @@ async fn bind_save(
                 Html(page(
                     &reg,
                     "Bind",
-                    &bind_form_html(cap, &provider, i, existing.as_ref(), Some(&e)),
+                    &bind_form_html(
+                        cap,
+                        &provider,
+                        i,
+                        existing.as_ref().filter(|_| editing),
+                        Some(&Typed {
+                            id: &id,
+                            label: &label,
+                            settings: &settings,
+                            default: get("default") == "1",
+                        }),
+                        Some(&e),
+                    ),
                 )),
             )
                 .into_response());

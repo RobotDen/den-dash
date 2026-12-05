@@ -4,6 +4,8 @@ The built-in `music-assistant` pack shows what each player of a Music Assistant 
 playing, paused, idle or off, with the title, artist, album and volume. Changes appear as they happen. Cards can play,
 pause, skip to the next or previous track, and set the volume, per player.
 
+**Step by step:** [Connect Music Assistant](integrations/music-assistant.md) goes from a new install to cards showing your data.
+
 ## Binding Music Assistant
 
 On `/settings`, choose **Music Assistant** for the media player capability and fill in:

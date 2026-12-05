@@ -4,6 +4,8 @@ The built-in `immich` pack shows photos from an Immich server on the home networ
 you choose, and **on this day** (photos taken on today's date in earlier years). A picture-frame card cycles through
 them.
 
+**Step by step:** [Connect Immich photos](integrations/immich.md) goes from a new install to cards showing your data.
+
 ## Binding it
 
 On `/settings`, choose **Immich** for the photos capability and fill in:
