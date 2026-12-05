@@ -19,6 +19,12 @@ Their picture show uses the photo card from the first-party card pack. Until tha
 is not available. With no pictures to show (no photo source bound, or one without pictures, such as the sample's), the
 picture show shows the time and the date instead of an empty screen, and **Settings** says so under Photos.
 
+**The night scene is dark.** From 21:00 to 06:00 the day board shows a low clock, what's next on the calendar and the
+timers, in a fixed dark palette whatever the theme (a dim scene, `dim = true`): nothing bright, warm muted colours, and
+small text still at least 4.5:1. The page is dark from the server's first draw. A display started from the template
+before 0.1.0-beta.5 has its night scene as it was then: on **Settings → Displays**, under the display, **Draw dark and
+dim** turns any scene dark (and back).
+
 **Dinner and groceries.** A template's dinner card shows a calendar and its groceries card a tasks list, which only
 an install knows. When starting a display, **New display** offers both: the default calendar binding's calendars and
 the default tasks binding's lists, with one whose name says "dinner" or "groceries" (or "meal", "shopping") chosen to

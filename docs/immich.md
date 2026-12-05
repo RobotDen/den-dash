@@ -43,8 +43,14 @@ minute):
 
 1. `GET /api/albums`. The component picks the albums.
 2. Each album's assets (`/api/albums/<id>?withoutAssets=false`) and today's memories
-   (`/api/memories?for=<date>&type=on_this_day`). An Immich too old for that is asked for its memory lane
+   (`/api/memories?for=<YYYY-MM-DD>&type=on_this_day`). Immich 3.2 and later take `for` as a plain date. An
+   Immich that answers 400 to that (older versions wanted a date and time) is asked once more with
+   `for=<YYYY-MM-DD>T00:00:00.000Z`, and one too old for `/api/memories` (404) is asked for its memory lane
    (`/api/assets/memory-lane`) instead.
+
+Memories never stop the albums. When they can't be read (an error, a 400 both ways, or an API key without Immich's
+`memory.read` permission), the albums' photos show as usual, there's no "On this day", and **Settings** says the
+binding is working, with a note that *on this day* isn't available.
 
 Photos are images only (no videos), not trashed or archived, each listed once. On this day comes first, as the
 album "On this day". Each photo has its size (turned for EXIF orientations 5 to 8), the time it was taken, and the

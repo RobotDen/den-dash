@@ -147,6 +147,8 @@ async fn album_art_is_served_from_the_server_s_image_proxy_only() {
         "address".into(),
         format!("http://music.example:{port}").into(),
     );
+    // The fake is an older server without a sign-in, so any token does; the binding needs one.
+    settings.insert("token".into(), "invented-token".into());
     let b = Binding {
         id: "house-music".into(),
         capability: Capability::MediaPlayer,
@@ -154,7 +156,7 @@ async fn album_art_is_served_from_the_server_s_image_proxy_only() {
         label: "Music".into(),
         settings,
         is_default: true,
-        secret_keys: vec![],
+        secret_keys: vec!["token".into()],
     };
     let reg = Registry::builtin_only();
     ints.hold_connections(&reg, std::slice::from_ref(&b));

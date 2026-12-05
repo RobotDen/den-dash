@@ -32,8 +32,64 @@ impl Resolve for Here {
     }
 }
 
+/// What the fake Immich's /api/memories does.
+#[derive(Clone, Copy, PartialEq)]
+enum Memories {
+    /// Immich 3.2 and later: `for` must be a plain date (YYYY-MM-DD), else 400; none today.
+    None,
+    /// The same, with one "on this day" memory (Immich 3.x's MemoryResponseDto, invented data).
+    OnThisDay,
+    /// Always 400, whatever is asked.
+    Refused,
+}
+
 /// A fake Immich: wants the API key, lists one album with a picture and an SVG, no memories.
 async fn immich(sizes: Arc<Mutex<Vec<String>>>) -> u16 {
+    immich_with(sizes, Memories::None).await
+}
+
+/// The memories answer of Immich 3.x for the query given (`for`, `type`).
+fn memories_3x(mode: Memories, q: &HashMap<String, String>) -> (StatusCode, String) {
+    let bad = |m: &str| {
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "message": m, "error": "Bad Request", "statusCode": 400 }).to_string(),
+        )
+    };
+    if mode == Memories::Refused {
+        return bad("Invalid input");
+    }
+    let date_only = q
+        .get("for")
+        .is_some_and(|f| f.len() == 10 && f.parse::<jiff::civil::Date>().is_ok());
+    if !date_only {
+        return bad("Invalid input: expected ISO date string (YYYY-MM-DD)");
+    }
+    if mode == Memories::None || q.get("type").map(String::as_str) != Some("on_this_day") {
+        return (StatusCode::OK, "[]".into());
+    }
+    let memory = json!({
+        "id": "f0e1d2c3-0000-4000-8000-0000000000a1", "type": "on_this_day", "data": { "year": 2023 },
+        "createdAt": "2026-12-05T00:00:00.000Z", "updatedAt": "2026-12-05T00:00:00.000Z",
+        "memoryAt": "2023-12-05T00:00:00.000Z", "showAt": "2026-12-05T00:00:00.000Z",
+        "hideAt": "2026-12-06T00:00:00.000Z", "ownerId": "f0e1d2c3-0000-4000-8000-0000000000b2",
+        "isSaved": false,
+        "assets": [{
+            "id": "p-otd", "type": "IMAGE", "ownerId": "f0e1d2c3-0000-4000-8000-0000000000b2",
+            "originalFileName": "snow-day.jpg", "originalPath": "/invented/snow-day.jpg",
+            "originalMimeType": "image/jpeg", "thumbhash": null, "checksum": "aW52ZW50ZWQ=",
+            "fileCreatedAt": "2023-12-05T10:00:00.000Z", "fileModifiedAt": "2023-12-05T10:00:00.000Z",
+            "localDateTime": "2023-12-05T11:00:00.000Z", "updatedAt": "2023-12-05T10:00:00.000Z",
+            "createdAt": "2023-12-05T10:00:00.000Z", "isFavorite": false, "isArchived": false,
+            "isTrashed": false, "isOffline": false, "isEdited": false, "hasMetadata": true,
+            "visibility": "timeline", "duration": null, "width": 1600, "height": 1200,
+            "exifInfo": { "exifImageWidth": 1600, "exifImageHeight": 1200, "description": "Snow day" }
+        }]
+    });
+    (StatusCode::OK, json!([memory]).to_string())
+}
+
+async fn immich_with(sizes: Arc<Mutex<Vec<String>>>, memories: Memories) -> u16 {
     fn authed(h: &HeaderMap) -> bool {
         h.get("x-api-key").and_then(|v| v.to_str().ok()) == Some(KEY)
     }
@@ -58,7 +114,10 @@ async fn immich(sizes: Arc<Mutex<Vec<String>>>) -> u16 {
                 (StatusCode::OK, json!({ "assets": [asset("p-1"), asset("p-svg")] }).to_string())
             }),
         )
-        .route("/api/memories", get(|| async { "[]" }))
+        .route(
+            "/api/memories",
+            get(move |Query(q): Query<HashMap<String, String>>| async move { memories_3x(memories, &q) }),
+        )
         .route(
             "/api/assets/{id}/thumbnail",
             get(move |h: HeaderMap, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>| {
@@ -271,5 +330,83 @@ fn the_immich_pack_is_built_in_and_pinned() {
     assert_eq!(
         den_dash::integration_host::min_poll_secs(&i.entry),
         den_dash::egress::LOCAL_MIN_POLL_SECS
+    );
+}
+
+#[tokio::test]
+async fn immich_3_memories_are_asked_with_a_plain_date_and_come_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = immich_with(Arc::new(Mutex::new(Vec::new())), Memories::OnThisDay).await;
+    let ints = host(tmp.path());
+    let reg = Registry::builtin_only();
+    let b = binding(port, KEY);
+    ints.poll(&reg, &b).await.unwrap();
+    let read = ints.read(&b).unwrap();
+    let Some(Data::Photos(p)) = &read.data else {
+        panic!("{:?}", read.error)
+    };
+    let ids: Vec<&str> = p.photos.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(ids, ["p-otd", "p-1", "p-svg"]);
+    assert_eq!(p.photos[0].caption.as_deref(), Some("Snow day"));
+    assert_eq!(
+        serde_json::to_value(&p.albums).unwrap(),
+        json!([{ "id": "on-this-day", "name": "On this day" }, { "id": "a-1", "name": "Garden" }])
+    );
+    assert!(read.error.is_none() && read.note.is_none(), "{read:?}");
+}
+
+#[tokio::test]
+async fn memories_that_fail_leave_the_albums_working_and_settings_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = immich_with(Arc::new(Mutex::new(Vec::new())), Memories::Refused).await;
+    let ints = Arc::new(host(tmp.path()));
+    let reg = Registry::builtin_only();
+    let b = binding(port, KEY);
+    // A 400 to the plain date, and to the date and time asked next: the binding still works.
+    ints.poll(&reg, &b).await.unwrap();
+    let read = ints.read(&b).unwrap();
+    let Some(Data::Photos(p)) = &read.data else {
+        panic!("{:?}", read.error)
+    };
+    let ids: Vec<&str> = p.photos.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(ids, ["p-1", "p-svg"]);
+    assert!(read.error.is_none(), "{read:?}");
+    assert_eq!(read.note.as_deref(), Some("memories unavailable"));
+
+    // Settings: working, with a small note, and nothing the component said.
+    let store = Store::open_in_memory().unwrap();
+    store.save_binding(&b, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let app = web::router(AppState::with_integrations(
+        store,
+        None,
+        None,
+        Box::new(den_dash::intent::Providers::new(ints.clone())),
+        ints,
+    ));
+    let res = app
+        .clone()
+        .oneshot(
+            Request::get("/settings")
+                .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let page =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    let line = page
+        .split("<li>")
+        .find(|l| l.contains("(family-photos)"))
+        .unwrap_or_default();
+    assert!(line.contains("Working"), "{line}");
+    assert!(
+        line.contains("isn&#39;t available: Immich didn&#39;t give its memories"),
+        "{line}"
+    );
+    assert!(
+        !line.contains("Not working") && !line.contains("HTTP 400"),
+        "{line}"
     );
 }

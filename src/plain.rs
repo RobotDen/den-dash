@@ -178,6 +178,30 @@ fn explain(name: &str, service: Service, key: &str) -> Option<Plain> {
             )
         });
     }
+    // Music Assistant 2.7 and later need a token: none in the binding (one bound before the field
+    // existed), or one the server turned down.
+    if service == Service::MusicAssistant
+        && (has("sign-in secret is not set") || has("refused the token"))
+    {
+        let what = if has("refused the token") {
+            "Music Assistant needs a token: it turned down the one in this binding (it's wrong, or it \
+             expired or was deleted)."
+        } else {
+            "Music Assistant needs a token: Music Assistant 2.7 and later answer nothing without one."
+        };
+        return Some(plain(
+            what,
+            "In Music Assistant, open Settings, then Profile, create a long-lived access token, and paste it \
+             into this binding's Access token (Edit).",
+        ));
+    }
+    // A binding with no secret where its integration signs in with one.
+    if has("sign-in secret is not set") {
+        return Some(plain(
+            format!("{name} needs a token or key to sign in, and this binding has none."),
+            format!("Create one in {name} and paste it into this binding (Edit)."),
+        ));
+    }
     // Turned away for its credentials.
     if has("refused the access token")
         || has("refused the api key")
@@ -337,6 +361,18 @@ fn explain(name: &str, service: Service, key: &str) -> Option<Plain> {
     None
 }
 
+/// A working binding's note, in plain words, when it is one this knows; anything else is not
+/// shown (a component's own words are never repeated).
+pub fn note(provider: &str, note: &str) -> Option<&'static str> {
+    match (Service::of(provider), note) {
+        (Service::Immich, "memories unavailable") => Some(
+            "\u{201c}On this day\u{201d} isn't available: Immich didn't give its memories. The albums show as usual. \
+             If you want it, check the API key has the memory.read permission in Immich.",
+        ),
+        _ => None,
+    }
+}
+
 /// An action's error from a first-party component, in plain words where one is known; anything
 /// else as it is (the component's action messages are already short and address-free).
 pub fn action(provider: &str, error: &str) -> String {
@@ -488,6 +524,26 @@ mod tests {
     }
 
     #[test]
+    fn music_assistant_says_it_needs_a_token() {
+        for (error, says) in [
+            (
+                "Music Assistant refused the token",
+                "turned down the one in this binding",
+            ),
+            (
+                "the sign-in secret is not set",
+                "answer nothing without one",
+            ),
+        ] {
+            let p = binding("Music Assistant", MA, error, None);
+            assert!(p.what.starts_with("Music Assistant needs a token"), "{p:?}");
+            assert!(p.what.contains(says), "{p:?}");
+            assert!(p.next.contains("Settings, then Profile"), "{p:?}");
+            assert!(!p.what.contains("isn't working"), "{p:?}");
+        }
+    }
+
+    #[test]
     fn an_integration_that_could_not_start_says_so() {
         let p = binding(
             "iCal feeds",
@@ -548,6 +604,17 @@ mod tests {
             "{p:?}"
         );
         assert!(p.what.contains("Immich isn't working"));
+    }
+
+    #[test]
+    fn only_known_notes_are_shown() {
+        assert!(
+            note(IMMICH, "memories unavailable")
+                .unwrap()
+                .contains("On this day")
+        );
+        assert_eq!(note(IMMICH, "anything else: /some/path"), None);
+        assert_eq!(note(HA, "memories unavailable"), None);
     }
 
     #[test]
