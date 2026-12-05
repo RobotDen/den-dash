@@ -28,6 +28,9 @@ checks all three.
 
 ### Changed
 
+- Settings repeats an HTTP status in a binding's "Not working" line only when it is a three-digit number, and a
+  service that closes the connection while Den Dash signs in is said plainly ("closed the connection while Den Dash
+  was signing in"), with what to do, instead of in general words.
 - The day board's chores show who does each by name, not by id, and the board has the household's coins
   (`ledger/balances`) under the calendar.
 - docs/m0-proofs.md: running on a Raspberry Pi (1c) is proved, by the first one-command install on a Raspberry Pi 5
