@@ -100,9 +100,9 @@ sh kiosk-setup.sh --display <display> --ssid <ssid>
 ```
 
 Add `--url http://192.0.2.10:8080` if Den Dash runs on another machine, installed with `--listen 0.0.0.0:8080` so
-other screens can reach it. Anyone who can reach that address then also reaches the display pages' pairing screen and
-the people, places, displays and packs lists under `/api/v0/`, names and roles included, so do that only on a network
-you trust.
+other screens can reach it. Anyone who can reach that address then also reaches the display pages' pairing screen
+(the API under `/api/v0/` answers only the admin, agents and paired screens: [who may read it](api.md)), so do that
+only on a network you trust.
 
 **You should now see**, after a restart, the panel full screen with **Pair this screen** and a code like
 `JN3ST-F454P`.
