@@ -385,10 +385,22 @@ fn explain(name: &str, service: Service, key: &str) -> Option<Plain> {
 /// shown (a component's own words are never repeated).
 pub fn note(provider: &str, note: &str) -> Option<&'static str> {
     match (Service::of(provider), note) {
+        (Service::Immich, "no favourites") => Some(
+            "Nothing to show from Immich yet: no album is named in this binding, and there are no favourites.              Name albums under Albums, mark favourites in Immich, or choose Whole library under Without albums.",
+        ),
         (Service::Immich, "memories unavailable") => Some(
             "\u{201c}On this day\u{201d} isn't available: Immich didn't give its memories. The albums show as usual. \
              If you want it, check the API key has the memory.read permission in Immich.",
         ),
+        _ => None,
+    }
+}
+
+/// What a card may say about a working binding's note, calmly, on any screen: only the notes this
+/// knows, and nothing an admin alone should read.
+pub fn card_hint(provider: &str, note: &str) -> Option<&'static str> {
+    match (Service::of(provider), note) {
+        (Service::Immich, "no favourites") => Some("Pick an album or mark favourites in Immich"),
         _ => None,
     }
 }
@@ -659,6 +671,17 @@ mod tests {
                 .contains("On this day")
         );
         assert_eq!(note(IMMICH, "anything else: /some/path"), None);
+        assert!(
+            note(IMMICH, "no favourites")
+                .unwrap()
+                .contains("Whole library")
+        );
+        assert_eq!(
+            card_hint(IMMICH, "no favourites"),
+            Some("Pick an album or mark favourites in Immich")
+        );
+        assert_eq!(card_hint(IMMICH, "memories unavailable"), None);
+        assert_eq!(card_hint(HA, "no favourites"), None);
         assert_eq!(note(HA, "memories unavailable"), None);
     }
 

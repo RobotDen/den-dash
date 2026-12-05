@@ -219,6 +219,7 @@ fn binding(port: u16, key: &str) -> Binding {
         format!("http://photos.example:{port}").into(),
     );
     settings.insert("api_key".into(), key.into());
+    settings.insert("albums".into(), "Garden".into());
     Binding {
         id: "family-photos".into(),
         capability: Capability::Photos,
@@ -607,7 +608,9 @@ async fn a_large_library_costs_a_few_small_requests_per_refresh() {
     let port = large_immich(asked.clone()).await;
     let ints = host(tmp.path());
     let reg = Registry::builtin_only();
-    let b = binding(port, KEY);
+    // No album named: the favourites, read the same bounded way.
+    let mut b = binding(port, KEY);
+    b.settings.remove("albums");
     for poll in 0..3 {
         asked.lock().unwrap().clear();
         ints.poll(&reg, &b).await.unwrap();
@@ -636,4 +639,56 @@ async fn a_large_library_costs_a_few_small_requests_per_refresh() {
                 .all(|x| x.1 < den_dash::integration_host::MAX_FETCH_BYTES / 8)
         );
     }
+}
+
+#[tokio::test]
+async fn with_no_album_and_no_favourites_the_binding_works_and_says_what_to_do() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The fake has an album, but none is named, and it has no favourites.
+    let port = immich(Arc::default()).await;
+    let ints = Arc::new(host(tmp.path()));
+    let reg = Registry::builtin_only();
+    let mut b = binding(port, KEY);
+    b.settings.remove("albums");
+    ints.poll(&reg, &b).await.unwrap();
+    let read = ints.read(&b).unwrap();
+    assert!(read.error.is_none(), "{read:?}");
+    assert_eq!(read.note.as_deref(), Some("no favourites"));
+    let Some(Data::Photos(p)) = &read.data else {
+        panic!("{read:?}")
+    };
+    assert!(p.photos.is_empty());
+
+    // Settings tells the admin what to do; a card would say it calmly (plain::card_hint).
+    let store = Store::open_in_memory().unwrap();
+    store.save_binding(&b, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let app = web::router(AppState::with_integrations(
+        store,
+        None,
+        None,
+        Box::new(den_dash::intent::Providers::new(ints.clone())),
+        ints,
+    ));
+    let res = app
+        .clone()
+        .oneshot(
+            Request::get("/settings")
+                .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let page =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    let line = page
+        .split("<li>")
+        .find(|l| l.contains("(family-photos)"))
+        .unwrap_or_default();
+    assert!(line.contains("Working"), "{line}");
+    assert!(
+        line.contains("mark favourites in Immich, or choose Whole library"),
+        "{line}"
+    );
 }

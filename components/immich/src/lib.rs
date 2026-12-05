@@ -41,6 +41,12 @@ pub const MAX_MONTH_ASSETS: u64 = 20_000;
 pub const ON_THIS_DAY: &str = "on-this-day";
 /// The note an answer carries when the albums were read but the memories couldn't be.
 pub const MEMORIES_UNAVAILABLE: &str = "memories unavailable";
+/// The note an answer carries when no album is named and the library has no favourites.
+pub const NO_FAVOURITES: &str = "no favourites";
+/// The source of the photos when no album is named: the library's favourites (the default) ...
+pub const FAVOURITES: &str = "favourites";
+/// ... or, when the binding's "without_albums" setting chooses it, the whole library.
+pub const LIBRARY: &str = "library";
 
 pub fn handle(input: &str) -> String {
     let out = match serde_json::from_str::<Value>(input) {
@@ -84,16 +90,20 @@ fn by_path<'a>(v: &'a Value, prefix: &str) -> Vec<&'a Value> {
         .unwrap_or_default()
 }
 
-/// Today's date in the household's zone (UTC when unset or unknown).
-fn today(v: &Value) -> Option<jiff::civil::Date> {
-    let now: jiff::Timestamp = v["now"].as_str()?.parse().ok()?;
-    let tz = v["settings"]["time_zone"]
+/// The household's zone (UTC when unset or unknown).
+fn zone(v: &Value) -> jiff::tz::TimeZone {
+    v["settings"]["time_zone"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(|s| jiff::tz::TimeZone::get(s).ok())
-        .unwrap_or(jiff::tz::TimeZone::UTC);
-    Some(tz.to_datetime(now).date())
+        .unwrap_or(jiff::tz::TimeZone::UTC)
+}
+
+/// Today's date in the household's zone.
+fn today(v: &Value) -> Option<jiff::civil::Date> {
+    let now: jiff::Timestamp = v["now"].as_str()?.parse().ok()?;
+    Some(zone(v).to_datetime(now).date())
 }
 
 fn fetched(v: &Value) -> Result<Value, String> {
@@ -128,6 +138,15 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 .collect();
             albums.sort_by_key(|a| a.1.to_lowercase());
             albums.truncate(MAX_ALBUMS);
+            // No album named: the library's favourites, or the whole library if the binding says so
+            // (it can show anything in it).
+            if wanted.is_empty() {
+                albums = vec![if s["without_albums"].as_str() == Some("whole library") {
+                    (LIBRARY.to_string(), "Whole library".to_string())
+                } else {
+                    (FAVOURITES.to_string(), "Favourites".to_string())
+                }];
+            }
             let date = today(v).ok_or("now is not an RFC 3339 time")?;
             // Each album's months (a short list, whatever the album's size), then a few of them.
             let mut fetch: Vec<Value> = albums
@@ -151,8 +170,9 @@ fn fetched(v: &Value) -> Result<Value, String> {
             let mut fetch: Vec<Value> = Vec::new();
             // The months to read: weighted by how many photos each holds, chosen afresh each poll.
             let mut months: Vec<(String, String, u64)> = Vec::new();
+            let mut no_favourites = names.contains_key(FAVOURITES);
             for r in by_path(v, "/api/timeline/buckets") {
-                let Some(album) = query_value(r["path"].as_str().unwrap_or(""), "albumId") else {
+                let Some(album) = source_of(r["path"].as_str().unwrap_or("")) else {
                     continue;
                 };
                 if !names.contains_key(&album) {
@@ -161,8 +181,10 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 match r["status"].as_u64() {
                     // An Immich before the columnar timeline (1.133): its albums still carry
                     // their assets.
-                    Some(400 | 404) => fetch.push(json!({ "setting": "address",
-                        "path": format!("/api/albums/{album}?withoutAssets=false") })),
+                    Some(400 | 404) if album != FAVOURITES && album != LIBRARY => fetch
+                        .push(json!({ "setting": "address",
+                            "path": format!("/api/albums/{album}?withoutAssets=false") })),
+                    Some(400 | 404) => {}
                     _ => {
                         let list = body(r, "listing an album's months")?;
                         for b in list.as_array().into_iter().flatten() {
@@ -173,6 +195,9 @@ fn fetched(v: &Value) -> Result<Value, String> {
                                 && t.len() <= 40
                             {
                                 months.push((album.clone(), t.to_string(), n));
+                                if album == FAVOURITES {
+                                    no_favourites = false;
+                                }
                             }
                         }
                     }
@@ -203,6 +228,10 @@ fn fetched(v: &Value) -> Result<Value, String> {
                     None => {}
                 },
             }
+            // Nothing named and no favourites: Settings says what to do (and the card, calmly).
+            if no_favourites {
+                note = Some(NO_FAVOURITES);
+            }
             let state = json!({ "albums": names, "memories": on_this_day.list,
                                 "note": note, "seed": rng.0.to_string() });
             if fetch.is_empty() {
@@ -214,7 +243,11 @@ fn fetched(v: &Value) -> Result<Value, String> {
             let st = &v["state"];
             let names = st["albums"].as_object().cloned().unwrap_or_default();
             let max = max_photos(s);
-            let mut note = st["note"].as_str().map(|_| MEMORIES_UNAVAILABLE);
+            let mut note: Option<&str> = match st["note"].as_str() {
+                Some(NO_FAVOURITES) => Some(NO_FAVOURITES),
+                Some(_) => Some(MEMORIES_UNAVAILABLE),
+                None => None,
+            };
             let mut on_this_day: Vec<Value> =
                 st["memories"].as_array().cloned().unwrap_or_default();
             // A memories answer asked again in this round.
@@ -226,7 +259,8 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 let mut p = Photos::with_max(max);
                 match memory_assets(m) {
                     Some(assets) => assets.iter().for_each(|a| p.add(a, ON_THIS_DAY)),
-                    None => note = Some(MEMORIES_UNAVAILABLE),
+                    None if note.is_none() => note = Some(MEMORIES_UNAVAILABLE),
+                    None => {}
                 }
                 on_this_day = p.list;
             }
@@ -238,10 +272,16 @@ fn fetched(v: &Value) -> Result<Value, String> {
             // The months read: a share of the photos from each, at random, pictures only.
             let months = by_path(v, "/api/timeline/bucket?");
             let room = max.saturating_sub(on_this_day.len());
+            let tz = zone(v);
             for (i, r) in months.iter().enumerate() {
-                let Some(album) = query_value(r["path"].as_str().unwrap_or(""), "albumId") else {
+                let Some(album) = source_of(r["path"].as_str().unwrap_or("")) else {
                     continue;
                 };
+                let name = names
+                    .get(&album)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 if !names.contains_key(&album) {
                     continue;
                 }
@@ -251,7 +291,7 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 };
                 let left = months.len() - i;
                 let share = (room.saturating_sub(album_photos.len())).div_ceil(left);
-                album_photos.extend(month_photos(&b, &album, share, &mut rng));
+                album_photos.extend(month_photos(&b, &album, &name, &tz, share, &mut rng));
             }
             // An older Immich's albums, with their assets.
             album_photos.extend(carried_photos(
@@ -301,15 +341,39 @@ fn max_photos(s: &Value) -> usize {
         .unwrap_or(DEFAULT_PHOTOS)
 }
 
-/// An album's months, with how many assets each holds (Immich's timeline, 1.133 and later).
-fn buckets_path(album: &str) -> String {
-    format!("/api/timeline/buckets?albumId={album}&visibility=timeline")
+/// The timeline's filter for a source: an album, the favourites, or the whole library.
+fn filter(source: &str) -> String {
+    match source {
+        FAVOURITES => "isFavorite=true&".into(),
+        LIBRARY => String::new(),
+        album => format!("albumId={album}&"),
+    }
 }
 
-/// One month of an album, in the timeline's compact columns.
-fn bucket_path(album: &str, month: &str) -> String {
+/// Which source a timeline path this component made reads.
+fn source_of(path: &str) -> Option<String> {
+    if let Some(a) = query_value(path, "albumId") {
+        return Some(a);
+    }
+    if path.contains("isFavorite=true") {
+        return Some(FAVOURITES.into());
+    }
+    path.starts_with("/api/timeline/").then(|| LIBRARY.into())
+}
+
+/// A source's months, with how many assets each holds (Immich's timeline, 1.133 and later).
+fn buckets_path(source: &str) -> String {
     format!(
-        "/api/timeline/bucket?albumId={album}&timeBucket={}&visibility=timeline",
+        "/api/timeline/buckets?{}visibility=timeline",
+        filter(source)
+    )
+}
+
+/// One month of a source, in the timeline's compact columns.
+fn bucket_path(source: &str, month: &str) -> String {
+    format!(
+        "/api/timeline/bucket?{}timeBucket={}&visibility=timeline",
+        filter(source),
         encode(month)
     )
 }
@@ -337,7 +401,14 @@ fn encode(s: &str) -> String {
 
 /// Up to `take` pictures of one month, at random: images only (no videos), not trashed, on the
 /// timeline (not archived, hidden or locked).
-fn month_photos(b: &Value, album: &str, take: usize, rng: &mut Rng) -> Vec<Value> {
+fn month_photos(
+    b: &Value,
+    album: &str,
+    name: &str,
+    tz: &jiff::tz::TimeZone,
+    take: usize,
+    rng: &mut Rng,
+) -> Vec<Value> {
     let col = |k: &str| b[k].as_array().cloned().unwrap_or_default();
     let (ids, images, trashed, vis, ratio, taken) = (
         col("id"),
@@ -374,12 +445,24 @@ fn month_photos(b: &Value, album: &str, take: usize, rng: &mut Rng) -> Vec<Value
                 _ => (0, 0),
             };
             let mut p = json!({ "id": ids[i], "album": album, "width": w, "height": h });
-            if let Some(t) = taken
+            let when = taken
                 .get(i)
                 .and_then(Value::as_str)
-                .filter(|t| t.parse::<jiff::Timestamp>().is_ok())
-            {
+                .and_then(|t| t.parse::<jiff::Timestamp>().ok().map(|at| (t, at)));
+            if let Some((t, _)) = when {
                 p["taken_at"] = json!(t);
+            }
+            // The timeline has no description: the album's name and the day stand in for one.
+            let day =
+                when.map(|(_, at)| tz.to_datetime(at).date().strftime("%-d %B %Y").to_string());
+            let caption = match (name.is_empty(), day) {
+                (false, Some(d)) => format!("{name} · {d}"),
+                (false, None) => name.to_string(),
+                (true, Some(d)) => d,
+                (true, None) => String::new(),
+            };
+            if !caption.is_empty() {
+                p["caption"] = json!(caption.chars().take(200).collect::<String>());
             }
             p
         })

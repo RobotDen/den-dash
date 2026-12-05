@@ -985,6 +985,14 @@ fn live_data(
     if let Some(r) = &read {
         source["updated"] = serde_json::json!(r.updated);
         source["stale"] = serde_json::json!(data.is_some() && r.error.is_some());
+        // A working binding's note a card may say calmly (Immich with nothing to show, say).
+        if let Some(h) = r
+            .note
+            .as_deref()
+            .and_then(|n| crate::plain::card_hint(&b.provider, n))
+        {
+            source["hint"] = serde_json::json!(h);
+        }
     }
     // Bound, but nothing to show: say why, so the card never claims nothing is connected.
     if data.is_none() {

@@ -3,7 +3,8 @@
 # portal's /media route. settings: binding (optional); album = an album id (optional); caption =
 # false to hide the caption; show = "slideshow" for a picture show, which shows the time and the
 # date, calmly, while there is no picture to show (no photo source, or one without pictures),
-# rather than an empty screen; hour_cycle for that clock.
+# rather than an empty screen; hour_cycle for that clock. A source that is working but has nothing to
+# show says what to do, calmly (source.hint), while there is no picture.
 [view]
 type = "stack"
 children = [
@@ -13,7 +14,9 @@ children = [
   { type = "stack", when = "has(settings.show) && settings.show == \"slideshow\" && (!source.connected || !photos.photos.exists(p, has(p.url)))", children = [
     { type = "text", style = "display", text = "{{ now | time settings.hour_cycle }}" },
     { type = "text", style = "caption", text = "{{ now | date }}" },
+    { type = "text", style = "caption", when = "has(source.hint)", text = "{{ source.hint }}" },
   ] },
+  { type = "text", style = "caption", when = "has(source.hint) && source.connected && !(has(settings.show) && settings.show == \"slideshow\") && !photos.photos.exists(p, has(p.url))", text = "{{ source.hint }}" },
   { type = "list", when = "source.connected && (!(has(settings.show) && settings.show == \"slideshow\") || photos.photos.exists(p, has(p.url)))", each = "photos.photos", plain = true, limit = 1, empty = "No pictures yet.", item = { type = "stack", when = "has(item.url) && (!has(settings.album) || (has(item.album) && item.album == settings.album))", children = [
     { type = "image", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}" },
     { type = "text", style = "caption", when = "has(item.caption) && (!has(settings.caption) || settings.caption)", text = "{{ item.caption }}" },

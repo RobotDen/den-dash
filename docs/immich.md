@@ -41,7 +41,9 @@ On `/settings`, choose **Immich** for the photos capability and fill in:
 Every 15 minutes (a service on the house network may be polled every 15 seconds at most often, a public one every
 minute):
 
-1. `GET /api/albums`. The component picks the albums (at most 10).
+1. `GET /api/albums`. The component picks the albums named in the binding's **Albums** (at most 10). With none
+   named, it reads your **favourites** in Immich instead (`isFavorite=true` on the timeline), or the whole library if
+   **Without albums** says so. The whole library can show anything in it, screenshots and documents too.
 2. Each album's months (`/api/timeline/buckets?albumId=<id>&visibility=timeline`: a month and a count each, a
    short list whatever the album's size) and today's memories (`/api/memories?for=<YYYY-MM-DD>&type=on_this_day`).
    Immich 3.2 and later take `for` as a plain date. An Immich that answers 400 to that (older versions wanted a date
@@ -64,8 +66,12 @@ binding is working, with a note that *on this day* isn't available.
 
 Photos are images only (no videos), not trashed or archived, each listed once. On this day comes first, as the
 album "On this day". Each photo has the time it was taken and its shape (from the timeline's aspect ratio, at a
-nominal size). A memory's photos also carry their exact size (turned for EXIF orientations 5 to 8) and the EXIF
-description as their caption; the timeline doesn't give those, so album photos have no caption.
+nominal size). An album's or the favourites' photo is captioned with where it's from and the day ("Garden · 2 August
+2026"), as the timeline has no description; a memory's photos keep their EXIF description and exact size.
+
+With no album named and no favourites, there's nothing to show: the binding still works, **Settings** says what to do
+(name albums, mark favourites in Immich, or choose the whole library), and a photo card or picture show says calmly
+"Pick an album or mark favourites in Immich".
 
 If Immich can't be reached or refuses the key, cards keep the last photos, marked stale, and the log says why
 ("Immich refused the API key (listing albums)"), never the address or the key.

@@ -14,7 +14,7 @@ name = "Immich"
 provides = ["photos"]
 source = "component"
 component = "immich.wasm"
-component_sha256 = "48622dc71334e0557a69b48619dae099f8331cacfe900757d87c493d464d0fa9"
+component_sha256 = "7b056237b5452f3d9535be8af7d411bd168fa907de288c42cb3aae0419de3ceb"
 poll = { settings = ["address"], paths = ["/api/albums"], every_secs = 900 }
 auth = { setting = "api_key", header = "x-api-key" }
 media = { setting = "address", path = "/api/assets/{id}/thumbnail?size={size}", sizes = ["preview", "thumbnail"] }
@@ -37,7 +37,14 @@ help = "An API key from Immich (Account settings, API keys). Kept secret: it is 
 key = "albums"
 label = "Albums"
 kind = "text"
-help = "The albums to show, by name, separated by commas (all of them, up to 10, if empty). On this day is always included."
+help = "The albums to show, by name, separated by commas (up to 10). Empty: your favourites in Immich (see Without albums). On this day is always included."
+
+[[integrations.settings]]
+key = "without_albums"
+label = "Without albums"
+kind = "choice"
+choices = ["favourites", "whole library"]
+help = "What to show when no album is named: your favourites in Immich (the default), or the whole library. The whole library can show anything in it, screenshots and documents too."
 
 [[integrations.settings]]
 key = "max_photos"
