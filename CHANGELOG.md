@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Fixed
+
+- An Immich older than 1.133 with no album named shows its albums again, as before 0.1.0-beta.7, instead of nothing and a
+  note that there are no favourites: that older timeline can't be asked for favourites (or for the whole library), so
+  its albums are read the old way in their place. And the Settings note for an Immich with nothing to show no longer
+  has a run of spaces in it.
+
 ## [0.1.0-beta.7] - 2026-12-05
 
 A day board readable from across the room, undo for a chore ticked off on the wall, countdowns, a board with nothing
