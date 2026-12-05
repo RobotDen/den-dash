@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Changed
+
+- The 0.1.0-beta.7 field results are recorded, from the same Raspberry Pi 5: Immich 3.4.2 shows real photos again,
+  Home Assistant and iCal work, and Music Assistant asks for its token as designed. One open issue: after the service
+  restarts, a screen can keep an old picture show error until its browser is restarted (docs/integrations/README.md,
+  docs/displays.md).
+
 ### Fixed
 
 - A screen recovers by itself after the server restarts or is upgraded. Found on a Raspberry Pi 5 kiosk updated to

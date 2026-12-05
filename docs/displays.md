@@ -195,7 +195,7 @@ so check these on a real panel and record them here. Name the screen by model an
 
 | Date | Den Dash | Screen | Night scene from 21:00, back at 06:00 | Chime when a timer is done | Picture show when idle, back on a touch | Notes |
 |---|---|---|---|---|---|---|
-| | 0.1.0-beta.6 | | | | | not checked on a real panel yet; 0.1.0-beta.6 makes the night scene dark (#88) |
+| 2026-12-05 | 0.1.0-beta.7 | Raspberry Pi 5 kiosk, day board at 1920x860 | not checked yet | not checked yet | not checked yet | After the service restarted, the picture show kept the old Immich error until the kiosk's browser was restarted; a fix is in progress. 0.1.0-beta.6 made the night scene dark (#88). |
 
 For the night scene, the household's time zone must be set (**Settings → Time zone**), or the machine's must be right.
 For the chime, start a short timer and leave the screen alone.
