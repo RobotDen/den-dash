@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToString } from "preact-render-to-string";
-import { Display, cssIdent, positive } from "./display";
+import { Display, WaitingNotice, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
 import type { DisplayInfo, Scene, View } from "./types";
 import { ViewNode, chimeKeys, chimesToPlay, mediaPath } from "./view";
@@ -359,5 +359,27 @@ describe("chime", () => {
       return p;
     });
     expect(played).toEqual([["timer:pasta"], [], ["timer:pasta"]]);
+  });
+});
+
+describe("waiting notice", () => {
+  it("is nothing when nothing waits", () => {
+    expect(renderToString(<WaitingNotice waiting={[]} />)).toBe("");
+  });
+
+  it("names the first proposal, how many more, and where to answer, with no buttons", () => {
+    const out = renderToString(
+      <WaitingNotice
+        waiting={[
+          { intent: "tasks.remove_item", from: "House helper", for: "Juniper", expires_at: 1 },
+          { intent: "ledger.post", from: "<b>Bot</b>", expires_at: 2 },
+        ]}
+      />,
+    );
+    expect(out).toContain("tasks.remove_item");
+    expect(out).toContain("from House helper for Juniper and 1 more");
+    expect(out).toContain("Confirm or decline in Settings");
+    expect(out).not.toContain("<button");
+    expect(out).not.toContain("<b>Bot</b>");
   });
 });

@@ -291,6 +291,52 @@ pub fn waiting_for_audience(
     store.waiting_proposals()
 }
 
+/// What an adults-only display shows of the agents' proposals waiting for an adult (step 1b): the
+/// intent, the agent and the person it acts for, by name; never the parameters. Only proposals an
+/// agent or robot (a service actor's token) made, on a binding the display's audience may see.
+/// Read-only: confirming stays on the settings pages.
+pub fn waiting_notice(
+    store: &Store,
+    d: &crate::store::DisplayView,
+) -> Result<Vec<serde_json::Value>, StoreError> {
+    let name = |id: &str| -> Result<Option<(String, String)>, StoreError> {
+        Ok(store.person(id)?.map(|p| (p.name, p.role)))
+    };
+    let mut out = Vec::new();
+    for p in waiting_for_audience(store, &d.audience.see)? {
+        // `person:<id> (token <t>)` or `person:<id> (token <t>, for person:<f>)`: an agent's.
+        let Some(rest) = p.proposed_by.strip_prefix("person:") else {
+            continue;
+        };
+        let Some((agent, tail)) = rest.split_once(" (token ") else {
+            continue;
+        };
+        let Some((agent_name, role)) = name(agent)? else {
+            continue;
+        };
+        if role != "service" {
+            continue;
+        }
+        let for_name = match tail.split_once(", for person:") {
+            Some((_, f)) => name(f.trim_end_matches(')'))?.map(|(n, _)| n),
+            None => None,
+        };
+        if let Some(b) = &p.binding {
+            match store.binding(b)? {
+                Some(b) if crate::web::audience_may_see(store, d, &b)? => {}
+                _ => continue,
+            }
+        }
+        out.push(serde_json::json!({
+            "intent": p.intent,
+            "from": agent_name,
+            "for": for_name,
+            "expires_at": p.expires_at,
+        }));
+    }
+    Ok(out)
+}
+
 /// Only an adult can confirm a sensitive intent: an adult person, or the admin.
 pub fn may_confirm(store: &Store, actor: &Actor) -> Result<bool, StoreError> {
     Ok(role(store, actor)?.as_deref() == Some("adult"))
