@@ -70,6 +70,15 @@ Displays and the settings pages work as before.
   integration's "If it doesn't work" section uses the same words, and tests check every case against fake services.
   What Den Dash may reach is unchanged.
 
+### Fixed
+
+- A binding whose integration can't start (its code can't be loaded on this machine) no longer looks unbound. Its cards
+  say "Could not start this integration", with a short plain reason and "See Settings", and **Settings** says the same
+  next to the binding, with what to do; the full error goes to the journal only, never a path or a secret. Every
+  capability card now tells the three cases apart: nothing bound ("No calendar is connected"), bound but failing ("Not
+  working: …", with the plain reason Settings gives), and bound but not answered yet ("Waiting for the first answer").
+  A connection that hasn't failed yet is no longer shown as not working while it starts.
+
 ### Security
 
 - Every read under `/api/v0/` now needs a caller: the signed-in admin, an agent with its token, or a paired screen.

@@ -240,6 +240,39 @@ fn refused(e: &Refused) -> String {
     .to_string()
 }
 
+/// A component that couldn't be loaded, as a fixed message for its cards and Settings
+/// (`could not start: <reason>`, which `plain` words for people). What failed, in full (it can
+/// name files on this machine), goes to the journal only.
+pub(crate) fn start_failure(provider: &str, e: &str) -> String {
+    tracing::warn!("integration {provider}: could not start: {e}");
+    let [hash, not_allowed, not_installed, not_running, refused] = START_REASONS;
+    let reason = if e.contains("pinned hash") {
+        hash
+    } else if e.contains("only built-in packs") {
+        not_allowed
+    } else if e.contains("pack is not installed") {
+        not_installed
+    } else if e.contains("integrations are not running") {
+        not_running
+    } else {
+        refused
+    };
+    format!("{START_FAILED} {reason}")
+}
+
+/// How every message from [`start_failure`] begins.
+pub const START_FAILED: &str = "could not start:";
+
+/// Every reason [`start_failure`] gives, and the only ones repeated to people: a component's own
+/// error could begin with [`START_FAILED`] too, and is never repeated.
+pub const START_REASONS: [&str; 5] = [
+    "its code doesn't match the copy this release was built with",
+    "its pack isn't allowed to run code",
+    "its pack isn't installed",
+    "integrations aren't running on this server",
+    "this machine refused to run its code",
+];
+
 /// The first thing that went wrong on the wire among a round's answers: the host's own fixed
 /// refusal message, or `HTTP <status>` for an answer of 400 or more. Never a body or an address.
 fn wire_cause(responses: &[Value]) -> Option<String> {
@@ -560,7 +593,20 @@ impl Integrations {
             l.next = Instant::now() + RETRY_AFTER.min(every);
             l.state.clone()
         };
-        let loaded = self.load(reg, b, entry)?;
+        let loaded = match self.load(reg, b, entry) {
+            Ok(l) => l,
+            Err(e) => {
+                // Kept on the binding so its cards and Settings say it can't start, not that
+                // nothing is connected. The full error goes to the journal only.
+                let shown = start_failure(&b.provider, &e);
+                let mut live = self.live();
+                if let Some(l) = live.get_mut(&b.id).filter(|l| l.fingerprint == fp) {
+                    l.read.error = Some(shown);
+                    l.read.cause = None;
+                }
+                return Err(e);
+            }
+        };
 
         let headers = auth_headers(entry, b);
         let mut size = 0usize;
@@ -821,13 +867,14 @@ impl Integrations {
                     retry: None,
                 },
                 (Err(e), _) => Held {
-                    socket: Arc::new(connections::Socket::failed(e)),
+                    socket: Arc::new(connections::Socket::failed(start_failure(&b.provider, &e))),
                     retry: Some(now + RETRY_AFTER),
                 },
                 (_, None) => Held {
-                    socket: Arc::new(connections::Socket::failed(
-                        "integrations are not running".into(),
-                    )),
+                    socket: Arc::new(connections::Socket::failed(start_failure(
+                        &b.provider,
+                        "integrations are not running",
+                    ))),
                     retry: Some(now + RETRY_AFTER),
                 },
             };

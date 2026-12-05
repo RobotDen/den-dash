@@ -275,20 +275,22 @@ impl Install {
     /// A fresh install: set up with the sample household on the setup page, then the admin
     /// signed in with a one-time code (what \`den-dash admin code\` prints).
     async fn new(hosts: Hosts, feeds: Feeds) -> Install {
+        Self::with_compiler(hosts, feeds, Path::new(env!("CARGO_BIN_EXE_den-dash"))).await
+    }
+
+    /// The same, with another program compiling its components: one that always fails stands in
+    /// for a machine where an integration's code can't be loaded.
+    async fn with_compiler(hosts: Hosts, feeds: Feeds, compiler: &Path) -> Install {
         let dir = tempfile::tempdir().unwrap();
-        let ints = Integrations::new(
-            &dir.path().join("components"),
-            Path::new(env!("CARGO_BIN_EXE_den-dash")),
-            Arc::new(feeds),
-        )
-        .unwrap()
-        .with_resolver(Arc::new(hosts))
-        .with_socket_timing(Timing {
-            backoff_start: Duration::from_millis(50),
-            backoff_max: Duration::from_millis(200),
-            connect_timeout: Duration::from_secs(2),
-            ..Timing::default()
-        });
+        let ints = Integrations::new(&dir.path().join("components"), compiler, Arc::new(feeds))
+            .unwrap()
+            .with_resolver(Arc::new(hosts))
+            .with_socket_timing(Timing {
+                backoff_start: Duration::from_millis(50),
+                backoff_max: Duration::from_millis(200),
+                connect_timeout: Duration::from_secs(2),
+                ..Timing::default()
+            });
         let ints = Arc::new(ints);
         let state = AppState::with_integrations(
             Store::open_in_memory().unwrap(),
@@ -1275,4 +1277,46 @@ async fn an_address_is_refused_on_the_form_without_repeating_it() {
         );
         assert!(!r.body.contains(HA_TOKEN), "a secret is never sent back");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_integration_that_cant_start_says_so_on_its_card_and_in_settings() {
+    let mut feeds = Feeds::default();
+    feeds.0.insert(FEED.into(), family_feed());
+    let house = Install::with_compiler(Hosts::default(), feeds, Path::new("/bin/false")).await;
+    // Before binding, the sample calendar is bound, and works.
+    let fields: &[(&str, &str)] = &[
+        ("Feed addresses", ""),
+        ("Time zone", "Europe/Berlin"),
+        ("Days ahead", "14"),
+    ];
+    let calendar = Bind {
+        capability: "calendar",
+        capability_label: "Calendar",
+        provider: "ical/feeds",
+        fields,
+    };
+    house.bind(&calendar, &[("Feed addresses", FEED)]).await;
+    house
+        .says_plainly(
+            "calendar-feeds",
+            "Could not start this integration: this machine refused to run its code.",
+            &["private-sample-address", "/bin/false", "components"],
+        )
+        .await;
+
+    // The card says the same, and where to look: never that nothing is connected.
+    let want =
+        "Could not start this integration: this machine refused to run its code. See Settings.";
+    let mut scene = String::new();
+    for _ in 0..200 {
+        scene = house.scene().await;
+        if scene.contains(&json_text(want)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(scene.contains(&json_text(want)), "{scene}");
+    assert!(!scene.contains("No calendar is connected"), "{scene}");
+    assert!(!scene.contains("/bin/false") && !scene.contains("private-sample-address"));
 }

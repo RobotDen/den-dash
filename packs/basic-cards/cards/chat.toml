@@ -9,5 +9,6 @@ children = [
   { type = "text", style = "caption", when = "source.connected && has(assistant.greeting)", text = "{{ assistant.greeting }}" },
   { type = "chat", when = "source.connected", name = "{{ assistant.name }}", binding = "{{ source.binding }}" },
   { type = "text", style = "title", when = "!source.connected", text = "Assistant" },
-  { type = "text", style = "caption", when = "!source.connected", text = "No assistant is connected." },
+  { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No assistant is connected." },
+  { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
 ]
