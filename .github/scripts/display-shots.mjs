@@ -1,0 +1,36 @@
+// Screenshots of a display through Chrome's DevTools protocol, with a report of what overflows:
+// the page's scroll size, cards whose content doesn't fit, and touch targets under 48 px.
+// usage: node display-shots.mjs <base-url> <admin-cookie> <display> <outdir> <scene>...
+// Node 22 or newer (its built-in WebSocket); no packages.
+const [base, cookie, display, outdir, ...scenes] = process.argv.slice(2);
+import { writeFileSync } from "node:fs";
+const ver = await (await fetch("http://127.0.0.1:" + (process.env.CDP_PORT || "9333") + "/json/version")).json();
+const ws = new WebSocket(ver.webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener("open", r, { once: true }));
+let n = 0; const waiting = new Map();
+ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); } });
+const send = (method, params = {}, sessionId) => new Promise((r) => { const id = ++n; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params, sessionId })); });
+const { result: { targetId } } = await send("Target.createTarget", { url: "about:blank" });
+const { result: { sessionId } } = await send("Target.attachToTarget", { targetId, flatten: true });
+const s = (m, p) => send(m, p, sessionId);
+await s("Network.enable");
+const u = new URL(base);
+await s("Network.setCookie", { name: "dd_admin", value: cookie, domain: u.hostname, path: "/" });
+await s("Emulation.setDeviceMetricsOverride", { width: 1920, height: 860, deviceScaleFactor: 1, mobile: false });
+const report = {};
+for (const scene of scenes) {
+  await s("Page.navigate", { url: base + "/d/" + display + "?scene=" + scene });
+  await new Promise((r) => setTimeout(r, 5000));
+  const m = await s("Runtime.evaluate", { returnByValue: true, expression: "JSON.stringify({scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight, viewWidth: innerWidth, viewHeight: innerHeight, over: [...document.querySelectorAll('.card, [class*=card]')].filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).length, small: [...document.querySelectorAll('button, a, [role=button]')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.width < 48 || r.height < 48); }).length})" });
+  report[scene] = JSON.parse(m.result.result.value);
+  const shot = await s("Page.captureScreenshot", { format: "png" });
+  writeFileSync(outdir + "/" + display + "-" + scene + ".png", Buffer.from(shot.result.data, "base64"));
+}
+console.log(JSON.stringify(report));
+ws.close();
+// The board must fit its screen: nothing to scroll, no card whose content is cut off.
+const bad = Object.entries(report).filter(([, r]) => r.scrollWidth > r.viewWidth || r.scrollHeight > r.viewHeight || r.over > 0);
+if (bad.length) {
+  console.error("does not fit: " + JSON.stringify(Object.fromEntries(bad)));
+  process.exitCode = 1;
+}

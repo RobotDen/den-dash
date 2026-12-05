@@ -168,6 +168,34 @@ jobs:
           ' "$d/memory.json"
           kill "$browser" "$server"
 
+  # The day board template at its panel's size (1920x860), from the sample household: each scene is
+  # drawn by Chrome, must fit without scrolling or cut-off cards, and is kept as an artifact.
+  day-board:
+    name: day board at 1920x860
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - run: cargo build --locked
+      - run: bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/shots"
+        env:
+          CHROME: google-chrome
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: day-board-1920x860
+          path: ${{ runner.temp }}/shots/*.png
+          if-no-files-found: error
+
   cargo-deny:
     name: cargo deny
     runs-on: ubuntu-24.04

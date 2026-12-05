@@ -42,6 +42,7 @@ fn texts(v: &View) -> String {
             View::Stack { children, .. } => children.iter().for_each(|c| walk(c, out)),
             View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
             View::Image { src, .. } => out.push(format!("[img {src}]")),
+            View::Chime { key } => out.push(format!("[chime {key}]")),
             View::List { items } => items.iter().for_each(|c| walk(c, out)),
         }
     }
@@ -105,7 +106,18 @@ fn tasks_and_groceries_bind_to_a_list() {
         "tasks",
         json!({ "list": "chores", "title": "Chores" }),
     ));
-    assert_eq!(t, "Chores | Feed the cat | Thu 3 Dec | Water the plants");
+    // Each chore says who does it.
+    assert_eq!(
+        t,
+        "Chores | Feed the cat | juniper | Thu 3 Dec | Water the plants | pip"
+    );
+    // One person's chores only: a card per person.
+    let mine = texts(&on(
+        "tasks",
+        "tasks",
+        json!({ "list": "chores", "title": "Pip", "assignee": "pip" }),
+    ));
+    assert_eq!(mine, "Pip | Water the plants");
     // Every list, with its name, and done items left out.
     let all = texts(&on("tasks", "tasks", json!({})));
     assert!(all.contains("Groceries | Oats | Lemons | Chores"), "{all}");
@@ -197,6 +209,20 @@ fn timers() {
         "Timers | No timers are connected."
     );
     assert!(stale("timers", "timers", json!({})).contains("not updated since 17:30"));
+    // A timer that is done says so, with a chime keyed by the timer: the screen plays it when the key
+    // appears between two refreshes.
+    let mut done = sample("timers");
+    done["timers"][0]["state"] = json!("done");
+    let v = render(
+        "timers",
+        json!({}),
+        json!({ "timers": done, "source": connected() }),
+    );
+    assert!(
+        texts(&v).contains("Pasta | done | [chime timer:pasta]"),
+        "{}",
+        texts(&v)
+    );
 }
 
 #[test]

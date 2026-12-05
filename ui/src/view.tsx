@@ -18,6 +18,9 @@ export function ViewNode({ view }: { view: View }) {
       return <p class={`v-text v-${textStyle(view.style)}`}>{view.text}</p>;
     case "badge":
       return <span class={`v-badge v-${tone(view.tone)}`}>{view.text}</span>;
+    case "chime":
+      // Played by the screen when the key appears between two refreshes (chimesToPlay), not here.
+      return null;
     case "image":
       // Only the portal's own media route, whatever the server sent (the page's policy allows
       // nothing else either).
@@ -63,3 +66,55 @@ export function mediaPath(src: string): boolean {
  * `is_media_path`. */
 const MEDIA_PATH =
   /^\/media\/[a-z0-9][a-z0-9-]{0,63}\/[A-Za-z0-9_-]{1,100}(\?size=[a-z0-9_-]{1,32})?$/;
+
+/** The chime keys in a set of card views, in order. */
+export function chimeKeys(views: (View | null)[]): string[] {
+  const out: string[] = [];
+  const walk = (v: View) => {
+    if (v.type === "chime") out.push(v.key);
+    else if (v.type === "stack") v.children.forEach(walk);
+    else if (v.type === "list") v.items.forEach(walk);
+  };
+  views.forEach((v) => v && walk(v));
+  return out;
+}
+
+/**
+ * Which chimes to play after a refresh: the keys that weren't there the refresh before. Nothing on
+ * the first load (a timer that was already done, or one a provider reports as done while idle,
+ * stays quiet), and a key that went away (the timer started again) plays again when it comes back.
+ */
+export function chimesToPlay(before: Set<string> | null, now: string[]): string[] {
+  if (before === null) return [];
+  return [...new Set(now)].filter((k) => !before.has(k));
+}
+
+/**
+ * Play a short two-note tone, made with WebAudio, so there is no sound file to fetch. A browser that
+ * blocks sound until someone touches the page plays nothing: a kiosk needs sound allowed without a
+ * gesture (docs/displays.md).
+ */
+export function playChime(): void {
+  if (typeof window === "undefined") return;
+  const Ctx = window.AudioContext;
+  if (!Ctx) return;
+  try {
+    const ctx = new Ctx();
+    const now = ctx.currentTime;
+    [880, 660].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = freq;
+      const start = now + i * 0.35;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.3, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.3);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.32);
+    });
+    setTimeout(() => void ctx.close(), 1500);
+  } catch {
+    // No sound on this screen: the "done" badge still shows.
+  }
+}

@@ -17,6 +17,55 @@ checks all three.
   - Tokens for service actors: issued and revoked on **Settings → Agents and robots** (the core intents
     `tokens.issue` and `tokens.revoke`), shown once, stored hashed. A token can act for a person, and may then do only
     what both may do. Exports leave tokens out.
+- The day board template is made for a 1920x860 wall panel and fills it with nothing to scroll: the time and date,
+  the weather, the calendar, the chores with who does each, the timers, now playing and a picture; idle, the picture
+  show; from 21:00 to 06:00, a quiet clock with the timers. CI draws each scene at 1920x860 from the sample household,
+  fails if anything scrolls or is cut off, and keeps the screenshots.
+- A `chime` card widget: timers that are done show so, and a screen with sound chimes when one becomes done.
+- The to-do card says who does each item, and can show one person's items (`assignee`).
+- Walkthroughs for connecting Home Assistant, an iCal calendar, Immich and Music Assistant on the settings pages, from
+  a new install to the cards showing the service's data (`docs/integrations/`), linked from the landing page's next
+  steps and the install guide. A test follows each one through the real settings forms against a fake service with
+  invented data and takes its screenshot, so the steps and the forms can't drift apart.
+- The settings page says how each service binding is doing: *Working*, *Waiting for the first answer*, or *Not
+  working* with the reason (such as Home Assistant refusing the access token), which was only on the cards before.
+
+### Fixed
+
+- Immich can be bound on the settings page at an `http://` address on the house network. Its address was held to
+  the rule for internet feeds (https, public) and refused.
+- A bind form the settings page refuses keeps what was typed (secrets excepted), instead of coming back empty.
+- An address without `http://` is refused with what to write instead ("write the whole address, starting with
+  http://…") rather than "not a usable URL", and a `webcal://` calendar address is refused with "write https:// in
+  place of webcal://".
+
+## [0.1.0-beta.2] - 2026-12-04
+
+Fixes for installing on a Raspberry Pi and living with the result: a time zone for the household, a household you can
+edit after setup, a kiosk recipe, an admin path that keeps codes out of the journal, clearer pairing, and wasmtime
+36.0.24 for nine sandbox advisories.
+
+**Upgrading from 0.1.0-beta.1.**
+
+- **One-line install:** for a backup, stop the service and copy its data directory
+  (`sudo systemctl stop den-dash && sudo cp -a /var/lib/private/den-dash /root/den-dash-beta1`); 0.1.0-beta.1 has
+  no `den-dash-admin` to export with, and running `den-dash` as root on the service's data could leave files the
+  service can't write. Then run the installer again with `--version v0.1.0-beta.2`, and with the same `--listen` you used
+  if any (without it the service goes back to `127.0.0.1:8080`). It starts the service again on the new version,
+  keeps the data and adds `den-dash-admin`
+  (`/usr/local/sbin`): get admin codes and exports with `sudo den-dash-admin code` and
+  `sudo den-dash-admin export FILE` from now on.
+- **Container image:** export first (`docker exec den-dash /usr/local/bin/den-dash export --to /data/den-dash-beta1.db`,
+  which lands in the volume), then run the `0.1.0-beta.2` image on the same volume.
+- **Helm chart:** export the same way with `kubectl exec`, then upgrade to the `0.1.0-beta.2` chart; the volume keeps the
+  data.
+
+The database is brought up to date in place when the new version starts. Clocks and dates now follow the household's
+time zone, which is the machine's until you choose one under **Settings → Time zone**: set it if the machine runs on
+UTC.
+
+### Added
+
 - The household has a time zone (**Settings → Time zone**, an IANA name like `Europe/Lisbon`). Until one is chosen it
   is the machine's (`TZ`, `/etc/localtime`, `/etc/timezone`), else UTC, and Settings says which. Clocks, dates, the
   date-showing cards and scene time rules use it, and iCal and Immich bindings whose own time zone is empty do too.

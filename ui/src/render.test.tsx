@@ -3,7 +3,7 @@ import { renderToString } from "preact-render-to-string";
 import { Display, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
 import type { DisplayInfo, Scene, View } from "./types";
-import { ViewNode, mediaPath } from "./view";
+import { ViewNode, chimeKeys, chimesToPlay, mediaPath } from "./view";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
@@ -326,5 +326,38 @@ describe("image", () => {
     }
     expect(mediaPath("/media/music/kitchen-speaker")).toBe(true);
     expect(mediaPath("/media/immich-1/a_B-9?size=thumbnail")).toBe(true);
+  });
+});
+
+describe("chime", () => {
+  const timers = (keys: string[]): View => ({
+    type: "list",
+    items: keys.map((key) => ({ type: "stack", direction: "row", children: [{ type: "chime", key }] })),
+  });
+
+  it("draws nothing, and its keys are found in the views", () => {
+    expect(html({ type: "chime", key: "timer:pasta" })).toBe("");
+    expect(chimeKeys([timers(["timer:pasta", "timer:bread"]), null])).toEqual(["timer:pasta", "timer:bread"]);
+  });
+
+  it("plays when a key appears between refreshes, never on the first load", () => {
+    // First load: a timer already done (or one a provider reports as done while idle) is quiet.
+    expect(chimesToPlay(null, ["timer:pasta"])).toEqual([]);
+    // The same again: quiet.
+    expect(chimesToPlay(new Set(["timer:pasta"]), ["timer:pasta"])).toEqual([]);
+    // Another timer finishes: it plays.
+    expect(chimesToPlay(new Set(["timer:pasta"]), ["timer:pasta", "timer:bread"])).toEqual(["timer:bread"]);
+  });
+
+  it("plays again on the next cycle of the same timer", () => {
+    // Done, then started again (no chime key while it runs), then done again: plays twice.
+    let before: Set<string> | null = new Set<string>();
+    const cycle = [["timer:pasta"], [], ["timer:pasta"]];
+    const played = cycle.map((keys) => {
+      const p = chimesToPlay(before, keys);
+      before = new Set(keys);
+      return p;
+    });
+    expect(played).toEqual([["timer:pasta"], [], ["timer:pasta"]]);
   });
 });
