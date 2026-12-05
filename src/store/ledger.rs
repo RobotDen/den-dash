@@ -211,6 +211,11 @@ impl Store {
         let now = now_unix();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        // Once: a second undo of the same completion (two taps that crossed) logs nothing more.
+        if undone(&tx, event)? {
+            tx.commit()?;
+            return Ok(0);
+        }
         log_event(
             &tx,
             by,

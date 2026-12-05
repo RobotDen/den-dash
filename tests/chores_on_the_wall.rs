@@ -391,11 +391,27 @@ async fn an_undo_in_the_window_reopens_the_chore_and_withdraws_its_waiting_coins
         1
     );
     let id = waiting_coins(&st)[0].id.clone();
+    let binding = serde_json::from_str::<Value>(&done.body).unwrap()["undo"]["binding"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let seq = st
+        .store
+        .recent_completion("display:kitchen-panel", &binding, "chores", "c1", 10)
+        .unwrap()
+        .expect("the tick is in the log");
 
     let r = screen_json(&app, uri, &device, undo_of(&done)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let v: Value = serde_json::from_str(&r.body).unwrap();
     assert_eq!(v["withdrawn"], 1);
+    // Two undos that crossed: the second records nothing more.
+    assert_eq!(
+        st.store
+            .undo_completion(seq, "display:kitchen-panel")
+            .unwrap(),
+        0
+    );
     assert!(v.get("undo").is_none(), "an undo offers no undo");
     let asked: Vec<_> = rec.0.lock().unwrap().iter().map(|d| d.0.clone()).collect();
     assert_eq!(asked, ["tasks.complete_item", "tasks.reopen_item"]);
