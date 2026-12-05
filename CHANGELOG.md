@@ -7,6 +7,25 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.3] - 2026-12-05
+
+The kitchen day board made for a 1920x860 wall panel, the agent surface (an MCP server and tokens for agents and
+robots), the ledger, step-by-step walkthroughs for connecting services, and an installer that restarts the service
+when it upgrades it.
+
+**Upgrading from 0.1.0-beta.2.** Take an export first: `sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere ([operations](docs/operations.md)).
+
+- **One-line install:** run the installer again with `--version v0.1.0-beta.3`, and with the same `--listen` you used if
+  any (without it the service goes back to `127.0.0.1:8080`). This installer restarts a running service on the new
+  version; the 0.1.0-beta.2 installer and earlier only started a stopped one, so after those a manual
+  `sudo systemctl restart den-dash` was needed.
+- **Container image or Helm chart:** move to the `0.1.0-beta.3` image or chart; the volume keeps the data.
+
+The database goes from schema 6 to 8 when the new version starts (the ledger, then the agent tokens); CI upgrades a used
+0.1.0-beta.2 install, and 0.1.0-beta.1 and 0.1.0-alpha.1 ones, on every pull request. Agent tokens are new and do
+nothing until an admin issues one on **Settings → Agents and robots**: an upgraded install exposes no new way in.
+
 ### Added
 
 - The agent surface (docs/mcp.md): an MCP server at `/mcp` (streamable HTTP, JSON answers) through which agents and
