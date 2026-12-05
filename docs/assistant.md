@@ -34,7 +34,7 @@ runs no model itself. It passes the conversation to an assistant on the house ne
 
    Asking is everyday and can't be made sensitive: a conversation can't wait for an adult.
 2. Den Dash sends the turn to the assistant over the OpenAI-compatible chat completions API, streamed. The request
-   carries:
+   carries (and this is all the assistant learns about the house from Den Dash):
    - a first message saying who the assistant is talking with (the display and its place, and who may be standing
      there), followed by the persona;
    - at most 20 earlier turns, each up to 2000 characters;
@@ -44,8 +44,13 @@ runs no model itself. It passes the conversation to an assistant on the house ne
 3. The reply streams back to the screen as server-sent events (`delta`, then `done`, or `error`).
 4. **Actions.** The assistant reaches Den Dash's MCP server with its own token while it answers. So its grants apply,
    and anything sensitive (deletions; later locks, doors, money, messages outside the house) is only *proposed*. The
-   proposals its service actor made during the turn come back as `proposed` events. The card shows them as waiting for
-   an adult, who confirms or declines on **Settings → Intents**. The display never confirms anything.
+   card shows `proposed` events (the action, never its parameters) as waiting for an adult, who confirms or declines on
+   **Settings → Intents**. The display never confirms anything.
+   - **Which proposals:** those the service actor named in the binding made while this turn ran. The assistant uses one
+     token for every conversation, so this can include another conversation's.
+   - **Only what the display's audience may see** (D37): a proposal on a binding the audience can't see is left out.
+     One without a binding (a ledger posting) shows only on a display whose audience is adults alone.
+   - **Nothing** if the binding's service actor isn't a person with role `service`.
 
 **Nothing of the conversation is kept by Den Dash.** The screen holds it, and forgets it after five quiet minutes, since
 many people use a shared screen. The event log records `assistant.asked`, then `assistant.replied` or

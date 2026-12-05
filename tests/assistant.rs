@@ -216,7 +216,11 @@ async fn the_sample_assistant_answers_a_paired_screen() {
 
 /// A mock Hermes: one HTTP/1.1 request in (recorded), and while it answers, a proposal through Den
 /// Dash's MCP server with the agent's token, as Hermes's MCP client would make it.
-async fn mock_hermes(app: Router, seen: Arc<Mutex<Option<(String, Value)>>>) -> u16 {
+async fn mock_hermes(
+    app: Router,
+    seen: Arc<Mutex<Option<(String, Value)>>>,
+    side: Option<Arc<AppState>>,
+) -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -247,18 +251,41 @@ async fn mock_hermes(app: Router, seen: Arc<Mutex<Option<(String, Value)>>>) -> 
             }
         };
         *seen.lock().unwrap() = Some((head, body));
-        // Hermes acts through Den Dash's MCP server, with its own token.
-        let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "tasks_remove_item", "arguments": { "list": "groceries", "item": "milk" } } });
+        // Hermes acts through Den Dash's MCP server, with its own token: once on the household's
+        // tasks, and once on a list only adults and agents may see, which this panel must not show.
+        let mcp = |args: Value| {
+            let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "tasks_remove_item", "arguments": args } });
+            Request::post("/mcp")
+                .header(header::HOST, "den.example")
+                .header(header::AUTHORIZATION, format!("Bearer {AGENT_TOKEN}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(call.to_string()))
+                .unwrap()
+        };
         let res = app
-            .oneshot(
-                Request::post("/mcp")
-                    .header(header::HOST, "den.example")
-                    .header(header::AUTHORIZATION, format!("Bearer {AGENT_TOKEN}"))
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(call.to_string()))
-                    .unwrap(),
-            )
+            .clone()
+            .oneshot(mcp(
+                json!({ "list": "groceries", "item": "milk", "binding": "adult-tasks" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        // Someone else's proposal while the turn runs (an adult on their own device).
+        if let Some(st) = side {
+            st.store
+                .add_proposal(
+                    "rowans",
+                    "tasks.remove_item",
+                    Some("sample-tasks"),
+                    &serde_json::Map::new(),
+                    "person:rowan (token r1)",
+                    900,
+                )
+                .unwrap();
+        }
+        let res = app
+            .oneshot(mcp(json!({ "list": "groceries", "item": "milk" })))
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
@@ -303,8 +330,32 @@ async fn hermes_gets_the_turn_proposes_through_mcp_and_streams_its_reply() {
         )
         .unwrap();
 
+    // A second tasks binding only adults and agents may see: the kitchen panel shows to children
+    // and guests too.
+    st.store
+        .save_binding(
+            &Binding {
+                id: "adult-tasks".into(),
+                capability: Capability::Tasks,
+                provider: "sample-data/household".into(),
+                label: "Adults' tasks".into(),
+                settings: Default::default(),
+                is_default: false,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    st.store
+        .set_binding_audience(
+            "adult-tasks",
+            Some(&[fixture::Role::Adult, fixture::Role::Service]),
+            "test",
+        )
+        .unwrap();
+
     let seen = Arc::new(Mutex::new(None));
-    let port = mock_hermes(app.clone(), seen.clone()).await;
+    let port = mock_hermes(app.clone(), seen.clone(), None).await;
     st.store
         .save_binding(
             &Binding {
@@ -376,10 +427,17 @@ async fn hermes_gets_the_turn_proposes_through_mcp_and_streams_its_reply() {
         .filter(|(e, _)| e == "proposed")
         .map(|(_, d)| d)
         .collect();
+    // Only the one on a binding the panel's audience may see; never its parameters.
     assert_eq!(proposed.len(), 1, "{}", r.body);
     assert_eq!(proposed[0]["intent"], "tasks.remove_item");
     assert_ne!(proposed[0]["id"], "older");
+    assert!(proposed[0].get("params").is_none(), "{}", proposed[0]);
     assert!(proposed[0]["message"].as_str().unwrap().contains("adult"));
+    assert_eq!(
+        st.store.waiting_proposals().unwrap().len(),
+        3,
+        "older, and the agent's two"
+    );
     let ev = actions(&st);
     assert!(
         ev.iter()
@@ -503,4 +561,64 @@ async fn a_conversation_gets_the_refusals_a_display_action_gets() {
     let r = ask(&app, &device, json!({ "message": "hi" })).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert!(r.body.contains("not shown"));
+}
+
+#[tokio::test]
+async fn the_agent_setting_must_name_a_service_actor() {
+    let (st, app) = household();
+    let device = kitchen_screen(&app).await;
+    st.store
+        .set_grants("person:house-helper", &["tasks.*".to_string()], "test")
+        .unwrap();
+    st.store
+        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+        .unwrap();
+    st.store
+        .save_binding(
+            &Binding {
+                id: "adult-tasks".into(),
+                capability: Capability::Tasks,
+                provider: "sample-data/household".into(),
+                label: "Adults' tasks".into(),
+                settings: Default::default(),
+                is_default: false,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    let port = mock_hermes(app.clone(), Arc::new(Mutex::new(None)), Some(st.clone())).await;
+    // The admin typed an adult's id as the service actor: Rowan's own proposals must not show.
+    st.store
+        .save_binding(
+            &Binding {
+                id: "assistant-hermes".into(),
+                capability: Capability::Assistant,
+                provider: "hermes/assistant".into(),
+                label: "Hermes".into(),
+                settings: serde_json::from_value(json!({
+                    "address": format!("http://hermes.example:{port}"),
+                    "agent": "rowan",
+                }))
+                .unwrap(),
+                is_default: true,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    let r = ask(&app, &device, json!({ "message": "hello" })).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        r.events().iter().all(|(e, _)| e != "proposed"),
+        "{}",
+        r.body
+    );
+    assert!(
+        st.store
+            .waiting_proposals()
+            .unwrap()
+            .iter()
+            .any(|p| p.id == "rowans")
+    );
 }

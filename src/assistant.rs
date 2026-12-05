@@ -24,7 +24,7 @@ use crate::store::{Proposal, Store};
 use crate::web::{AppError, AppState};
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::extract::{Json, Path, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -89,7 +89,7 @@ async fn ask(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(body): Json<AskBody>,
+    raw: Bytes,
 ) -> Result<Response, AppError> {
     if !crate::settings::same_origin(&headers) {
         return Ok(json_error(
@@ -122,6 +122,13 @@ async fn ask(
             "this display is in safe mode: unlock it with its PIN first",
         );
     }
+    // Read only once the request may be made at all.
+    let Ok(body) = serde_json::from_slice::<AskBody>(&raw) else {
+        return deny(
+            StatusCode::BAD_REQUEST,
+            "send {\"message\", \"history\"?, \"binding\"?} as JSON",
+        );
+    };
     if !intent::allowed(&st.store, &actor, ASK)? {
         return deny(StatusCode::FORBIDDEN, "not granted");
     }
@@ -144,7 +151,11 @@ async fn ask(
     }
     if body.history.len() > MAX_HISTORY
         || body.history.iter().any(|t| {
-            !matches!(t.role.as_str(), "user" | "assistant") || t.text.chars().count() > MAX_TURN
+            !matches!(t.role.as_str(), "user" | "assistant")
+                || t.text.chars().count() > MAX_TURN
+                || t.text
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t')
         })
     {
         return deny(
@@ -202,6 +213,7 @@ async fn ask(
     let (tx, rx) = mpsc::channel::<Bytes>(64);
     let turn = Turning {
         st: st.clone(),
+        view: d,
         display: id,
         binding: b,
         source,
@@ -237,6 +249,8 @@ struct Context {
 /// One turn, carried out after the response has started.
 struct Turning {
     st: Arc<AppState>,
+    /// The display, for what its audience may see.
+    view: crate::store::DisplayView,
     display: String,
     binding: Binding,
     source: IntegrationSource,
@@ -264,7 +278,6 @@ impl Turning {
                             &json!({
                                 "id": p.id,
                                 "intent": p.intent,
-                                "params": p.params,
                                 "expires_at": p.expires_at,
                                 "message": "waiting for an adult to confirm or decline in Settings",
                             }),
@@ -291,17 +304,42 @@ impl Turning {
         }
     }
 
-    /// The proposals this binding's assistant made during the turn, by its service actor's token.
+    /// The proposals the assistant's service actor made while this turn ran (by its token: it may
+    /// include another conversation's), that this display's audience may see (D37): on a binding
+    /// the audience may see, or, for one without a binding (the ledger's), only on a display that
+    /// shows to adults alone. Nothing if the `agent` setting doesn't name a service actor.
     fn proposed(&self, store: &Store) -> Result<Vec<Proposal>, crate::store::StoreError> {
         let Some(agent) = setting(&self.binding, "agent") else {
             return Ok(Vec::new());
         };
+        if store.person(&agent)?.map(|p| p.role).as_deref() != Some("service") {
+            return Ok(Vec::new());
+        }
         let prefix = format!("person:{agent} (");
-        Ok(store
-            .waiting_proposals()?
-            .into_iter()
-            .filter(|p| !self.before.contains(&p.id) && p.proposed_by.starts_with(&prefix))
-            .collect())
+        let adults_only = !self.view.audience.see.is_empty()
+            && self
+                .view
+                .audience
+                .see
+                .iter()
+                .all(|r| *r == crate::fixture::Role::Adult);
+        let mut out = Vec::new();
+        for p in store.waiting_proposals()? {
+            if self.before.contains(&p.id) || !p.proposed_by.starts_with(&prefix) {
+                continue;
+            }
+            let shown = match &p.binding {
+                Some(id) => match store.binding(id)? {
+                    Some(b) => crate::web::audience_may_see(store, &self.view, &b)?,
+                    None => false,
+                },
+                None => adults_only,
+            };
+            if shown {
+                out.push(p);
+            }
+        }
+        Ok(out)
     }
 
     /// Stream the reply as `delta` events; the number of characters, or why it failed (a fixed
