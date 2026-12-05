@@ -70,6 +70,7 @@ GITLEAKS_BIN=$(command -v gitleaks) python3 -m unittest discover -s .github/scri
 python3 .github/scripts/secret_scan.py --gitleaks "$(command -v gitleaks)"   # secret scan, as CI runs it
 .githooks/pre-push </dev/null                                         # everything the push hook checks
 python3 .github/scripts/check_links.py                                # relative links and #anchors in the docs
+python3 .github/scripts/check_changelog.py                            # released CHANGELOG sections match their tags
 ```
 
 The secret-scan self-tests run a real gitleaks and are skipped when `GITLEAKS_BIN` is unset and gitleaks is not on
