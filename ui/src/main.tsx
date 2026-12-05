@@ -3,7 +3,15 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
 import { afterAnswer, afterTouch, ruleQuery, type RuleAnswer, type Ruled } from "./rules";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
-import { actNote, chimeKeys, chimesToPlay, playChime, undoOffer } from "./view";
+import {
+  actNote,
+  chimeKeys,
+  chimesToPlay,
+  missRefreshDue,
+  pictureMisses,
+  playChime,
+  undoOffer,
+} from "./view";
 import { ServerWatch, act, afterRefresh, backoff, probeServer, type WatchEvent } from "./server";
 import "./style.css";
 
@@ -88,6 +96,20 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     };
     serverNews.addEventListener("server", onNews);
     return () => serverNews.removeEventListener("server", onNews);
+  }, [refresh]);
+
+  // A picture couldn't be loaded: read the scene again now (the server leaves that picture out for
+  // a while), so the next one shows rather than a gap until the next refresh.
+  const lastMissRefresh = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const onMiss = () => {
+      const now = Date.now();
+      if (!missRefreshDue(lastMissRefresh.current, now)) return;
+      lastMissRefresh.current = now;
+      refresh();
+    };
+    pictureMisses.addEventListener("missed", onMiss);
+    return () => pictureMisses.removeEventListener("missed", onMiss);
   }, [refresh]);
 
   useEffect(() => {

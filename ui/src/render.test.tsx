@@ -3,7 +3,18 @@ import { renderToString } from "preact-render-to-string";
 import { Display, WaitingNotice, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer, View } from "./types";
-import { ViewNode, actNote, chimeKeys, chimesToPlay, mediaPath, undoOffer } from "./view";
+import {
+  MISS_REFRESH_MS,
+  MISS_RETRY_MS,
+  ViewNode,
+  actNote,
+  chimeKeys,
+  chimesToPlay,
+  mediaPath,
+  missRefreshDue,
+  retryDue,
+  undoOffer,
+} from "./view";
 import { EventSplitter, MAX_HISTORY, historyFor } from "./chat";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
 import { ServerWatch, UP_MS, act, afterRefresh, backoff, type Seen, type WatchEvent } from "./server";
@@ -661,5 +672,30 @@ describe("a refresh after the server comes back", () => {
     );
     expect(out).toContain("reconnecting");
     expect(out).not.toContain("not updated");
+  });
+});
+
+describe("a picture that can't be loaded", () => {
+  it("is drawn as a plain picture from the media route until it fails", () => {
+    const out = renderToString(
+      <ViewNode view={{ type: "image", src: "/media/family-photos/p-1", alt: "A photo", fit: "cover" }} />,
+    );
+    expect(out).toContain('src="/media/family-photos/p-1"');
+    expect(out).toContain("v-image v-cover");
+  });
+
+  it("makes the screen read its scene again, at most once every few seconds", () => {
+    expect(missRefreshDue(undefined, 1_000)).toBe(true);
+    expect(missRefreshDue(1_000, 1_000 + MISS_REFRESH_MS - 1)).toBe(false);
+    expect(missRefreshDue(1_000, 1_000 + MISS_REFRESH_MS)).toBe(true);
+  });
+});
+
+describe("a picture that failed to load", () => {
+  it("is tried again after a while, so a passing failure doesn't hide it for good", () => {
+    expect(retryDue(undefined, 5_000)).toBe(true);
+    expect(retryDue(5_000, 5_000 + MISS_RETRY_MS - 1)).toBe(false);
+    expect(retryDue(5_000, 5_000 + MISS_RETRY_MS)).toBe(true);
+    expect(MISS_RETRY_MS).toBeGreaterThan(5_000);
   });
 });
