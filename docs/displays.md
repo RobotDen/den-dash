@@ -42,7 +42,7 @@ in a dark room doesn't light it up. The day board's night scene is one.
 
 **Before anything is connected.** A card whose service nothing is bound to (no binding of its own and no default
 binding) stays off a paired screen, so a new board never shows a row of "No … is connected" boxes. On an install with
-nothing bound at all, the screen shows one card instead, in the largest space the missing cards leave: **Nearly ready**,
+nothing bound at all, the screen shows one card instead, in the largest space the missing cards left: **Nearly ready**,
 and that an adult connects things on **Settings**. The admin's preview still shows every card, each one with nothing
 connected marked "Only you see this", so you can see what to bind. A picture show is never left out: with nothing to
 show, it shows the time.
