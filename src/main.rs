@@ -291,6 +291,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                         continue;
                     }
                 };
+                // The household's zone, for components whose own time zone is left empty.
+                match den_dash::zone::household(&state.store) {
+                    Ok(z) => state.integrations.set_household_zone(&z.name),
+                    Err(e) => tracing::warn!("time zone: {e}"),
+                }
                 state.integrations.poll_due(&reg, &bindings);
             }
         });

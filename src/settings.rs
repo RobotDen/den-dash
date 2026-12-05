@@ -41,6 +41,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/admin", get(admin_page).post(admin_enter))
         .route("/admin/sign-out", post(admin_sign_out))
         .route("/settings", get(settings_page))
+        .route("/settings/time-zone", post(time_zone_submit))
         .route("/settings/bind", get(bind_form).post(bind_save))
         .route("/settings/bindings/{id}/default", post(binding_default))
         .route("/settings/bindings/{id}/delete", post(binding_delete))
@@ -247,12 +248,87 @@ async fn settings_page(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     guard!(st, headers, false);
+    Ok(Html(settings_html(&st, None)?).into_response())
+}
+
+/// The household's time zone: the one in use, where it came from, and a form to change it.
+fn time_zone_section(st: &AppState, error: Option<&str>) -> Result<String, StoreError> {
+    let zone = crate::zone::household(&st.store)?;
+    let source = match zone.source {
+        crate::zone::Source::Setting => "chosen here".to_string(),
+        crate::zone::Source::System => "this machine's".to_string(),
+        crate::zone::Source::Fallback => {
+            "Den Dash couldn't tell this machine's time zone, so it uses UTC until you choose one"
+                .to_string()
+        }
+    };
+    let mut out = format!(
+        "<h2>Time zone</h2><p>Clocks, dates and scene times use <strong>{}</strong> <span class=\"muted\">({})</span>.</p>",
+        esc(&zone.name),
+        esc(&source)
+    );
+    if let Some(e) = error {
+        let _ = write!(out, "<p class=\"error\">{}</p>", esc(e));
+    }
+    out.push_str(
+        "<form method=\"post\" action=\"/settings/time-zone\"><label>Time zone \
+         <input name=\"time_zone\" list=\"time-zones\" autocomplete=\"off\" placeholder=\"Europe/Lisbon\" maxlength=\"64\"></label> \
+         <button type=\"submit\">Use it</button>",
+    );
+    if zone.source == crate::zone::Source::Setting {
+        out.push_str(
+            " <button type=\"submit\" name=\"system\" value=\"1\">Use this machine's</button>",
+        );
+    }
+    out.push_str("<datalist id=\"time-zones\">");
+    for n in crate::zone::names() {
+        let _ = write!(out, "<option value=\"{}\">", esc(&n));
+    }
+    out.push_str("</datalist></form>");
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct TimeZoneForm {
+    #[serde(default)]
+    time_zone: String,
+    #[serde(default)]
+    system: Option<String>,
+}
+
+/// Choose the household's time zone, or go back to the machine's.
+async fn time_zone_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<TimeZoneForm>,
+) -> Result<Response, AppError> {
+    guard!(st, headers, true);
+    if form.system.is_some() {
+        st.store.set_time_zone(None, ACTOR)?;
+        return Ok(Redirect::to("/settings").into_response());
+    }
+    let name = form.time_zone.trim();
+    match crate::zone::lookup(name) {
+        Ok(_) => {
+            st.store.set_time_zone(Some(name), ACTOR)?;
+            Ok(Redirect::to("/settings").into_response())
+        }
+        Err(e) => {
+            Ok((StatusCode::BAD_REQUEST, Html(settings_html(&st, Some(&e))?)).into_response())
+        }
+    }
+}
+
+fn settings_html(st: &AppState, time_zone_error: Option<&str>) -> Result<String, StoreError> {
     let reg = st.registry()?;
     let bindings = st.store.bindings()?;
     let mut body = String::from(
         "<h1>Settings</h1><p><a href=\"/settings/displays\">Displays: pair screens, PINs, new displays from templates</a></p><p><a href=\"/settings/household\">Household: people, places and lists</a></p><p><a href=\"/settings/intents\">Intents: proposals, grants and sensitivity</a></p>\
-         <form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>\
-         <h2>Capabilities</h2><p class=\"muted\">A card asks for a capability, such as a calendar. \
+         <form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>",
+    );
+    body.push_str(&time_zone_section(st, time_zone_error)?);
+    body.push_str(
+        "<h2>Capabilities</h2><p class=\"muted\">A card asks for a capability, such as a calendar. \
          Bind each capability to a provider here; a card uses the default binding unless its \
          settings name another.</p>",
     );
@@ -332,7 +408,7 @@ async fn settings_page(
             body.push_str("</select></label> <button>Next</button></form>");
         }
     }
-    Ok(Html(page(&reg, "Settings", &body)).into_response())
+    Ok(page(&reg, "Settings", &body))
 }
 
 #[derive(Deserialize)]

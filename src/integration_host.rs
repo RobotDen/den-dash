@@ -272,6 +272,9 @@ pub struct Integrations {
     socket_timing: crate::integration_socket::Timing,
     /// Held connections, by [`socket_key`]: bindings with the same provider and settings share one.
     sockets: Mutex<HashMap<String, Held>>,
+    /// The household's time zone ([`crate::zone`]): what a component's empty `time_zone` setting
+    /// means.
+    zone: Mutex<String>,
 }
 
 struct Held {
@@ -294,6 +297,7 @@ impl Integrations {
             resolver: Arc::new(egress::SystemResolver),
             socket_timing: Default::default(),
             sockets: Mutex::default(),
+            zone: Mutex::new("UTC".into()),
         }
     }
 
@@ -312,10 +316,21 @@ impl Integrations {
             resolver: Arc::new(egress::SystemResolver),
             socket_timing: Default::default(),
             sockets: Mutex::default(),
+            zone: Mutex::new("UTC".into()),
         })
     }
 
     /// Resolve connection addresses with `resolver` (tests point names at a local server).
+    /// Say what the household's time zone is (an IANA name). A binding whose integration has a
+    /// `time_zone` setting the admin left empty is handed this one.
+    pub fn set_household_zone(&self, name: &str) {
+        *self.zone.lock().unwrap_or_else(|p| p.into_inner()) = name.to_string();
+    }
+
+    fn household_zone(&self) -> String {
+        self.zone.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
     pub fn with_resolver(mut self, resolver: Arc<dyn Resolve>) -> Self {
         self.resolver = resolver;
         self
@@ -561,7 +576,7 @@ impl Integrations {
             }
         }
         let runtime = self.runtime.clone().ok_or("integrations are not running")?;
-        let visible = visible_settings(entry, b);
+        let visible = visible_settings(entry, b, &self.household_zone());
         let mut state = state;
         let (mut data, mut new_state, mut error) = (None, None, None);
         // The component may ask for more under a local_url address (paths it only knows once it
@@ -768,7 +783,7 @@ impl Integrations {
                         &b.provider,
                         entry.provides.clone(),
                         &b.settings,
-                        visible_settings(entry, b),
+                        visible_settings(entry, b, &self.household_zone()),
                         self.resolver.clone(),
                         self.socket_timing,
                     )),
@@ -858,7 +873,7 @@ fn interpret(text: &str, cap: Capability) -> (Option<Data>, Option<Value>, Optio
 }
 
 /// The settings a component sees: everything but secrets, plus the secrets it is allowed.
-fn visible_settings(entry: &IntegrationEntry, b: &Binding) -> Value {
+fn visible_settings(entry: &IntegrationEntry, b: &Binding, zone: &str) -> Value {
     let secret = |k: &str| {
         b.secret_keys.iter().any(|s| s == k)
             || entry
@@ -866,13 +881,25 @@ fn visible_settings(entry: &IntegrationEntry, b: &Binding) -> Value {
                 .iter()
                 .any(|f| f.key == k && f.kind == SettingKind::Secret)
     };
-    Value::Object(
-        b.settings
-            .iter()
-            .filter(|(k, _)| !secret(k) || entry.expose_secrets.contains(k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
-    )
+    let mut visible: serde_json::Map<String, Value> = b
+        .settings
+        .iter()
+        .filter(|(k, _)| !secret(k) || entry.expose_secrets.contains(k))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    // A time zone the admin left empty is the household's.
+    let declares_zone = entry
+        .settings
+        .iter()
+        .any(|f| f.key == "time_zone" && f.kind == SettingKind::Text);
+    let empty = visible
+        .get("time_zone")
+        .and_then(Value::as_str)
+        .is_none_or(|v| v.trim().is_empty());
+    if declares_zone && empty {
+        visible.insert("time_zone".into(), zone.into());
+    }
+    Value::Object(visible)
 }
 
 /// The headers the host adds for a binding's integration (its `auth`), for other host-side
@@ -1032,5 +1059,47 @@ mod tests {
         let (_, s, e) = interpret(&big, Capability::Calendar);
         assert!(s.is_none() && e.unwrap().contains("too large"));
         assert!(interpret("nope", Capability::Calendar).2.is_some());
+    }
+
+    #[test]
+    fn an_empty_component_time_zone_is_the_household_s() {
+        let reg = Registry::builtin_only();
+        let entry = &reg.integration("ical/feeds").unwrap().entry;
+        let b = |zone: Option<&str>| Binding {
+            id: "family".into(),
+            capability: Capability::Calendar,
+            provider: "ical/feeds".into(),
+            label: "Family".into(),
+            settings: zone
+                .map(|z| {
+                    let mut m = serde_json::Map::new();
+                    m.insert("time_zone".into(), z.into());
+                    m
+                })
+                .unwrap_or_default(),
+            is_default: true,
+            secret_keys: vec![],
+        };
+        for empty in [None, Some(""), Some("  ")] {
+            assert_eq!(
+                visible_settings(entry, &b(empty), "Pacific/Auckland")["time_zone"],
+                "Pacific/Auckland",
+                "{empty:?}"
+            );
+        }
+        // One the admin chose for this calendar stays.
+        assert_eq!(
+            visible_settings(entry, &b(Some("Asia/Kolkata")), "Pacific/Auckland")["time_zone"],
+            "Asia/Kolkata"
+        );
+        // An integration without a time_zone setting gets none.
+        let feed = &reg.integration("json-feed/public").unwrap().entry;
+        let mut fb = b(None);
+        fb.provider = "json-feed/public".into();
+        assert!(
+            visible_settings(feed, &fb, "Pacific/Auckland")
+                .get("time_zone")
+                .is_none()
+        );
     }
 }

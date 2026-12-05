@@ -150,7 +150,7 @@ pub enum Back {
 }
 
 /// What a scene rule may read: seconds since the screen was last touched, the scene showing, and
-/// the screen's local time (hour 0 to 23, minute, weekday 0 = Sunday to 6).
+/// the household's local time (hour 0 to 23, minute, weekday 0 = Sunday to 6).
 pub const RULE_VARIABLES: &[&str] = &["idle_seconds", "scene", "hour", "minute", "weekday"];
 /// The most rules one display may have.
 pub const MAX_RULES: usize = 16;

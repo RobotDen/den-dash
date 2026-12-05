@@ -541,6 +541,40 @@ impl Store {
             .optional()?)
     }
 
+    /// The household's time zone as the admin chose it (an IANA name), if they have; see
+    /// [`crate::zone::household`] for the zone in use.
+    pub fn time_zone(&self) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT value FROM meta WHERE key = 'time_zone'", [], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Choose the household's time zone (already checked by the caller), or go back to the
+    /// machine's with `None`.
+    pub fn set_time_zone(&self, name: Option<&str>, actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        match name {
+            Some(n) => tx.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('time_zone', ?1)",
+                [n],
+            )?,
+            None => tx.execute("DELETE FROM meta WHERE key = 'time_zone'", [])?,
+        };
+        log_event(
+            &tx,
+            actor,
+            "household.time_zone_set",
+            "household",
+            &serde_json::json!({ "time_zone": name }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn people(&self) -> Result<Vec<PersonRow>> {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT id, name, role, kind FROM people ORDER BY rowid")?;

@@ -42,7 +42,7 @@ cards = [
 ]
 
 # Scene rules are data (D34), checked in order. At night, the quiet clock until morning. The hour is
-# the screen's own clock: set the kiosk's time zone to the household's.
+# the household's (Settings, Time zone), whatever the screen's own clock says.
 [[rules]]
 when = "hour >= 21 || hour < 6"
 show = "night"
