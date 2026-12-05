@@ -610,3 +610,34 @@ async fn an_agent_may_propose_a_ledger_posting_and_never_make_one() {
     assert_eq!(held["structuredContent"]["status"], "proposed", "{held}");
     assert!(st.store.balances().unwrap().is_empty(), "nothing posted");
 }
+
+#[tokio::test]
+async fn an_agent_cant_post_an_amount_outside_the_ledger_s_range() {
+    let (app, st, _) = app();
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["ledger.post".to_string()], "test")
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=x").await;
+    // i64::MIN.abs() overflows: the server's own check holds whatever the schema says.
+    for amount in [i64::MIN, i64::MAX, 1_000_001, 0] {
+        let r = call(
+            &app,
+            &token,
+            "ledger_post",
+            json!({ "person": "pip", "unit": "ledger/coins", "amount": amount, "memo": "x" }),
+        )
+        .await;
+        assert_eq!(r["structuredContent"]["status"], "denied", "{amount}: {r}");
+    }
+    // In range: proposed, never posted (the agent isn't an adult).
+    let r = call(
+        &app,
+        &token,
+        "ledger_post",
+        json!({ "person": "pip", "unit": "ledger/coins", "amount": 3, "memo": "x" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "proposed", "{r}");
+    assert!(st.store.postings(10).unwrap().is_empty());
+}
