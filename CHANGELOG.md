@@ -29,6 +29,14 @@ checks all three.
   - Tokens for service actors: issued and revoked on **Settings → Agents and robots** (the core intents
     `tokens.issue` and `tokens.revoke`), shown once, stored hashed. A token can act for a person, and may then do only
     what both may do. Exports leave tokens out.
+- The ledger (D16, docs/ledger.md): accounts per person, units from packs (coins, points, minutes), and rule tables that
+  propose postings when logged events match, held for an adult's approval like any sensitive intent. Postings are
+  append-only, and an export carries them. The built-in Chore coins pack earns a chore's assignee 5 coins when it is
+  ticked off, with a Balances card (on the sample kitchen panel's new Chores scene) and a report at `/ledger`.
+  `ledger.post` is a sensitive intent in the named-intent registry. Schema version 7.
+- The upgrade drill runs from every published build: 0.1.0-alpha.1, 0.1.0-beta.1 and 0.1.0-beta.2. From a build that
+  pairs screens, it first uses the install through its own pages (pairs a screen, sets a PIN, binds a service with a
+  secret) and checks that those survive the upgrade and are left out of an export.
 - The day board template is made for a 1920x860 wall panel and fills it with nothing to scroll: the time and date,
   the weather, the calendar, the chores with who does each, the timers, now playing and a picture; idle, the picture
   show; from 21:00 to 06:00, a quiet clock with the timers. CI draws each scene at 1920x860 from the sample household,
@@ -44,12 +52,19 @@ checks all three.
 
 ### Fixed
 
+- Installing again over a running service restarts it, so an upgrade or a new `--listen` takes effect at once. Before,
+  the service kept running the replaced binary and the old settings until it was restarted (the 0.1.0-beta.2 upgrade
+  notes assumed it had been stopped first). CI installs over the running service and checks the new binary runs.
 - Immich can be bound on the settings page at an `http://` address on the house network. Its address was held to
   the rule for internet feeds (https, public) and refused.
 - A bind form the settings page refuses keeps what was typed (secrets excepted), instead of coming back empty.
 - An address without `http://` is refused with what to write instead ("write the whole address, starting with
   http://…") rather than "not a usable URL", and a `webcal://` calendar address is refused with "write https:// in
   place of webcal://".
+
+### Changed
+
+- Intents that are carried out or fail are logged with their id and number parameters (no free text), for ledger rules.
 
 ## [0.1.0-beta.2] - 2026-12-04
 
@@ -63,8 +78,9 @@ edit after setup, a kiosk recipe, an admin path that keeps codes out of the jour
   (`sudo systemctl stop den-dash && sudo cp -a /var/lib/private/den-dash /root/den-dash-beta1`); 0.1.0-beta.1 has
   no `den-dash-admin` to export with, and running `den-dash` as root on the service's data could leave files the
   service can't write. Then run the installer again with `--version v0.1.0-beta.2`, and with the same `--listen` you used
-  if any (without it the service goes back to `127.0.0.1:8080`). It starts the service again on the new version,
-  keeps the data and adds `den-dash-admin`
+  if any (without it the service goes back to `127.0.0.1:8080`). It starts the stopped service again on the new
+  version (0.1.0-beta.2's installer doesn't restart a running one: if you skipped the backup and the service was
+  running, run `sudo systemctl restart den-dash` afterwards), keeps the data and adds `den-dash-admin`
   (`/usr/local/sbin`): get admin codes and exports with `sudo den-dash-admin code` and
   `sudo den-dash-admin export FILE` from now on.
 - **Container image:** export first (`docker exec den-dash /usr/local/bin/den-dash export --to /data/den-dash-beta1.db`,

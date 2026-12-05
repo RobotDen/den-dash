@@ -11,6 +11,7 @@
 pub mod display;
 pub mod install;
 pub mod integration;
+pub mod ledger;
 pub mod theme;
 pub mod view;
 
@@ -51,6 +52,9 @@ pub struct Manifest {
     /// Display templates (D36).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub displays: Vec<display::DisplayEntry>,
+    /// Ledger units and rule tables (D16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger: Option<ledger::LedgerEntry>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -83,6 +87,8 @@ pub enum DataSource {
     /// A capability (D14): the card asks for "a calendar", and an admin's binding decides whose.
     /// The template reads it under the capability's id, and `source` says where it came from.
     Capability(crate::capability::Capability),
+    /// `ledger`: the household's balances and recent postings (D16).
+    Ledger,
 }
 
 impl TryFrom<String> for DataSource {
@@ -91,11 +97,12 @@ impl TryFrom<String> for DataSource {
         match s.as_str() {
             "time" => Ok(DataSource::Time),
             "list" => Ok(DataSource::List),
+            "ledger" => Ok(DataSource::Ledger),
             other => crate::capability::Capability::from_id(other)
                 .map(DataSource::Capability)
                 .ok_or_else(|| {
                     format!(
-                        "unknown data {other:?}: time, list or a capability ({})",
+                        "unknown data {other:?}: time, list, ledger or a capability ({})",
                         crate::capability::Capability::ALL
                             .iter()
                             .map(|c| c.id())
@@ -112,6 +119,7 @@ impl From<DataSource> for String {
         match d {
             DataSource::Time => "time".into(),
             DataSource::List => "list".into(),
+            DataSource::Ledger => "ledger".into(),
             DataSource::Capability(c) => c.id().into(),
         }
     }
@@ -156,9 +164,11 @@ impl Manifest {
             && self.cards.is_empty()
             && self.integrations.is_empty()
             && self.displays.is_empty()
+            && self.ledger.is_none()
         {
             return Err(
-                "a pack provides a theme, cards, integrations, display templates, or a mix".into(),
+                "a pack provides a theme, cards, integrations, display templates, ledger rules, or a mix"
+                    .into(),
             );
         }
         let mut display_ids = std::collections::HashSet::new();
@@ -285,6 +295,8 @@ pub struct Pack {
     pub integrations: BTreeMap<String, Integration>,
     /// Display templates (D36), by id.
     pub displays: BTreeMap<String, DisplayTemplateEntry>,
+    /// Ledger rules (D16), parsed.
+    pub ledger_rules: Vec<ledger::Rule>,
 }
 
 /// A loaded display template.
@@ -350,6 +362,10 @@ impl Pack {
                 },
             );
         }
+        let ledger_rules = match &manifest.ledger {
+            Some(l) => l.load()?,
+            None => Vec::new(),
+        };
         Ok(Self {
             manifest,
             source,
@@ -357,6 +373,7 @@ impl Pack {
             cards,
             integrations,
             displays,
+            ledger_rules,
         })
     }
 
@@ -419,6 +436,7 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
         ["den-pack.toml", "displays/picture-frame.toml"]
     ),
     builtin_pack!("immich", ["den-pack.toml"]),
+    builtin_pack!("ledger", ["den-pack.toml", "cards/balances.toml"]),
     builtin_pack!("json-feed", ["den-pack.toml"]),
     builtin_pack!("music-assistant", ["den-pack.toml"]),
     builtin_pack!("mqtt-status", ["den-pack.toml"]),
@@ -615,6 +633,37 @@ impl Registry {
         self.packs.get(pack)?.cards.get(card)
     }
 
+    /// Every ledger unit the packs declare: (`pack-id/unit-id`, its name).
+    pub fn ledger_units(&self) -> Vec<(String, String)> {
+        self.packs
+            .iter()
+            .flat_map(|(pid, p)| {
+                p.manifest
+                    .ledger
+                    .iter()
+                    .flat_map(|l| l.units.iter())
+                    .map(move |u| (format!("{pid}/{}", u.id), u.name.clone()))
+            })
+            .collect()
+    }
+
+    /// Every ledger rule the packs bring: (`pack-id/rule-id`, its unit as `pack-id/unit-id`, the
+    /// rule).
+    pub fn ledger_rules(&self) -> Vec<(String, String, &ledger::Rule)> {
+        self.packs
+            .iter()
+            .flat_map(|(pid, p)| {
+                p.ledger_rules.iter().map(move |r| {
+                    (
+                        format!("{pid}/{}", r.entry.id),
+                        format!("{pid}/{}", r.entry.unit),
+                        r,
+                    )
+                })
+            })
+            .collect()
+    }
+
     /// An integration by its provider id, `pack-id/integration-id`.
     pub fn integration(&self, provider: &str) -> Option<&Integration> {
         let (pack, id) = provider.split_once('/')?;
@@ -654,8 +703,10 @@ mod tests {
         assert_eq!(r.theme_id(), DEFAULT_THEME);
         assert!(r.theme().css().contains("--dd-background:"));
         for kind in crate::fixture::CARD_KINDS {
-            assert!(r.card(kind).is_some(), "basic-cards provides {kind}");
-            assert!(r.card(&format!("basic-cards/{kind}")).is_some());
+            assert!(r.card(kind).is_some(), "a built-in pack provides {kind}");
+            if !kind.contains('/') {
+                assert!(r.card(&format!("basic-cards/{kind}")).is_some());
+            }
         }
         // The first-party cards (milestone 1 step 9), and nothing that isn't there.
         for kind in [

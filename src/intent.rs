@@ -60,13 +60,26 @@ const CORE: &[(&str, &[(&str, &str)])] = &[
     ("tokens.revoke", &[("token", "id")]),
 ];
 
+/// Intents the core carries out itself (no provider, no binding): the ledger's (D16). Sensitive
+/// by default (D44: ledger postings and approvals), so a posting is proposed and lands when an
+/// adult confirms it. A negative amount takes away.
+const CORE_RUN: &[(&str, &[(&str, &str)])] = &[(
+    crate::ledger::POST,
+    &[
+        ("person", "id"),
+        ("unit", "id"),
+        ("amount", "integer"),
+        ("memo", "text"),
+    ],
+)];
+
 /// Every intent: the capabilities' actions, then the core's.
 pub fn all() -> Vec<Intent> {
     let mut out: Vec<Intent> = Capability::ALL
         .iter()
         .flat_map(|c| c.actions().iter().map(move |a| from_action(*c, a)))
         .collect();
-    out.extend(CORE.iter().map(|(name, params)| {
+    out.extend(CORE.iter().chain(CORE_RUN).map(|(name, params)| {
         Intent {
             name: name.to_string(),
             capability: None,
@@ -91,6 +104,18 @@ fn from_action(c: Capability, a: &Action) -> Intent {
             .collect(),
         default_sensitive: a.sensitive,
     }
+}
+
+/// Whether the core carries out this intent itself (the ledger's).
+fn core_runs(name: &str) -> bool {
+    CORE_RUN.iter().any(|(n, _)| *n == name)
+}
+
+/// Whether anyone but an admin on the settings pages may request this intent: a capability's
+/// action, or one the core carries out itself (the ledger's). The settings-page core changes are
+/// not. The agent surface lists these.
+pub fn agent_callable(i: &Intent) -> bool {
+    i.capability.is_some() || core_runs(&i.name)
 }
 
 pub fn find(name: &str) -> Option<Intent> {
@@ -372,6 +397,9 @@ fn check_params(
             }),
             "number" => v.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0),
             "0-100" => v.as_u64().is_some_and(|n| n <= 100),
+            "integer" => v
+                .as_i64()
+                .is_some_and(|n| n != 0 && n.abs() <= crate::pack::ledger::MAX_AMOUNT),
             _ => false,
         };
         if !ok {
@@ -403,8 +431,8 @@ pub fn request(
     };
     // The core's own changes are made on the settings pages, by an adult on their own device;
     // nothing carries them out through this path yet, so they are refused here rather than
-    // proposed and then failing.
-    if i.capability.is_none() {
+    // proposed and then failing. The ledger's intents are carried out by the core itself.
+    if !agent_callable(&i) {
         return deny(format!("{} is made on the settings pages", i.name));
     }
     if !allowed(store, r.actor, &i.name)? {
@@ -470,12 +498,33 @@ fn run(
     params: &serde_json::Map<String, serde_json::Value>,
     proposal: Option<&str>,
 ) -> Result<Outcome, StoreError> {
-    let result = exec.execute(reg, binding, i, params);
+    let result = if core_runs(&i.name) {
+        crate::ledger::execute(store, reg, &i.name, params, proposal, who)
+    } else {
+        exec.execute(reg, binding, i, params)
+    };
+    // The ids and numbers among the parameters go in the log too, so ledger rules (D16) can tell
+    // which chore was done. Free text (an item's text, a timer's name, a memo) does not: the log is
+    // append-only and travels in exports.
+    let logged: serde_json::Map<String, serde_json::Value> = i
+        .params
+        .iter()
+        .filter(|(_, kind)| matches!(kind.as_str(), "id" | "number" | "integer" | "0-100"))
+        .filter_map(|(k, _)| {
+            let v = match params.get(k)? {
+                serde_json::Value::String(s) => serde_json::Value::String(bounded(s)),
+                n @ serde_json::Value::Number(_) => n.clone(),
+                _ => return None,
+            };
+            Some((k.clone(), v))
+        })
+        .collect();
     let detail = |outcome: &str, extra: serde_json::Value| {
         serde_json::json!({
             "outcome": outcome,
             "binding": binding.map(|b| b.id.as_str()),
             "proposal": proposal,
+            "params": logged,
             "detail": extra,
         })
     };
@@ -585,6 +634,15 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "names are unique");
+    }
+
+    #[test]
+    fn agents_may_call_capability_intents_and_the_ledger_s_not_settings_changes() {
+        assert!(agent_callable(&find("lights.turn_on").unwrap()));
+        assert!(agent_callable(&find("ledger.post").unwrap()));
+        assert!(find("ledger.post").unwrap().default_sensitive);
+        assert!(!agent_callable(&find("settings.bind").unwrap()));
+        assert!(!agent_callable(&find("grants.change").unwrap()));
     }
 
     #[test]

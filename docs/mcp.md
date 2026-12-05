@@ -70,7 +70,8 @@ it on **Settings → Intents**, the same list every proposal goes to. A display 
 after 15 minutes.
 
 The core's own changes (settings, grants, people, plugins, tokens) are not on this surface at all: they are made only
-on the settings pages, by an adult.
+on the settings pages, by an adult. The ledger's `ledger.post` is, as `ledger_post` (no binding; `amount` a whole,
+non-zero number): it is sensitive, so an agent only ever proposes a posting ([ledger](ledger.md)).
 
 ## The log
 

@@ -37,6 +37,7 @@ CARD_KINDS = {
     "now-playing",
     "photo",
     "chat",
+    "ledger/balances",
 }
 DOC_NETS = [
     ipaddress.ip_network(n)

@@ -203,7 +203,7 @@ pub fn tool_name(intent: &str) -> String {
 fn agent_intents() -> Vec<Intent> {
     intent::all()
         .into_iter()
-        .filter(|i| i.capability.is_some_and(|c| c != Capability::Assistant))
+        .filter(|i| intent::agent_callable(i) && i.capability != Some(Capability::Assistant))
         .collect()
 }
 
@@ -213,6 +213,12 @@ fn param_schema(kind: &str) -> Value {
         "text" => json!({ "type": "string", "minLength": 1, "maxLength": 500 }),
         "number" => json!({ "type": "number", "minimum": 0 }),
         "0-100" => json!({ "type": "integer", "minimum": 0, "maximum": 100 }),
+        "integer" => json!({
+            "type": "integer",
+            "minimum": -crate::pack::ledger::MAX_AMOUNT,
+            "maximum": crate::pack::ledger::MAX_AMOUNT,
+            "not": { "const": 0 },
+        }),
         _ => json!({}),
     }
 }
@@ -271,20 +277,30 @@ pub fn list_tools(store: &Store, actor: &Actor) -> Result<Vec<Value>, StoreError
         }),
     ];
     for (i, sensitive) in &granted {
-        let cap = i.capability.expect("agent intents are capability intents");
+        // Related: the same capability's intents, or for one the core carries out (the ledger's),
+        // the others in its group.
+        let group = |n: &str| n.split('.').next().unwrap_or("").to_string();
         let siblings: Vec<String> = granted
             .iter()
-            .filter(|(o, _)| o.capability == Some(cap) && o.name != i.name)
+            .filter(|(o, _)| {
+                o.name != i.name
+                    && match i.capability {
+                        Some(c) => o.capability == Some(c),
+                        None => o.capability.is_none() && group(&o.name) == group(&i.name),
+                    }
+            })
             .map(|(o, _)| tool_name(&o.name))
             .collect();
         let mut props = Map::new();
         for (p, kind) in &i.params {
             props.insert(p.clone(), param_schema(kind));
         }
-        props.insert(
-            "binding".into(),
-            json!({ "type": "string", "description": "a binding id; the capability's default if left out" }),
-        );
+        if i.capability.is_some() {
+            props.insert(
+                "binding".into(),
+                json!({ "type": "string", "description": "a binding id; the capability's default if left out" }),
+            );
+        }
         let required: Vec<&str> = i.params.iter().map(|(p, _)| p.as_str()).collect();
         let what = if *sensitive {
             "Sensitive: this only proposes it. Nothing happens until an adult confirms it in Den Dash's \
@@ -300,12 +316,19 @@ pub fn list_tools(store: &Store, actor: &Actor) -> Result<Vec<Value>, StoreError
         tools.push(json!({
             "name": tool_name(&i.name),
             "title": i.name,
-            "description": format!(
-                "The intent {name} ({cap}). {what}{siblings} To see the current {cap} state, call read \
-                 with capability \"{cap}\"; don't call this to find something out.",
-                name = i.name,
-                cap = cap.id(),
-            ),
+            "description": match i.capability {
+                Some(cap) => format!(
+                    "The intent {name} ({cap}). {what}{siblings} To see the current {cap} state, call read \
+                     with capability \"{cap}\"; don't call this to find something out.",
+                    name = i.name,
+                    cap = cap.id(),
+                ),
+                None => format!(
+                    "The intent {name}, which Den Dash carries out itself. {what}{siblings} Don't call this \
+                     to find something out.",
+                    name = i.name,
+                ),
+            },
             "inputSchema": {
                 "type": "object",
                 "properties": props,
@@ -649,10 +672,22 @@ mod tests {
     }
 
     #[test]
-    fn no_core_intent_is_a_tool() {
-        for i in agent_intents() {
-            assert!(i.capability.is_some(), "{}", i.name);
+    fn no_settings_change_is_a_tool_but_the_ledger_is() {
+        let names: Vec<String> = agent_intents().into_iter().map(|i| i.name).collect();
+        for i in intent::all().into_iter().filter(|i| i.capability.is_none()) {
+            assert_eq!(
+                names.contains(&i.name),
+                intent::agent_callable(&i),
+                "{}",
+                i.name
+            );
         }
+        assert!(names.contains(&"ledger.post".to_string()));
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.starts_with("settings.") || n.starts_with("tokens."))
+        );
     }
 
     #[test]
