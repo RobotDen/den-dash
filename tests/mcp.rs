@@ -1,0 +1,534 @@
+//! The MCP server (D18, D39, D44) through a fake MCP client: JSON-RPC over `POST /mcp` with an
+//! agent token issued on the settings pages. It reads a capability, runs an everyday intent,
+//! proposes a sensitive one (held for an adult), is refused outside its grants and outside the
+//! grants of the person it acts for, and stops working once its token is revoked; the event log
+//! shows each step.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use den_dash::capability::Binding;
+use den_dash::intent::{Executor, Intent};
+use den_dash::pack::Registry;
+use den_dash::store::Store;
+use den_dash::{fixture, samples, settings, web};
+use http_body_util::BodyExt;
+use serde_json::{Map, Value, json};
+use std::sync::{Arc, Mutex};
+use tower::ServiceExt;
+
+#[derive(Default, Clone)]
+struct Recorder(Arc<Mutex<Vec<String>>>);
+
+impl Executor for Recorder {
+    fn execute(
+        &self,
+        _: &Registry,
+        _: Option<&Binding>,
+        i: &Intent,
+        _: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        self.0.lock().unwrap().push(i.name.clone());
+        Ok(json!({ "ok": true }))
+    }
+}
+
+struct Resp {
+    status: StatusCode,
+    headers: axum::http::HeaderMap,
+    body: String,
+}
+
+async fn send(app: &Router, req: Request<Body>) -> Resp {
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    Resp {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    }
+}
+
+fn form(uri: &str, cookie: &str, body: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::HOST, "den.example")
+        .header(header::COOKIE, cookie)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn app() -> (Router, Arc<web::AppState>, Recorder) {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    settings::bind_samples(&store, "test").unwrap();
+    let rec = Recorder::default();
+    let st = web::AppState::with_executor(store, None, None, Box::new(rec.clone()));
+    (web::router(st.clone()), st, rec)
+}
+
+async fn sign_in(app: &Router, st: &web::AppState) -> String {
+    let code = settings::new_token();
+    st.store.add_admin_code(&code, 900).unwrap();
+    let r = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin")
+                .header(header::HOST, "den.example")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("code={code}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    let c = r.headers()[header::SET_COOKIE].to_str().unwrap();
+    c.split(';').next().unwrap().to_string()
+}
+
+/// Issue a token on the settings page, as an admin would, and read it off the page.
+async fn issue(app: &Router, cookie: &str, body: &str) -> String {
+    let r = send(app, form("/settings/agents/tokens", cookie, body)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.headers[header::CACHE_CONTROL], "no-store");
+    let start = r.body.find("dd_agent_").expect("the token is shown once");
+    r.body[start..start + "dd_agent_".len() + 64].to_string()
+}
+
+/// The fake MCP client: one JSON-RPC message.
+async fn rpc(app: &Router, token: Option<&str>, method: &str, params: Value) -> Resp {
+    let mut r = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header(header::HOST, "den.example")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream");
+    if let Some(t) = token {
+        r = r.header(header::AUTHORIZATION, format!("Bearer {t}"));
+    }
+    let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    send(app, r.body(Body::from(msg.to_string())).unwrap()).await
+}
+
+async fn call(app: &Router, token: &str, tool: &str, args: Value) -> Value {
+    let r = rpc(
+        app,
+        Some(token),
+        "tools/call",
+        json!({ "name": tool, "arguments": args }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    v["result"].clone()
+}
+
+fn events(st: &web::AppState) -> Vec<(String, String, String)> {
+    st.store
+        .recent_events(200)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.actor, e.action, e.subject))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_agent_reads_acts_proposes_and_is_held_to_its_grants() {
+    let (app, st, rec) = app();
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants(
+            "person:house-helper",
+            &["lights.*".to_string(), "tasks.*".to_string()],
+            "test",
+        )
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+
+    // Without a token, nothing.
+    let r = rpc(&app, None, "tools/list", json!({})).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert!(r.headers.contains_key(header::WWW_AUTHENTICATE));
+
+    // The handshake.
+    let r = rpc(
+        &app,
+        Some(&token),
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "fake", "version": "0" } }),
+    )
+    .await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["result"]["protocolVersion"], "2025-06-18");
+    assert!(v["result"]["capabilities"]["tools"].is_object());
+
+    // Its tools: the lookups and what it is granted, sensitivity unchanged; nothing else.
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let tools = v["result"]["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for want in [
+        "discover",
+        "read",
+        "proposal",
+        "lights_turn_on",
+        "tasks_remove_item",
+    ] {
+        assert!(names.contains(&want), "{want} in {names:?}");
+    }
+    assert!(
+        !names.iter().any(|n| n.starts_with("media_player_")),
+        "not granted"
+    );
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.starts_with("settings_") || n.starts_with("tokens_"))
+    );
+    let tool = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap().clone();
+    assert_eq!(
+        tool("tasks_remove_item")["_meta"]["den-dash/sensitive"],
+        true
+    );
+    assert_eq!(tool("lights_turn_on")["_meta"]["den-dash/sensitive"], false);
+    assert_eq!(
+        tool("lights_turn_on")["_meta"]["den-dash/intent"],
+        "lights.turn_on"
+    );
+    // D39: each names its siblings and the read tool.
+    let d = tool("lights_turn_on")["description"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        d.contains("lights_turn_off") && d.contains("call read"),
+        "{d}"
+    );
+
+    // Discovery: who, where and what, in one call.
+    let found = call(&app, &token, "discover", json!({})).await;
+    assert_eq!(found["isError"], false);
+    let s = &found["structuredContent"];
+    assert_eq!(s["you"]["id"], "house-helper");
+    assert!(s["state"]["lights"].is_object(), "{s}");
+    assert!(s["context"].is_object());
+    assert!(
+        s["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["tool"] == "tasks_remove_item" && t["sensitive"] == true)
+    );
+
+    // A non-sensitive read.
+    let read = call(&app, &token, "read", json!({ "capability": "lights" })).await;
+    assert_eq!(read["isError"], false);
+    assert!(read["structuredContent"]["lights"].is_object());
+
+    // A non-sensitive intent runs.
+    let done = call(
+        &app,
+        &token,
+        "lights_turn_on",
+        json!({ "light": "kitchen" }),
+    )
+    .await;
+    assert_eq!(done["structuredContent"]["status"], "executed", "{done}");
+    assert_eq!(rec.0.lock().unwrap().as_slice(), ["lights.turn_on"]);
+
+    // A sensitive one is held: proposed, not run.
+    let held = call(
+        &app,
+        &token,
+        "tasks_remove_item",
+        json!({ "list": "groceries", "item": "milk" }),
+    )
+    .await;
+    let s = &held["structuredContent"];
+    assert_eq!(s["status"], "proposed", "{held}");
+    assert!(
+        s["message"]
+            .as_str()
+            .unwrap()
+            .contains("awaiting confirmation")
+    );
+    let proposal = s["proposal"].as_str().unwrap().to_string();
+    assert_eq!(rec.0.lock().unwrap().len(), 1, "nothing ran");
+    let p = call(&app, &token, "proposal", json!({ "id": proposal })).await;
+    assert_eq!(p["structuredContent"]["status"], "proposed");
+
+    // An adult confirms it on the settings pages; then it runs, and the agent can see that.
+    let r = send(
+        &app,
+        form(
+            &format!("/settings/proposals/{proposal}/confirm"),
+            &cookie,
+            "",
+        ),
+    )
+    .await;
+    assert!(
+        r.status.is_redirection() || r.status == StatusCode::OK,
+        "{}",
+        r.body
+    );
+    assert_eq!(
+        rec.0.lock().unwrap().as_slice(),
+        ["lights.turn_on", "tasks.remove_item"]
+    );
+    let p = call(&app, &token, "proposal", json!({ "id": proposal })).await;
+    assert_eq!(p["structuredContent"]["status"], "confirmed");
+
+    // Outside its grants: refused, and logged.
+    let no = call(
+        &app,
+        &token,
+        "media_player_play",
+        json!({ "player": "kitchen" }),
+    )
+    .await;
+    assert_eq!(no["isError"], true);
+    assert_eq!(no["structuredContent"]["status"], "denied");
+    assert_eq!(no["structuredContent"]["reason"], "not granted");
+    assert_eq!(rec.0.lock().unwrap().len(), 2);
+    // A name that is no tool at all is a protocol error.
+    let r = rpc(
+        &app,
+        Some(&token),
+        "tools/call",
+        json!({ "name": "settings_bind", "arguments": {} }),
+    )
+    .await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["error"]["code"], -32602);
+
+    // The log shows the agent, through its token, at each step.
+    let ev = events(&st);
+    let by_agent = |action: &str| {
+        ev.iter()
+            .any(|(a, act, _)| act == action && a.starts_with("person:house-helper (token "))
+    };
+    for action in ["intent.executed", "intent.proposed", "intent.denied"] {
+        assert!(by_agent(action), "{action} in {ev:?}");
+    }
+    assert!(
+        ev.iter()
+            .any(|(a, act, _)| a == "admin" && act == "tokens.issued")
+    );
+
+    // Revoked: it stops working at once.
+    let id = st.store.agent_tokens().unwrap()[0].id.clone();
+    let r = send(
+        &app,
+        form(&format!("/settings/agents/tokens/{id}/revoke"), &cookie, ""),
+    )
+    .await;
+    assert!(r.status.is_redirection(), "{}", r.body);
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let ev = events(&st);
+    assert!(
+        ev.iter()
+            .any(|(a, act, s)| a == "admin" && act == "tokens.revoked" && *s == id)
+    );
+    assert!(ev.iter().any(|(_, act, _)| act == "agent.refused"));
+}
+
+#[tokio::test]
+async fn acting_for_a_person_is_held_to_what_both_may_do() {
+    let (app, st, rec) = app();
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["tasks.*".to_string()], "test")
+        .unwrap();
+    // Juniper is a child: the defaults let children add and complete items, not remove them.
+    let token = issue(
+        &app,
+        &cookie,
+        "person=house-helper&for_person=juniper&label=for+juniper",
+    )
+    .await;
+
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let names: Vec<String> = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(names.contains(&"tasks_add_item".to_string()));
+    assert!(!names.contains(&"tasks_remove_item".to_string()));
+    assert!(
+        !names.contains(&"lights_turn_on".to_string()),
+        "the agent has no lights grant"
+    );
+
+    let ok = call(
+        &app,
+        &token,
+        "tasks_add_item",
+        json!({ "list": "groceries", "text": "pears" }),
+    )
+    .await;
+    assert_eq!(ok["structuredContent"]["status"], "executed", "{ok}");
+    let no = call(
+        &app,
+        &token,
+        "tasks_remove_item",
+        json!({ "list": "groceries", "item": "milk" }),
+    )
+    .await;
+    assert_eq!(no["structuredContent"]["status"], "denied");
+    assert_eq!(rec.0.lock().unwrap().as_slice(), ["tasks.add_item"]);
+    assert!(
+        st.store.waiting_proposals().unwrap().is_empty(),
+        "not even proposed"
+    );
+
+    let found = call(&app, &token, "discover", json!({})).await;
+    assert_eq!(found["structuredContent"]["acting_for"]["id"], "juniper");
+}
+
+#[tokio::test]
+async fn tokens_are_only_for_service_actors_and_only_an_admin_issues_them() {
+    let (app, st, _) = app();
+    // Not signed in: refused.
+    let r = send(
+        &app,
+        form(
+            "/settings/agents/tokens",
+            "dd_admin=nope",
+            "person=house-helper&label=x",
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let cookie = sign_in(&app, &st).await;
+    // A person who is not a service actor gets no token.
+    let r = send(
+        &app,
+        form("/settings/agents/tokens", &cookie, "person=ada&label=x"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // Nor may a token act for another service actor, or for nobody that exists.
+    let r = send(
+        &app,
+        form(
+            "/settings/agents/tokens",
+            &cookie,
+            "person=house-helper&for_person=house-helper&label=x",
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = send(
+        &app,
+        form(
+            "/settings/agents/tokens",
+            &cookie,
+            "person=house-helper&for_person=nobody&label=x",
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(st.store.agent_tokens().unwrap().is_empty());
+    // The page lists the service actors and never shows a stored token again.
+    let token = issue(&app, &cookie, "person=house-helper&label=x").await;
+    let page = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/settings/agents")
+                .header(header::HOST, "den.example")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = page.into_body().collect().await.unwrap().to_bytes();
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("House helper"));
+    assert!(!body.contains(&token));
+}
+
+#[tokio::test]
+async fn the_endpoint_refuses_other_origins_streams_and_batches() {
+    let (app, st, _) = app();
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["lights.*".to_string()], "test")
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=x").await;
+    // A page on another site, through a browser.
+    let r = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header(header::HOST, "den.example")
+            .header(header::ORIGIN, "https://elsewhere.example")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::from(
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // No server-sent stream.
+    let r = send(
+        &app,
+        Request::builder()
+            .uri("/mcp")
+            .header(header::HOST, "den.example")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED);
+    // A notification is accepted with no answer; a batch is refused.
+    let note = |body: Value| {
+        Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header(header::HOST, "den.example")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let r = send(
+        &app,
+        note(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    let r = send(
+        &app,
+        note(json!([{ "jsonrpc": "2.0", "id": 1, "method": "ping" }])),
+    )
+    .await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["error"]["code"], -32600);
+    // A token whose service actor has been removed from the household stops working.
+    st.store.remove_person("house-helper", "test").unwrap();
+    let r = rpc(
+        &app,
+        Some(&token),
+        "tools/call",
+        json!({ "name": "lights_turn_on", "arguments": { "light": "kitchen" } }),
+    )
+    .await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["result"]["structuredContent"]["status"], "denied", "{v}");
+}

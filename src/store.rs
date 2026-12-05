@@ -250,8 +250,23 @@ ALTER TABLE displays ADD COLUMN rules TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE bindings ADD COLUMN audience TEXT;
 "#;
 
-const MIGRATIONS: [&str; 6] = [
-    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
+/// Version 7: tokens for service actors (D17, D18): agents and robots reaching the MCP server.
+/// Each token belongs to a service actor (a person with role `service`) and, when it acts for
+/// someone, to that person too. Stored by the hash of the token; `revoked_at` set ends it.
+const SCHEMA_V7: &str = r#"
+CREATE TABLE agent_tokens (
+    id         TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    person     TEXT NOT NULL,
+    for_person TEXT,
+    label      TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    revoked_at INTEGER
+);
+"#;
+
+const MIGRATIONS: [&str; 7] = [
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -764,6 +779,33 @@ impl Store {
             .collect()
     }
 
+    /// One proposal, whatever its state. A proposal still marked `proposed` past its expiry comes
+    /// back as `expired`.
+    pub fn proposal(&self, id: &str) -> Result<Option<Proposal>> {
+        let found = self
+            .conn()
+            .query_row(
+                "SELECT id, intent, binding, params, proposed_by, expires_at, status FROM proposals \
+                 WHERE id = ?1",
+                [id],
+                proposal_row,
+            )
+            .optional()?;
+        let Some(p) = found.transpose()? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            if p.status == "proposed" && p.expires_at <= now_unix() {
+                Proposal {
+                    status: "expired".into(),
+                    ..p
+                }
+            } else {
+                p
+            },
+        ))
+    }
+
     pub fn places(&self) -> Result<Vec<PlaceRow>> {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT id, name FROM places ORDER BY rowid")?;
@@ -1188,6 +1230,98 @@ impl Store {
             [sha256_hex(token)],
         )?;
         Ok(())
+    }
+
+    // --- service-actor tokens (D17, D18) ----------------------------------------------------------
+
+    /// Issue a token for service actor `person`, acting for `for_person` when given. Only the hash
+    /// of `token` is kept. Both must be people on this install, `person` a service actor.
+    pub fn add_agent_token(
+        &self,
+        id: &str,
+        token: &str,
+        person: &str,
+        for_person: Option<&str>,
+        label: &str,
+        actor: &str,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let role = |p: &str| -> Result<Option<String>> {
+            Ok(tx
+                .query_row("SELECT role FROM people WHERE id = ?1", [p], |r| r.get(0))
+                .optional()?)
+        };
+        if role(person)?.as_deref() != Some("service") {
+            return Err(StoreError::Invalid(format!(
+                "{person} is not a service actor on this install"
+            )));
+        }
+        if let Some(f) = for_person {
+            match role(f)?.as_deref() {
+                None => return Err(StoreError::Invalid(format!("no person {f}"))),
+                Some("service") => {
+                    return Err(StoreError::Invalid(format!(
+                        "{f} is a service actor; a token acts for a person"
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
+        tx.execute(
+            "INSERT INTO agent_tokens (id, token_hash, person, for_person, label, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, sha256_hex(token), person, for_person, label, now_unix()],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "tokens.issued",
+            id,
+            &serde_json::json!({ "person": person, "for": for_person, "label": label }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The token presented, if it was ever issued. A revoked one comes back with `revoked_at` set,
+    /// so a caller can refuse it and still tell it apart from a token never issued.
+    pub fn agent_token(&self, token: &str) -> Result<Option<AgentToken>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, person, for_person, label, created_at, revoked_at FROM agent_tokens \
+                 WHERE token_hash = ?1",
+                [sha256_hex(token)],
+                agent_token_row,
+            )
+            .optional()?)
+    }
+
+    /// Every token issued, newest first.
+    pub fn agent_tokens(&self) -> Result<Vec<AgentToken>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, person, for_person, label, created_at, revoked_at FROM agent_tokens \
+             ORDER BY created_at DESC, rowid DESC",
+        )?;
+        let rows = stmt.query_map([], agent_token_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Revoke a token: true if it was live. It stops working at once.
+    pub fn revoke_agent_token(&self, id: &str, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let done = tx.execute(
+            "UPDATE agent_tokens SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL",
+            params![id, now_unix()],
+        )? == 1;
+        if done {
+            log_event(&tx, actor, "tokens.revoked", id, &serde_json::json!({}))?;
+        }
+        tx.commit()?;
+        Ok(done)
     }
 
     /// Add a display (from a template, D36). It must be valid for this install: a known place,
@@ -1646,6 +1780,30 @@ fn binding_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Binding>> {
             secret_keys: serde_json::from_str(&r.get::<_, String>(6)?)?,
         })
     })())
+}
+
+/// A token a service actor presents (the token itself is never stored).
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentToken {
+    pub id: String,
+    /// The service actor it belongs to.
+    pub person: String,
+    /// The person it acts for, if any: it may then do only what both may do.
+    pub for_person: Option<String>,
+    pub label: String,
+    pub created_at: i64,
+    pub revoked_at: Option<i64>,
+}
+
+fn agent_token_row(r: &rusqlite::Row) -> rusqlite::Result<AgentToken> {
+    Ok(AgentToken {
+        id: r.get(0)?,
+        person: r.get(1)?,
+        for_person: r.get(2)?,
+        label: r.get(3)?,
+        created_at: r.get(4)?,
+        revoked_at: r.get(5)?,
+    })
 }
 
 /// A proposal for a sensitive intent.

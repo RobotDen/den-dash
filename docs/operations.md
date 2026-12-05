@@ -46,6 +46,7 @@ it is written at the database's own schema version, even by a newer Den Dash (a 
 | Display PINs | A display in safe mode stays locked until you set its PIN again. |
 | Paired screens and waiting pairing codes | Each screen shows a pairing code again; pair it on `/settings`. |
 | Admin codes and sessions | Get a code with `den-dash admin code` and sign in again. |
+| Agent tokens ([MCP](mcp.md)) | Issue them again on **Settings → Agents and robots** and give them to the agents. |
 
 `export` and `restore` both print that list for the install at hand, by binding and display. What was removed is
 also gone from the file's free space (the copy is written with `secure_delete` and compacted), so the file can't

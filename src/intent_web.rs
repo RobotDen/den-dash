@@ -197,7 +197,7 @@ async fn intents_page(
     }
     let reg = st.registry()?;
     let mut body = String::from(
-        "<h1>Intents</h1><p><a href=\"/settings\">Capabilities</a></p>\
+        "<h1>Intents</h1><p><a href=\"/settings\">Capabilities</a> · <a href=\"/settings/agents\">Agents and robots</a></p>\
          <h2>Waiting for an adult</h2>",
     );
     let waiting = st.store.waiting_proposals()?;

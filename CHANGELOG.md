@@ -9,6 +9,14 @@ checks all three.
 
 ### Added
 
+- The agent surface (docs/mcp.md): an MCP server at `/mcp` (streamable HTTP, JSON answers) through which agents and
+  robots, as service actors, reach the same intents as a finger on a card, with the same grants, sensitivity rule and
+  event log. `discover` returns the agent, the person it acts for, its place and the state it may see in one call;
+  `read` reads one capability; each granted intent is a tool that names its related tools. A sensitive intent is only
+  proposed, and waits for an adult on **Settings → Intents**; the core's own changes are not offered at all.
+  - Tokens for service actors: issued and revoked on **Settings → Agents and robots** (the core intents
+    `tokens.issue` and `tokens.revoke`), shown once, stored hashed. A token can act for a person, and may then do only
+    what both may do. Exports leave tokens out.
 - A Raspberry Pi kiosk recipe (docs/kiosk.md) and `kiosk-setup.sh`. It's POSIX `sh`, run with
   `sh kiosk-setup.sh --display <display> [--ssid <ssid>] [--dry-run]`, and is also a release asset. It starts
   Chromium full screen on one display at desktop start, with a persistent profile of its own so the screen stays

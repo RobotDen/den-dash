@@ -1,0 +1,94 @@
+# The agent surface (MCP)
+
+Agents and robots reach Den Dash through its Model Context Protocol (MCP) server. They
+read what the household's displays read and ask for what a finger on a card can ask for, through the same door:
+the same [intents](intents.md), grants, sensitivity rule and event log (D18, D44). Nothing here is specific to one
+agent: a chat assistant, a voice assistant and a robot are each one more **service actor** in the household (D17,
+D22), with grants an admin gives them.
+
+## Set it up
+
+1. **A service actor.** On **Settings → Household**, add the agent or robot as a person with role **service**
+   (kind *agent* or *robot*). The sample household has one, `house-helper`.
+2. **Its grants.** On **Settings → Intents**, give that person the intents it may ask for (`lights.*`,
+   `tasks.add_item`, ...). A service actor has no grants until an admin gives some.
+3. **A token.** On **Settings → Agents and robots**, issue a token for it. Optionally the token **acts for** a person
+   (an agent on someone's phone, say): it may then do only what both the agent and that person may do, and it sees
+   only what both may see. The token is shown once; Den Dash keeps only its hash. Revoke it there and it stops
+   working at once.
+4. **Connect.** Point the agent's MCP client at `http://<your den dash>/mcp` (streamable HTTP) with the header
+   `Authorization: Bearer dd_agent_...`.
+
+Issuing and revoking tokens are the core intents `tokens.issue` and `tokens.revoke`: sensitive, done only by an adult
+on the settings pages. An export leaves the tokens out ([operations](operations.md)); issue them again after a
+restore.
+
+## The transport
+
+- `POST /mcp` takes one JSON-RPC 2.0 message and answers with one JSON response (`application/json`). Batches are
+  refused. Notifications (`notifications/initialized`) are answered `202 Accepted` with no body.
+- There is no server-sent stream and no session: `GET /mcp` answers 405.
+- Protocol versions `2025-11-25`, `2025-06-18` and `2025-03-26`; `initialize` answers with the version the client
+  asked for when it is one of these, else the newest.
+- Methods: `initialize`, `ping`, `tools/list`, `tools/call`.
+- No token, an unknown one or a revoked one: `401` with `WWW-Authenticate: Bearer`. A request carrying an `Origin`
+  header from another site: `403` (a web page can't use a browser to reach it).
+
+## The tools
+
+`tools/list` returns what this token may call: three lookups, then one tool per intent it is granted. An intent it
+isn't granted is not listed, and calling it anyway is refused and logged.
+
+| Tool | What it does |
+|---|---|
+| `discover` | Call it first. Who you are (and who you act for), where you are, the current state of every capability you may see, the intent tools you may call (each marked sensitive or not), and your proposals still waiting. One call (D39). |
+| `read` | One capability's current state (`{"capability": "lights"}`, optionally `"binding"`). |
+| `proposal` | What became of a proposal you made: `proposed`, `confirmed`, `declined` or `expired`. |
+| `lights_turn_on`, `tasks_add_item`, ... | One intent each: its name with `_` for `.`. Parameters as in [intents](intents.md), plus an optional `binding`. |
+
+**Where you are.** `discover`'s `context.place` comes from the presence capability: the place it gives for the agent
+itself (a robot a provider tracks), else for the person the token acts for. When neither is placed, it says so.
+
+**What each intent tool says (D39).** Its description names the related tools of the same capability and the read
+tool, says when not to call it, and says whether it is sensitive. `_meta` carries `den-dash/intent` (the intent's
+name) and `den-dash/sensitive`.
+
+**Results.** Every result has `structuredContent` and the same JSON as text:
+
+| `status` | `isError` | Meaning |
+|---|---|---|
+| `executed` | false | Carried out; `result` is the provider's answer. |
+| `proposed` | false | Sensitive: **proposed, awaiting confirmation**. Nothing has happened. `proposal` is its id; check it with the `proposal` tool. |
+| `denied` | true | Not granted, a bad parameter or an unknown binding; `reason` says which. |
+| `failed` | true | Allowed, but the provider failed. |
+
+## Sensitive intents wait for an adult
+
+A sensitive intent (deletions now; locks, doors, garage, alarm, cameras, money, messages outside the house as those
+capabilities arrive) is never carried out through an agent. It becomes a proposal, and an adult confirms or declines
+it on **Settings → Intents**, the same list every proposal goes to. A display never confirms one. Proposals expire
+after 15 minutes.
+
+The core's own changes (settings, grants, people, plugins, tokens) are not on this surface at all: they are made only
+on the settings pages, by an adult.
+
+## The log
+
+Every request, through any tool, goes to the event log with the actor written as
+`person:<service actor> (token <id>)`, or `person:<service actor> (token <id>, for person:<id>)`: `intent.executed`,
+`intent.failed`, `intent.proposed`, `intent.denied`, and `intent.confirmed` when an adult answers. A revoked token
+that is tried again is logged as `agent.refused`; issuing and revoking as `tokens.issued` and `tokens.revoked`.
+
+## An example
+
+```sh
+# DEN_DASH_TOKEN holds the token from Settings → Agents and robots.
+curl -s http://den.example:8080/mcp \
+  -H "Authorization: Bearer $DEN_DASH_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lights_turn_on","arguments":{"light":"kitchen"}}}'
+```
+
+## Robots
+
+A robot is the same: a service actor of kind *robot*, with grants and a token, acting through the same intents a finger
+on a card uses (D22). When a presence provider places it, `discover` says where it is.
