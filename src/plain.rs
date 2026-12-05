@@ -279,6 +279,26 @@ fn explain(name: &str, service: Service, key: &str) -> Option<Plain> {
             ),
         ));
     }
+    // Connected, then silence (integration_host's NO_ANSWER): it took the connection and never
+    // answered, for Music Assistant most often a sign-in it didn't reply to.
+    if has("hasn't answered since connecting") {
+        return Some(if service == Service::MusicAssistant {
+            plain(
+                "Music Assistant took the connection but hasn't answered Den Dash's sign-in.",
+                "Check the address is Music Assistant itself (its web interface, port 8095 by default) and that it \
+                 runs normally; restarting it often helps. Music Assistant 2.7 and later also need the binding's \
+                 Access token.",
+            )
+        } else {
+            plain(
+                format!("{name} took the connection but hasn't answered since."),
+                format!(
+                    "Check the address is {name} itself, not a proxy, and that {name} runs normally; restarting it \
+                     often helps."
+                ),
+            )
+        });
+    }
     // Nothing listens there.
     if has("refused the connection") {
         let port = service
@@ -521,6 +541,31 @@ mod tests {
             assert!(!p.next.is_empty(), "{error}: no next step");
             assert!(!p.what.contains("feed 1"), "{error}: {p:?}");
         }
+    }
+
+    #[test]
+    fn a_connection_that_never_answers_says_so() {
+        let p = binding(
+            "Music Assistant",
+            MA,
+            crate::integration_host::NO_ANSWER,
+            None,
+        );
+        assert!(
+            p.what.contains("hasn't answered Den Dash's sign-in"),
+            "{p:?}"
+        );
+        assert!(p.next.contains("restarting it"), "{p:?}");
+        let p = binding(
+            "Home Assistant",
+            HA,
+            crate::integration_host::NO_ANSWER,
+            None,
+        );
+        assert!(
+            p.what.starts_with("Home Assistant took the connection"),
+            "{p:?}"
+        );
     }
 
     #[test]

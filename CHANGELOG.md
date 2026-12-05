@@ -25,6 +25,13 @@ checks all three.
   (docs/integrations/README.md, docs/m0-proofs.md). Rows wait for the 0.1.0-beta.6 confirmation and the night scene
   and chime check on a real panel.
 
+### Fixed
+
+- A Music Assistant that answers the sign-in with an error that isn't a refusal (an older server, or one whose
+  first frame names no API schema) no longer leaves its binding waiting: the players are asked for. And a connection
+  that is up but has shown nothing for 30 seconds says the service hasn't answered, with what to check, rather than
+  "waiting for the first answer" for good; an answer that comes later still counts.
+
 ## [0.1.0-beta.6] - 2026-12-05
 
 Chores ticked off from the wall, dinner and groceries on the day board, a dark night scene, a picture show that's never

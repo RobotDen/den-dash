@@ -82,6 +82,8 @@ struct State {
     /// Each player's art, as the server gave it, by player id.
     art: Map<String, Value>,
     next: u64,
+    /// The players were asked for on this connection: asked once, however the server got there.
+    asked: bool,
 }
 
 impl State {
@@ -93,11 +95,12 @@ impl State {
                 .unwrap_or_default(),
             art: v["art"].as_object().cloned().unwrap_or_default(),
             next: v["next"].as_u64().unwrap_or(1),
+            asked: v["asked"].as_bool().unwrap_or(false),
         }
     }
 
     fn to_json(&self) -> Value {
-        json!({ "players": self.players, "art": self.art, "next": self.next })
+        json!({ "players": self.players, "art": self.art, "next": self.next, "asked": self.asked })
     }
 
     /// The state plus the capability's data, for any change to the players.
@@ -129,13 +132,17 @@ impl State {
 /// Several frames in order, as if each came alone: one answer, with the data once, every frame to
 /// send in order, and a stop if any frame asked for one (nothing after it is acted on).
 fn messages(mut state: State, texts: &[&str]) -> Value {
-    let (mut changed, mut error, mut send, mut stop) = (false, None, Vec::new(), false);
+    let (mut changed, mut data, mut error, mut send, mut stop) =
+        (false, false, None, Vec::new(), false);
     for t in texts {
         let out = message(state.clone(), t);
         if let Some(s) = out.get("state") {
             state = State::from(s);
             changed = true;
         }
+        // Data only when a frame gave some (players listed or changed); a state change alone (the
+        // players asked for) shows nothing yet.
+        data |= out.get("data").is_some();
         if let Some(e) = out.get("error") {
             error = Some(e.clone());
         }
@@ -147,7 +154,13 @@ fn messages(mut state: State, texts: &[&str]) -> Value {
             break;
         }
     }
-    let mut out = if changed { state.changed() } else { json!({}) };
+    let mut out = if data {
+        state.changed()
+    } else if changed {
+        json!({ "state": state.to_json() })
+    } else {
+        json!({})
+    };
     if let Some(e) = error {
         out["error"] = e;
     }
@@ -166,9 +179,16 @@ fn open() -> Value {
     json!({ "state": State::default().to_json() })
 }
 
-/// Ask for every player.
-fn list() -> Value {
-    json!({ "send": [json!({ "message_id": LIST_ID, "command": "players/all" }).to_string()] })
+/// Ask for every player, once per connection.
+fn list(mut state: State) -> Value {
+    if state.asked {
+        return json!({});
+    }
+    state.asked = true;
+    json!({
+        "state": state.to_json(),
+        "send": [json!({ "message_id": LIST_ID, "command": "players/all" }).to_string()],
+    })
 }
 
 /// The connection dropped: show every player as off until it is back, rather than stale music.
@@ -201,20 +221,21 @@ fn message(mut state: State, text: &str) -> Value {
             .as_u64()
             .is_some_and(|v| v < AUTH_SCHEMA)
     {
-        return list();
+        return list(state);
     }
     if m["message_id"] == AUTH_ID {
         if let Some(code) = m["error_code"].as_i64() {
             if AUTH_REFUSED.contains(&code) {
                 return json!({ "error": REFUSED, "stop": true });
             }
-            // A server without the sign-in doesn't know the command (error 12): its first frame,
-            // with an API schema under 28, has already asked for the players. Nothing to do.
-            return json!({});
+            // Any other error isn't a refusal: a server without the sign-in doesn't know the
+            // command (12), whether or not its first frame said so. Ask for the players; if the
+            // first frame already did, this asks nothing more.
+            return list(state);
         }
         // Signed in (the answer is `{"authenticated": true, "user": …}`; any answer without an
         // error code is taken as yes, so a change in its shape doesn't stop a working server).
-        return list();
+        return list(state);
     }
     if m["message_id"] == LIST_ID {
         if m["error_code"]

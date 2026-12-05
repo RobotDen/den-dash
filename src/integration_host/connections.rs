@@ -35,6 +35,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+/// What a binding reads when its connection is up but nothing has come of it for
+/// [`Timing::first_answer`]: fixed words (`plain` says them for people).
+pub const NO_ANSWER: &str = "the service hasn't answered since connecting";
+
 /// The largest frame accepted from a connected service. A large home's full state can run to
 /// several megabytes.
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
@@ -93,6 +97,9 @@ pub(super) struct Shared {
     /// One component call at a time, so each sees the state the last one left.
     calls: Mutex<()>,
     inner: Mutex<Inner>,
+    /// How long a connection may be up with nothing to show before its read says the service
+    /// hasn't answered ([`Timing::first_answer`]).
+    first_answer: std::time::Duration,
     /// Where pictures the component names may be fetched: the connection's address and the
     /// manifest's media prefix. `None` when the manifest declares no media.
     media: Option<(LocalEndpoint, String)>,
@@ -108,6 +115,8 @@ struct Inner {
     /// the life of the connection, so a card keeps saying so.
     refused: Option<String>,
     open: bool,
+    /// When the connection last came up (`None` while it's down).
+    opened_at: Option<std::time::Instant>,
     /// Pictures the component named, by item (a player's id): the id the host gave the picture,
     /// and its path under the connection's address. Replaced whenever the component sends `media`.
     pictures: HashMap<String, (String, String)>,
@@ -143,6 +152,7 @@ impl Socket {
             on_act: conn.on_act.clone(),
             calls: Mutex::default(),
             inner: Mutex::default(),
+            first_answer: timing.first_answer,
             media,
         });
         let handler = Arc::new(ComponentHandler(shared.clone()));
@@ -238,6 +248,19 @@ impl Socket {
                         data.is_some()
                             .then(|| "not connected to the service right now".into())
                     }),
+                // Up, but nothing at all from the service for too long: it took the connection and
+                // then never answered (a sign-in it didn't reply to, say). Said, rather than waiting
+                // for good; the connection stays, and data that arrives later clears it. Any
+                // capability's data counts, so a binding to one the service simply has none of
+                // (no timers in the house) isn't called silent.
+                (true, None)
+                    if inner.data.is_empty()
+                        && inner
+                            .opened_at
+                            .is_some_and(|t| t.elapsed() >= shared.first_answer) =>
+                {
+                    Some(NO_ANSWER.into())
+                }
                 _ => None,
             });
         Read {
@@ -508,13 +531,19 @@ impl Handler for ComponentHandler {
     fn on_event(&self, event: Event) -> Reply {
         let input = match event {
             Event::Open => {
-                self.0.lock().open = true;
+                let mut inner = self.0.lock();
+                inner.open = true;
+                inner.opened_at = Some(std::time::Instant::now());
+                drop(inner);
                 json!({ "op": "open" })
             }
             Event::Message(text) => json!({ "op": "message", "text": text }),
             Event::Messages(texts) => json!({ "op": "messages", "texts": texts }),
             Event::Closed(reason) => {
-                self.0.lock().open = false;
+                let mut inner = self.0.lock();
+                inner.open = false;
+                inner.opened_at = None;
+                drop(inner);
                 json!({ "op": "closed", "reason": reason })
             }
         };
