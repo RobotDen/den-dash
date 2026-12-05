@@ -37,6 +37,16 @@ CARD_KINDS = {
     "now-playing",
     "photo",
     "ledger/balances",
+    # The lab pack's cards (D20).
+    "lab/kubernetes",
+    "lab/proxmox",
+    "lab/gpus",
+    "lab/jobs",
+    "lab/alerts",
+    "lab/sensors",
+    "lab/cameras",
+    "lab/runbook",
+    "lab/experiment-log",
 }
 DOC_NETS = [
     ipaddress.ip_network(n)
@@ -85,7 +95,8 @@ class Fixtures(unittest.TestCase):
             fx["machines"][0]["hostname"] = ".".join(["atlas", "sample-lab", "io"])
 
         def dangling_list(fx):
-            cards = fx["displays"][0]["scenes"][0]["cards"]
+            # The bench tablet's scene has list cards; the shelf screen's are the lab pack's.
+            cards = fx["displays"][1]["scenes"][0]["cards"]
             next(c for c in cards if c["kind"] == "list")["settings"]["list"] = (
                 "missing"
             )

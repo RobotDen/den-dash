@@ -13,6 +13,7 @@ template ships in a pack, like a theme or a card. Two are built in:
 |---|---|
 | Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, the chores with who does each, the timers, now playing and a picture. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers. |
 | Picture frame | Pictures all day. From 22:00 to 07:00 it shows a big clock. |
+| Command center | For a lab's 1920x1080 wall screen, read-only: Kubernetes, Proxmox, the GPUs, the job queue, sensors, cameras and alerts; an incident scene with the runbook and the experiment log. From the [lab pack](lab.md). |
 
 Their picture show uses the photo card from the first-party card pack. Until that pack is installed, the card says it
 is not available.

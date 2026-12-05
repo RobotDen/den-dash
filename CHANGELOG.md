@@ -9,6 +9,11 @@ checks all three.
 
 ### Added
 
+- The lab pack (docs/lab.md): read-only cards for a lab's command center (Kubernetes and Proxmox state, GPUs, the
+  job queue, sensor panels, camera tiles, an alert feed, runbooks and an experiment log), and the **Command center**
+  display template at 1920x1080 built from them. The cards read the existing status, sensors, photos and tasks
+  capabilities, so any provider of those fills them. The sample lab's shelf screen is now this command center, with
+  invented data for every card, and CI draws its two scenes and checks they fit.
 - The agent surface (docs/mcp.md): an MCP server at `/mcp` (streamable HTTP, JSON answers) through which agents and
   robots, as service actors, reach the same intents as a finger on a card, with the same grants, sensitivity rule and
   event log. `discover` returns the agent, the person it acts for, its place and the state it may see in one call;
