@@ -207,6 +207,13 @@ fn the_cards_know_what_day_it_is() {
         ),
         "14 | days until the winter holidays | 35 | days until Pip's birthday"
     );
+    // A skip_calendars that isn't a list is ignored, never a reason to hide every event.
+    let odd = on_saturday(
+        "agenda",
+        "calendar",
+        json!({ "skip_calendar": "dinners", "skip_calendars": "countdowns" }),
+    );
+    assert!(odd.contains("Grandpa Teo visits"), "{odd}");
     assert_eq!(
         a,
         "Sample | Today | Grandpa Teo visits | Tomorrow | 10:00 | Bike repair"
