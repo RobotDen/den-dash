@@ -7,6 +7,20 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.5] - 2026-12-05
+
+The JSON API now needs a caller, the day board knows what day it is and dims at night, integration errors say what to
+do, and a getting-started page takes a new person from the install command to a wall panel.
+
+**Upgrading from 0.1.0-beta.4.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.5` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.5` image or chart. The database schema is unchanged (version 8).
+**Every read under `/api/v0/` now needs a caller:** the signed-in admin, a paired screen, or an agent with its token
+([who may read it](docs/api.md)). A script that read the API anonymously gets `401` now. An agent token
+(**Settings → Intents → Agents and robots**, sent as `Authorization: Bearer ...`) reads itself and the person it acts for,
+the places, the packs, capabilities and intents, but no display, binding or the ledger.
+Displays and the settings pages work as before.
+
 ### Added
 
 - The day board knows what day it is. The calendar card leaves out events that are over and marks today's and
@@ -28,6 +42,8 @@ checks all three.
 
 ### Changed
 
+- CI's display screenshots (the day board and the lab's command center) fail when a button, link or form field is under
+  48 px either way, and name each one; before, they only counted them.
 - The day board's chores show who does each by name, not by id, and the board has the household's coins
   (`ledger/balances`) under the calendar.
 - docs/m0-proofs.md: running on a Raspberry Pi (1c) is proved, by the first one-command install on a Raspberry Pi 5
@@ -96,11 +112,6 @@ display shows a chat card until one is placed in a scene.
 
 - A ledger posting still waiting for an adult expires when the person it is for is removed, and changing someone's
   role to or from service actor revokes the agent tokens that no longer fit (theirs, or the ones acting for them).
-
-### Changed
-
-- CI's display screenshots (the day board and the lab's command center) fail when a button, link or form field is under
-  48 px either way, and name each one; before, they only counted them.
 
 ## [0.1.0-beta.3] - 2026-12-05
 
