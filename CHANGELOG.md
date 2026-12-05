@@ -7,6 +7,25 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.3] - 2026-12-05
+
+The kitchen day board made for a 1920x860 wall panel, the agent surface (an MCP server and tokens for agents and
+robots), the ledger, step-by-step walkthroughs for connecting services, an installer that restarts the service when
+it upgrades it, and household changes that clean up after a removed person (their agent tokens are revoked).
+
+**Upgrading from 0.1.0-beta.2.** Take an export first: `sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere ([operations](docs/operations.md)).
+
+- **One-line install:** run the installer again with `--version v0.1.0-beta.3`, and with the same `--listen` you used if
+  any (without it the service goes back to `127.0.0.1:8080`). This installer restarts a running service on the new
+  version; the 0.1.0-beta.2 installer and earlier only started a stopped one, so after those a manual
+  `sudo systemctl restart den-dash` was needed.
+- **Container image or Helm chart:** move to the `0.1.0-beta.3` image or chart; the volume keeps the data.
+
+The database goes from schema 6 to 8 when the new version starts (the ledger, then the agent tokens); CI upgrades a used
+0.1.0-beta.2 install, and 0.1.0-beta.1 and 0.1.0-alpha.1 ones, on every pull request. Agent tokens are new and do
+nothing until an admin issues one on **Settings → Agents and robots**: an upgraded install exposes no new way in.
+
 ### Added
 
 - `den-dash-admin household-replace FILE [--dry-run]` on the one-line install. It reads the household file as root,
@@ -24,7 +43,9 @@ checks all three.
   propose postings when logged events match, held for an adult's approval like any sensitive intent. Postings are
   append-only, and an export carries them. The built-in Chore coins pack earns a chore's assignee 5 coins when it is
   ticked off, with a Balances card (on the sample kitchen panel's new Chores scene) and a report at `/ledger`.
-  `ledger.post` is a sensitive intent in the named-intent registry. Schema version 7.
+  `ledger.post` is a sensitive intent in the named-intent registry. Schema version 7. A posting moves a whole,
+  non-zero amount within the ledger's range, checked at every step from an intent or an agent's MCP call to the
+  append-only table, so no amount can overflow a balance.
 - The upgrade drill runs from every published build: 0.1.0-alpha.1, 0.1.0-beta.1 and 0.1.0-beta.2. From a build that
   pairs screens, it first uses the install through its own pages (pairs a screen, sets a PIN, binds a service with a
   secret) and checks that those survive the upgrade and are left out of an export.
