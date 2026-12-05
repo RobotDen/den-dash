@@ -294,7 +294,7 @@ html.dd-app .card-photo .v-image {
   width: calc(100% - 2 * var(--dd-padding));
   height: calc(100% - 2 * var(--dd-padding));
 }
-html.dd-app .card-photo .v-list > li .v-caption {
+html.dd-app .card-photo .v-image ~ .v-caption {
   position: absolute;
   left: var(--dd-padding);
   right: var(--dd-padding);
