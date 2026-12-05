@@ -127,6 +127,27 @@ setup code and open the setup page with `kubectl port-forward`.
 
 `/healthz` and `/readyz` back the liveness and readiness probes.
 
+## Troubleshooting
+
+### Components don't load: "unable to make memory executable"
+
+On the one-line install of 0.1.0-beta.4 or earlier, a machine whose `/var/lib/private` is a `noexec` mount can't load
+any component integration (iCal, Immich, Home Assistant, Music Assistant, the JSON feed). The cards say nothing is
+connected, and `journalctl -u den-dash` repeats `failed to load code for: …/components/….cwasm: unable to make memory
+executable: … Permission denied (os error 13)`. To check the mount, run `findmnt -T /var/lib/private` and look for
+`noexec`.
+
+0.1.0-beta.5 loads components on such a mount: [upgrade](#1-one-line-installer-a-pi-or-any-linux-machine-with-systemd)
+by installing again. Until then, this drop-in lets the service map its own state directory executable, and nothing else:
+
+```sh
+sudo mkdir -p /etc/systemd/system/den-dash.service.d && printf '[Service]\nExecPaths=/var/lib/private/den-dash\n' | sudo tee /etc/systemd/system/den-dash.service.d/exec.conf && sudo systemctl daemon-reload && sudo systemctl restart den-dash
+```
+
+Remove it (`sudo rm /etc/systemd/system/den-dash.service.d/exec.conf`, then `sudo systemctl daemon-reload` and
+`sudo systemctl restart den-dash`) once you're on 0.1.0-beta.5 or later, which doesn't need it. CI tests both: the
+published 0.1.0-beta.4 with this drop-in, and the fix without it, each on a noexec state directory.
+
 ## Getting an admin code
 
 The settings pages (`/admin`) open with a one-time code that only someone at the machine Den Dash runs on can get. It
