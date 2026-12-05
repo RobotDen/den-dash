@@ -866,6 +866,9 @@ async fn api_display(
         .unwrap_or(serde_json::json!([]));
     // Scene time rules are the household's local time, whatever the screen's own clock says.
     v["time_zone"] = crate::zone::household(&st.store)?.name.into();
+    // Agents' proposals waiting for an adult, on a display that shows to adults alone: a notice,
+    // never a way to confirm (step 1b).
+    v["waiting"] = crate::intent::waiting_notice(&st.store, &d)?.into();
     Ok(Json(v).into_response())
 }
 

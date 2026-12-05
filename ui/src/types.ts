@@ -22,6 +22,9 @@ export interface DisplayInfo {
   rules: { when: string; show: string; back: "touch" | "clear" }[];
   /** The household's time zone (an IANA name): scene time rules use its local time. */
   time_zone?: string;
+  /** Agents' proposals waiting for an adult; only on displays that show to adults alone. A notice:
+   * they are confirmed or declined on the settings pages, never here. */
+  waiting?: { intent: string; from: string; for?: string | null; expires_at: number }[];
   profile: { width: number; height: number; orientation: "landscape" | "portrait"; input: string };
   scenes: { id: string; name: string }[];
 }

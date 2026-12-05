@@ -294,3 +294,13 @@ html.dd-app .v-chat-input {
 html.dd-app .v-chat-send {
   min-width: 48px;
 }
+
+/* Proposals waiting for an adult (D44): one line under the bar on adults-only displays; no buttons. */
+.dd-waiting {
+  margin: 0;
+  color: var(--dd-text);
+  font-size: clamp(0.85rem, 2vh, 1.2rem);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

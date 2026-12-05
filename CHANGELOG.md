@@ -21,6 +21,9 @@ checks all three.
     only that a turn happened.
   - **Works out of the box.** A fresh install's sample assistant answers with a fixed reply.
   - **Voice** is documented as the same path.
+- A display whose audience is adults alone says, under its bar, what an agent or robot has proposed that waits for an
+  adult: the action, the agent and who it acts for, never the parameters, with "Confirm or decline in Settings". It
+  has no buttons: displays never confirm (D44). It goes once an adult decides.
 - The lab pack (docs/lab.md): read-only cards for a lab's command center (Kubernetes and Proxmox state, GPUs, the
   job queue, sensor panels, camera tiles, an alert feed, runbooks and an experiment log), and the **Command center**
   display template at 1920x1080 built from them. The cards read the existing status, sensors, photos and tasks

@@ -40,6 +40,7 @@ export function Display({ display, scene, stale, onScene, onUnlock, onLock }: Di
           ))}
         </span>
       </nav>
+      <WaitingNotice waiting={display.waiting ?? []} />
       <main
         class="grid"
         style={{
@@ -65,6 +66,23 @@ export function Display({ display, scene, stale, onScene, onUnlock, onLock }: Di
         ))}
       </main>
     </div>
+  );
+}
+
+/**
+ * Agents' proposals waiting for an adult (D44), on a display that shows to adults alone: one line,
+ * the first of them and how many more, and where to answer. No buttons: a display never confirms.
+ */
+export function WaitingNotice({ waiting }: { waiting: NonNullable<DisplayInfo["waiting"]> }) {
+  if (waiting.length === 0) return null;
+  const [first] = waiting;
+  const more = waiting.length - 1;
+  return (
+    <p class="dd-waiting" role="status">
+      <span class="badge v-warning">waiting for an adult</span> <strong>{first.intent}</strong> from {first.from}
+      {first.for ? ` for ${first.for}` : ""}
+      {more > 0 ? ` and ${more} more` : ""}. Confirm or decline in Settings.
+    </p>
   );
 }
 

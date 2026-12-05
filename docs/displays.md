@@ -76,7 +76,8 @@ A display in safe mode (D37) is read-only until someone unlocks it with its PIN.
 - **Acting while unlocked.** A display acts with the grants of the roles its audience lets act there
   (`audience.act`). A display with `act = []` can't act at all.
 - **Sensitive intents.** A display never confirms a sensitive intent: those are proposed and wait for an adult
-  (D44).
+  (D44). A display whose audience is adults alone shows, under its bar, what an agent or robot has proposed and is
+  waiting (the action, the agent and who it acts for; never the parameters), with "Confirm or decline in Settings".
 
 ## What a display may show
 
