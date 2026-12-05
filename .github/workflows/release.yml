@@ -317,8 +317,9 @@ jobs:
   # writes it, on amd64 and arm64: bound on the settings page to a fake feed on the runner, and its
   # data must reach a display's card. Also prints which of the unit's directives, if any, stops an
   # executable mapping of a file in the service's StateDirectory (.github/scripts/systemd-components.sh).
-  # Twice per architecture: on the runner's own systemd (Ubuntu 24.04), and in Debian trixie's, a
-  # container with systemd as its init, as on a Raspberry Pi OS install.
+  # Three times per architecture: on the runner's own systemd (Ubuntu 24.04); in Debian trixie's, a
+  # container with systemd as its init, as on a Raspberry Pi OS install; and on the runner's systemd
+  # with a noexec state directory.
   components-systemd:
     name: components on the systemd install (${{ matrix.arch }}, ${{ matrix.system }})
     needs: build
@@ -326,7 +327,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        system: [ubuntu-24.04, debian-trixie]
+        system: [ubuntu-24.04, debian-trixie, noexec-state]
         include:
           - arch: amd64
             runner: ubuntu-24.04
@@ -347,6 +348,11 @@ jobs:
       - name: On the runner's systemd
         if: matrix.system == 'ubuntu-24.04'
         run: bash .github/scripts/systemd-components.sh rel
+      # The runner's systemd again, with /var/lib/private made a noexec mount first: the state
+      # directory of the field report, where a component's compiled file can't be mapped executable.
+      - name: On the runner's systemd, with a noexec state directory
+        if: matrix.system == 'noexec-state'
+        run: NOEXEC_STATE=1 bash .github/scripts/systemd-components.sh rel
       - name: In Debian trixie's systemd
         if: matrix.system == 'debian-trixie'
         run: |

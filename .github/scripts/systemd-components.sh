@@ -10,11 +10,27 @@
 # the service's StateDirectory from being mapped executable, as wasmtime does when it loads a
 # compiled component from its file.
 #
+# With NOEXEC_STATE=1, /var/lib/private (where systemd keeps a DynamicUser service's state) is made
+# a noexec mount first, as a machine's own mounts can make it: the condition that left every
+# component unloadable on such an install. The probe then also tries the operator's workaround, an
+# ExecPaths= drop-in on the state directory.
+#
 # usage: systemd-components.sh RELEASE_DIR   (run as a user with sudo, on a machine with systemd)
 set -euo pipefail
 REL=$1
+NOEXEC_STATE=${NOEXEC_STATE:-0}
 BASE=http://127.0.0.1:8080
 ORIGIN=(-H "Origin: $BASE")
+
+if [ "$NOEXEC_STATE" = 1 ]; then
+  echo "::group::make /var/lib/private a noexec mount"
+  sudo mkdir -p /var/lib/private
+  sudo chmod 700 /var/lib/private
+  sudo mount --bind /var/lib/private /var/lib/private
+  sudo mount -o remount,bind,noexec,nosuid,nodev /var/lib/private
+  findmnt -no TARGET,OPTIONS /var/lib/private
+  echo "::endgroup::"
+fi
 
 echo "::group::install"
 (cd "$REL" && sha256sum den-dash-*.tar.gz > SHA256SUMS)
@@ -58,6 +74,10 @@ for drop in "${NOSTATE[@]}"; do
   echo "without $drop:"; probe "${rest[@]}"
 done
 echo "with none:"; probe
+if [ "$NOEXEC_STATE" = 1 ]; then
+  echo "with every directive, and the workaround ExecPaths=/var/lib/private/den-dash-probe:"
+  probe "${NOSTATE[@]}" ExecPaths=/var/lib/private/den-dash-probe
+fi
 pid=$(systemctl show -p MainPID --value den-dash)
 echo "the service's own view of its data directory:"
 sudo nsenter -t "$pid" -m findmnt -no TARGET,OPTIONS -T /var/lib/den-dash || true
