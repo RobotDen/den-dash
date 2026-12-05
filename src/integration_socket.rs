@@ -125,6 +125,9 @@ pub struct Timing {
     /// No traffic for this long and the link counts as dead.
     pub dead_after: Duration,
     pub connect_timeout: Duration,
+    /// Connected, but nothing to show for this long: the binding says the service hasn't
+    /// answered (a sign-in it never replied to, say) rather than waiting for good.
+    pub first_answer: Duration,
 }
 
 impl Default for Timing {
@@ -136,6 +139,7 @@ impl Default for Timing {
             ping_every: Duration::from_secs(30),
             dead_after: Duration::from_secs(75),
             connect_timeout: Duration::from_secs(10),
+            first_answer: Duration::from_secs(30),
         }
     }
 }

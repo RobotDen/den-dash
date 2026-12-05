@@ -104,18 +104,47 @@ fn an_older_server_without_a_sign_in_is_listed() {
         json!({ "server_id": "invented", "server_version": "2.5.0", "schema_version": 27 }),
     );
     assert_eq!(sent(&out), [list_command()]);
+    // Its answer to the unknown auth command asks nothing more on the same connection.
     let out = frame(
-        &Value::Null,
+        &out["state"],
         json!({ "message_id": "auth", "error_code": 12, "details": "Invalid command: auth" }),
     );
-    assert!(
-        sent(&out).is_empty(),
-        "listed once, from the first frame: {out}"
-    );
+    assert!(sent(&out).is_empty(), "asked once: {out}");
     assert!(
         out.get("stop").is_none() && out.get("error").is_none(),
         "{out}"
     );
+}
+
+/// An error on the sign-in that isn't a refusal (a server whose first frame named no schema, or a
+/// newer one answering 12): the players are asked for, rather than waiting for ever. No data
+/// appears until they're listed, so the card keeps saying it's waiting meanwhile.
+#[test]
+fn a_sign_in_error_that_isnt_a_refusal_asks_for_the_players() {
+    let open = call(json!({ "op": "open", "state": null }));
+    for info in [
+        json!({ "server_id": "invented" }),
+        json!({ "server_id": "invented", "schema_version": 65 }),
+    ] {
+        let first = frame(&open["state"], info);
+        let out = frame(
+            first.get("state").unwrap_or(&open["state"]),
+            json!({ "message_id": "auth", "error_code": 12, "details": "Invalid command: auth" }),
+        );
+        assert_eq!(sent(&out), [list_command()]);
+        assert!(out.get("data").is_none(), "{out}");
+        assert!(
+            out.get("stop").is_none() && out.get("error").is_none(),
+            "{out}"
+        );
+    }
+    // In a batch too, and still no data before the list.
+    let out = call(json!({ "op": "messages", "state": null, "texts": [
+        json!({ "server_id": "invented" }).to_string(),
+        json!({ "message_id": "auth", "error_code": 12, "details": "x" }).to_string(),
+    ] }));
+    assert_eq!(sent(&out), [list_command()]);
+    assert!(out.get("data").is_none(), "{out}");
 }
 
 /// The sign-in's answer can arrive with other frames: what it asks to send goes out, and a refusal

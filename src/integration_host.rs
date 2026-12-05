@@ -31,6 +31,7 @@
 //! \`\`\`
 
 mod connections;
+pub use connections::NO_ANSWER;
 
 pub use connections::{MAX_CONNECTION_STATE_BYTES, MAX_MESSAGE_BYTES};
 

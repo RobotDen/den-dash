@@ -174,6 +174,11 @@ fn binding(port: u16, token: Option<&str>) -> Binding {
 }
 
 fn integrations(tmp: &Path) -> Integrations {
+    integrations_with(tmp, Timing::default().first_answer)
+}
+
+/// The same, with how long a connection may stay silent before its binding says so.
+fn integrations_with(tmp: &Path, first_answer: Duration) -> Integrations {
     Integrations::new(
         &tmp.join("components"),
         Path::new(env!("CARGO_BIN_EXE_den-dash")),
@@ -186,6 +191,7 @@ fn integrations(tmp: &Path) -> Integrations {
     .with_socket_timing(Timing {
         backoff_start: Duration::from_millis(50),
         backoff_max: Duration::from_millis(200),
+        first_answer,
         ..Timing::default()
     })
 }
@@ -337,4 +343,56 @@ async fn an_older_server_without_a_sign_in_still_works() {
     // Asked once: the answer to the unknown auth command asks for nothing more.
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(fake.frames.try_recv().is_err());
+}
+
+/// A server that takes the connection and says who it is, then never answers the sign-in.
+async fn mute_music_assistant() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (tcp, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                let info = json!({ "server_id": "invented", "schema_version": 65 });
+                ws.send(Message::text(info.to_string())).await.ok();
+                // Read everything, answer nothing.
+                while let Some(Ok(_)) = ws.next().await {}
+            });
+        }
+    });
+    port
+}
+
+/// No answer to the sign-in: rather than waiting for good, the binding says the service hasn't
+/// answered (plain words it), and the connection is kept, so an answer later still counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_never_answers_the_sign_in_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = mute_music_assistant().await;
+    let ints = integrations_with(tmp.path(), Duration::from_millis(800));
+    let b = binding(port, Some(TOKEN));
+    ints.hold_connections(&Registry::builtin_only(), std::slice::from_ref(&b));
+    // Before the limit: waiting, not failing.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        ints.read(&b).and_then(|r| r.error).is_none(),
+        "{:?}",
+        ints.read(&b)
+    );
+    assert_eq!(
+        error_of(&ints, &b).await,
+        den_dash::integration_host::NO_ANSWER
+    );
+    assert!(ints.read(&b).and_then(|r| r.data).is_none());
+    let p = den_dash::plain::binding(
+        "Music Assistant",
+        "music-assistant/server",
+        den_dash::integration_host::NO_ANSWER,
+        None,
+    );
+    assert!(
+        p.what.contains("hasn't answered Den Dash's sign-in"),
+        "{p:?}"
+    );
 }

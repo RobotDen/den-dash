@@ -63,6 +63,10 @@ words as below; it never repeats the address. Den Dash's log has the details.
 - **Something answers at that address, but it isn't Music Assistant.** Use the address you open Music Assistant at.
 - **That player isn't on the Music Assistant server now** (on the card, after a button): the speaker is off or was
   removed. Check it's on and shows in Music Assistant, then try again.
+- **Music Assistant took the connection but hasn't answered Den Dash's sign-in** (after 30 seconds with nothing
+  shown): something answers at the address but doesn't reply. Check the address is Music Assistant itself (its web
+  interface, port 8095 by default) and that it runs normally; restarting it often helps. The binding keeps its
+  connection, so an answer that comes later still counts.
 - **Music Assistant needs a token.** The binding has none, or Music Assistant turned the one in it down: it's wrong, or
   it expired or was deleted. In Music Assistant, open **Settings**, then **Profile**, create a long-lived access
   token, and paste it into this binding's **Access token** (Edit). Den Dash doesn't try a refused token again until
