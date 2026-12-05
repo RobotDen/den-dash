@@ -230,6 +230,35 @@ jobs:
           code=$(sudo den-dash-admin code | sed -n 's/^Admin code[^:]*: //p')
           status=$(curl -s -o /dev/null -w '%{http_code}' -d "code=$code" http://127.0.0.1:8080/admin)
           [ "$status" = 303 ] || { echo "admin sign-in after restore answered $status" >&2; exit 1; }
+      - name: Replace the household from a file only root can read, through den-dash-admin
+        run: |
+          # An invented household, private to root (0600): the service's own user can't read it, so
+          # it reaches den-dash on standard input.
+          f="$RUNNER_TEMP/household.toml"
+          sudo sh -c "umask 077; cat > '$f'" <<'EOF'
+          format = "den-dash/fixture@0"
+          kind = "household"
+          id = "invented-family"
+          name = "The Invented Family"
+
+          [[people]]
+          id = "sam"
+          name = "Sam"
+          role = "adult"
+          EOF
+          [ "$(sudo stat -c %a "$f")" = 600 ]
+          sudo den-dash-admin household-replace "$f" --dry-run | tee out.txt
+          grep -q 'Dry run: nothing was changed' out.txt
+          if curl -fsS http://127.0.0.1:8080/api/v0/people | grep -q '"Sam"'; then echo "a dry run changed it" >&2; exit 1; fi
+          sudo den-dash-admin household-replace "$f" | tee out.txt
+          grep -q 'Replaced the household with The Invented Family' out.txt
+          curl -fsS http://127.0.0.1:8080/api/v0/people | grep -q '"Sam"'
+          if sudo den-dash-admin household-replace "$f" --force 2>/dev/null; then echo "took an unknown option" >&2; exit 1; fi
+          # Still every file the service's own.
+          pid=$(systemctl show -p MainPID --value den-dash)
+          uid=$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")
+          others=$(sudo find /var/lib/private/den-dash ! -uid "$uid")
+          test -z "$others" || { echo "not the service's after the replace: $others" >&2; exit 1; }
       - name: den-dash-admin leaves an existing file alone, and says what a failed first restore left
         run: |
           echo keep > "$RUNNER_TEMP/existing.db"

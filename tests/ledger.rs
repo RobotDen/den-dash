@@ -486,3 +486,86 @@ fn the_event_log_keeps_ids_and_numbers_never_free_text() {
             .contains("A private note")
     );
 }
+
+#[test]
+fn amounts_are_held_to_their_range_even_at_the_ends_of_i64() {
+    let (store, reg, _) = household();
+    let ask = |amount: i64| {
+        intent::request(
+            &store,
+            &reg,
+            &Done,
+            Request {
+                actor: &Actor::Person("ada".into()),
+                intent: "ledger.post",
+                binding: None,
+                params: params(
+                    json!({ "person": "pip", "unit": "ledger/coins", "amount": amount, "memo": "x" }),
+                ),
+            },
+        )
+        .unwrap()
+    };
+    // Through the intent path (an agent over MCP gets the same check): refused, never proposed.
+    for bad in [i64::MIN, i64::MIN + 1, i64::MAX, 1_000_001, -1_000_001, 0] {
+        assert!(
+            matches!(ask(bad), Outcome::Denied { .. }),
+            "{bad} must be refused"
+        );
+    }
+    for ok in [1_000_000, -1_000_000, 1, -1] {
+        assert!(matches!(ask(ok), Outcome::Proposed { .. }), "{ok}");
+    }
+
+    // A proposal that got in some other way still can't land it, and doesn't skew what waits.
+    let mut forged =
+        params(json!({ "person": "pip", "unit": "ledger/coins", "amount": i64::MIN, "memo": "x" }));
+    store
+        .add_proposal("forged", "ledger.post", None, &forged, "test", 600)
+        .unwrap();
+    let out = intent::decide(&store, &reg, &Done, &Actor::Admin, "forged", true).unwrap();
+    assert!(matches!(out, Outcome::Failed { .. }), "{out:?}");
+    assert!(store.postings(10).unwrap().is_empty());
+    store
+        .add_proposal("forged-2", "ledger.post", None, &forged, "test", 600)
+        .unwrap();
+    let r = ledger::report(&store, &reg, 10).unwrap();
+    assert_eq!(balance(&r, "pip"), (0, 0), "{r}");
+
+    // Directly: the ledger's executor and the store refuse it too.
+    forged.insert("amount".into(), json!(i64::MIN));
+    assert!(ledger::execute(&store, &reg, "ledger.post", &forged, None, "admin").is_err());
+    let p = den_dash::store::ledger::NewPosting {
+        person: "pip",
+        unit: "ledger/coins",
+        amount: i64::MIN,
+        memo: "x",
+        rule: None,
+        event: None,
+        proposal: None,
+    };
+    assert!(store.post(&p, "admin").is_err());
+    assert!(
+        store
+            .post(
+                &den_dash::store::ledger::NewPosting {
+                    amount: i64::MAX,
+                    ..p.clone()
+                },
+                "admin"
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .post(
+                &den_dash::store::ledger::NewPosting { amount: 7, ..p },
+                "admin"
+            )
+            .is_ok()
+    );
+    assert_eq!(
+        balance(&ledger::report(&store, &reg, 10).unwrap(), "pip").0,
+        7
+    );
+}
