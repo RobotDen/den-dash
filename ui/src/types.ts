@@ -24,6 +24,10 @@ export interface ActRequest {
   params: Record<string, string>;
 }
 
+/** What a tap came to, to show beside the button: null when it was done. A sensitive intent
+ * waiting for an adult is news (accent); a refusal or failure is a warning. */
+export type ActNote = { text: string; tone: "accent" | "warning" } | null;
+
 /** GET /api/v0/displays/{display} */
 export interface DisplayInfo {
   id: string;

@@ -87,4 +87,5 @@ adult on their own device: that act is the confirmation.
 
 The integrations that carry intents out (Home Assistant, Music Assistant and the rest) arrive with later steps. Until
 then the built-in sample provider serves data only and declines actions, so a request that may run is logged as
-`intent.failed` with that reason.
+`intent.failed` with that reason. The one exception is `tasks.complete_item`: the sample's chores are ticked off in
+memory, so the chores card's **Done** works on a sample install, until a restart.

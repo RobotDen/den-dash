@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { renderToString } from "preact-render-to-string";
 import { Display, WaitingNotice, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
-import type { ActRequest, DisplayInfo, Scene, View } from "./types";
-import { ViewNode, chimeKeys, chimesToPlay, mediaPath } from "./view";
+import type { ActNote, ActRequest, DisplayInfo, Scene, View } from "./types";
+import { ViewNode, actNote, chimeKeys, chimesToPlay, mediaPath } from "./view";
 import { EventSplitter, MAX_HISTORY, historyFor } from "./chat";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
 
@@ -195,7 +195,7 @@ describe("display", () => {
         },
       ],
     };
-    const draw = (d: DisplayInfo, onAct?: (r: ActRequest) => Promise<string | null>) =>
+    const draw = (d: DisplayInfo, onAct?: (r: ActRequest) => Promise<ActNote>) =>
       renderToString(
         <Display display={d} scene={tick} stale={false} onScene={() => {}} onAct={onAct} />,
       );
@@ -215,6 +215,17 @@ describe("display", () => {
     expect(positive(Number.NaN)).toBe(1);
     expect(positive(3.7)).toBe(3);
     expect(cssIdent('a"b c')).toBe("a-b-c");
+  });
+});
+
+describe("a tap's answer", () => {
+  it("says nothing when done, waits for an adult in accent, and refuses in warning", () => {
+    expect(actNote(200, {})).toBeNull();
+    expect(actNote(202, { status: "proposed" })).toEqual({ text: "waiting for an adult", tone: "accent" });
+    expect(actNote(403, { status: "denied", reason: "not granted" })).toEqual({ text: "not granted", tone: "warning" });
+    expect(actNote(502, { status: "failed", error: "unreachable" })).toEqual({ text: "unreachable", tone: "warning" });
+    expect(actNote(500, "<html>")).toEqual({ text: "that didn't work", tone: "warning" });
+    expect(actNote(500, { reason: { html: 1 } })).toEqual({ text: "that didn't work", tone: "warning" });
   });
 });
 

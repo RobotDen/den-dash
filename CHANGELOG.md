@@ -39,6 +39,11 @@ checks all three.
 - A night (dim) scene is dark from the server's first page, before the display's script runs. Its muted text and badges
   are now at least 4.5:1 on what they are drawn on.
 - Setting `DEN_DASH_NOW` logs a warning at startup, so a real install can't keep a fixed clock unnoticed.
+- **Done** works on a sample install: the sample's chores are ticked off in memory (until a restart), so the chores card
+  and the coins they propose can be tried without a to-do service. Before, the sample declined the tap.
+- A tap that waits for an adult says so in the accent colour, not as a warning; refusals stay warnings.
+- The docs say that a display's "chores of people who act here" rule applies only to a chore assigned to one of the
+  household's people; any other chore follows the display's grants alone.
 
 ### Changed
 
