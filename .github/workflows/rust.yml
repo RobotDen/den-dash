@@ -153,7 +153,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked --release
-      - run: python3 .github/scripts/idle_memory.py target/release/den-dash 120
+      - run: python3 .github/scripts/idle_memory.py target/release/den-dash 120 "$RUNNER_TEMP/idle-memory.json"
       - name: The Pi measurement script, against the real server (short settle, a stand-in browser)
         # packaging/measure-memory.py is what a person runs on the Pi (docs/operations.md). Here the "browser" is
         # a shell named chromium with two children, to check that the whole tree is found and summed.
@@ -177,6 +177,15 @@ jobs:
           print("measure-memory.py: ok")
           ' "$d/memory.json"
           kill "$browser" "$server"
+      # Both numbers kept past the run (docs/operations.md links here): the server alone, and the Pi script.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: idle-memory-arm64
+          path: |
+            ${{ runner.temp }}/idle-memory.json
+            ${{ runner.temp }}/measure/memory.json
+          retention-days: 90
+          if-no-files-found: error
 
   # The day board template at its panel's size (1920x860), from the sample household, and the lab's
   # command center at 1920x1080, from the sample lab: each scene is drawn by Chrome, must fit without

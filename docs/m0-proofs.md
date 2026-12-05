@@ -16,7 +16,7 @@ that shows it, so it can be checked again on every change.
 |---|---|---|
 | 1a | The cross-built static arm64 binary runs on 64-bit Arm hardware | **Proved** in CI (GitHub's `ubuntu-24.04-arm` runner) |
 | 1b | The whole test suite, the component host included, passes natively on arm64 | **Proved** in CI (`test (arm64)`) |
-| 1c | The arm64 binary runs on a Raspberry Pi | **Not yet proved on a Pi.** It is an operator step, below |
+| 1c | The arm64 binary runs on a Raspberry Pi | **Proved** on a Raspberry Pi 5: the maintainer's kitchen panel, 2026-12-04, below |
 | 2a | D28: compile once, at install, in a separate process, and cache | **Proved** (`tests/component.rs`) |
 | 2b | D29: standard system interfaces present but inert; unknown imports refused | **Proved**, for environment and arguments; see the notes |
 | 2c | D30: per-call time, memory, stack and output limits | **Proved** (`tests/component.rs`) |
@@ -35,13 +35,23 @@ that shows it, so it can be checked again on every change.
 - The `test (arm64)` job in `.github/workflows/rust.yml` runs the whole test suite natively on the same kind of
   runner. That includes the component host: the arm64 compiler backend, the time limits and the memory limits.
 
-**What isn't, and why.** Nobody on the project has run the binary on a Raspberry Pi yet. The build agents can't
-reach lab hardware, and a Pi isn't something CI provides. The runner is an Arm Neoverse server core with the same
-64-bit Arm instruction set (ARMv8-A) as the Pi 4's Cortex-A72 and the Pi 5's Cortex-A76. It is not a Pi: memory
-(2 GB), storage speed, the kernel's page size and thermal limits all differ. Until an operator runs the steps below
-and records the result here, this stays **not yet proved on a Pi**.
+**On a Raspberry Pi: proved.** On 2026-12-04 the maintainer installed the published `v0.1.0-beta.1` on a Raspberry
+Pi 5, the kitchen panel, with the documented one command (the one-line installer, as a systemd service). The service
+ran, the setup page took the setup code, and the panel's kiosk browser was switched to the day board at scale 1 and
+paired. It has run the sample household's day board since. So the static arm64 build runs as a service on a Pi, not
+just on CI's Arm runner, which is a server core with the same instruction set (ARMv8-A) but not a Pi.
 
-### Operator step: run it on a Raspberry Pi
+**Not recorded that day:** the OS image, the kernel, the page size and the memory. The memory number has its own
+method and home: [operations](operations.md#memory-on-a-raspberry-pi-d25). The details below make a run comparable,
+so record them the next time a Pi runs it, and for a Pi 4.
+
+| Date | Device | Den Dash | OS and kernel | Page size | Result |
+|---|---|---|---|---|---|
+| 2026-12-04 | Raspberry Pi 5 (kitchen panel) | 0.1.0-beta.1, one-line installer | not recorded | not recorded | runs as a service; kiosk paired on the day board |
+
+Record the device by model only: no hostname, address or serial number.
+
+### Check it on another Raspberry Pi
 
 You need a Raspberry Pi 4 or 5 with 2 GB or more, running a 64-bit OS (Raspberry Pi OS 64-bit, or any arm64
 Linux), and the `den-dash-aarch64-unknown-linux-musl.tar.gz` artifact from a green `release` workflow run on `main`.
@@ -63,9 +73,10 @@ kill -TERM $!; wait $!                     # expect it to log "stopped" and exit
 ```
 
 **It passes when** every command gives the expected output, the server stops cleanly, and nothing in its log says
-`ERROR`. Record the Pi model, the OS and kernel (`uname -a`), the page size and the resident memory here. Those
-numbers set the idle-memory budget that D25 leaves open. Then change 1c in the summary to **proved**. If it fails,
-record the exact output; a 16 KiB page size on the Pi 5 is the first suspect.
+`ERROR`. Add a row to the table above: the Pi model, the OS and kernel (`uname -r` and the OS name in
+`/etc/os-release`, not `uname -a`, which prints the hostname), the page size and what happened. The memory goes in
+[operations](operations.md#results). If it fails, record the exact output; a 16 KiB page size on the Pi 5 is the first
+suspect.
 
 ## 2. The component host (D28 to D30)
 

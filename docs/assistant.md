@@ -6,8 +6,8 @@ runs no model itself. It passes the conversation to an assistant on the house ne
 
 ## Put it on a display
 
-1. **The chat card.** Place the `chat` card (data `assistant`) in a scene. A fresh install binds the sample assistant,
-   which answers with a fixed reply, so the card works before anything is connected.
+1. **The chat card.** Place the `chat` card (data `assistant`) in a scene. An install started from a sample binds
+   the sample assistant, which answers with a fixed reply, so the card works before anything is connected.
 2. **Connect Hermes**, or any server with an OpenAI-compatible chat API. Under **Assistant** on **Settings**, choose
    **Hermes (hermes/assistant)** and fill in:
 
