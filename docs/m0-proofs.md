@@ -16,7 +16,7 @@ that shows it, so it can be checked again on every change.
 |---|---|---|
 | 1a | The cross-built static arm64 binary runs on 64-bit Arm hardware | **Proved** in CI (GitHub's `ubuntu-24.04-arm` runner) |
 | 1b | The whole test suite, the component host included, passes natively on arm64 | **Proved** in CI (`test (arm64)`) |
-| 1c | The arm64 binary runs on a Raspberry Pi | **Proved** on a Raspberry Pi 5: the maintainer's kitchen panel, 2026-12-04, below |
+| 1c | The arm64 binary runs on a Raspberry Pi | **Proved** on a Raspberry Pi 5, 2026-12-04, below |
 | 2a | D28: compile once, at install, in a separate process, and cache | **Proved** (`tests/component.rs`) |
 | 2b | D29: standard system interfaces present but inert; unknown imports refused | **Proved**, for environment and arguments; see the notes |
 | 2c | D30: per-call time, memory, stack and output limits | **Proved** (`tests/component.rs`) |
@@ -36,9 +36,9 @@ that shows it, so it can be checked again on every change.
   runner. That includes the component host: the arm64 compiler backend, the time limits and the memory limits.
 
 **On a Raspberry Pi: proved.** On 2026-12-04 the maintainer installed the published `v0.1.0-beta.1` on a Raspberry
-Pi 5, the kitchen panel, with the documented one command (the one-line installer, as a systemd service). The service
-ran, the setup page took the setup code, and the panel's kiosk browser was switched to the day board at scale 1 and
-paired. It has run the sample household's day board since. So the static arm64 build runs as a service on a Pi, not
+Pi 5 kiosk with the documented one command (the one-line installer, as a systemd service). The service ran, the setup
+page took the setup code, and the kiosk browser was switched to the day board at scale 1, paired, and showed the
+sample household's day board. So the static arm64 build runs as a service on a Pi, not
 just on CI's Arm runner, which is a server core with the same instruction set (ARMv8-A) but not a Pi.
 
 **Not recorded that day:** the OS image, the kernel, the page size and the memory. The memory number has its own
@@ -47,7 +47,7 @@ so record them the next time a Pi runs it, and for a Pi 4.
 
 | Date | Device | Den Dash | OS and kernel | Page size | Result |
 |---|---|---|---|---|---|
-| 2026-12-04 | Raspberry Pi 5 (kitchen panel) | 0.1.0-beta.1, one-line installer | not recorded | not recorded | runs as a service; kiosk paired on the day board |
+| 2026-12-04 | Raspberry Pi 5 | 0.1.0-beta.1, one-line installer | not recorded | not recorded | runs as a service; kiosk paired on the day board |
 
 Record the device by model only: no hostname, address or serial number.
 
