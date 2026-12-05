@@ -9,6 +9,33 @@ checks all three.
 
 ### Added
 
+- A `docs` check that every released CHANGELOG section still matches its text at its release tag. A merge can put a new
+  entry inside a released section without a conflict (it happened to 0.1.0-beta.4); this fails and names the lines to
+  move to [Unreleased]. A deliberate correction to released notes is recorded in `.github/changelog-corrections`,
+  pinned by the corrected text's SHA-256; 0.1.0-beta.2's installer note is the first.
+
+### Changed
+
+- Settings repeats an HTTP status in a binding's "Not working" line only when it is a three-digit number, and a
+  service that closes the connection while Den Dash signs in is said plainly ("closed the connection while Den Dash
+  was signing in"), with what to do, instead of in general words.
+
+## [0.1.0-beta.5] - 2026-12-05
+
+The JSON API now needs a caller, the day board knows what day it is and dims at night, integration errors say what to
+do, and a getting-started page takes a new person from the install command to a wall panel.
+
+**Upgrading from 0.1.0-beta.4.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.5` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.5` image or chart. The database schema is unchanged (version 8).
+**Every read under `/api/v0/` now needs a caller:** the signed-in admin, a paired screen, or an agent with its token
+([who may read it](docs/api.md)). A script that read the API anonymously gets `401` now. An agent token
+(**Settings → Intents → Agents and robots**, sent as `Authorization: Bearer ...`) reads itself and the person it acts for,
+the places, the packs, capabilities and intents, but no display, binding or the ledger.
+Displays and the settings pages work as before.
+
+### Added
+
 - The day board knows what day it is. The calendar card leaves out events that are over and marks today's and
   tomorrow's instead of their date; the weather card starts its forecast at today; a chore past its due date is marked
   late. The server works this out in the household's time zone (src/today.rs), since providers send times with any
@@ -28,9 +55,8 @@ checks all three.
 
 ### Changed
 
-- Settings repeats an HTTP status in a binding's "Not working" line only when it is a three-digit number, and a
-  service that closes the connection while Den Dash signs in is said plainly ("closed the connection while Den Dash
-  was signing in"), with what to do, instead of in general words.
+- CI's display screenshots (the day board and the lab's command center) fail when a button, link or form field is under
+  48 px either way, and name each one; before, they only counted them.
 - The day board's chores show who does each by name, not by id, and the board has the household's coins
   (`ledger/balances`) under the calendar.
 - docs/m0-proofs.md: running on a Raspberry Pi (1c) is proved, by the first one-command install on a Raspberry Pi 5
@@ -49,6 +75,24 @@ checks all three.
   that isn't there any more. The binding form says how to write an address it refuses without repeating it. Each
   integration's "If it doesn't work" section uses the same words, and tests check every case against fake services.
   What Den Dash may reach is unchanged.
+
+### Fixed
+
+- Component integrations (iCal, Immich, Home Assistant, Music Assistant, the JSON feed) load on the one-line install
+  again where systemd gives the service its state directory as an id-mapped `noexec` bind mount, as systemd 257 does
+  where the kernel and filesystem support id-mapped mounts (a Raspberry Pi OS install, for one). Den Dash mapped each
+  compiled component's cache file and made part of it executable, which such a mount refuses, so every binding failed
+  with "unable to make memory executable: Permission denied" and its cards said nothing was connected. It now reads
+  the file and lets the WebAssembly runtime make its own copy executable, in memory no mount governs. Components are
+  still compiled once, at install, and only Den Dash's own cache is loaded. CI installs on a real systemd (Ubuntu's
+  and Debian trixie's, amd64 and arm64, and with a noexec state directory) and checks that a component's data
+  reaches a card; a test loads a cached component from a noexec mount.
+- A binding whose integration can't start (its code can't be loaded on this machine) no longer looks unbound. Its cards
+  say "Could not start this integration", with a short plain reason and "See Settings", and **Settings** says the same
+  next to the binding, with what to do; the full error goes to the journal only, never a path or a secret. Every
+  capability card now tells the three cases apart: nothing bound ("No calendar is connected"), bound but failing ("Not
+  working: …", with the plain reason Settings gives), and bound but not answered yet ("Waiting for the first answer").
+  A connection that hasn't failed yet is no longer shown as not working while it starts.
 
 ### Security
 
@@ -99,11 +143,6 @@ display shows a chat card until one is placed in a scene.
 
 - A ledger posting still waiting for an adult expires when the person it is for is removed, and changing someone's
   role to or from service actor revokes the agent tokens that no longer fit (theirs, or the ones acting for them).
-
-### Changed
-
-- CI's display screenshots (the day board and the lab's command center) fail when a button, link or form field is under
-  48 px either way, and name each one; before, they only counted them.
 
 ## [0.1.0-beta.3] - 2026-12-05
 

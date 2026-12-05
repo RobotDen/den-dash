@@ -226,13 +226,17 @@ impl Socket {
             .clone()
             .or_else(|| inner.refused.clone())
             .or_else(|| match (inner.open, &data) {
-                (false, _) if self.connection.is_some() => Some(
-                    self.connection
-                        .as_ref()
-                        .and_then(|c| c.failure())
-                        .unwrap_or_else(|| "not connected to the service right now".into()),
-                ),
-                (true, None) => Some("connected; no data yet".into()),
+                // Down: why the last attempt failed, or, with data already shown, that the link
+                // dropped. Before any attempt has failed and with nothing shown yet, it's waiting
+                // for its first answer, not failing.
+                (false, _) if self.connection.is_some() => self
+                    .connection
+                    .as_ref()
+                    .and_then(|c| c.failure())
+                    .or_else(|| {
+                        data.is_some()
+                            .then(|| "not connected to the service right now".into())
+                    }),
                 _ => None,
             });
         Read {
