@@ -33,7 +33,8 @@ says to choose one.
 
 **Pictures show whole.** A photo card and the picture show draw the whole picture, so a portrait on the wide
 1920x860 panel, or a panorama, is never cut down to a strip: where the picture doesn't fill its space, a plain dark
-backdrop shows, by day and at night (no blurred copy, which is heavy for a small board's GPU). A card that would rather
+backdrop shows, by day and at night (no blurred copy, which is heavy for a small board's GPU). The picture fills its
+card's space exactly, and its caption sits over the foot of it on a dark band. A card that would rather
 fill its space and crop takes `fit = "cover"` in its settings. **New display** offers a **Picture album**: every
 album to start with, or one, for the display's photo cards and its picture show. The sample household has three
 invented pictures (a landscape, a portrait and a panorama), so its picture show has something to show.
