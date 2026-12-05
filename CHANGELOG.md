@@ -81,6 +81,12 @@ Displays and the settings pages work as before.
   still compiled once, at install, and only Den Dash's own cache is loaded. CI installs on a real systemd (Ubuntu's
   and Debian trixie's, amd64 and arm64, and with a noexec state directory) and checks that a component's data
   reaches a card; a test loads a cached component from a noexec mount.
+- A binding whose integration can't start (its code can't be loaded on this machine) no longer looks unbound. Its cards
+  say "Could not start this integration", with a short plain reason and "See Settings", and **Settings** says the same
+  next to the binding, with what to do; the full error goes to the journal only, never a path or a secret. Every
+  capability card now tells the three cases apart: nothing bound ("No calendar is connected"), bound but failing ("Not
+  working: …", with the plain reason Settings gives), and bound but not answered yet ("Waiting for the first answer").
+  A connection that hasn't failed yet is no longer shown as not working while it starts.
 
 ### Security
 
