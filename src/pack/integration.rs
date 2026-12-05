@@ -63,6 +63,11 @@ pub struct IntegrationEntry {
     /// `component`: pictures the portal serves for it (see [`Media`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<Media>,
+    /// `static`: the day its data's dates are written for (YYYY-MM-DD). When set, every date and
+    /// time in the data moves by whole days so that this day is today in the household's time
+    /// zone: a sample that never goes stale (see `crate::today::shift_dates`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dates_from: Option<String>,
 }
 
 /// The fewest characters a connector's push secret may have: long enough that guessing it is
@@ -582,6 +587,18 @@ impl IntegrationEntry {
             return Err(format!(
                 "integration {id}: only a connector has a push_secret"
             ));
+        }
+        if let Some(d) = &self.dates_from {
+            if self.source != IntegrationSource::Static {
+                return Err(format!(
+                    "integration {id}: only a static integration has dates_from"
+                ));
+            }
+            if d.len() != 10 || d.parse::<jiff::civil::Date>().is_err() {
+                return Err(format!(
+                    "integration {id}: dates_from is a date, YYYY-MM-DD"
+                ));
+            }
         }
         let mut keys = HashSet::new();
         for f in &self.settings {

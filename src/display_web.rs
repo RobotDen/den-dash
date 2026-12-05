@@ -547,7 +547,9 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
                 esc(&t.entry.description),
             );
         }
-        body.push_str("</fieldset><p><button type=\"submit\">Create</button></p></form></section>");
+        body.push_str("</fieldset>");
+        body.push_str(&card_choices(st, &reg)?);
+        body.push_str("<p><button type=\"submit\">Create</button></p></form></section>");
     }
     for s in st.store.displays()? {
         let Some(d) = st.store.display(&s.id)? else {
@@ -645,6 +647,126 @@ struct NewDisplayForm {
     name: String,
     place: String,
     template: String,
+    /// The calendar a dinner card shows (empty: choose later).
+    #[serde(default)]
+    dinner_calendar: String,
+    /// The tasks list a groceries card shows (empty: choose later).
+    #[serde(default)]
+    groceries_list: String,
+}
+
+/// The calendars and tasks lists the default bindings give now, as (id, name), for the new display
+/// form's dinner and groceries choices.
+fn choices(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    cap: crate::capability::Capability,
+    key: &str,
+    items: &str,
+) -> Result<Vec<(String, String)>, StoreError> {
+    let today = st
+        .now()
+        .to_zoned(crate::zone::household(&st.store)?.tz)
+        .date();
+    let data = crate::web::capability_data(
+        &st.store,
+        reg,
+        &st.integrations,
+        cap,
+        &serde_json::json!({}),
+        None,
+        today,
+    )?;
+    Ok(data
+        .as_ref()
+        .and_then(|d| d.get(key))
+        .and_then(|d| d.get(items))
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let id = c.get("id")?.as_str()?.to_string();
+            let name = c.get("name").and_then(|n| n.as_str()).unwrap_or(&id).to_string();
+            Some((id, name))
+        })
+        .collect())
+}
+
+/// The new display form's choices for a template with a dinner or groceries card: which calendar
+/// is dinner, and which list is groceries. A calendar or list whose name says so is chosen to start
+/// with; "later" leaves the card asking for one.
+fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, StoreError> {
+    let mut out = String::from(
+        "<fieldset><legend>For a template with a dinner or groceries card</legend>",
+    );
+    let pick = |label: &str, name: &str, options: &[(String, String)], hint: &[&str]| {
+        let chosen = options.iter().position(|(id, n)| {
+            let (id, n) = (id.to_lowercase(), n.to_lowercase());
+            hint.iter().any(|h| id.contains(h) || n.contains(h))
+        });
+        let mut s = format!(
+            "<p><label>{} <select name=\"{}\"><option value=\"\">Choose later</option>",
+            esc(label),
+            name
+        );
+        for (i, (id, n)) in options.iter().enumerate() {
+            let _ = write!(
+                s,
+                "<option value=\"{}\"{}>{}</option>",
+                esc(id),
+                if Some(i) == chosen { " selected" } else { "" },
+                esc(n)
+            );
+        }
+        s.push_str("</select></label></p>");
+        s
+    };
+    out.push_str(&pick(
+        "Dinner calendar",
+        "dinner_calendar",
+        &choices(st, reg, crate::capability::Capability::Calendar, "calendar", "calendars")?,
+        &["dinner", "meal"],
+    ));
+    out.push_str(&pick(
+        "Groceries list",
+        "groceries_list",
+        &choices(st, reg, crate::capability::Capability::Tasks, "tasks", "lists")?,
+        &["grocer", "shopping"],
+    ));
+    out.push_str(
+        "<p class=\"muted\">The dinner card shows that calendar, and the calendar card leaves it out. \
+         Without a choice, the card says to choose one.</p></fieldset>",
+    );
+    Ok(out)
+}
+
+/// Give a new display's dinner and groceries cards the calendar and list chosen for them, and
+/// leave the dinner calendar out of its calendar cards. A card that already names one keeps it.
+fn apply_choices(d: &mut crate::fixture::Display, dinner: &str, groceries: &str) {
+    let ok = |s: &str| !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control);
+    for scene in &mut d.scenes {
+        let has_dinner = scene.cards.iter().any(|c| c.kind == "dinner");
+        for c in &mut scene.cards {
+            if !c.settings.is_object() {
+                c.settings = serde_json::json!({});
+            }
+            let Some(s) = c.settings.as_object_mut() else {
+                continue;
+            };
+            match c.kind.as_str() {
+                "dinner" if ok(dinner) && !s.contains_key("calendar") => {
+                    s.insert("calendar".into(), dinner.into());
+                }
+                "agenda" if ok(dinner) && has_dinner && !s.contains_key("skip_calendar") => {
+                    s.insert("skip_calendar".into(), dinner.into());
+                }
+                "groceries" if ok(groceries) && !s.contains_key("list") => {
+                    s.insert("list".into(), groceries.into());
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// A display id from its name: lower-case letters, digits and dashes, made unique.
@@ -696,10 +818,13 @@ async fn new_display(
         return bad("There is no such template.");
     };
     let id = display_id(&st, name)?;
-    match st
-        .store
-        .create_display(&t.template.display(&id, name, &form.place), "admin")
-    {
+    let mut display = t.template.display(&id, name, &form.place);
+    apply_choices(
+        &mut display,
+        form.dinner_calendar.trim(),
+        form.groceries_list.trim(),
+    );
+    match st.store.create_display(&display, "admin") {
         Ok(()) => {}
         Err(StoreError::Invalid(e)) => return bad(&e),
         Err(e) => return Err(e.into()),

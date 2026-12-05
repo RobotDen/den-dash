@@ -519,7 +519,9 @@ async fn display_page(
         &scene.layout,
         st.now(),
     )?;
-    let mut res = ui::with_display_csp(Html(display_doc(&d.name, &body)).into_response());
+    let mut res = ui::with_display_csp(
+        Html(display_doc(&d.name, &body, scene.layout.dim)).into_response(),
+    );
     if let crate::display_web::Access::Device { token, .. } = &access
         && let Ok(v) = crate::display_web::renew_device_cookie(&headers, token).parse()
     {
@@ -651,7 +653,8 @@ fn card_view(
             serde_json::json!({ "list": list })
         }
         DataSource::Capability(cap) => {
-            match capability_data(store, reg, ints, cap, &card.settings, display)? {
+            let today = now.to_zoned(tz.clone()).date();
+            match capability_data(store, reg, ints, cap, &card.settings, display, today)? {
                 // What day it is, worked out here once: ended events, today, overdue (crate::today).
                 Some(mut d) => {
                     let names = match cap {
@@ -663,6 +666,11 @@ fn card_view(
                         _ => Default::default(),
                     };
                     crate::today::annotate(cap, &mut d, tz, now, &names);
+                    // The time too, for a card that shows it when it has nothing else (a picture
+                    // show with no pictures).
+                    if let Some(o) = d.as_object_mut() {
+                        o.insert("now".into(), now.to_string().into());
+                    }
                     d
                 }
                 // Outside the display's audience: nothing of it is read or sent (D37).
@@ -685,6 +693,7 @@ pub(crate) fn capability_data(
     cap: Capability,
     settings: &serde_json::Value,
     display: Option<&DisplayView>,
+    today: jiff::civil::Date,
 ) -> Result<Option<serde_json::Value>, StoreError> {
     let binding = match settings.get("binding").and_then(|v| v.as_str()) {
         Some(id) => store.binding(id)?.filter(|b| b.capability == cap),
@@ -699,10 +708,17 @@ pub(crate) fn capability_data(
         None => (serde_json::Value::Null, provider::source_json(None, None)),
         Some(b) if is_live(reg, b) => live_data(ints, b),
         Some(b) => match provider::read(reg, b) {
-            Ok(d) => (
-                serde_json::to_value(d).unwrap_or_default(),
-                provider::source_json(Some(b), None),
-            ),
+            Ok(d) => {
+                let mut v = serde_json::to_value(d).unwrap_or_default();
+                // An invented sample's dates move with today, so it never goes stale.
+                if let Some(from) = reg
+                    .integration(&b.provider)
+                    .and_then(|i| i.entry.dates_from.clone())
+                {
+                    crate::today::shift_dates(&mut v, crate::today::days_since(&from, today));
+                }
+                (v, provider::source_json(Some(b), None))
+            }
             Err(e) => {
                 tracing::warn!("binding {}: {e}", b.id);
                 (
@@ -1108,9 +1124,11 @@ pub(crate) fn page(reg: &Registry, title: &str, body: &str) -> String {
 /// A display page: the server-drawn scene inside `#app`, which the renderer (D42) replaces once it
 /// has loaded the same scene from the API. Style sheets and the script come from this server (the
 /// page's policy allows nothing inline); without scripts the page refreshes itself instead.
-fn display_doc(title: &str, body: &str) -> String {
+/// A display page as the server draws it. A dim scene (a night scene) carries `dd-dim` on the html
+/// element from the start, so the page is dark before the script runs, and without it.
+fn display_doc(title: &str, body: &str, dim: bool) -> String {
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+        "<!doctype html><html lang=\"en\"{}><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <noscript><meta http-equiv=\"refresh\" content=\"30\"></noscript>\
          <title>{}</title>\
@@ -1119,6 +1137,7 @@ fn display_doc(title: &str, body: &str) -> String {
          <link rel=\"stylesheet\" href=\"/ui/app.css\">\
          <script type=\"module\" src=\"/ui/app.js\"></script>\
          </head><body><div id=\"app\">{body}</div></body></html>",
+        if dim { " class=\"dd-dim\"" } else { "" },
         esc(title)
     )
 }
