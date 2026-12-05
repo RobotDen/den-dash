@@ -3,7 +3,8 @@
 //!
 //! Every change is one transaction and one event in the log. What refers to a person, a place or
 //! a list is kept consistent: a place a display stands in can't be removed; a removed person's
-//! own grants go and list items stop naming them; a removed list's cards say so. At least one
+//! own grants and waiting proposals go, and list items stop naming them; a removed list's cards
+//! say so. At least one
 //! adult always remains, because only adults confirm sensitive intents (D44).
 
 use super::{Result, Store, StoreError, log_event};
@@ -104,6 +105,18 @@ fn unname_in_lists(conn: &Connection, person: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// End a person's proposals still waiting for an adult (D44): they expire now, as if their time
+/// had run out, so nobody confirms a change asked for by someone no longer in the household.
+/// Returns how many.
+fn expire_proposals_by(conn: &Connection, person: &str) -> Result<usize> {
+    let now = super::now_unix();
+    Ok(conn.execute(
+        "UPDATE proposals SET expires_at = ?2 \
+         WHERE proposed_by = ?1 AND status = 'proposed' AND expires_at > ?2",
+        params![format!("person:{person}"), now],
+    )?)
 }
 
 /// A role and, for a service actor, its kind, checked together.
@@ -334,13 +347,14 @@ impl Store {
             [format!("person:{id}")],
         )?;
         unname_in_lists(&tx, id)?;
+        let expired = expire_proposals_by(&tx, id)?;
         tx.execute("DELETE FROM people WHERE id = ?1", [id])?;
         log_event(
             &tx,
             actor,
             "people.removed",
             id,
-            &serde_json::json!({ "role": role }),
+            &serde_json::json!({ "role": role, "proposals_expired": expired }),
         )?;
         tx.commit()?;
         Ok(())
@@ -364,15 +378,17 @@ impl Store {
 
     pub fn rename_place(&self, id: &str, name: &str, actor: &str) -> Result<()> {
         let name = clean_name("place", name)?;
-        let conn = self.conn();
-        if conn.execute(
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        if tx.execute(
             "UPDATE places SET name = ?2 WHERE id = ?1",
             params![id, name],
         )? == 0
         {
             return Err(StoreError::Invalid(format!("there is no place {id}")));
         }
-        log_event(&conn, actor, "places.changed", id, &serde_json::json!({}))?;
+        log_event(&tx, actor, "places.changed", id, &serde_json::json!({}))?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -471,11 +487,13 @@ impl Store {
 
     /// Remove a list. Cards that show it say it was removed.
     pub fn remove_list(&self, id: &str, actor: &str) -> Result<()> {
-        let conn = self.conn();
-        if conn.execute("DELETE FROM lists WHERE id = ?1", [id])? == 0 {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        if tx.execute("DELETE FROM lists WHERE id = ?1", [id])? == 0 {
             return Err(StoreError::Invalid(format!("there is no list {id}")));
         }
-        log_event(&conn, actor, "lists.removed", id, &serde_json::json!({}))?;
+        log_event(&tx, actor, "lists.removed", id, &serde_json::json!({}))?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -508,6 +526,7 @@ impl Store {
                 "DELETE FROM grants WHERE subject = ?1",
                 [format!("person:{id}")],
             )?;
+            expire_proposals_by(&tx, id)?;
         }
         tx.execute("DELETE FROM people", [])?;
         for person in &f.people {

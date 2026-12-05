@@ -293,3 +293,67 @@ fn replacing_is_refused_whole_when_a_display_would_lose_its_place_or_no_adult_is
     // A file that isn't valid is refused before anything is read from the store.
     assert!(read_file("format = \"den-dash/fixture@0\"").is_err());
 }
+
+#[test]
+fn a_removed_person_s_waiting_proposals_expire() {
+    let s = sample();
+    let params = serde_json::Map::new();
+    s.add_proposal(
+        "p-ada",
+        "lights.activate_scene",
+        None,
+        &params,
+        "person:ada",
+        900,
+    )
+    .unwrap();
+    s.add_proposal(
+        "p-rowan",
+        "lights.activate_scene",
+        None,
+        &params,
+        "person:rowan",
+        900,
+    )
+    .unwrap();
+    assert_eq!(s.waiting_proposals().unwrap().len(), 2);
+    s.remove_person("ada", "admin").unwrap();
+    let waiting: Vec<String> = s
+        .waiting_proposals()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(waiting, ["p-rowan"]);
+    // Expired, not decided: nobody can confirm it now.
+    assert!(
+        s.claim_proposal("p-ada", true, "person:rowan")
+            .unwrap()
+            .is_none()
+    );
+
+    // Replacing the household does the same for everyone it removes.
+    s.add_proposal(
+        "p-pip",
+        "lights.activate_scene",
+        None,
+        &params,
+        "person:pip",
+        900,
+    )
+    .unwrap();
+    s.replace_household(&read_file(OWN).unwrap(), "admin-cli")
+        .unwrap();
+    assert!(s.waiting_proposals().unwrap().is_empty());
+}
+
+#[test]
+fn renaming_a_place_and_removing_a_list_are_logged_once_each() {
+    let s = sample();
+    s.rename_place("kitchen", "Galley", "admin").unwrap();
+    assert!(s.rename_place("nowhere", "X", "admin").is_err());
+    s.remove_list("today", "admin").unwrap();
+    assert!(s.remove_list("today", "admin").is_err());
+    assert_eq!(events(&s, "places.changed"), ["kitchen"]);
+    assert_eq!(events(&s, "lists.removed"), ["today"]);
+}

@@ -185,6 +185,8 @@ as_root tee "$ADMIN" >/dev/null <<EOF
 #   den-dash-admin setup-code      the first-run setup code, until the install is set up
 #   den-dash-admin export FILE     write an export to FILE (it must not exist)
 #   den-dash-admin restore FILE    restore FILE, with the service stopped
+#   den-dash-admin household-replace FILE [--dry-run]
+#                                  replace the household with a household file's (docs/household.md)
 set -eu
 BIN="$PREFIX/bin/den-dash"
 STATE=/var/lib/private/den-dash
@@ -231,7 +233,19 @@ case "\${1:-}" in
       die "restore failed; the data that was there is back in place"
     fi
     printf 'den-dash-admin: start it again with: systemctl start den-dash\n' ;;
-  *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE" ;;
+  household-replace)
+    # Read by root and passed on standard input: the household file stays private to whoever wrote it.
+    case "\$#:\${3:-}" in
+      2:|3:--dry-run) ;;
+      *) die "usage: den-dash-admin household-replace FILE [--dry-run]" ;;
+    esac
+    if [ ! -f "\$2" ] || [ ! -r "\$2" ]; then die "can't read \$2"; fi
+    if [ "\${3:-}" = --dry-run ]; then
+      run admin household replace - --dry-run < "\$2"
+    else
+      run admin household replace - < "\$2"
+    fi ;;
+  *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE | household-replace FILE [--dry-run]" ;;
 esac
 EOF
 as_root chmod 0755 "$ADMIN"

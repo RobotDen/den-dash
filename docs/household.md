@@ -13,7 +13,8 @@ Sign in at `/admin`, open **Settings → Household**, and add, rename or remove 
     have grants.
   - A person's own grants are on **Settings → Intents**.
   - At least one adult always remains, because only adults confirm sensitive changes.
-  - Removing a person also removes their own grants, and list items stop naming them. The items stay.
+  - Removing a person also removes their own grants, and list items stop naming them (the items stay). Any change
+    they proposed that still waits for an adult expires.
 - **Places.** A place a display stands in can't be removed: move or remove the display first.
 - **Lists.** Rename a list and edit its items, one per line. A card that shows a list that has been removed says
   "This list was removed." The rest of the display keeps working.
@@ -87,18 +88,18 @@ den-dash --data-dir den-dash-data admin household replace my-household.toml --dr
 den-dash --data-dir den-dash-data admin household replace my-household.toml
 ```
 
-`-` reads the file from standard input. Use it where the user Den Dash runs as can't read your private file, for
-example on the one-line install, where it runs as its own service user:
+On the one-line install, Den Dash runs as its own service user, which can't read your private file. Use
+`den-dash-admin` there instead: it reads the file as root and hands it over on standard input.
 
 ```sh
-sudo systemd-run --quiet --pipe --wait --collect --service-type=exec \
-  -p DynamicUser=yes -p User=den-dash -p StateDirectory=den-dash \
-  /usr/local/bin/den-dash --data-dir /var/lib/den-dash \
-  admin household replace - --dry-run < my-household.toml
+sudo den-dash-admin household-replace my-household.toml --dry-run
+sudo den-dash-admin household-replace my-household.toml
 ```
 
-Run it again without `--dry-run` to replace. It works while Den Dash is running: the change is one transaction, and
-the next page load shows the new household.
+Anywhere else, `-` reads the file from standard input (`den-dash … admin household replace - < my-household.toml`).
+
+Replacing works while Den Dash is running: the change is one transaction, and the next page load shows the new
+household.
 
 In a container, it's `docker exec -i den-dash den-dash admin household replace - --dry-run < my-household.toml`
 (with Kubernetes, `kubectl exec -i` on the pod).
