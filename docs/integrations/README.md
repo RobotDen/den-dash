@@ -36,10 +36,14 @@ names, people's names, album names or calendar titles.
 
 | Date | Den Dash | Service and version | Bound on | Cards that showed real data | Notes |
 |---|---|---|---|---|---|
-| | | Home Assistant | | | |
-| | | iCal (which provider) | | | |
-| | | Immich | | | |
-| | | Music Assistant | | | |
+| 2026-12-05 | 0.1.0-beta.5 | Home Assistant (version not recorded), six bindings | a Raspberry Pi 5 (Raspberry Pi OS trixie), one-line installer | not recorded | **Settings** said *Working* for all six |
+| 2026-12-05 | 0.1.0-beta.5 | iCal (provider not recorded) | the same | not recorded | **Settings** said *Working* |
+| 2026-12-05 | 0.1.0-beta.5 | Immich 3.4.2 | the same | none: the binding failed | Immich answered the memories request with HTTP 400 and the whole binding failed. Fixed in 0.1.0-beta.6 (#89): memories are asked for as Immich 3.2 and later expect, and can no longer fail the albums. |
+| 2026-12-05 | 0.1.0-beta.5 | Music Assistant 2.10.15 | the same | none: the binding failed | Music Assistant 2.7 and later need a token, which 0.1.0-beta.5 didn't send. Fixed in 0.1.0-beta.6 (#91): the binding has an **Access token** field. |
+| | 0.1.0-beta.6 | Home Assistant | | | |
+| | 0.1.0-beta.6 | iCal (which provider) | | | |
+| | 0.1.0-beta.6 | Immich | | | to confirm #89 on Immich 3.x |
+| | 0.1.0-beta.6 | Music Assistant | | | to confirm #91 with an access token |
 
 "Bound on" is the screen: for example "a Pi 5 kiosk on the day board at 1920x860". A card that stayed empty, or showed
 an error, is a result too: say which, and what **Settings** said under the binding.
