@@ -231,11 +231,25 @@ fn refused(e: &Refused) -> String {
         Refused::TooManyRedirects => "too many redirects",
         Refused::BodyTooLarge => "the answer is larger than 8 MiB",
         Refused::Timeout => "it took too long to answer",
+        Refused::ConnectionRefused => "it refused the connection",
+        Refused::Certificate => "its certificate is not trusted",
         Refused::Connection(_) => "could not connect",
         Refused::OffEndpoint(_) => "it redirected off the bound address",
         Refused::NeverContacted(..) => "its host is an address that is never contacted",
     }
     .to_string()
+}
+
+/// The first thing that went wrong on the wire among a round's answers: the host's own fixed
+/// refusal message, or `HTTP <status>` for an answer of 400 or more. Never a body or an address.
+fn wire_cause(responses: &[Value]) -> Option<String> {
+    responses
+        .iter()
+        .find_map(|r| match (r["status"].as_u64(), r["error"].as_str()) {
+            (Some(status), _) if status >= 400 => Some(format!("HTTP {status}")),
+            (None, Some(e)) => Some(e.to_string()),
+            _ => None,
+        })
 }
 
 /// What a card gets from a component binding.
@@ -247,6 +261,10 @@ pub struct Read {
     pub updated: Option<String>,
     /// Why the last poll failed, if it did: a fixed or component-made message, never an address.
     pub error: Option<String>,
+    /// What the host saw go wrong on the wire in the last poll, if anything: one of the fixed
+    /// refusal messages, or `HTTP <status>` for an answer of 400 or more. The settings page says
+    /// this rather than the component's own words when both are there.
+    pub cause: Option<String>,
 }
 
 struct Live {
@@ -435,6 +453,7 @@ impl Integrations {
                     data: Some(data),
                     updated: Some(now_rfc3339()),
                     error: None,
+                    cause: None,
                 },
             },
         );
@@ -522,6 +541,7 @@ impl Integrations {
                     data: None,
                     updated: None,
                     error: None,
+                    cause: None,
                 },
             });
             if l.fingerprint != fp {
@@ -533,6 +553,7 @@ impl Integrations {
                         data: None,
                         updated: None,
                         error: None,
+                        cause: None,
                     },
                 };
             }
@@ -584,9 +605,13 @@ impl Integrations {
         let visible = visible_settings(entry, b, &self.household_zone());
         let mut state = state;
         let (mut data, mut new_state, mut error) = (None, None, None);
+        let mut cause: Option<String> = None;
         // The component may ask for more under a local_url address (paths it only knows once it
         // has read the first answers): a few more rounds, each bounded.
         for round in 1..=1 + MAX_FETCH_ROUNDS {
+            if cause.is_none() {
+                cause = wire_cause(&responses);
+            }
             let input = json!({
                 "op": "fetched",
                 "capability": b.capability.id(),
@@ -667,6 +692,7 @@ impl Integrations {
             l.state = s;
         }
         l.read.error = error.clone();
+        l.read.cause = error.as_ref().and(cause);
         l.next = Instant::now() + every;
         match error {
             Some(e) => Err(e),
