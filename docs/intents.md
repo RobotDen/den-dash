@@ -3,18 +3,19 @@
 Everything anyone does through Den Dash is an **intent**: a named action with a sensitivity flag (D44). That holds
 whether it's a finger on a card, an agent, a robot or an automation. Each request is checked against the actor's
 **grants**. A **sensitive** intent never runs on request: it becomes a **proposal** and waits for an adult. Everything
-is written to the event log with the actor. Milestone 2's agent surface (MCP) exposes this same list unchanged.
+is written to the event log with the actor. Agents and robots reach the same intents through the
+[MCP server](mcp.md).
 
 ## The intents
 
 - Every capability action is an intent named `<capability>.<action>`: `lights.turn_on`, `tasks.remove_item`,
   `media_player.set_volume`, and so on (see [capabilities](capabilities.md)).
 - The core's own changes are intents too: `settings.bind`, `settings.unbind`, `grants.change`,
-  `intents.set_sensitivity`, `plugins.install` and `people.change`. They are listed and flagged so the agent surface
-  shows them, but for now they are made only on the settings pages: a request for one through `POST
-  /api/v0/intents` is refused, not proposed.
+  `intents.set_sensitivity`, `plugins.install`, `people.change`, `tokens.issue` and `tokens.revoke`. They are
+  listed and flagged, but made only on the settings pages: a request for one through `POST /api/v0/intents` is
+  refused, not proposed, and the MCP server doesn't offer them.
 - The ledger's `ledger.post` (person, unit, amount, memo) is carried out by the core itself, through this same path
-  ([ledger](ledger.md)).
+  ([ledger](ledger.md)). Agents can propose it through the [MCP server](mcp.md); it is sensitive, so an adult decides.
 - Every intent that is carried out or fails is logged with its id and number parameters (ids cut to 100 characters),
   so ledger rules can tell which chore was done. Free text (an item's text, a timer's name, a memo) is not logged:
   the log is append-only and travels in exports.
@@ -65,8 +66,9 @@ When a sensitive intent is requested:
 
 ## Who can ask, for now
 
-People sign in on paired displays and their own devices from milestone 1 step 10. Until then the only actor reaching
-intents over HTTP is the signed-in admin. `POST /api/v0/intents` takes `{"intent", "params", "binding"?}` and answers:
+Agents and robots ask through the [MCP server](mcp.md), with a token an admin issues. People sign in on paired
+displays and their own devices from milestone 1 step 10. Until then the only other actor reaching intents over HTTP is
+the signed-in admin. `POST /api/v0/intents` takes `{"intent", "params", "binding"?}` and answers:
 
 | Status | Meaning |
 |---|---|

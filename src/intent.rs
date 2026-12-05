@@ -56,6 +56,8 @@ const CORE: &[(&str, &[(&str, &str)])] = &[
     ("intents.set_sensitivity", &[("intent", "text")]),
     ("plugins.install", &[("url", "text"), ("commit", "text")]),
     ("people.change", &[("person", "id")]),
+    ("tokens.issue", &[("person", "id")]),
+    ("tokens.revoke", &[("token", "id")]),
 ];
 
 /// Intents the core carries out itself (no provider, no binding): the ledger's (D16). Sensitive
@@ -137,6 +139,14 @@ pub enum Actor {
     /// A paired display, by id (D32). It acts with the grants of the roles its audience lets act
     /// there, never confirms a sensitive intent, and acts at all only when not locked (D37).
     Display(String),
+    /// A service actor (an agent or a robot, D17) holding token `token`, through the MCP server
+    /// (D18). With `for_person`, it acts for that person and may do only what both may do. It never
+    /// confirms a sensitive intent.
+    Service {
+        person: String,
+        token: String,
+        for_person: Option<String>,
+    },
 }
 
 impl Actor {
@@ -146,6 +156,16 @@ impl Actor {
             Actor::Person(id) => format!("person:{id}"),
             Actor::Admin => "admin".into(),
             Actor::Display(id) => format!("display:{id}"),
+            Actor::Service {
+                person,
+                token,
+                for_person: None,
+            } => format!("person:{person} (token {token})"),
+            Actor::Service {
+                person,
+                token,
+                for_person: Some(f),
+            } => format!("person:{person} (token {token}, for person:{f})"),
         }
     }
 }
@@ -199,6 +219,11 @@ fn role(store: &Store, actor: &Actor) -> Result<Option<String>, StoreError> {
         Actor::Admin => Some("adult".into()),
         Actor::Person(id) => store.person(id)?.map(|p| p.role),
         Actor::Display(_) => None,
+        // Only while it is still a service actor on this install: a token outlives nothing.
+        Actor::Service { person, .. } => store
+            .person(person)?
+            .map(|p| p.role)
+            .filter(|r| r == "service"),
     })
 }
 
@@ -229,6 +254,20 @@ pub fn allowed(store: &Store, actor: &Actor, intent: &str) -> Result<bool, Store
         }
         return Ok(patterns.iter().any(|p| pattern_matches(p, intent)));
     }
+    if let Actor::Service {
+        person, for_person, ..
+    } = actor
+    {
+        // The service actor's own grants, and when it acts for someone, theirs as well.
+        if role(store, actor)?.is_none() || !allowed(store, &Actor::Person(person.clone()), intent)?
+        {
+            return Ok(false);
+        }
+        return match for_person {
+            None => Ok(true),
+            Some(f) => allowed(store, &Actor::Person(f.clone()), intent),
+        };
+    }
     let Some(role) = role(store, actor)? else {
         return Ok(false);
     };
@@ -237,6 +276,19 @@ pub fn allowed(store: &Store, actor: &Actor, intent: &str) -> Result<bool, Store
         patterns.extend(store.grants(&format!("person:{id}"))?);
     }
     Ok(patterns.iter().any(|p| pattern_matches(p, intent)))
+}
+
+/// The proposals waiting for an adult that a display with audience `see` may show: all of them
+/// when only adults stand in front of it, else none (a proposal can name anyone's intent). Only a
+/// notice: confirming stays on the settings pages.
+pub fn waiting_for_audience(
+    store: &Store,
+    see: &[crate::fixture::Role],
+) -> Result<Vec<crate::store::Proposal>, StoreError> {
+    if see.is_empty() || see.iter().any(|r| *r != crate::fixture::Role::Adult) {
+        return Ok(Vec::new());
+    }
+    store.waiting_proposals()
 }
 
 /// Only an adult can confirm a sensitive intent: an adult person, or the admin.

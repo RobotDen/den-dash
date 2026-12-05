@@ -209,6 +209,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::household_web::routes())
         .merge(crate::intent_web::routes())
         .merge(crate::ledger_web::routes())
+        .merge(crate::mcp::routes())
+        .merge(crate::agents_web::routes())
         .merge(crate::push::routes())
         .with_state(state)
 }
@@ -644,7 +646,7 @@ fn card_view(
 /// capability's default binding, under the capability's id; `source` says where it came from. With
 /// no binding, or a provider that can't answer, the data is null and the card shows its empty
 /// state.
-fn capability_data(
+pub(crate) fn capability_data(
     store: &Store,
     reg: &Registry,
     ints: &crate::integration_host::Integrations,

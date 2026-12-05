@@ -1,0 +1,697 @@
+//! The MCP server (D18, D39, D44): agents and robots (service actors, D17) reach Den Dash's
+//! capabilities and intents over the Model Context Protocol's streamable HTTP transport.
+//!
+//! - **One endpoint**, `POST /mcp`: one JSON-RPC message per request, answered with one JSON
+//!   response (the transport lets a server answer with plain JSON). No server-initiated stream and
+//!   no sessions: `GET /mcp` is 405.
+//! - **A token per agent.** `Authorization: Bearer <token>`. An admin issues and revokes tokens on
+//!   `/settings/agents`. A token belongs to a service actor, and, when it acts for someone, to that
+//!   person: it may then do only what both may do.
+//! - **The same door as a finger.** Every intent goes through [`intent::request`]: the same grants,
+//!   sensitivity rule and event log as a display or the admin. A sensitive intent becomes a
+//!   proposal an adult confirms on the settings pages; it is never executed through an agent. The
+//!   core's own changes (settings, grants, people, plugins, tokens) are not on this surface at all.
+//! - **D39.** `discover` answers who the agent is, where it (or the person it acts for) is, and the
+//!   state it may see, in one call. Each intent's tool names its siblings and the read tool, and
+//!   says when not to call it. No action needs more than one lookup first.
+
+use crate::capability::Capability;
+use crate::intent::{self, Actor, Intent, Outcome, Request};
+use crate::store::{Store, StoreError};
+use crate::web::{AppError, AppState};
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Json, Response};
+use axum::routing::post;
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+
+/// The protocol versions this server speaks, newest first.
+const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
+
+/// What every token starts with, so a leaked one is easy to recognise.
+pub const TOKEN_PREFIX: &str = "dd_agent_";
+
+pub fn routes() -> Router<Arc<AppState>> {
+    Router::new().route("/mcp", post(handle).get(no_stream).delete(no_stream))
+}
+
+/// A new token: the prefix and 32 random bytes in hex.
+pub fn new_token() -> String {
+    format!("{TOKEN_PREFIX}{}", crate::settings::new_token())
+}
+
+async fn no_stream() -> Response {
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(header::ALLOW, "POST")],
+        "this server sends no stream: POST one JSON-RPC message\n",
+    )
+        .into_response()
+}
+
+fn refuse(status: StatusCode, msg: &str) -> Response {
+    let mut r = (status, Json(json!({ "error": msg }))).into_response();
+    if status == StatusCode::UNAUTHORIZED {
+        r.headers_mut().insert(
+            header::WWW_AUTHENTICATE,
+            header::HeaderValue::from_static("Bearer realm=\"den-dash\""),
+        );
+    }
+    r
+}
+
+/// The actor a request's bearer token stands for, or the response refusing it.
+fn authenticate(st: &AppState, headers: &HeaderMap) -> Result<Result<Actor, Response>, StoreError> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|t| t.starts_with(TOKEN_PREFIX));
+    let Some(token) = token else {
+        return Ok(Err(refuse(
+            StatusCode::UNAUTHORIZED,
+            "send an agent token: Authorization: Bearer dd_agent_...",
+        )));
+    };
+    let Some(t) = st.store.agent_token(token)? else {
+        return Ok(Err(refuse(StatusCode::UNAUTHORIZED, "unknown token")));
+    };
+    if t.revoked_at.is_some() {
+        st.store.log(
+            &format!("person:{} (token {})", t.person, t.id),
+            "agent.refused",
+            &t.id,
+            &json!({ "reason": "token revoked" }),
+        )?;
+        return Ok(Err(refuse(StatusCode::UNAUTHORIZED, "token revoked")));
+    }
+    let actor = Actor::Service {
+        person: t.person,
+        token: t.id,
+        for_person: t.for_person,
+    };
+    Ok(Ok(actor))
+}
+
+async fn handle(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, AppError> {
+    // DNS rebinding: a browser page elsewhere must not reach this server through the browser.
+    if headers.contains_key(header::ORIGIN) && !crate::settings::same_origin(&headers) {
+        return Ok(refuse(
+            StatusCode::FORBIDDEN,
+            "cross-origin request refused",
+        ));
+    }
+    let actor = match authenticate(&st, &headers)? {
+        Ok(a) => a,
+        Err(r) => return Ok(r),
+    };
+    let msg: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(_) => return Ok(rpc_error(Value::Null, -32700, "not JSON")),
+    };
+    if msg.is_array() {
+        return Ok(rpc_error(
+            Value::Null,
+            -32600,
+            "send one message per request (no batches)",
+        ));
+    }
+    let Some(method) = msg.get("method").and_then(Value::as_str) else {
+        // A response or something else a client may send: nothing to answer.
+        return Ok(StatusCode::ACCEPTED.into_response());
+    };
+    let Some(id) = msg.get("id").cloned() else {
+        // A notification (such as notifications/initialized): accepted, no answer.
+        return Ok(StatusCode::ACCEPTED.into_response());
+    };
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    let result = match method {
+        "initialize" => Ok(initialize(&params)),
+        "ping" => Ok(json!({})),
+        "tools/list" => list_tools(&st.store, &actor).map(|tools| json!({ "tools": tools })),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = match params.get("arguments") {
+                None | Some(Value::Null) => Map::new(),
+                Some(Value::Object(m)) => m.clone(),
+                Some(_) => return Ok(rpc_error(id, -32602, "arguments must be an object")),
+            };
+            match call_tool(&st, &actor, name, args)? {
+                Some(r) => Ok(r),
+                None => {
+                    return Ok(rpc_error(
+                        id,
+                        -32602,
+                        &format!("unknown tool {}", bounded(name)),
+                    ));
+                }
+            }
+        }
+        _ => {
+            return Ok(rpc_error(
+                id,
+                -32601,
+                &format!("no method {}", bounded(method)),
+            ));
+        }
+    };
+    Ok(Json(json!({ "jsonrpc": "2.0", "id": id, "result": result? })).into_response())
+}
+
+fn bounded(s: &str) -> String {
+    s.chars().take(100).collect()
+}
+
+fn rpc_error(id: Value, code: i64, message: &str) -> Response {
+    Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }))
+        .into_response()
+}
+
+fn initialize(params: &Value) -> Value {
+    let asked = params.get("protocolVersion").and_then(Value::as_str);
+    let version = asked
+        .filter(|v| VERSIONS.contains(v))
+        .unwrap_or(VERSIONS[0]);
+    json!({
+        "protocolVersion": version,
+        "capabilities": { "tools": { "listChanged": false } },
+        "serverInfo": { "name": "den-dash", "version": env!("CARGO_PKG_VERSION") },
+        "instructions": "Den Dash runs a home's displays. Call discover first: it says who you are, \
+            where you are, what you may see right now and which tools you may call. Read state with \
+            read. Each intent tool carries out one action; a sensitive one is only proposed, and \
+            waits for an adult to confirm it in Den Dash's settings (check it with proposal).",
+    })
+}
+
+/// An intent's tool name: its name with the dots made underscores (`lights.turn_on` is
+/// `lights_turn_on`), as some agent frameworks allow no dots in tool names.
+pub fn tool_name(intent: &str) -> String {
+    intent.replace('.', "_")
+}
+
+/// The capability intents an agent could ever call (the core's are made on the settings pages).
+fn agent_intents() -> Vec<Intent> {
+    intent::all()
+        .into_iter()
+        .filter(intent::agent_callable)
+        .collect()
+}
+
+fn param_schema(kind: &str) -> Value {
+    match kind {
+        "id" => json!({ "type": "string", "minLength": 1, "maxLength": 200 }),
+        "text" => json!({ "type": "string", "minLength": 1, "maxLength": 500 }),
+        "number" => json!({ "type": "number", "minimum": 0 }),
+        "0-100" => json!({ "type": "integer", "minimum": 0, "maximum": 100 }),
+        "integer" => json!({
+            "type": "integer",
+            "minimum": -crate::pack::ledger::MAX_AMOUNT,
+            "maximum": crate::pack::ledger::MAX_AMOUNT,
+            "not": { "const": 0 },
+        }),
+        _ => json!({}),
+    }
+}
+
+/// The tools this actor may call: the three lookups, then every intent it is granted.
+pub fn list_tools(store: &Store, actor: &Actor) -> Result<Vec<Value>, StoreError> {
+    let mut granted = Vec::new();
+    for i in agent_intents() {
+        if intent::allowed(store, actor, &i.name)? {
+            let sensitive = intent::is_sensitive(store, &i)?;
+            granted.push((i, sensitive));
+        }
+    }
+    let caps: Vec<&str> = Capability::ALL.iter().map(|c| c.id()).collect();
+    let mut tools = vec![
+        json!({
+            "name": "discover",
+            "title": "Who and where I am, and what I may see and do",
+            "description": "Call this first, once. Returns you (the agent or robot), the person you act \
+                for if any, the place you (or they) are in, the current state of every capability you \
+                may see, and the intent tools you may call, each marked sensitive or not. Don't call \
+                it again to refresh one capability: use read.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        }),
+        json!({
+            "name": "read",
+            "title": "Read one capability's current state",
+            "description": "The current state of one capability (lights, tasks, timers, ...), from its \
+                default binding or the one named. Use this to check state before or after an action; \
+                don't call an intent tool to find something out.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "capability": { "type": "string", "enum": caps },
+                    "binding": { "type": "string", "description": "a binding id; the capability's default if left out" },
+                },
+                "required": ["capability"],
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        }),
+        json!({
+            "name": "proposal",
+            "title": "What became of a proposal",
+            "description": "The state of a sensitive intent you proposed: proposed (waiting for an adult), \
+                confirmed, declined or expired. Only your own proposals. Don't propose the same thing \
+                again while one is waiting.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"],
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        }),
+    ];
+    for (i, sensitive) in &granted {
+        // Related: the same capability's intents, or for one the core carries out (the ledger's),
+        // the others in its group.
+        let group = |n: &str| n.split('.').next().unwrap_or("").to_string();
+        let siblings: Vec<String> = granted
+            .iter()
+            .filter(|(o, _)| {
+                o.name != i.name
+                    && match i.capability {
+                        Some(c) => o.capability == Some(c),
+                        None => o.capability.is_none() && group(&o.name) == group(&i.name),
+                    }
+            })
+            .map(|(o, _)| tool_name(&o.name))
+            .collect();
+        let mut props = Map::new();
+        for (p, kind) in &i.params {
+            props.insert(p.clone(), param_schema(kind));
+        }
+        if i.capability.is_some() {
+            props.insert(
+                "binding".into(),
+                json!({ "type": "string", "description": "a binding id; the capability's default if left out" }),
+            );
+        }
+        let required: Vec<&str> = i.params.iter().map(|(p, _)| p.as_str()).collect();
+        let what = if *sensitive {
+            "Sensitive: this only proposes it. Nothing happens until an adult confirms it in Den Dash's \
+             settings; the answer is a proposal id to check with proposal."
+        } else {
+            "Carried out at once."
+        };
+        let siblings = if siblings.is_empty() {
+            String::new()
+        } else {
+            format!(" Related: {}.", siblings.join(", "))
+        };
+        tools.push(json!({
+            "name": tool_name(&i.name),
+            "title": i.name,
+            "description": match i.capability {
+                Some(cap) => format!(
+                    "The intent {name} ({cap}). {what}{siblings} To see the current {cap} state, call read \
+                     with capability \"{cap}\"; don't call this to find something out.",
+                    name = i.name,
+                    cap = cap.id(),
+                ),
+                None => format!(
+                    "The intent {name}, which Den Dash carries out itself. {what}{siblings} Don't call this \
+                     to find something out.",
+                    name = i.name,
+                ),
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": props,
+                "required": required,
+                "additionalProperties": false,
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": *sensitive,
+                "openWorldHint": false,
+            },
+            "_meta": { "den-dash/intent": i.name, "den-dash/sensitive": *sensitive },
+        }));
+    }
+    Ok(tools)
+}
+
+/// A tool result: the value as text and as structured content.
+fn tool_result(v: Value, is_error: bool) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": v.to_string() }],
+        "structuredContent": v,
+        "isError": is_error,
+    })
+}
+
+/// The roles whose audience rules apply to what this actor reads: its own (service) and, when it
+/// acts for someone, theirs too.
+fn reader_roles(store: &Store, actor: &Actor) -> Result<Vec<crate::fixture::Role>, StoreError> {
+    let mut out = vec![crate::fixture::Role::Service];
+    if let Actor::Service {
+        for_person: Some(f),
+        ..
+    } = actor
+    {
+        let role = store.person(f)?.map(|p| p.role);
+        match role.as_deref() {
+            Some("adult") => out.push(crate::fixture::Role::Adult),
+            Some("child") => out.push(crate::fixture::Role::Child),
+            Some("guest") => out.push(crate::fixture::Role::Guest),
+            // Gone, or not a person any more: see nothing beyond what any service actor may.
+            _ => out.push(crate::fixture::Role::Guest),
+        }
+    }
+    Ok(out)
+}
+
+/// Whether this actor may see a binding (D37): every reader role must be in its audience, or the
+/// capability's default audience. The same rule bounds what it may act on.
+fn may_see(
+    st: &AppState,
+    actor: &Actor,
+    b: &crate::capability::Binding,
+) -> Result<bool, StoreError> {
+    let audience = match st.store.binding_audience(&b.id)? {
+        Some(roles) => Some(roles),
+        None => crate::web::default_audience(b.capability),
+    };
+    let roles = reader_roles(&st.store, actor)?;
+    Ok(match audience {
+        None => true,
+        Some(allowed) => roles.iter().all(|r| allowed.contains(r)),
+    })
+}
+
+/// One capability's data for this actor, or why not.
+fn read_capability(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    actor: &Actor,
+    cap: Capability,
+    binding: Option<&str>,
+) -> Result<Result<Value, String>, StoreError> {
+    let b = match binding {
+        Some(id) => st.store.binding(id)?.filter(|b| b.capability == cap),
+        None => st.store.default_binding(cap)?,
+    };
+    let Some(b) = b else {
+        return Ok(Err(match binding {
+            Some(id) => format!("no {} binding {}", cap.id(), bounded(id)),
+            None => format!("nothing provides {} on this install", cap.id()),
+        }));
+    };
+    if !may_see(st, actor, &b)? {
+        return Ok(Err(format!("{} is not shown to you", b.id)));
+    }
+    let data = crate::web::capability_data(
+        &st.store,
+        reg,
+        &st.integrations,
+        cap,
+        &json!({ "binding": b.id }),
+        None,
+    )?;
+    Ok(data.ok_or_else(|| format!("{} is not shown to you", b.id)))
+}
+
+/// Where the actor is: its own presence if a provider places it (a robot), else the person's it
+/// acts for.
+fn place(st: &AppState, reg: &crate::pack::Registry, actor: &Actor) -> Result<Value, StoreError> {
+    let Actor::Service {
+        person, for_person, ..
+    } = actor
+    else {
+        return Ok(Value::Null);
+    };
+    let presence = match read_capability(st, reg, actor, Capability::Presence, None)? {
+        Ok(v) => v,
+        Err(_) => return Ok(json!({ "place": null, "why": "no presence you may see" })),
+    };
+    let people = presence["presence"]["people"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let places = st.store.places()?;
+    for (who, whose) in [
+        (Some(person), "yours"),
+        (for_person.as_ref(), "of the person you act for"),
+    ] {
+        let Some(who) = who else { continue };
+        if let Some(p) = people.iter().find(|p| p["person"] == json!(who)) {
+            let place = p["place"].as_str().map(|id| {
+                let name = places
+                    .iter()
+                    .find(|pl| pl.id == id)
+                    .map(|pl| pl.name.clone());
+                json!({ "id": id, "name": name })
+            });
+            return Ok(
+                json!({ "place": place, "state": p["state"], "from": format!("presence, {whose}") }),
+            );
+        }
+    }
+    Ok(json!({ "place": null, "why": "presence places neither you nor the person you act for" }))
+}
+
+fn discover(st: &AppState, actor: &Actor) -> Result<Value, StoreError> {
+    let reg = st.registry()?;
+    let Actor::Service {
+        person,
+        token,
+        for_person,
+    } = actor
+    else {
+        return Ok(json!({}));
+    };
+    let me = st.store.person(person)?;
+    let acting_for = match for_person {
+        Some(f) => st
+            .store
+            .person(f)?
+            .map(|p| json!({ "id": p.id, "name": p.name, "role": p.role })),
+        None => None,
+    };
+    let mut state = Map::new();
+    for cap in Capability::ALL {
+        // Pictures are large and not state: read them with read when wanted.
+        if cap == Capability::Photos {
+            continue;
+        }
+        if let Ok(v) = read_capability(st, &reg, actor, cap, None)? {
+            state.insert(cap.id().into(), v);
+        }
+    }
+    let tools: Vec<Value> = list_tools(&st.store, actor)?
+        .into_iter()
+        .filter_map(|t| {
+            let meta = t.get("_meta")?;
+            Some(json!({
+                "tool": t["name"],
+                "intent": meta["den-dash/intent"],
+                "sensitive": meta["den-dash/sensitive"],
+            }))
+        })
+        .collect();
+    let waiting: Vec<Value> = st
+        .store
+        .waiting_proposals()?
+        .into_iter()
+        .filter(|p| p.proposed_by == actor.log_name())
+        .map(|p| json!({ "id": p.id, "intent": p.intent, "expires_at": p.expires_at }))
+        .collect();
+    Ok(json!({
+        "you": me.map(|p| json!({ "id": p.id, "name": p.name, "kind": p.kind, "token": token })),
+        "acting_for": acting_for,
+        "context": place(st, &reg, actor)?,
+        "state": state,
+        "tools": tools,
+        "waiting_proposals": waiting,
+        "not_for_agents": "Settings, grants, people, plugins and tokens are changed only on Den Dash's \
+            settings pages, by an adult.",
+    }))
+}
+
+/// Run a tool: `None` for a name that is no tool at all.
+fn call_tool(
+    st: &AppState,
+    actor: &Actor,
+    name: &str,
+    mut args: Map<String, Value>,
+) -> Result<Option<Value>, StoreError> {
+    match name {
+        "discover" => return Ok(Some(tool_result(discover(st, actor)?, false))),
+        "read" => {
+            let reg = st.registry()?;
+            let cap = args
+                .get("capability")
+                .and_then(Value::as_str)
+                .and_then(|c| Capability::ALL.iter().copied().find(|x| x.id() == c));
+            let Some(cap) = cap else {
+                return Ok(Some(tool_result(
+                    json!({ "error": "name a capability" }),
+                    true,
+                )));
+            };
+            let binding = args.get("binding").and_then(Value::as_str);
+            return Ok(Some(
+                match read_capability(st, &reg, actor, cap, binding)? {
+                    Ok(v) => tool_result(v, false),
+                    Err(e) => tool_result(json!({ "error": e }), true),
+                },
+            ));
+        }
+        "proposal" => {
+            let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+            let p = st
+                .store
+                .proposal(id)?
+                .filter(|p| p.proposed_by == actor.log_name());
+            return Ok(Some(match p {
+                Some(p) => tool_result(
+                    json!({ "id": p.id, "intent": p.intent, "status": p.status, "expires_at": p.expires_at }),
+                    false,
+                ),
+                None => tool_result(
+                    json!({ "error": "no proposal of yours with that id" }),
+                    true,
+                ),
+            }));
+        }
+        _ => {}
+    }
+    let Some(i) = agent_intents()
+        .into_iter()
+        .find(|i| tool_name(&i.name) == name)
+    else {
+        return Ok(None);
+    };
+    let binding = match args.remove("binding") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s),
+        Some(_) => {
+            return Ok(Some(tool_result(
+                json!({ "error": "binding must be a string" }),
+                true,
+            )));
+        }
+    };
+    // An agent acts only on what it may see, as a display does (D37): the binding named, or the
+    // capability's default, checked before the request.
+    let target = match binding.as_deref() {
+        Some(id) => st.store.binding(id)?,
+        None => match i.capability {
+            Some(cap) => st.store.default_binding(cap)?,
+            None => None,
+        },
+    };
+    if let Some(b) = target
+        && !may_see(st, actor, &b)?
+    {
+        let reason = format!("{} is not shown to you", b.id);
+        st.store.log(
+            &actor.log_name(),
+            "intent.denied",
+            &i.name,
+            &json!({ "reason": reason }),
+        )?;
+        return Ok(Some(tool_result(
+            json!({ "status": "denied", "intent": i.name, "reason": reason }),
+            true,
+        )));
+    }
+    let reg = st.registry()?;
+    let outcome = intent::request(
+        &st.store,
+        &reg,
+        st.executor.as_ref(),
+        Request {
+            actor,
+            intent: &i.name,
+            binding: binding.as_deref(),
+            params: args,
+        },
+    )?;
+    Ok(Some(match outcome {
+        Outcome::Executed { result } => tool_result(
+            json!({ "status": "executed", "intent": i.name, "result": result }),
+            false,
+        ),
+        Outcome::Proposed { id, expires_at } => tool_result(
+            json!({
+                "status": "proposed",
+                "message": "proposed, awaiting confirmation: an adult confirms or declines it in Den \
+                    Dash's settings; nothing happens until then",
+                "intent": i.name,
+                "proposal": id,
+                "expires_at": expires_at,
+                "check_with": "proposal",
+            }),
+            false,
+        ),
+        Outcome::Denied { reason } => tool_result(
+            json!({ "status": "denied", "intent": i.name, "reason": reason }),
+            true,
+        ),
+        Outcome::Failed { error } => tool_result(
+            json!({ "status": "failed", "intent": i.name, "error": error }),
+            true,
+        ),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_names_are_unique_and_map_back() {
+        let names: Vec<String> = agent_intents().iter().map(|i| tool_name(&i.name)).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), names.len());
+        for n in &names {
+            assert!(!["discover", "read", "proposal"].contains(&n.as_str()));
+            assert!(
+                n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                "{n}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_settings_change_is_a_tool_but_the_ledger_is() {
+        let names: Vec<String> = agent_intents().into_iter().map(|i| i.name).collect();
+        for i in intent::all().into_iter().filter(|i| i.capability.is_none()) {
+            assert_eq!(
+                names.contains(&i.name),
+                intent::agent_callable(&i),
+                "{}",
+                i.name
+            );
+        }
+        assert!(names.contains(&"ledger.post".to_string()));
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.starts_with("settings.") || n.starts_with("tokens."))
+        );
+    }
+
+    #[test]
+    fn tokens_are_recognisable_and_random() {
+        let (a, b) = (new_token(), new_token());
+        assert!(a.starts_with(TOKEN_PREFIX) && a.len() == TOKEN_PREFIX.len() + 64);
+        assert_ne!(a, b);
+    }
+}

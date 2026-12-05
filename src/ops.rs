@@ -35,6 +35,8 @@ pub struct LeftOut {
     pub pins: Vec<String>,
     /// Paired screens, which pair again.
     pub screens: i64,
+    /// Live tokens of agents and robots (D17), which an admin issues again.
+    pub agent_tokens: i64,
 }
 
 impl LeftOut {
@@ -55,6 +57,13 @@ impl LeftOut {
                 "{} paired screen{} must pair again",
                 self.screens,
                 if self.screens == 1 { "" } else { "s" }
+            ));
+        }
+        if self.agent_tokens > 0 {
+            out.push(format!(
+                "{} agent token{}: issue again on /settings/agents",
+                self.agent_tokens,
+                if self.agent_tokens == 1 { "" } else { "s" }
             ));
         }
         out
@@ -155,6 +164,7 @@ fn write_export(data_dir: &Path, db: &Path, partial: &Path) -> Result<Exported, 
                 "secrets": left_out.secrets,
                 "pins": left_out.pins,
                 "screens": left_out.screens,
+                "agent_tokens": left_out.agent_tokens,
             })
             .to_string(),
         ),
@@ -209,11 +219,19 @@ fn scrub(tx: &rusqlite::Transaction, packs_dir: &Path) -> rusqlite::Result<LeftO
     if has_table("display_devices")? {
         left.screens = tx.query_row("SELECT count(*) FROM display_devices", [], |r| r.get(0))?;
     }
+    if has_table("agent_tokens")? {
+        left.agent_tokens = tx.query_row(
+            "SELECT count(*) FROM agent_tokens WHERE revoked_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+    }
     for t in [
         "display_devices",
         "display_pairings",
         "admin_sessions",
         "admin_codes",
+        "agent_tokens",
     ] {
         if has_table(t)? {
             tx.execute(&format!("DELETE FROM {t}"), [])?;
@@ -379,6 +397,7 @@ pub fn restore(from: &Path, data_dir: &Path) -> Result<Restored, String> {
             secrets: serde_json::from_value(v["secrets"].clone()).unwrap_or_default(),
             pins: serde_json::from_value(v["pins"].clone()).unwrap_or_default(),
             screens: v["screens"].as_i64().unwrap_or(0),
+            agent_tokens: v["agent_tokens"].as_i64().unwrap_or(0),
         })
         .unwrap_or_default();
 
