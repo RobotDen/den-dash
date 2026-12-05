@@ -260,6 +260,13 @@ impl Host {
         self.limits
     }
 
+    /// The engine the host loads with: for tests and diagnostics that load an artifact as the
+    /// host does.
+    #[doc(hidden)]
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
     fn key(&self, wasm: &[u8]) -> String {
         let digest = Sha256::digest(wasm);
         let mut h = std::collections::hash_map::DefaultHasher::new();
