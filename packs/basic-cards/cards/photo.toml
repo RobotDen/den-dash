@@ -1,6 +1,8 @@
 # A picture from the photos the card is bound to (the default photos binding, or settings.binding):
 # the first one the portal can serve, optionally from one album. Pictures only ever come through the
-# portal's /media route. settings: binding (optional); album = an album id (optional); caption =
+# portal's /media route. The whole picture shows, on a dark backdrop where it doesn't fill the card (a
+# portrait on a wide panel, a panorama); fit = "cover" fills the card instead and crops what doesn't
+# fit. settings: binding (optional); album = an album id (optional); fit (optional); caption =
 # false to hide the caption; show = "slideshow" for a picture show, which shows the time and the
 # date, calmly, while there is no picture to show (no photo source, or one without pictures),
 # rather than an empty screen; hour_cycle for that clock. A source that is working but has nothing to
@@ -18,7 +20,8 @@ children = [
   ] },
   { type = "text", style = "caption", when = "has(source.hint) && source.connected && !(has(settings.show) && settings.show == \"slideshow\") && !photos.photos.exists(p, has(p.url))", text = "{{ source.hint }}" },
   { type = "list", when = "source.connected && (!(has(settings.show) && settings.show == \"slideshow\") || photos.photos.exists(p, has(p.url)))", each = "photos.photos", plain = true, limit = 1, empty = "No pictures yet.", item = { type = "stack", when = "has(item.url) && (!has(settings.album) || (has(item.album) && item.album == settings.album))", children = [
-    { type = "image", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}" },
+    { type = "image", when = "!has(settings.fit) || settings.fit != \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "contain" },
+    { type = "image", when = "has(settings.fit) && settings.fit == \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "cover" },
     { type = "text", style = "caption", when = "has(item.caption) && (!has(settings.caption) || settings.caption)", text = "{{ item.caption }}" },
   ] } },
 ]
