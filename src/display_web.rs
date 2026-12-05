@@ -748,28 +748,31 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
     let mut out = String::from(
         "<fieldset><legend>For a template with a dinner, groceries or countdown card</legend>",
     );
-    let pick = |label: &str, name: &str, options: &[(String, String)], hint: &[&str]| {
-        let chosen = options.iter().position(|(id, n)| {
-            let (id, n) = (id.to_lowercase(), n.to_lowercase());
-            hint.iter().any(|h| id.contains(h) || n.contains(h))
-        });
-        let mut s = format!(
-            "<p><label>{} <select name=\"{}\"><option value=\"\">Choose later</option>",
-            esc(label),
-            name
-        );
-        for (i, (id, n)) in options.iter().enumerate() {
-            let _ = write!(
-                s,
-                "<option value=\"{}\"{}>{}</option>",
-                esc(id),
-                if Some(i) == chosen { " selected" } else { "" },
-                esc(n)
+    // `empty` names the select's empty choice: "Choose later", or what nothing chosen means.
+    let pick =
+        |label: &str, name: &str, options: &[(String, String)], hint: &[&str], empty: &str| {
+            let chosen = options.iter().position(|(id, n)| {
+                let (id, n) = (id.to_lowercase(), n.to_lowercase());
+                hint.iter().any(|h| id.contains(h) || n.contains(h))
+            });
+            let mut s = format!(
+                "<p><label>{} <select name=\"{}\"><option value=\"\">{}</option>",
+                esc(label),
+                name,
+                esc(empty)
             );
-        }
-        s.push_str("</select></label></p>");
-        s
-    };
+            for (i, (id, n)) in options.iter().enumerate() {
+                let _ = write!(
+                    s,
+                    "<option value=\"{}\"{}>{}</option>",
+                    esc(id),
+                    if Some(i) == chosen { " selected" } else { "" },
+                    esc(n)
+                );
+            }
+            s.push_str("</select></label></p>");
+            s
+        };
     let calendars = choices(
         st,
         reg,
@@ -782,29 +785,29 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
         "dinner_calendar",
         &calendars,
         &["dinner", "meal"],
+        "Choose later",
     ));
     out.push_str(&pick(
         "Countdown calendar",
         "countdown_calendar",
         &calendars,
         &["countdown"],
+        "Choose later",
     ));
     // The picture show's album: none chosen to start with (every album), as before.
-    out.push_str(
-        &pick(
-            "Picture album",
-            "photo_album",
-            &choices(
-                st,
-                reg,
-                crate::capability::Capability::Photos,
-                "photos",
-                "albums",
-            )?,
-            &[],
-        )
-        .replace(">Choose later<", ">Every album<"),
-    );
+    out.push_str(&pick(
+        "Picture album",
+        "photo_album",
+        &choices(
+            st,
+            reg,
+            crate::capability::Capability::Photos,
+            "photos",
+            "albums",
+        )?,
+        &[],
+        "Every album",
+    ));
     out.push_str(&pick(
         "Groceries list",
         "groceries_list",
@@ -816,6 +819,7 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
             "lists",
         )?,
         &["grocer", "shopping"],
+        "Choose later",
     ));
     out.push_str(
         "<p><label>Clock <select name=\"hour_cycle\"><option value=\"\">As the template has it</option>\
