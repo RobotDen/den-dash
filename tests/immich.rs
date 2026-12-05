@@ -692,3 +692,45 @@ async fn with_no_album_and_no_favourites_the_binding_works_and_says_what_to_do()
         "{line}"
     );
 }
+
+/// An Immich before the compact timeline (1.133): albums carry their assets, the timeline
+/// wants a size it no longer takes (400 here), and there is no /api/memories (404).
+async fn old_immich() -> u16 {
+    let app = Router::new()
+        .route("/api/albums", get(|| async {
+            (StatusCode::OK, json!([{ "id": "a-1", "albumName": "Garden" }]).to_string())
+        }))
+        .route("/api/albums/{id}", get(|| async {
+            let asset = |id: &str| json!({ "id": id, "type": "IMAGE", "fileCreatedAt": "2024-08-02T09:05:00.000Z",
+                "exifInfo": { "exifImageWidth": 1200, "exifImageHeight": 1600, "description": "First tomatoes" } });
+            (StatusCode::OK, json!({ "assets": [asset("p-old")] }).to_string())
+        }))
+        .route("/api/timeline/buckets", get(|| async {
+            (StatusCode::BAD_REQUEST, json!({ "message": ["size must be one of: DAY, MONTH"], "statusCode": 400 }).to_string())
+        }))
+        .route("/api/assets/memory-lane", get(|| async { (StatusCode::OK, "[]".to_string()) }));
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    port
+}
+
+#[tokio::test]
+async fn an_older_immich_with_no_album_named_shows_its_albums_as_before() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = old_immich().await;
+    let ints = host(tmp.path());
+    let mut b = binding(port, KEY);
+    b.settings.remove("albums");
+    ints.poll(&Registry::builtin_only(), &b).await.unwrap();
+    let read = ints.read(&b).unwrap();
+    let Some(Data::Photos(p)) = &read.data else {
+        panic!("{read:?}")
+    };
+    assert_eq!(p.photos.len(), 1);
+    assert_eq!(p.photos[0].id, "p-old");
+    assert_eq!(p.photos[0].caption.as_deref(), Some("First tomatoes"));
+    assert!(read.error.is_none() && read.note.is_none(), "{read:?}");
+}

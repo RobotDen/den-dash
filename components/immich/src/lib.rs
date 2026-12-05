@@ -140,7 +140,13 @@ fn fetched(v: &Value) -> Result<Value, String> {
             albums.truncate(MAX_ALBUMS);
             // No album named: the library's favourites, or the whole library if the binding says so
             // (it can show anything in it).
+            // An Immich before the compact timeline can't filter by favourites: it is shown these
+            // albums instead, as it was before favourites (round 2).
+            let mut fallback = Map::new();
             if wanted.is_empty() {
+                for (id, n) in &albums {
+                    fallback.insert(id.clone(), Value::String(n.clone()));
+                }
                 albums = vec![if s["without_albums"].as_str() == Some("whole library") {
                     (LIBRARY.to_string(), "Whole library".to_string())
                 } else {
@@ -158,10 +164,10 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 .into_iter()
                 .map(|(id, n)| (id, Value::String(n)))
                 .collect();
-            Ok(json!({ "state": { "albums": names }, "fetch": fetch }))
+            Ok(json!({ "state": { "albums": names, "fallback": fallback }, "fetch": fetch }))
         }
         2 => {
-            let names = v["state"]["albums"]
+            let mut names = v["state"]["albums"]
                 .as_object()
                 .cloned()
                 .unwrap_or_default();
@@ -184,7 +190,19 @@ fn fetched(v: &Value) -> Result<Value, String> {
                     Some(400 | 404) if album != FAVOURITES && album != LIBRARY => fetch
                         .push(json!({ "setting": "address",
                             "path": format!("/api/albums/{album}?withoutAssets=false") })),
-                    Some(400 | 404) => {}
+                    // Favourites or the whole library on an Immich before 1.133: its albums, read as
+                    // before (each with its assets), in their place.
+                    Some(400 | 404) => {
+                        no_favourites = false;
+                        names.remove(&album);
+                        for (id, n) in v["state"]["fallback"].as_object().into_iter().flatten() {
+                            if ok_id(id) && !names.contains_key(id) {
+                                names.insert(id.clone(), n.clone());
+                                fetch.push(json!({ "setting": "address",
+                                    "path": format!("/api/albums/{id}?withoutAssets=false") }));
+                            }
+                        }
+                    }
                     _ => {
                         let list = body(r, "listing an album's months")?;
                         for b in list.as_array().into_iter().flatten() {

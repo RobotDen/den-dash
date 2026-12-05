@@ -14,7 +14,7 @@ name = "Immich"
 provides = ["photos"]
 source = "component"
 component = "immich.wasm"
-component_sha256 = "7b056237b5452f3d9535be8af7d411bd168fa907de288c42cb3aae0419de3ceb"
+component_sha256 = "39316febd529728ccd1a5fe2551ed29f49c58ccdc71b263be2b154391ff06f6d"
 poll = { settings = ["address"], paths = ["/api/albums"], every_secs = 900 }
 auth = { setting = "api_key", header = "x-api-key" }
 media = { setting = "address", path = "/api/assets/{id}/thumbnail?size={size}", sizes = ["preview", "thumbnail"] }
