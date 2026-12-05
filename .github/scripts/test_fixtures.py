@@ -36,6 +36,7 @@ CARD_KINDS = {
     "timers",
     "now-playing",
     "photo",
+    "chat",
     "ledger/balances",
     # The lab pack's cards (D20).
     "lab/kubernetes",

@@ -39,13 +39,16 @@ pub enum Capability {
     MediaPlayer,
     /// Read-only status lists: machines, services, agents and running jobs, each with a state.
     Status,
+    /// A conversational assistant (D18): message in, reply streamed out, actions proposed through
+    /// the agent surface.
+    Assistant,
 }
 
 /// The version of the capability interfaces, bumped when a shape changes incompatibly.
 pub const INTERFACE_VERSION: u32 = 0;
 
 impl Capability {
-    pub const ALL: [Capability; 10] = [
+    pub const ALL: [Capability; 11] = [
         Capability::Weather,
         Capability::Lights,
         Capability::Sensors,
@@ -56,6 +59,7 @@ impl Capability {
         Capability::Photos,
         Capability::MediaPlayer,
         Capability::Status,
+        Capability::Assistant,
     ];
 
     /// The id used in manifests, bindings and templates (a card's template reads it as a root).
@@ -71,6 +75,7 @@ impl Capability {
             Capability::Photos => "photos",
             Capability::MediaPlayer => "media_player",
             Capability::Status => "status",
+            Capability::Assistant => "assistant",
         }
     }
 
@@ -91,6 +96,7 @@ impl Capability {
             Capability::Photos => "Photos",
             Capability::MediaPlayer => "Media player",
             Capability::Status => "Status lists",
+            Capability::Assistant => "Assistant",
         }
     }
 
@@ -101,6 +107,7 @@ impl Capability {
             Capability::Tasks => TASK_ACTIONS,
             Capability::Timers => TIMER_ACTIONS,
             Capability::MediaPlayer => MEDIA_ACTIONS,
+            Capability::Assistant => ASSISTANT_ACTIONS,
             // Read-only in this milestone. Locks, doors and alarms are not sensors: they come as
             // their own capability, sensitive by default (D44).
             Capability::Weather
@@ -136,6 +143,10 @@ const TIMER_ACTIONS: &[Action] = &[
     Action::new("pause", &[("timer", "id")], false),
     Action::new("cancel", &[("timer", "id")], false),
 ];
+
+// Asking the assistant is everyday; what the assistant then does goes through its own grants, and
+// sensitive actions wait for an adult (D18, D44).
+const ASSISTANT_ACTIONS: &[Action] = &[Action::new("ask", &[("message", "text")], false)];
 
 const MEDIA_ACTIONS: &[Action] = &[
     Action::new("play", &[("player", "id")], false),

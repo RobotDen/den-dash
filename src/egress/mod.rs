@@ -13,7 +13,7 @@
 //!   not to a fresh lookup, so the answer can't change between the check and the connect (DNS
 //!   rebinding).
 //!
-//! Requests are `GET` only for now, over HTTPS (TLS with the system's certificate store, the
+//! Requests are `GET` only, over HTTPS (TLS with the system's certificate store, the
 //! approved name as the server name), with a time limit and a response size cap. A component
 //! reaches this through the host in milestone 1; the policy is the same.
 //!
@@ -22,7 +22,9 @@
 //! binds its address in a `local_url` setting, and [`LocalEndpoint`] lets the host reach exactly
 //! that scheme, host and port, private or not, and nothing else: no redirects off it, and the name
 //! is resolved and checked again before every connection. Plain `http`/`ws` are allowed only
-//! there. Everything else, pack fetches included, stays public-only https.
+//! there. Everything else, pack fetches included, stays public-only https. The one request with a
+//! body, an assistant's conversation turn ([`LocalEndpoint::post_stream`]), goes only to such an
+//! address and follows no redirect.
 
 use http_body_util::{BodyExt, Empty, Limited};
 use hyper::body::Bytes;
@@ -526,6 +528,129 @@ impl LocalEndpoint {
     }
 }
 
+/// A response read as it arrives (an assistant's streamed reply): the status, then the body chunk
+/// by chunk, each within a time limit and all of it within a size cap.
+pub struct Streaming {
+    pub status: u16,
+    body: hyper::body::Incoming,
+    read: usize,
+    max_body: usize,
+}
+
+impl Streaming {
+    /// The next chunk of the body; `None` at its end. A chunk that takes longer than `idle` is
+    /// `Timeout`; more than the cap in all is `BodyTooLarge`.
+    pub async fn next(&mut self, idle: Duration) -> Option<Result<Bytes, Refused>> {
+        loop {
+            let frame = match tokio::time::timeout(idle, self.body.frame()).await {
+                Err(_) => return Some(Err(Refused::Timeout)),
+                Ok(None) => return None,
+                Ok(Some(Err(e))) => return Some(Err(Refused::Connection(e.to_string()))),
+                Ok(Some(Ok(f))) => f,
+            };
+            if let Ok(data) = frame.into_data() {
+                self.read += data.len();
+                if self.read > self.max_body {
+                    return Some(Err(Refused::BodyTooLarge));
+                }
+                return Some(Ok(data));
+            }
+            // Trailers: nothing for the caller.
+        }
+    }
+}
+
+impl LocalEndpoint {
+    /// `POST` a JSON body to `path` under the bound address and read the answer as it arrives
+    /// ([`Streaming`]). Redirects are not followed: a request with a body goes to the bound
+    /// address only, and a 3xx answer is returned as it is. `connect` limits the time to the
+    /// response's head; the body's chunks have their own limit and a total cap.
+    pub async fn post_stream(
+        &self,
+        resolver: Arc<dyn Resolve>,
+        path: &str,
+        headers: &[(hyper::header::HeaderName, hyper::header::HeaderValue)],
+        body: Bytes,
+        connect: Duration,
+        max_body: usize,
+    ) -> Result<Streaming, Refused> {
+        if headers.iter().any(|(n, _)| *n == hyper::header::HOST) {
+            return Err(Refused::BadUrl("a Host header".into()));
+        }
+        if self.mqtt {
+            return Err(Refused::Scheme("mqtt".into()));
+        }
+        let url = self.http_url(path)?;
+        if !self.admits(&url) {
+            return Err(Refused::OffEndpoint(origin(&url)));
+        }
+        let uri: hyper::Uri = url.parse().map_err(|_| Refused::BadUrl(origin(&url)))?;
+        let target = Target {
+            https: self.tls,
+            hostname: self.hostname.clone(),
+            port: self.port,
+            path: uri
+                .path_and_query()
+                .map(|p| p.as_str().to_string())
+                .unwrap_or_else(|| "/".into()),
+        };
+        tokio::time::timeout(connect, async {
+            let addr = self.resolve(resolver).await?;
+            let res = open(&target, addr, hyper::Method::POST, headers, body).await?;
+            Ok(Streaming {
+                status: res.status().as_u16(),
+                body: res.into_body(),
+                read: 0,
+                max_body,
+            })
+        })
+        .await
+        .unwrap_or(Err(Refused::Timeout))
+    }
+}
+
+/// Connect to the checked address and send one request with a JSON body, returning the response
+/// head. Like [`fetch`]'s connection, for requests that carry a body.
+async fn open(
+    t: &Target,
+    addr: SocketAddr,
+    method: hyper::Method,
+    extra: &[(hyper::header::HeaderName, hyper::header::HeaderValue)],
+    body: Bytes,
+) -> Result<hyper::Response<hyper::body::Incoming>, Refused> {
+    let conn = |e: &dyn std::fmt::Display| Refused::Connection(e.to_string());
+    let tcp = tokio::net::TcpStream::connect(addr)
+        .await
+        .map_err(|e| conn(&e))?;
+    let host_header = if (t.https && t.port == 443) || (!t.https && t.port == 80) {
+        bracketed(&t.hostname)
+    } else {
+        authority(&t.hostname, t.port)
+    };
+    let mut req = hyper::Request::builder()
+        .method(method)
+        .uri(t.path.as_str())
+        .header(hyper::header::HOST, host_header)
+        .header(hyper::header::USER_AGENT, "den-dash")
+        .header(hyper::header::CONTENT_TYPE, "application/json")
+        .body(http_body_util::Full::new(body))
+        .map_err(|e| conn(&e))?;
+    for (name, value) in extra {
+        let mut value = value.clone();
+        value.set_sensitive(true);
+        req.headers_mut().insert(name.clone(), value);
+    }
+    if t.https {
+        let tls = tls_connector()?;
+        let name =
+            rustls::pki_types::ServerName::try_from(t.hostname.clone()).map_err(|e| conn(&e))?;
+        let stream = tls.connect(name, tcp).await.map_err(|e| conn(&e))?;
+        send(hyper_util::rt::TokioIo::new(stream), req).await
+    } else {
+        send(hyper_util::rt::TokioIo::new(tcp), req).await
+    }
+}
+
 /// A local endpoint's scheme: (TLS, MQTT), or `None` for any other scheme.
 fn local_scheme(s: Option<&str>) -> Option<(bool, bool)> {
     match s {
@@ -734,12 +859,15 @@ async fn fetch(
     Ok((status, location, body))
 }
 
-async fn send<S>(
+async fn send<S, B>(
     io: hyper_util::rt::TokioIo<S>,
-    req: hyper::Request<Empty<Bytes>>,
+    req: hyper::Request<B>,
 ) -> Result<hyper::Response<hyper::body::Incoming>, Refused>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    B: hyper::body::Body + Send + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
     let (mut sender, connection) = hyper::client::conn::http1::handshake(io)
         .await

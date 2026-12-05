@@ -24,6 +24,7 @@ pub const CARD_KINDS: &[&str] = &[
     "timers",
     "now-playing",
     "photo",
+    "chat",
     // The ledger pack's balances card (D16).
     "ledger/balances",
     // The lab pack's cards (D20).

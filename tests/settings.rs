@@ -308,7 +308,7 @@ async fn the_capabilities_api_lists_interfaces_actions_and_providers() {
     assert_eq!(r.status, StatusCode::OK);
     let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
     let caps = v.as_array().unwrap();
-    assert_eq!(caps.len(), 10);
+    assert_eq!(caps.len(), 11);
     let tasks = caps.iter().find(|c| c["id"] == "tasks").unwrap();
     let remove = tasks["actions"]
         .as_array()

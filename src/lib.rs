@@ -2,6 +2,7 @@
 
 pub mod agents_web;
 pub mod art;
+pub mod assistant;
 pub mod capability;
 pub mod component;
 pub mod display_web;

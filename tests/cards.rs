@@ -43,6 +43,7 @@ fn texts(v: &View) -> String {
             View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
             View::Image { src, .. } => out.push(format!("[img {src}]")),
             View::Chime { key } => out.push(format!("[chime {key}]")),
+            View::Chat { name, binding } => out.push(format!("[chat {name} via {binding}]")),
             View::List { items } => items.iter().for_each(|c| walk(c, out)),
         }
     }
@@ -330,4 +331,22 @@ fn a_list_card_says_when_its_list_was_removed() {
         json!({ "list": { "id": "chores", "removed": true, "items": [] } }),
     ));
     assert_eq!(removed, "This list was removed.");
+}
+
+#[test]
+fn chat_names_the_assistant_and_its_binding() {
+    let v = render(
+        "chat",
+        json!({}),
+        json!({ "assistant": { "name": "House helper", "greeting": "Ask me." }, "source": connected() }),
+    );
+    let t = texts(&v);
+    assert!(
+        t.starts_with("House helper | Ask me. | [chat House helper via "),
+        "{t}"
+    );
+    assert_eq!(
+        unbound("chat", "assistant", json!({})),
+        "Assistant | No assistant is connected."
+    );
 }

@@ -1,0 +1,13 @@
+# A conversation with the household's assistant (D18): who it is, and a box to talk to it, with
+# the reply streamed as it is written and any action it proposed shown waiting for an adult. From
+# whichever assistant binding the card is bound to (the default, or settings.binding).
+# settings: binding (optional).
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", when = "source.connected", text = "{{ assistant.name }}" },
+  { type = "text", style = "caption", when = "source.connected && has(assistant.greeting)", text = "{{ assistant.greeting }}" },
+  { type = "chat", when = "source.connected", name = "{{ assistant.name }}", binding = "{{ source.binding }}" },
+  { type = "text", style = "title", when = "!source.connected", text = "Assistant" },
+  { type = "text", style = "caption", when = "!source.connected", text = "No assistant is connected." },
+]

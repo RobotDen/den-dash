@@ -68,6 +68,12 @@ data = "timers"
 template = "cards/timers.toml"
 
 [[cards]]
+id = "chat"
+name = "Chat"
+data = "assistant"
+template = "cards/chat.toml"
+
+[[cards]]
 id = "now-playing"
 name = "Now playing"
 data = "media_player"

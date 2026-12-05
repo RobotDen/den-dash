@@ -418,7 +418,8 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
             "cards/dinner.toml",
             "cards/timers.toml",
             "cards/now-playing.toml",
-            "cards/photo.toml"
+            "cards/photo.toml",
+            "cards/chat.toml"
         ]
     ),
     builtin_pack!("sample-theme", ["den-pack.toml", "theme/tokens.toml"]),
@@ -455,6 +456,7 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
     builtin_pack!("json-feed", ["den-pack.toml"]),
     builtin_pack!("music-assistant", ["den-pack.toml"]),
     builtin_pack!("mqtt-status", ["den-pack.toml"]),
+    builtin_pack!("hermes", ["den-pack.toml"]),
 ];
 
 /// The prebuilt components inside the binary: (pack id, path, bytes). Each is built from

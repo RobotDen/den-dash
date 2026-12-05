@@ -215,6 +215,11 @@ pub fn policy_for(url: &str) -> Result<Policy, String> {
 }
 
 /// A refusal as a fixed message: egress errors can carry the address, which may be a secret.
+/// A refusal as a fixed message for people: never the address it concerns.
+pub fn refused_message(e: &Refused) -> String {
+    refused(e)
+}
+
 fn refused(e: &Refused) -> String {
     match e {
         Refused::BadUrl(_) => "not a usable address",

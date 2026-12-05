@@ -9,6 +9,18 @@ checks all three.
 
 ### Added
 
+- The assistant on the displays (docs/assistant.md):
+  - **The capability and the card.** An `assistant` capability (its intent `assistant.ask`) and a `chat` card: type a
+    message, and the reply appears as it is written.
+  - **Hermes as the first assistant.** Den Dash passes each turn to Hermes, or any server with an OpenAI-compatible
+    chat API, at an address the admin binds on the house network. It runs no model and gives the assistant no tools:
+    the assistant acts through the MCP server with its own token.
+  - **Proposals on the card.** Actions the assistant proposed during the turn, that the display's audience may see,
+    show on the card as waiting for an adult.
+  - **Not kept.** The screen keeps the conversation and forgets it after five quiet minutes; the event log records
+    only that a turn happened.
+  - **Works out of the box.** A fresh install's sample assistant answers with a fixed reply.
+  - **Voice** is documented as the same path.
 - A display whose audience is adults alone says, under its bar, what an agent or robot has proposed that waits for an
   adult: the action, the agent and who it acts for, never the parameters, with "Confirm or decline in Settings". It
   has no buttons: displays never confirm (D44). It goes once an adult decides.
