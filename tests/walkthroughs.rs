@@ -158,20 +158,32 @@ fn expected_on_screen(name: &str) -> Vec<String> {
 
 // --- an install, driven over HTTP ------------------------------------------------------------------
 
-/// Points each fake service's host name at the port it listens on, on this machine.
+/// Points each fake service's host name at the port it listens on, on this machine. A name given
+/// port 0 doesn't exist.
 #[derive(Default)]
 struct Hosts(HashMap<String, u16>);
 
 impl Resolve for Hosts {
     fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+        if self.0.get(host) == Some(&0) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no such host",
+            ));
+        }
         let port = self.0.get(host).copied().unwrap_or(port);
         Ok(vec![SocketAddr::from((Ipv4Addr::LOCALHOST, port))])
     }
 }
 
-/// Serves fixture feeds by address; nothing else is reachable.
+/// Serves fixture feeds by address, with a status other than 200 where one is given, or the
+/// host's own refusal where one is; nothing else is reachable.
 #[derive(Default)]
-struct Feeds(HashMap<String, String>);
+struct Feeds(
+    HashMap<String, String>,
+    HashMap<String, u16>,
+    HashMap<String, String>,
+);
 
 impl Fetch for Feeds {
     fn get<'a>(
@@ -180,9 +192,12 @@ impl Fetch for Feeds {
         _: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = Result<Fetched, String>> + Send + 'a>> {
         Box::pin(async move {
+            if let Some(e) = self.2.get(url) {
+                return Err(e.clone());
+            }
             match self.0.get(url) {
                 Some(body) => Ok(Fetched {
-                    status: 200,
+                    status: self.1.get(url).copied().unwrap_or(200),
                     body: body.clone().into_bytes(),
                 }),
                 None => Err("could not connect".into()),
@@ -271,6 +286,7 @@ impl Install {
         .with_socket_timing(Timing {
             backoff_start: Duration::from_millis(50),
             backoff_max: Duration::from_millis(200),
+            connect_timeout: Duration::from_secs(2),
             ..Timing::default()
         });
         let ints = Arc::new(ints);
@@ -659,7 +675,7 @@ async fn a_refused_home_assistant_token_shows_on_the_settings_page() {
     house
         .settings_say(
             "weather-hub",
-            "Not working: Home Assistant refused the access token",
+            "Not working: Home Assistant turned down the access token",
         )
         .await;
     assert!(
@@ -670,7 +686,9 @@ async fn a_refused_home_assistant_token_shows_on_the_settings_page() {
         "the token is never shown"
     );
     let d = doc("home-assistant");
-    assert!(section(&d, "If it doesn't work").contains("Home Assistant refused the access token"));
+    assert!(
+        section(&d, "If it doesn't work").contains("Home Assistant turned down the access token")
+    );
 }
 
 // --- iCal ----------------------------------------------------------------------------------------
@@ -945,4 +963,316 @@ async fn music_assistant_walkthrough() {
     house.bind(&binds[0], &[]).await;
     house.shows("music-assistant").await;
     house.settings_say("media-player-server", "Working").await;
+}
+
+// --- when it doesn't work: plain words and a next step, never the address -----------------------
+
+/// A port nothing listens on: bound, then let go.
+async fn nothing_listening() -> u16 {
+    let (l, port) = ws_listener().await;
+    drop(l);
+    port
+}
+
+/// Accepts connections and never says a word.
+async fn silent() -> u16 {
+    let (l, port) = ws_listener().await;
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((tcp, _)) = l.accept().await {
+            held.push(tcp);
+        }
+    });
+    port
+}
+
+/// A web page at every path: some other program, or a proxy's sign-in page.
+async fn web_page() -> u16 {
+    let (l, port) = ws_listener().await;
+    let app = Router::new().fallback(|| async {
+        axum::response::Html("<!doctype html><title>Sign in</title><p>Welcome</p>")
+    });
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    port
+}
+
+/// TLS with a certificate made just now for `name`, signed by itself: no machine trusts it.
+async fn self_signed(name: &str) -> u16 {
+    let made = rcgen::generate_simple_self_signed(vec![name.to_string()]).unwrap();
+    let cert = made.cert.der().clone();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(made.key_pair.serialize_der().into());
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key)
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let (l, port) = ws_listener().await;
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = l.accept().await {
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                let _ = acceptor.accept(tcp).await;
+            });
+        }
+    });
+    port
+}
+
+impl Install {
+    /// Wait until the settings page says `what` for binding `id`, then check it also says what to
+    /// do, and that neither line repeats the address's host or a secret.
+    async fn says_plainly(&self, id: &str, what: &str, never: &[&str]) {
+        let mut status = String::new();
+        // A fresh install compiles its component first: that can take a while in a debug build.
+        for _ in 0..1200 {
+            let page = send(&self.router, get("/settings", &self.cookie))
+                .await
+                .body;
+            let line = page
+                .split("<li>")
+                .find(|l| l.contains(&format!("({id})")))
+                .unwrap_or_default();
+            status = line
+                .find("Not working:")
+                .map(|i| line[i..].split("</li>").next().unwrap_or("").to_string())
+                .unwrap_or_else(|| format!("(no status yet) {line}"))
+                .replace("&#39;", "'")
+                .replace("&quot;", "\"");
+            if status.contains(what) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            status.contains(what),
+            "{id}: wanted {what:?}, the page says {status:?}"
+        );
+        assert!(
+            status.contains("What to do:"),
+            "{id}: no next step: {status}"
+        );
+        for n in never {
+            assert!(
+                !status.contains(n),
+                "{id}: the status repeats {n:?}: {status}"
+            );
+        }
+    }
+}
+
+/// Bind Home Assistant's weather at `address`, with the right token.
+async fn bind_home_assistant(hosts: Hosts, address: &str) -> Install {
+    let house = Install::new(hosts, Feeds::default()).await;
+    let fields: &[(&str, &str)] = &[("Home Assistant address", address), ("Access token", "")];
+    let weather = Bind {
+        capability: "weather",
+        capability_label: "Weather",
+        provider: "home-assistant/hub",
+        fields,
+    };
+    house.bind(&weather, &[("Access token", HA_TOKEN)]).await;
+    house
+}
+
+/// What the doc's troubleshooting section must say, word for word, so the page and the doc agree.
+fn doc_says(name: &str, what: &str) {
+    let d = doc(name);
+    let s = section(&d, "If it doesn't work");
+    assert!(
+        s.contains(what),
+        "docs/integrations/{name}.md doesn't say {what:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn home_assistant_failures_are_said_plainly_with_what_to_do() {
+    const HOST: &str = "homeassistant.example";
+    let cases: Vec<(u16, &str, &str)> = vec![
+        (0, "http", "Den Dash can't find Home Assistant's server"),
+        (
+            nothing_listening().await,
+            "http",
+            "Nothing at that address accepted the connection",
+        ),
+        (
+            silent().await,
+            "http",
+            "Home Assistant didn't answer in time",
+        ),
+        (
+            web_page().await,
+            "http",
+            "Something answers at that address, but it isn't Home Assistant",
+        ),
+        (
+            self_signed(HOST).await,
+            "https",
+            "Home Assistant's HTTPS certificate isn't trusted",
+        ),
+    ];
+    for (port, scheme, what) in cases {
+        let mut hosts = Hosts::default();
+        hosts.0.insert(HOST.into(), port);
+        let address = format!("{scheme}://{HOST}:8123");
+        let house = bind_home_assistant(hosts, &address).await;
+        house
+            .says_plainly("weather-hub", what, &[HOST, HA_TOKEN])
+            .await;
+        doc_says("home-assistant", what);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn immich_failures_are_said_plainly_with_what_to_do() {
+    const HOST: &str = "photos.example";
+    let real = fake_immich().await;
+    let cases: Vec<(u16, &str, &str, &str)> = vec![
+        (
+            real,
+            "http",
+            "not-the-key",
+            "Immich turned down the API key",
+        ),
+        (0, "http", IMMICH_KEY, "Den Dash can't find Immich's server"),
+        (
+            nothing_listening().await,
+            "http",
+            IMMICH_KEY,
+            "Nothing at that address accepted the connection",
+        ),
+        (
+            web_page().await,
+            "http",
+            IMMICH_KEY,
+            "Something answers at that address, but it isn't Immich",
+        ),
+        (
+            self_signed(HOST).await,
+            "https",
+            IMMICH_KEY,
+            "Immich's HTTPS certificate isn't trusted",
+        ),
+    ];
+    for (port, scheme, key, what) in cases {
+        let mut hosts = Hosts::default();
+        hosts.0.insert(HOST.into(), port);
+        let house = Install::new(hosts, Feeds::default()).await;
+        let address = format!("{scheme}://{HOST}:2283");
+        let fields: &[(&str, &str)] = &[
+            ("Immich address", &address),
+            ("API key", ""),
+            ("Albums", "Garden"),
+            ("Time zone", "Europe/Berlin"),
+        ];
+        let photos = Bind {
+            capability: "photos",
+            capability_label: "Photos",
+            provider: "immich/photos",
+            fields,
+        };
+        house.bind(&photos, &[("API key", key)]).await;
+        house
+            .says_plainly("photos-photos", what, &[HOST, key])
+            .await;
+        doc_says("immich", what);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ical_failures_are_said_plainly_with_what_to_do() {
+    let page = "https://calendar.example/private-sample-address/page.html";
+    let gone = "https://calendar.example/private-sample-address/gone.ics";
+    let reset = "https://calendar.example/private-sample-address/reset.ics";
+    let nowhere = "https://nowhere.example/private-sample-address/family.ics";
+    let feeds = || {
+        let mut f = Feeds::default();
+        f.0.insert(page.into(), "<!doctype html><title>Family</title>".into());
+        f.0.insert(gone.into(), "Not Found".into());
+        f.1.insert(gone.into(), 404);
+        f.0.insert(reset.into(), "Forbidden".into());
+        f.1.insert(reset.into(), 403);
+        f.2.insert(nowhere.into(), "its host could not be found".into());
+        f
+    };
+    let cases = [
+        (page, "That address answers, but not with a calendar"),
+        (gone, "The calendar isn't at that address any more"),
+        (reset, "The calendar's server turned the address down"),
+        (nowhere, "Den Dash can't find the calendar's server"),
+    ];
+    for (feed, what) in cases {
+        let house = Install::new(Hosts::default(), feeds()).await;
+        let fields: &[(&str, &str)] = &[
+            ("Feed addresses", ""),
+            ("Time zone", "Europe/Berlin"),
+            ("Days ahead", "14"),
+        ];
+        let calendar = Bind {
+            capability: "calendar",
+            capability_label: "Calendar",
+            provider: "ical/feeds",
+            fields,
+        };
+        house.bind(&calendar, &[("Feed addresses", feed)]).await;
+        house
+            .says_plainly(
+                "calendar-feeds",
+                what,
+                &["private-sample-address", "calendar.example"],
+            )
+            .await;
+        doc_says("ical", what);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_is_refused_on_the_form_without_repeating_it() {
+    let house = Install::new(Hosts::default(), Feeds::default()).await;
+    let cases = [
+        (
+            "homeassistant.example:8123",
+            "write the whole address, starting with http://",
+        ),
+        (
+            "http://user:invented-pass@homeassistant.example:8123",
+            "take the user name and password out",
+        ),
+        ("http://169.254.169.254:8123", "one Den Dash never contacts"),
+    ];
+    for (address, want) in cases {
+        let r = send(
+            &house.router,
+            post(
+                "/settings/bind",
+                &house.cookie,
+                &[
+                    ("capability", "weather"),
+                    ("provider", "home-assistant/hub"),
+                    ("editing", ""),
+                    ("id", "weather-hub"),
+                    ("label", "Home Assistant"),
+                    ("s_address", address),
+                    ("s_token", HA_TOKEN),
+                ],
+            ),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{address}");
+        let error = r
+            .body
+            .split("<p class=\"error\">")
+            .nth(1)
+            .and_then(|e| e.split("</p>").next())
+            .unwrap_or_default();
+        assert!(error.contains(want), "{address}: {error}");
+        assert!(
+            !error.contains("invented-pass") && !error.contains("169.254"),
+            "{error}"
+        );
+        assert!(!r.body.contains(HA_TOKEN), "a secret is never sent back");
+    }
 }

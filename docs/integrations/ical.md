@@ -58,15 +58,24 @@ this walkthrough against a fake calendar feed with invented data.
 
 ## If it doesn't work
 
-Look under the binding on **Settings**, and in Den Dash's log, which names a feed by its number (`feed 2: HTTP 404`),
-never by its address:
+Look under the binding on **Settings**. When it isn't working, it says what happened and what to do, in the same
+words as below; it never repeats a calendar's address. With several feeds, it names the one by its place in the list
+(*Calendar address 2: ...*). Den Dash's log has the details.
 
 - **The form says "write https:// in place of webcal://".** Some apps hand out `webcal://` addresses. They are
   `https://` addresses with another name: change the start and save again.
 - **The form says to give https:// addresses with host names.** Each address must start with `https://` and name a
   host; separate several with spaces, at most 10.
-- **Not working: HTTP 404** (or 401, 403): the address is wrong, or the calendar is no longer shared. Copy it again
-  from the calendar app.
-- **Not working: its host is not on the public internet**: Den Dash fetches iCal feeds from the internet only. A
-  calendar server on your home network isn't reachable this way.
+- **That address answers, but not with a calendar.** It's a web page (the calendar as you see it, or a sign-in page),
+  not the calendar's iCal address. In Google Calendar, the iCal address is in the calendar's settings, under
+  **Integrate calendar**, *Secret address in iCal format*.
+- **The calendar isn't at that address any more.** It was unshared or moved. Copy its iCal address again and paste it
+  into the binding (**Edit**).
+- **The calendar's server turned the address down.** The private address may have been reset. Copy the secret iCal
+  address again and paste it into the binding.
+- **Den Dash can't find the calendar's server.** The name in the address doesn't exist: check it for typos, or copy
+  the address again.
+- **A calendar feed is read from the public internet**, and the address points into a private network. Den Dash
+  fetches iCal feeds from the internet only; a calendar server on your home network isn't reachable this way.
+- **The calendar is larger or more deeply nested than Den Dash reads.** Use one with fewer events, or split it.
 - The events are an hour or more off: set **Time zone** on the binding, like `Europe/Berlin`.

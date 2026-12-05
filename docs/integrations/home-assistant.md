@@ -59,16 +59,27 @@ this walkthrough against a fake Home Assistant with invented data.
 
 ## If it doesn't work
 
-Look under the binding on **Settings**:
+Look under the binding on **Settings**. When it isn't working, it says what happened and what to do, in the same
+words as below; it never repeats the address or the token. Den Dash's log has the details.
 
-- **Not working: Home Assistant refused the access token.** The token is wrong or was revoked. Den Dash stops
-  trying, since Home Assistant can block an address after a few failed logins. Create a new token, open the binding
-  with **Edit**, type the new token and save.
-- **Not working: could not connect**, or it stays on *Waiting for the first answer*: check the address and port from
-  the machine Den Dash runs on (`curl http://192.0.2.10:8123/api/` answers `401` when Home Assistant is there).
-- **Not working: the service's certificate is not trusted.** An `https` address with a self-signed certificate:
-  use the `http` address on your home network.
+- **Home Assistant turned down the access token.** The token is wrong or was deleted. Den Dash stops trying, since
+  Home Assistant can block an address after a few failed sign-ins. In Home Assistant, open your profile, then
+  **Security**, create a long-lived access token, open the binding with **Edit**, paste it and save.
+- **Den Dash can't find Home Assistant's server.** The name in the address doesn't resolve on the machine Den Dash
+  runs on. Check it for typos; if the name works only on some devices, use the IP address, like
+  `http://192.0.2.10:8123`.
+- **Nothing at that address accepted the connection.** Home Assistant isn't running there, or listens on another port
+  (it's usually 8123).
+- **Home Assistant didn't answer in time**, or **Den Dash can't reach Home Assistant**: it's off, or not reachable
+  from the machine Den Dash runs on. Open the address in a browser there; `curl http://192.0.2.10:8123/api/` answers
+  `401` when Home Assistant is there. A firewall or another network can block it.
+- **Something answers at that address, but it isn't Home Assistant.** The host or port points to another program, or
+  to a proxy's sign-in page. Use the address you open Home Assistant at.
+- **Home Assistant's HTTPS certificate isn't trusted** by this machine: it's self-signed, expired, or made for another
+  name. Use the `http://` address on your home network, or give Home Assistant a certificate from an authority the
+  machine trusts. Den Dash never skips certificate checks.
 - **The form says the address can't be used:** write the whole address, starting with `http://`, then the host and
-  the port. Link-local, multicast and broadcast addresses are never contacted.
+  the port. A user name and password don't go in the address. Link-local, multicast and broadcast addresses are
+  never contacted.
 - The card still shows the sample weather: the Home Assistant binding isn't the default. Press **Make default** next
   to it on **Settings**.

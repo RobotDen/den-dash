@@ -120,6 +120,11 @@ pub enum Refused {
     NeverContacted(String, IpAddr),
     BodyTooLarge,
     Timeout,
+    /// Nothing listens there: the host answered and turned the connection away.
+    ConnectionRefused,
+    /// The TLS handshake failed on the server's certificate: self-signed, expired, for another
+    /// name, or from an authority this machine doesn't trust. Never skipped.
+    Certificate,
     Connection(String),
 }
 
@@ -141,6 +146,8 @@ impl std::fmt::Display for Refused {
             }
             Refused::BodyTooLarge => write!(f, "the response is larger than the cap"),
             Refused::Timeout => write!(f, "the request took too long"),
+            Refused::ConnectionRefused => write!(f, "the connection was refused"),
+            Refused::Certificate => write!(f, "the server's certificate is not trusted"),
             Refused::Connection(e) => write!(f, "connection failed: {e}"),
         }
     }
@@ -621,7 +628,7 @@ async fn open(
     let conn = |e: &dyn std::fmt::Display| Refused::Connection(e.to_string());
     let tcp = tokio::net::TcpStream::connect(addr)
         .await
-        .map_err(|e| conn(&e))?;
+        .map_err(|e| connect_failure(&e))?;
     let host_header = if (t.https && t.port == 443) || (!t.https && t.port == 80) {
         bracketed(&t.hostname)
     } else {
@@ -644,7 +651,10 @@ async fn open(
         let tls = tls_connector()?;
         let name =
             rustls::pki_types::ServerName::try_from(t.hostname.clone()).map_err(|e| conn(&e))?;
-        let stream = tls.connect(name, tcp).await.map_err(|e| conn(&e))?;
+        let stream = tls
+            .connect(name, tcp)
+            .await
+            .map_err(|e| handshake_failure(&e))?;
         send(hyper_util::rt::TokioIo::new(stream), req).await
     } else {
         send(hyper_util::rt::TokioIo::new(tcp), req).await
@@ -811,7 +821,7 @@ async fn fetch(
     let conn = |e: &dyn std::fmt::Display| Refused::Connection(e.to_string());
     let tcp = tokio::net::TcpStream::connect(addr)
         .await
-        .map_err(|e| conn(&e))?;
+        .map_err(|e| connect_failure(&e))?;
     let host_header = if (t.https && t.port == 443) || (!t.https && t.port == 80) {
         bracketed(&t.hostname)
     } else {
@@ -832,7 +842,10 @@ async fn fetch(
         let tls = tls_connector()?;
         let name =
             rustls::pki_types::ServerName::try_from(t.hostname.clone()).map_err(|e| conn(&e))?;
-        let stream = tls.connect(name, tcp).await.map_err(|e| conn(&e))?;
+        let stream = tls
+            .connect(name, tcp)
+            .await
+            .map_err(|e| handshake_failure(&e))?;
         send(hyper_util::rt::TokioIo::new(stream), req).await?
     } else {
         send(hyper_util::rt::TokioIo::new(tcp), req).await?
@@ -879,6 +892,35 @@ where
         .send_request(req)
         .await
         .map_err(|e| Refused::Connection(e.to_string()))
+}
+
+/// A TCP connect that failed, by what a person can do about it: nothing listening there, or
+/// anything else (no route, reset, ...).
+pub(crate) fn connect_failure(e: &std::io::Error) -> Refused {
+    if e.kind() == std::io::ErrorKind::ConnectionRefused {
+        Refused::ConnectionRefused
+    } else {
+        Refused::Connection(e.to_string())
+    }
+}
+
+/// A TLS handshake that failed: on the server's certificate, or otherwise. Only what the error
+/// is, never what it says (it can name the host).
+pub(crate) fn handshake_failure(e: &std::io::Error) -> Refused {
+    let certificate = e
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+        .is_some_and(|r| {
+            matches!(
+                r,
+                rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented
+            )
+        });
+    if certificate {
+        Refused::Certificate
+    } else {
+        Refused::Connection(e.to_string())
+    }
 }
 
 fn tls_connector() -> Result<tokio_rustls::TlsConnector, Refused> {

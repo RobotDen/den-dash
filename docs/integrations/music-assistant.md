@@ -46,10 +46,19 @@ this walkthrough against a fake Music Assistant with invented data.
 
 ## If it doesn't work
 
-Look under the binding on **Settings**:
+Look under the binding on **Settings**. When it isn't working, it says what happened and what to do, in the same
+words as below; it never repeats the address. Den Dash's log has the details.
 
 - **The form says "write the whole address, starting with http:// (or https://)…"**: an address like
   `192.0.2.20:8095` needs `http://` in front.
-- **Not working: could not connect**, or it stays on *Waiting for the first answer*: check the address and port from
-  the machine Den Dash runs on (`curl http://192.0.2.20:8095/` answers with Music Assistant's page).
+- **Den Dash can't find Music Assistant's server.** The name in the address doesn't resolve on the machine Den Dash
+  runs on. Check it for typos, or use the IP address.
+- **Nothing at that address accepted the connection.** Music Assistant isn't running there, or listens on another port
+  (it's usually 8095).
+- **Music Assistant didn't answer in time**, or **Den Dash can't reach Music Assistant**: it's off, or not reachable
+  from the machine Den Dash runs on. `curl http://192.0.2.20:8095/` answers with Music Assistant's page there when it
+  is.
+- **Something answers at that address, but it isn't Music Assistant.** Use the address you open Music Assistant at.
+- **That player isn't on the Music Assistant server now** (on the card, after a button): the speaker is off or was
+  removed. Check it's on and shows in Music Assistant, then try again.
 - No players are listed: the server may require sign-in, which isn't supported yet.

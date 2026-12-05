@@ -24,6 +24,14 @@ checks all three.
 - "Record your result" sections for the checks only a real panel can make: binding the four services
   (docs/integrations/README.md), and the night scene, the chime and the picture show (docs/displays.md).
 - docs/assistant.md: an install started from a sample, not any new install, binds the sample assistant.
+- When a Home Assistant, iCal, Immich or Music Assistant binding isn't working, **Settings** says what happened in
+  plain words and what to do next, never the raw error, the address or a secret. That covers a name that doesn't
+  resolve, nothing listening at the address, no answer in time, a refused token or API key, an HTTPS certificate this
+  machine doesn't trust (with the trusted way to bind it; certificate checks are never skipped), something other than
+  the service at the address, an iCal address that answers with a web page or is gone, and a Music Assistant player
+  that isn't there any more. The binding form says how to write an address it refuses without repeating it. Each
+  integration's "If it doesn't work" section uses the same words, and tests check every case against fake services.
+  What Den Dash may reach is unchanged.
 
 ## [0.1.0-beta.4] - 2026-12-05
 

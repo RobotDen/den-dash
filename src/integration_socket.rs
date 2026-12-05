@@ -144,6 +144,9 @@ impl Default for Timing {
 pub struct Connection {
     outbox: mpsc::UnboundedSender<String>,
     connected: Arc<AtomicBool>,
+    /// Why the last attempt failed before the connection was up: one of the fixed messages below
+    /// (or a dialler's own fixed message), never what the server or the library said.
+    failure: Arc<std::sync::Mutex<Option<String>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -157,12 +160,30 @@ impl Connection {
     ) -> Self {
         let (outbox, inbox) = mpsc::unbounded_channel();
         let connected = Arc::new(AtomicBool::new(false));
-        let task = tokio::spawn(run(spec, dial, handler, timing, inbox, connected.clone()));
+        let failure = Arc::new(std::sync::Mutex::new(None));
+        let task = tokio::spawn(run(
+            spec,
+            dial,
+            handler,
+            timing,
+            inbox,
+            connected.clone(),
+            failure.clone(),
+        ));
         Self {
             outbox,
             connected,
+            failure,
             task,
         }
+    }
+
+    /// Why the last attempt to connect failed, while it isn't connected.
+    pub fn failure(&self) -> Option<String> {
+        if self.is_connected() {
+            return None;
+        }
+        self.failure.lock().ok().and_then(|f| f.clone())
     }
 
     /// Write frames to the socket. Refused while it is down: an action is not queued to run later.
@@ -237,6 +258,7 @@ async fn run(
     timing: Timing,
     mut inbox: mpsc::UnboundedReceiver<String>,
     connected: Arc<AtomicBool>,
+    failure: Arc<std::sync::Mutex<Option<String>>>,
 ) {
     let mut backoff = Backoff::new(timing.backoff_start, timing.backoff_max);
     loop {
@@ -251,6 +273,10 @@ async fn run(
             Err(e) => e,
         };
         let was_up = connected.swap(false, Ordering::SeqCst);
+        if let Ok(mut f) = failure.lock() {
+            // A connection that was up and ended says nothing about why the next one may fail.
+            *f = (!was_up).then(|| reason.clone());
+        }
         if was_up {
             // The handler already said to stop; what it answers now changes nothing.
             call(&handler, Event::Closed(reason.clone())).await;
@@ -266,6 +292,21 @@ async fn run(
         // Frames queued while down are dropped, not replayed on the next connection.
         while inbox.try_recv().is_ok() {}
         tokio::time::sleep(backoff.jittered()).await;
+    }
+}
+
+/// A failed WebSocket handshake as a fixed message: an HTTP answer that isn't an upgrade means
+/// something answers at the address, but not the service's live connection (a web page, another
+/// program, a proxy's login). What it said isn't repeated.
+fn handshake_refused(e: &tokio_tungstenite::tungstenite::Error) -> String {
+    use tokio_tungstenite::tungstenite::Error;
+    tracing::debug!("integration socket: handshake failed: {e}");
+    match e {
+        Error::Http(r) if matches!(r.status().as_u16(), 401 | 403) => {
+            "it refused the connection without signing in".into()
+        }
+        Error::Http(_) => "it answered, but not as the service's live connection".into(),
+        _ => "the handshake failed".into(),
     }
 }
 
@@ -291,7 +332,7 @@ async fn session(
     )
     .await
     .map_err(|_| "the handshake took too long".to_string())?
-    .map_err(|e| format!("handshake failed: {e}"))?;
+    .map_err(|e| handshake_refused(&e))?;
     let (mut sink, mut source) = ws.split();
 
     if let Some(first) = &spec.first_message {

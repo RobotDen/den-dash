@@ -483,9 +483,8 @@ struct Typed<'a> {
 }
 
 /// How a component binding is doing, for the settings page: working, not working and why, or not
-/// read yet. The reason is one of the host's fixed messages (never an address or a secret) or the
-/// component's own message, cut to 200 characters. Other bindings (sample
-/// data, pushed data) say nothing.
+/// read yet. Not working is said in plain words with the next step (`plain::binding`), never the
+/// raw error, an address or a secret. Other bindings (sample data, pushed data) say nothing.
 fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {
     let component = reg
         .integration(&b.provider)
@@ -495,10 +494,18 @@ fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {
     }
     match st.integrations.read(b) {
         Some(r) => match (&r.error, &r.data) {
-            (Some(e), _) => format!(
-                "<br><span class=\"error\">Not working: {}</span>",
-                esc(&e.chars().take(200).collect::<String>())
-            ),
+            (Some(e), _) => {
+                let name = reg
+                    .integration(&b.provider)
+                    .map(|i| i.entry.name.clone())
+                    .unwrap_or_else(|| b.provider.clone());
+                let p = crate::plain::binding(&name, &b.provider, e, r.cause.as_deref());
+                format!(
+                    "<br><span class=\"error\">Not working: {}</span><br><span class=\"next\">What to do: {}</span>",
+                    esc(&p.what),
+                    esc(&p.next)
+                )
+            }
             (None, Some(_)) => "<br><span class=\"muted\">Working</span>".into(),
             (None, None) => "<br><span class=\"muted\">Waiting for the first answer</span>".into(),
         },

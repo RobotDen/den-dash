@@ -914,7 +914,22 @@ impl IntegrationEntry {
                             "{}: write the whole address, starting with http:// (or https://), then the host and the port, like http://192.0.2.10:8123",
                             f.label
                         ),
-                        Err(e) => format!("{}: {e}", f.label),
+                        // Said without the address: it can carry a secret, and the admin has it.
+                        Err(crate::egress::Refused::Credentials) => format!(
+                            "{}: take the user name and password out of the address; a token or key goes in its own field",
+                            f.label
+                        ),
+                        Err(crate::egress::Refused::NeverContacted(..)) => format!(
+                            "{}: that address is one Den Dash never contacts (link-local, multicast or broadcast); use the service's own address on the house network",
+                            f.label
+                        ),
+                        Err(_) if self.mqtt_address(&f.key) => {
+                            format!("{}: give the broker's mqtt:// or mqtts:// address", f.label)
+                        }
+                        Err(_) => format!(
+                            "{}: write the whole address, starting with http:// (or https://), then the host and the port, like http://192.0.2.10:8123",
+                            f.label
+                        ),
                         Ok(_) if self.mqtt_address(&f.key) => {
                             format!("{}: give the broker's mqtt:// or mqtts:// address", f.label)
                         }
@@ -928,6 +943,12 @@ impl IntegrationEntry {
                     // Never echo it: it is a secret.
                     return Err(format!(
                         "{}: use at least {MIN_PUSH_SECRET} characters (a long random string)",
+                        f.label
+                    ));
+                }
+                if f.kind == SettingKind::Url {
+                    return Err(format!(
+                        "{}: write the whole address, starting with https://, with no spaces",
                         f.label
                     ));
                 }
