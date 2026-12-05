@@ -178,8 +178,9 @@ jobs:
           ' "$d/memory.json"
           kill "$browser" "$server"
 
-  # The day board template at its panel's size (1920x860), from the sample household: each scene is
-  # drawn by Chrome, must fit without scrolling or cut-off cards, and is kept as an artifact.
+  # The day board template at its panel's size (1920x860), from the sample household, and the lab's
+  # command center at 1920x1080, from the sample lab: each scene is drawn by Chrome, must fit without
+  # scrolling or cut-off cards, and is kept as an artifact.
   day-board:
     name: day board at 1920x860
     runs-on: ubuntu-24.04
@@ -204,6 +205,26 @@ jobs:
         with:
           name: day-board-1920x860
           path: ${{ runner.temp }}/shots/*.png
+          if-no-files-found: error
+      # The same check for the lab's command center (the lab pack's template, D20/D36) at 1920x1080,
+      # from the sample lab. In this job so the required check keeps its name.
+      - name: The lab's command center at 1920x1080
+        run: bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/lab-shots"
+        env:
+          CHROME: google-chrome
+          SHOT_FIXTURE: sample-lab
+          SHOT_TEMPLATE: command-center
+          SHOT_NAME: Rack wall
+          SHOT_PLACE: server-shelf
+          SHOT_DISPLAY: rack-wall
+          SHOT_SCENES: overview incident
+          SHOT_WIDTH: "1920"
+          SHOT_HEIGHT: "1080"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: command-center-1920x1080
+          path: ${{ runner.temp }}/lab-shots/*.png
           if-no-files-found: error
 
   cargo-deny:

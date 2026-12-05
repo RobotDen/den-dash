@@ -1,6 +1,7 @@
 // Screenshots of a display through Chrome's DevTools protocol, with a report of what overflows:
 // the page's scroll size, cards whose content doesn't fit, and touch targets under 48 px.
 // usage: node display-shots.mjs <base-url> <admin-cookie> <display> <outdir> <scene>...
+// (SHOT_WIDTH and SHOT_HEIGHT give the screen size; 1920x860 if unset)
 // Node 22 or newer (its built-in WebSocket); no packages.
 const [base, cookie, display, outdir, ...scenes] = process.argv.slice(2);
 import { writeFileSync } from "node:fs";
@@ -16,7 +17,9 @@ const s = (m, p) => send(m, p, sessionId);
 await s("Network.enable");
 const u = new URL(base);
 await s("Network.setCookie", { name: "dd_admin", value: cookie, domain: u.hostname, path: "/" });
-await s("Emulation.setDeviceMetricsOverride", { width: 1920, height: 860, deviceScaleFactor: 1, mobile: false });
+// The screen's size: SHOT_WIDTH x SHOT_HEIGHT, 1920x860 (the day board's panel) if unset.
+const width = Number(process.env.SHOT_WIDTH || 1920), height = Number(process.env.SHOT_HEIGHT || 860);
+await s("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
 const report = {};
 for (const scene of scenes) {
   await s("Page.navigate", { url: base + "/d/" + display + "?scene=" + scene });

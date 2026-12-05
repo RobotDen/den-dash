@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Screenshots of the day board at 1920x860 from the sample household: a display made from the
-# day-board template through the settings page, then each scene, with an overflow report.
+# Screenshots of a display template's scenes from a sample: a display made from the template through
+# the settings page, then each scene, with an overflow report. By default the day board at 1920x860
+# from the sample household; the SHOT_* variables name another (as CI does for the lab's command
+# center).
 # usage: display-shots.sh BINARY OUTDIR   (CHROME names a Chrome or Chromium binary)
 set -e
 B=$1
@@ -9,17 +11,23 @@ CHROME=${CHROME:-google-chrome}
 D=$(mktemp -d)
 mkdir -p "$OUT"
 PORT=18931
-DEN_DASH_LOG=warn $B --data-dir "$D" --listen 127.0.0.1:$PORT --fixture sample-household > "$D.log" 2>&1 &
+FIXTURE=${SHOT_FIXTURE:-sample-household}
+TEMPLATE=${SHOT_TEMPLATE:-day-board}
+NAME=${SHOT_NAME:-Kitchen wall}
+PLACE=${SHOT_PLACE:-kitchen}
+DISPLAY_ID=${SHOT_DISPLAY:-kitchen-wall}
+SCENES=${SHOT_SCENES:-board night pictures}
+DEN_DASH_LOG=warn $B --data-dir "$D" --listen 127.0.0.1:$PORT --fixture "$FIXTURE" > "$D.log" 2>&1 &
 SRV=$!
 trap 'kill $SRV $CHR 2>/dev/null || true' EXIT
-for i in $(seq 1 50); do curl -fsS http://127.0.0.1:$PORT/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:$PORT/readyz >/dev/null 2>&1 && break; sleep 0.2; done
 CODE=$($B --data-dir "$D" admin code | sed -n 's/^Admin code[^:]*: //p')
 COOKIE=$(curl -s -D - -o /dev/null -d "code=$CODE" http://127.0.0.1:$PORT/admin | sed -n 's/^[Ss]et-[Cc]ookie: dd_admin=\([^;]*\).*/\1/p' | tr -d '\r')
-TPL=$(curl -s -H "Cookie: dd_admin=$COOKIE" http://127.0.0.1:$PORT/settings/displays | grep -o 'name="template" value="[^"]*day-board[^"]*"' | head -1 | sed 's/.*value="//;s/"$//')
+TPL=$(curl -s -H "Cookie: dd_admin=$COOKIE" http://127.0.0.1:$PORT/settings/displays | grep -o "name=\"template\" value=\"[^\"]*${TEMPLATE}[^\"]*\"" | head -1 | sed 's/.*value="//;s/"$//')
 echo "template=$TPL"
-[ -n "$TPL" ] || { echo "no day-board template on the settings page" >&2; exit 1; }
-curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" -d "name=Kitchen wall&place=kitchen&template=$TPL" http://127.0.0.1:$PORT/settings/displays/new
-curl -fsS -H "Cookie: dd_admin=$COOKIE" http://127.0.0.1:$PORT/api/v0/displays/kitchen-wall > /dev/null
+[ -n "$TPL" ] || { echo "no $TEMPLATE template on the settings page" >&2; exit 1; }
+curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" --data-urlencode "name=$NAME" --data-urlencode "place=$PLACE" --data-urlencode "template=$TPL" http://127.0.0.1:$PORT/settings/displays/new
+curl -fsS -H "Cookie: dd_admin=$COOKIE" "http://127.0.0.1:$PORT/api/v0/displays/$DISPLAY_ID" > /dev/null
 TZ="${SHOT_TZ:-Asia/Tokyo}" "$CHROME" --headless=new --no-sandbox --remote-debugging-port=9333 --hide-scrollbars about:blank >"$D.chrome.log" 2>&1 &
 CHR=$!
 # A cold runner can take well over ten seconds to start Chrome: wait up to a minute, and say why if it never listens.
@@ -34,4 +42,5 @@ if [ -z "$up" ]; then
   cat "$D.chrome.log" >&2
   exit 1
 fi
-node .github/scripts/display-shots.mjs http://127.0.0.1:$PORT "$COOKIE" kitchen-wall "$OUT" board night pictures
+# shellcheck disable=SC2086 # the scenes are words
+node .github/scripts/display-shots.mjs http://127.0.0.1:$PORT "$COOKIE" "$DISPLAY_ID" "$OUT" $SCENES

@@ -12,6 +12,36 @@ checks all three.
 - A display whose audience is adults alone says, under its bar, what an agent or robot has proposed that waits for an
   adult: the action, the agent and who it acts for, never the parameters, with "Confirm or decline in Settings". It
   has no buttons: displays never confirm (D44). It goes once an adult decides.
+- The lab pack (docs/lab.md): read-only cards for a lab's command center (Kubernetes and Proxmox state, GPUs, the
+  job queue, sensor panels, camera tiles, an alert feed, runbooks and an experiment log), and the **Command center**
+  display template at 1920x1080 built from them. The cards read the existing status, sensors, photos and tasks
+  capabilities, so any provider of those fills them. The sample lab's shelf screen is now this command center, with
+  invented data for every card, and CI draws its two scenes and checks they fit.
+
+## [0.1.0-beta.3] - 2026-12-05
+
+The kitchen day board made for a 1920x860 wall panel, the agent surface (an MCP server and tokens for agents and
+robots), the ledger, step-by-step walkthroughs for connecting services, an installer that restarts the service when
+it upgrades it, and household changes that clean up after a removed person (their agent tokens are revoked).
+
+**Upgrading from 0.1.0-beta.2.** Take an export first: `sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere ([operations](docs/operations.md)).
+
+- **One-line install:** run the installer again with `--version v0.1.0-beta.3`, and with the same `--listen` you used if
+  any (without it the service goes back to `127.0.0.1:8080`). This installer restarts a running service on the new
+  version; the 0.1.0-beta.2 installer and earlier only started a stopped one, so after those a manual
+  `sudo systemctl restart den-dash` was needed.
+- **Container image or Helm chart:** move to the `0.1.0-beta.3` image or chart; the volume keeps the data.
+
+The database goes from schema 6 to 8 when the new version starts (the ledger, then the agent tokens); CI upgrades a used
+0.1.0-beta.2 install, and 0.1.0-beta.1 and 0.1.0-alpha.1 ones, on every pull request. Agent tokens are new and do
+nothing until an admin issues one on **Settings → Agents and robots**: an upgraded install exposes no new way in.
+
+### Added
+
+- `den-dash-admin household-replace FILE [--dry-run]` on the one-line install. It reads the household file as root,
+  so the file can stay private to its owner, and runs the replace as the service's own user. CI runs it on a real
+  systemd install with a file only root can read.
 - The agent surface (docs/mcp.md): an MCP server at `/mcp` (streamable HTTP, JSON answers) through which agents and
   robots, as service actors, reach the same intents as a finger on a card, with the same grants, sensitivity rule and
   event log. `discover` returns the agent, the person it acts for, its place and the state it may see in one call;
@@ -24,7 +54,9 @@ checks all three.
   propose postings when logged events match, held for an adult's approval like any sensitive intent. Postings are
   append-only, and an export carries them. The built-in Chore coins pack earns a chore's assignee 5 coins when it is
   ticked off, with a Balances card (on the sample kitchen panel's new Chores scene) and a report at `/ledger`.
-  `ledger.post` is a sensitive intent in the named-intent registry. Schema version 7.
+  `ledger.post` is a sensitive intent in the named-intent registry. Schema version 7. A posting moves a whole,
+  non-zero amount within the ledger's range, checked at every step from an intent or an agent's MCP call to the
+  append-only table, so no amount can overflow a balance.
 - The upgrade drill runs from every published build: 0.1.0-alpha.1, 0.1.0-beta.1 and 0.1.0-beta.2. From a build that
   pairs screens, it first uses the install through its own pages (pairs a screen, sets a PIN, binds a service with a
   secret) and checks that those survive the upgrade and are left out of an export.
@@ -43,6 +75,11 @@ checks all three.
 
 ### Fixed
 
+- Removing a person, on **Settings → Household** or by a household replace, now also ends what they left behind:
+  their proposals still waiting for an adult expire (also those made by an agent token of theirs or acting for them),
+  and every agent token that belongs to them or acts for them is revoked. Before, a token stayed in the store, and
+  adding someone again under the same id brought it back to life.
+- Renaming a place and removing a list are logged once each, and either happens whole or not at all.
 - Installing again over a running service restarts it, so an upgrade or a new `--listen` takes effect at once. Before,
   the service kept running the replaced binary and the old settings until it was restarted (the 0.1.0-beta.2 upgrade
   notes assumed it had been stopped first). CI installs over the running service and checks the new binary runs.

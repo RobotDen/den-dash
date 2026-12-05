@@ -211,7 +211,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let f = fixture::parse(&text).map_err(|e| format!("fixture {source}: {e}"))?;
                 store.install_fixture(&f, "setup")?;
                 if samples::by_id(source).is_some() {
-                    den_dash::settings::bind_samples(&store, "setup")?;
+                    den_dash::settings::bind_samples_for(&store, "setup", source)?;
                 }
                 tracing::info!("set up from fixture {} ({})", f.id, f.name);
             }
