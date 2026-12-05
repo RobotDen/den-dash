@@ -91,6 +91,14 @@ enum RawNode {
         #[serde(default)]
         fit: Fit,
     },
+    /// A short tone the screen plays when `key` appears between two refreshes (a timer just
+    /// became done): not on the first load, and again after the key went away and came back. It
+    /// shows nothing; screens without sound ignore it.
+    Chime {
+        #[serde(default)]
+        when: Option<String>,
+        key: String,
+    },
     List {
         #[serde(default)]
         when: Option<String>,
@@ -177,6 +185,10 @@ pub enum View {
         alt: String,
         fit: Fit,
     },
+    /// Play a short tone once for `key`.
+    Chime {
+        key: String,
+    },
     List {
         items: Vec<View>,
     },
@@ -212,6 +224,10 @@ enum Node {
         src: Interp,
         alt: Interp,
         fit: Fit,
+    },
+    Chime {
+        when: Option<Cond>,
+        key: Interp,
     },
     List {
         when: Option<Cond>,
@@ -357,6 +373,10 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             when: cond(when)?,
             text: parse_interp(text, in_each)?,
             tone: *tone,
+        },
+        RawNode::Chime { when, key } => Node::Chime {
+            when: cond(when)?,
+            key: parse_interp(key, in_each)?,
         },
         RawNode::Image {
             when,
@@ -683,6 +703,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         | Node::Text { when, .. }
         | Node::Badge { when, .. }
         | Node::Image { when, .. }
+        | Node::Chime { when, .. }
         | Node::List { when, .. } => when,
     };
     if !holds(when, scope) {
@@ -714,6 +735,9 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         Node::Badge { text, tone, .. } => View::Badge {
             text: interp(text, scope),
             tone: *tone,
+        },
+        Node::Chime { key, .. } => View::Chime {
+            key: interp(key, scope),
         },
         Node::Image { src, alt, fit, .. } => View::Image {
             src: interp(src, scope),

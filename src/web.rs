@@ -287,6 +287,10 @@ async fn index(
 pub const ADMIN_CODE_DOC: &str =
     "https://github.com/RobotDen/den-dash/blob/main/docs/install.md#getting-an-admin-code";
 
+/// The walkthroughs for connecting Home Assistant, calendars, Immich and Music Assistant.
+pub const INTEGRATIONS_DOC: &str =
+    "https://github.com/RobotDen/den-dash/blob/main/docs/integrations/README.md";
+
 /// What to do next on a new install, until [`crate::store::FirstSteps::done`]: get an admin code,
 /// sign in and pair a screen, connect a service. A step already done is marked so; the one to
 /// do now has the large button.
@@ -309,9 +313,11 @@ fn next_steps(steps: crate::store::FirstSteps, signed_in: bool) -> String {
         ),
         (
             steps.bound > 0,
-            "<span><strong>Connect Home Assistant</strong> and your other services.</span>\
-             <a class=\"step-action\" href=\"/settings\">Settings</a>"
-                .to_string(),
+            format!(
+                "<span><strong>Connect Home Assistant</strong> and your other services \
+                 (<a href=\"{INTEGRATIONS_DOC}\">step by step</a>).</span>\
+                 <a class=\"step-action\" href=\"/settings\">Settings</a>"
+            ),
         ),
     ];
     let now = list.iter().position(|(done, _)| !done);
@@ -787,6 +793,8 @@ fn draw(v: &View, out: &mut String) {
             };
             let _ = write!(out, "<span class=\"v-badge v-{tone}\">{}</span>", esc(text));
         }
+        // Sound is the browser renderer's; the server-drawn page has none.
+        View::Chime { .. } => {}
         View::Image { src, alt, fit } => {
             // The renderer only makes these from /media paths; checked again here all the same.
             if crate::capability::model::is_media_path(src) {

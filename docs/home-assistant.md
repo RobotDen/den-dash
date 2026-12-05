@@ -4,6 +4,8 @@ The built-in `home-assistant` pack shows what a Home Assistant on the house netw
 scenes, sensors, who is home, to-do lists and timers. Changes appear as they happen. Cards can turn lights on and
 off, activate scenes, add and complete to-do items, and start, pause or cancel timers.
 
+**Step by step:** [Connect Home Assistant](integrations/home-assistant.md) goes from a new install to cards showing your data.
+
 ## Binding Home Assistant
 
 On `/settings`, choose **Home Assistant** for any of the six capabilities and fill in:

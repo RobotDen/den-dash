@@ -897,6 +897,13 @@ impl IntegrationEntry {
             if !ok {
                 if f.kind == SettingKind::LocalUrl {
                     return Err(match crate::egress::LocalEndpoint::parse(v) {
+                        // No scheme, or not one Den Dash speaks: say what an address looks like.
+                        Err(
+                            crate::egress::Refused::BadUrl(_) | crate::egress::Refused::Scheme(_),
+                        ) if !self.mqtt_address(&f.key) => format!(
+                            "{}: write the whole address, starting with http:// (or https://), then the host and the port, like http://192.0.2.10:8123",
+                            f.label
+                        ),
                         Err(e) => format!("{}: {e}", f.label),
                         Ok(_) if self.mqtt_address(&f.key) => {
                             format!("{}: give the broker's mqtt:// or mqtts:// address", f.label)
@@ -922,12 +929,24 @@ impl IntegrationEntry {
                 // Topic filters aren't secret: the admin sees which one is wrong.
                 return Err(format!("{}: {e}", f.label));
             }
-            let polled = self
-                .poll
-                .as_ref()
-                .is_some_and(|p| p.settings.contains(&f.key));
+            // A polled local_url (Immich's address, say) was checked above as an address on the
+            // house network, often plain http; the https-and-public rule is for polled feeds.
+            let polled = f.kind != SettingKind::LocalUrl
+                && self
+                    .poll
+                    .as_ref()
+                    .is_some_and(|p| p.settings.contains(&f.key));
             if polled && !poll_urls_ok(v) {
                 // The value may be a secret (a private calendar address): never echo it.
+                if v.split_whitespace().any(|u| {
+                    u.get(..9)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("webcal://"))
+                }) {
+                    return Err(format!(
+                        "{}: a webcal:// address is an https:// address with another name: write https:// in place of webcal://",
+                        f.label
+                    ));
+                }
                 return Err(format!(
                     "{}: give one or more https:// addresses with host names, separated by spaces (at most {MAX_POLL_URLS})",
                     f.label

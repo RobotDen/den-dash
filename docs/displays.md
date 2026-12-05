@@ -11,11 +11,22 @@ template ships in a pack, like a theme or a card. Two are built in:
 
 | Template | What it is |
 |---|---|
-| Day board | The time, the calendar and a picture. After five idle minutes it shows a full-screen picture show, until someone touches it. |
+| Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, the chores with who does each, the timers, now playing and a picture. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers. |
 | Picture frame | Pictures all day. From 22:00 to 07:00 it shows a big clock. |
 
 Their picture show uses the photo card from the first-party card pack. Until that pack is installed, the card says it
-is not available. Writing a template of your own is covered in [packs](packs.md#display-templates).
+is not available.
+
+![The day board at 1920x860, from the sample household](images/day-board-1920x860.png)
+
+**Chores per person.** The day board's chores card shows every open chore with who does it. For one card per
+person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
+
+**A timer that is done chimes** once, on the screen, with a short tone the page makes itself (there is no sound file).
+Every scene of the day board shows the timers (the picture show as a strip), since a screen only hears the timers of
+the scene it shows. Browsers only play sound after someone has touched the page, unless told otherwise: on a kiosk, start Chromium with
+`--autoplay-policy=no-user-gesture-required`, and give the device a speaker or HDMI audio. Without sound, the timer
+still shows "done". Writing a template of your own is covered in [packs](packs.md#display-templates).
 
 ## Pairing a screen
 
