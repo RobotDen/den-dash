@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import type { ActNote, ActRequest, DisplayInfo, Scene } from "./types";
+import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
 import { Act, ViewNode } from "./view";
 
 // A display: its name and scene switcher on one bar, then the scene's grid filling the rest of
@@ -17,9 +17,22 @@ export interface DisplayProps {
   onLock?: () => void;
   /** A button's tap: resolves to a message to show, or null when it was done. */
   onAct?: (req: ActRequest) => Promise<ActNote>;
+  /** A tick just made here, that may still be undone. */
+  undo?: UndoOffer | null;
+  onUndo?: (u: UndoOffer) => Promise<ActNote>;
 }
 
-export function Display({ display, scene, stale, onScene, onUnlock, onLock, onAct }: DisplayProps) {
+export function Display({
+  display,
+  scene,
+  stale,
+  onScene,
+  onUnlock,
+  onLock,
+  onAct,
+  undo,
+  onUndo,
+}: DisplayProps) {
   // A paired screen acts, once unlocked in safe mode (D37); locked, or in the admin's preview, the
   // buttons show but can't be pressed.
   const act = onAct ? { tap: onAct, enabled: display.acts === true && !display.locked } : null;
@@ -47,6 +60,7 @@ export function Display({ display, scene, stale, onScene, onUnlock, onLock, onAc
           </span>
         </nav>
         <WaitingNotice waiting={display.waiting ?? []} />
+        {undo && onUndo && act?.enabled && <UndoBar undo={undo} onUndo={onUndo} />}
         <main
           class="grid"
           style={{
@@ -89,6 +103,32 @@ export function WaitingNotice({ waiting }: { waiting: NonNullable<DisplayInfo["w
       <span class="badge v-warning">waiting for an adult</span> <strong>{first.intent}</strong> from {first.from}
       {first.for ? ` for ${first.for}` : ""}
       {more > 0 ? ` and ${more} more` : ""}. Confirm or decline in Settings.
+    </p>
+  );
+}
+
+/** A tick's undo, for a few seconds after it: what was done, and a large Undo button. */
+export function UndoBar({ undo, onUndo }: { undo: UndoOffer; onUndo: (u: UndoOffer) => Promise<ActNote> }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<ActNote>(null);
+  const tap = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setNote(await onUndo(undo));
+    } catch {
+      setNote({ text: "that didn't work", tone: "warning" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <p class="dd-undo" role="status">
+      <span>Done{undo.label ? `: ${undo.label}` : ""}</span>
+      <button type="button" class="dd-undo-button" disabled={busy} onClick={tap}>
+        Undo
+      </button>
+      {note && <span class={`badge v-${note.tone}`}>{note.text}</span>}
     </p>
   );
 }

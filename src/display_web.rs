@@ -1179,6 +1179,9 @@ async fn lock(
     Ok(Json(serde_json::json!({ "locked": true })).into_response())
 }
 
+/// How long a display may undo a chore it ticked off itself, in seconds.
+pub const UNDO_SECS: i64 = 10;
+
 #[derive(Deserialize)]
 struct IntentBody {
     intent: String,
@@ -1258,6 +1261,38 @@ async fn display_intent(
     {
         return deny("that chore is for someone who doesn't act on this display");
     }
+    // The chore a tick or its undo is about: its list and item, on the binding it acts on.
+    let chore = match (&target, body.params.get("list"), body.params.get("item")) {
+        (Some(b), Some(serde_json::Value::String(l)), Some(serde_json::Value::String(i))) => {
+            Some((b.clone(), l.clone(), i.clone()))
+        }
+        _ => None,
+    };
+    // Undo is this display's own, and short: only a chore this display ticked off in the last
+    // UNDO_SECS. After that, reopening it is an adult's job, where the list lives.
+    let undoing = match (body.intent.as_str(), &chore) {
+        ("tasks.reopen_item", Some((b, l, i))) => {
+            match st
+                .store
+                .recent_completion(&actor.log_name(), &b.id, l, i, UNDO_SECS)?
+            {
+                Some(seq) => Some(seq),
+                None => return deny("too late to undo that here: ask an adult"),
+            }
+        }
+        ("tasks.reopen_item", None) => return deny("nothing to undo"),
+        _ => None,
+    };
+    let label = match (body.intent.as_str(), &chore) {
+        ("tasks.complete_item", Some((b, l, i))) => {
+            crate::ledger::task(&reg, &st.integrations, b, l, i)["text"]
+                .as_str()
+                .map(str::to_string)
+        }
+        _ => None,
+    };
+    let intent_name = body.intent.clone();
+    let binding_id = target.as_ref().map(|b| b.id.clone());
     let o = intent::request(
         &st.store,
         &reg,
@@ -1275,7 +1310,26 @@ async fn display_intent(
         Outcome::Failed { .. } => StatusCode::BAD_GATEWAY,
         Outcome::Denied { .. } => StatusCode::FORBIDDEN,
     };
-    Ok((status, Json(o)).into_response())
+    let mut answer = serde_json::to_value(&o).map_err(|e| AppError(e.into()))?;
+    if let Outcome::Executed { .. } = &o {
+        // Undone: the coins the tick proposed are withdrawn while they still wait for an adult.
+        if let Some(seq) = undoing {
+            answer["withdrawn"] = st.store.undo_completion(seq, &actor.log_name())?.into();
+        }
+        // Ticked off: the screen offers to undo it for a short while.
+        if intent_name == "tasks.complete_item"
+            && let Some((_, l, i)) = &chore
+        {
+            answer["undo"] = serde_json::json!({
+                "intent": "tasks.reopen_item",
+                "binding": binding_id,
+                "params": { "list": l, "item": i },
+                "label": label,
+                "seconds": UNDO_SECS,
+            });
+        }
+    }
+    Ok((status, Json(answer)).into_response())
 }
 
 // --- scene rules (D34) -------------------------------------------------------------------------

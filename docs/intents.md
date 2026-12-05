@@ -43,7 +43,7 @@ a grant covers it. **Anything else is denied:** an unknown actor, an unknown int
 | Role | Default grants |
 |---|---|
 | adult | `*` |
-| child | `lights.*`, `media_player.*`, `timers.*`, `tasks.add_item`, `tasks.complete_item` |
+| child | `lights.*`, `media_player.*`, `timers.*`, `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item` |
 | guest | `lights.*`, `media_player.*`, `timers.*` |
 | service (agents, robots) | none, until an admin grants them |
 

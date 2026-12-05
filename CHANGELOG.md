@@ -7,6 +7,21 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- Undo a chore ticked off on the wall: for 10 seconds the screen offers **Undo**, which reopens the chore through the
+  same checks as the tick (the same paired screen, unlocked in safe mode, its audience's grants) and withdraws the coins
+  it proposed while they still wait for an adult. A new intent, `tasks.reopen_item`, reopens a done item (Home
+  Assistant: `todo.update_item` with status needs_action; children may by default). A display may only undo its own
+  tick, and only within the window; after that it is an adult's job.
+
+### Changed
+
+- The first field results are recorded: 0.1.0-beta.5 on a Raspberry Pi 5 (Raspberry Pi OS trixie, 16 KiB pages), with
+  Home Assistant and iCal working, and the Immich 3.x and Music Assistant failures that 0.1.0-beta.6 fixes
+  (docs/integrations/README.md, docs/m0-proofs.md). Rows wait for the 0.1.0-beta.6 confirmation and the night scene
+  and chime check on a real panel.
+
 ### Fixed
 
 - A Music Assistant that answers the sign-in with an error that isn't a refusal (an older server, or one whose
