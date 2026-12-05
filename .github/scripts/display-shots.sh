@@ -20,7 +20,18 @@ echo "template=$TPL"
 [ -n "$TPL" ] || { echo "no day-board template on the settings page" >&2; exit 1; }
 curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" -d "name=Kitchen wall&place=kitchen&template=$TPL" http://127.0.0.1:$PORT/settings/displays/new
 curl -fsS -H "Cookie: dd_admin=$COOKIE" http://127.0.0.1:$PORT/api/v0/displays/kitchen-wall > /dev/null
-TZ="${SHOT_TZ:-Asia/Tokyo}" "$CHROME" --headless=new --no-sandbox --remote-debugging-port=9333 --hide-scrollbars about:blank >/dev/null 2>&1 &
+TZ="${SHOT_TZ:-Asia/Tokyo}" "$CHROME" --headless=new --no-sandbox --remote-debugging-port=9333 --hide-scrollbars about:blank >"$D.chrome.log" 2>&1 &
 CHR=$!
-for i in $(seq 1 50); do curl -fsS http://127.0.0.1:9333/json/version >/dev/null 2>&1 && break; sleep 0.2; done
+# A cold runner can take well over ten seconds to start Chrome: wait up to a minute, and say why if it never listens.
+up=
+for _ in $(seq 1 120); do
+  if curl -fsS http://127.0.0.1:9333/json/version >/dev/null 2>&1; then up=1; break; fi
+  kill -0 $CHR 2>/dev/null || break
+  sleep 0.5
+done
+if [ -z "$up" ]; then
+  echo "Chrome never listened on its debugging port; its log:" >&2
+  cat "$D.chrome.log" >&2
+  exit 1
+fi
 node .github/scripts/display-shots.mjs http://127.0.0.1:$PORT "$COOKIE" kitchen-wall "$OUT" board night pictures
