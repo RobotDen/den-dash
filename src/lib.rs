@@ -24,3 +24,4 @@ pub mod settings;
 pub mod store;
 pub mod ui;
 pub mod web;
+pub mod zone;

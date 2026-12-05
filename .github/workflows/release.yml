@@ -152,6 +152,14 @@ jobs:
             grep -q 'checksum mismatch' err.txt
             test ! -e "$RUNNER_TEMP/bad-$shell/bin/den-dash"
           done
+      - name: A --prefix that can't go into den-dash-admin is refused before anything is written
+        run: |
+          if sh packaging/install.sh --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/a b" 2> err.txt; then
+            echo "installer accepted a prefix with a space" >&2; exit 1
+          fi
+          grep -q 'may hold only' err.txt
+          test ! -e "$RUNNER_TEMP/a b"
+          test ! -e /etc/systemd/system/den-dash.service
       - name: As root, with the systemd service
         run: |
           sudo sh packaging/install.sh --base-url "file://$PWD/rel" | tee out.txt
@@ -222,6 +230,29 @@ jobs:
           code=$(sudo den-dash-admin code | sed -n 's/^Admin code[^:]*: //p')
           status=$(curl -s -o /dev/null -w '%{http_code}' -d "code=$code" http://127.0.0.1:8080/admin)
           [ "$status" = 303 ] || { echo "admin sign-in after restore answered $status" >&2; exit 1; }
+      - name: den-dash-admin leaves an existing file alone, and says what a failed first restore left
+        run: |
+          echo keep > "$RUNNER_TEMP/existing.db"
+          if sudo den-dash-admin export "$RUNNER_TEMP/existing.db" 2>/dev/null; then
+            echo "exported over an existing file" >&2; exit 1
+          fi
+          grep -qx keep "$RUNNER_TEMP/existing.db"
+          # No data before: the message must match what is left in the data directory.
+          sudo systemctl stop den-dash
+          sudo mv /var/lib/private/den-dash /var/lib/private/den-dash.ci-saved
+          if sudo den-dash-admin restore "$RUNNER_TEMP/junk.db" 2> err.txt; then echo "restored junk" >&2; exit 1; fi
+          cat err.txt
+          if grep -q 'nothing was changed' err.txt; then
+            sudo sh -c '[ ! -e /var/lib/private/den-dash ] || [ -z "$(ls -A /var/lib/private/den-dash)" ]'
+          else
+            grep -q 'what it wrote is in /var/lib/private/den-dash.failed-restore-' err.txt
+            sudo test ! -e /var/lib/private/den-dash
+          fi
+          sudo rm -rf /var/lib/private/den-dash
+          sudo mv /var/lib/private/den-dash.ci-saved /var/lib/private/den-dash
+          sudo systemctl start den-dash
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:8080/readyz
 
   kiosk-setup:
     # The Pi kiosk script (docs/kiosk.md): POSIX sh, documented as `sh kiosk-setup.sh`. Checked as sh, and

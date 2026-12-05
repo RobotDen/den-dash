@@ -220,6 +220,23 @@ describe("scene rules", () => {
     expect(q.get("minute")).toBe("5");
     expect(q.get("weekday")).toBe("5");
   });
+
+  it("uses the household's time zone, across a daylight-saving change", () => {
+    const at = (iso: string) =>
+      new URLSearchParams(ruleQuery("board", 0, new Date(iso), "Pacific/Auckland"));
+    // The night clocks go forward there (Sunday 27 September 2026): 01:30 (UTC+12), then 03:30 (UTC+13).
+    const before = at("2026-09-26T13:30:00Z");
+    expect([before.get("hour"), before.get("minute"), before.get("weekday")]).toEqual(["1", "30", "0"]);
+    const after = at("2026-09-26T14:30:00Z");
+    expect([after.get("hour"), after.get("minute"), after.get("weekday")]).toEqual(["3", "30", "0"]);
+    // Midnight is hour 0, not 24.
+    expect(at("2026-12-04T11:00:00Z").get("hour")).toBe("0");
+  });
+
+  it("falls back to the screen's own time for a zone the browser doesn't know", () => {
+    const now = new Date(2026, 11, 4, 22, 5);
+    expect(ruleQuery("board", 0, now, "Nowhere/Special")).toBe(ruleQuery("board", 0, now));
+  });
 });
 
 describe("safe mode", () => {

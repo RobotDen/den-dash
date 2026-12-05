@@ -23,12 +23,21 @@ A display shows only to the screens paired with it, and to the signed-in admin (
 
 1. On the screen, open the display's address, for example `http://192.0.2.10:8080/d/kitchen-panel`. It shows
    **Pair this screen** and a code like `JN3ST-F454P`.
-2. On a device signed in to Den Dash, open **Settings → Displays**, find the display, and enter the code.
+2. On a device signed in to Den Dash, open **Settings → Displays**, find the display, and enter the code. The page
+   says **Code accepted: waiting for the screen to pick it up**, checks again every few seconds, and says when the
+   screen is paired.
 3. Within a few seconds the screen shows the display. It stays paired, in a cookie, as long as it is used at least
    once a year.
 
 **Security notes:**
-- A code works once, for 10 minutes. Codes are stored hashed and compared in constant time.
+- A code works once, for 5 minutes; once the admin has entered it, the screen has 2 minutes to pick it up. Codes are
+  stored hashed and compared in constant time. The Displays page lists the codes waiting and how long ago each was
+  shown.
+- A browser that signs in as the admin drops the code it was shown, if it opened a display first, and so does the
+  admin opening a display with a browser that still holds one. A code is never left waiting for a screen that is
+  really the admin's own browser.
+- So a screen is paired from another device (a phone, a laptop) signed in as the admin. On a machine that is both
+  the screen and the admin's only device, sign in from a second browser profile.
 - Only a signed-in admin can enter a code. Ten wrong codes in 10 minutes for a display pause its pairing for a
   minute; the pause never grows.
 - A display keeps at most five codes waiting. Past that, a new screen is asked to wait until one is used or
@@ -91,7 +100,8 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 **What `when` can read:**
 - `idle_seconds`: seconds since the screen was last touched;
 - `scene`: the scene showing;
-- the screen's local time: `hour` (0 to 23), `minute`, and `weekday` (0 is Sunday).
+- the household's local time (**Settings → Time zone**), whatever the screen's own clock is set to: `hour` (0 to 23),
+  `minute`, and `weekday` (0 is Sunday).
 
 **How the rules run:**
 - Every ten seconds the screen reports these values; the server evaluates the rules, within a time limit, and says

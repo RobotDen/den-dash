@@ -14,7 +14,7 @@ On `/settings`, choose **Immich** for the photos capability and fill in:
 | API key | From Immich: Account settings, API keys. Kept secret: never shown again, and never handed to the component. |
 | Albums | The albums to show, by name, separated by commas. Empty: all of them, up to 10. |
 | Most photos | 1 to 500 (100 if empty). |
-| Time zone | The household's, like `Europe/Berlin`, so "on this day" is today where you are (UTC if empty). |
+| Time zone | Empty: the household's (**Settings → Time zone**), so "on this day" is today where you are. Or a zone like `Europe/Berlin`. |
 
 ## What Den Dash reaches, and what it doesn't
 

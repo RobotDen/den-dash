@@ -4,5 +4,5 @@
 type = "stack"
 children = [
   { type = "text", style = "display", text = "{{ now | time settings.hour_cycle }}" },
-  { type = "text", style = "caption", when = "settings.show_date", text = "{{ now | date }} (UTC)" },
+  { type = "text", style = "caption", when = "settings.show_date", text = "{{ now | date }}" },
 ]

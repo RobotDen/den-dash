@@ -2,7 +2,8 @@
 //! settings page an admin manages displays on.
 //!
 //! - **Pairing.** A browser that opens `/d/{display}` without being paired is shown a code (10
-//!   characters, 10 minutes, one use). The code's hash and the hash of a random pairing token are
+//!   characters, 5 minutes, one use; once entered, 2 minutes for the screen to pick it
+//!   up). The code's hash and the hash of a random pairing token are
 //!   stored; the browser keeps both in an `HttpOnly` cookie, so the page can show the code again
 //!   while it waits. An admin enters the code on `/settings/displays` (compared in constant time,
 //!   5 wrong codes per display lock it for a while). The screen's next refresh claims the pairing:
@@ -29,8 +30,10 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// How long a pairing code shown on a screen lasts.
-pub const PAIRING_TTL_SECS: i64 = 10 * 60;
+/// How long a pairing code shown on a screen lasts until the admin enters it. Short, so codes
+/// nobody will enter don't linger on the Displays page; a screen showing one gets a new code when
+/// it expires.
+pub const PAIRING_TTL_SECS: i64 = 5 * 60;
 /// How long an unlock by PIN lasts on a screen.
 pub const UNLOCK_SECS: i64 = 5 * 60;
 /// The device token's cookie. A browser is paired with one display at a time.
@@ -301,6 +304,37 @@ pub fn not_paired() -> Response {
 
 // --- pairing --------------------------------------------------------------------------------------
 
+/// The pairing code this browser holds, if any: its pairing token and the code.
+fn held_pairing(headers: &HeaderMap) -> Option<(String, String)> {
+    cookie_value(headers, PAIRING_COOKIE).and_then(|v| {
+        let (req, code) = v.split_once('.')?;
+        (req.len() == 64 && req.chars().all(|c| c.is_ascii_hexdigit()) && !code.is_empty())
+            .then(|| (req.to_string(), normalize_code(code)))
+    })
+}
+
+/// `Set-Cookie` values that remove the pairing cookie (at `/`, and at `/d/` where earlier
+/// versions set it).
+fn clear_pairing_cookie(headers: &HeaderMap) -> [String; 2] {
+    [
+        cookie(headers, PAIRING_COOKIE, "", "/", 0),
+        cookie(headers, PAIRING_COOKIE, "", "/d/", 0),
+    ]
+}
+
+/// A browser that holds a pairing code turned out to be the admin's (it signed in, or the admin
+/// opened a display with it): drop its code, so it doesn't sit on the Displays page waiting for
+/// a screen that will never come. Returns the cookies to clear, if there was one.
+pub fn drop_admin_pairing(st: &AppState, headers: &HeaderMap) -> Result<Vec<String>, StoreError> {
+    let Some((req, _)) = held_pairing(headers) else {
+        return Ok(Vec::new());
+    };
+    if st.store.drop_pairing_request(&req, "admin")? {
+        tracing::info!("dropped the pairing code the admin's browser held");
+    }
+    Ok(clear_pairing_cookie(headers).into())
+}
+
 /// What an unpaired browser at `/d/{display}` gets: its code while it waits, or, once an admin
 /// has entered the code, its device token and the display.
 pub fn pair_screen(
@@ -310,11 +344,7 @@ pub fn pair_screen(
     path_and_query: &str,
 ) -> Result<Response, StoreError> {
     let reg = st.registry()?;
-    let held = cookie_value(headers, PAIRING_COOKIE).and_then(|v| {
-        let (req, code) = v.split_once('.')?;
-        (req.len() == 64 && req.chars().all(|c| c.is_ascii_hexdigit()) && !code.is_empty())
-            .then(|| (req.to_string(), normalize_code(code)))
-    });
+    let held = held_pairing(headers);
     if let Some((req, code)) = &held {
         match st.store.pairing(&d.id, req, code)? {
             Pairing::Approved => {
@@ -323,10 +353,8 @@ pub fn pair_screen(
                     tracing::info!("display {} paired a screen", d.id);
                     let mut res = Redirect::to(path_and_query).into_response();
                     let h = res.headers_mut();
-                    for c in [
-                        renew_device_cookie(headers, &token),
-                        cookie(headers, PAIRING_COOKIE, "", "/d/", 0),
-                    ] {
+                    let [a, b] = clear_pairing_cookie(headers);
+                    for c in [renew_device_cookie(headers, &token), a, b] {
                         if let Ok(v) = c.parse() {
                             h.append(header::SET_COOKIE, v);
                         }
@@ -344,11 +372,12 @@ pub fn pair_screen(
     if !st.store.add_pairing(&d.id, &code, &req, PAIRING_TTL_SECS)? {
         return Ok(pairing_busy_page(&reg, d));
     }
+    // At `/`, so the admin sign-in sees it: a browser that signs in as the admin drops its code.
     let set = cookie(
         headers,
         PAIRING_COOKIE,
         &format!("{req}.{code}"),
-        "/d/",
+        "/",
         PAIRING_TTL_SECS,
     );
     Ok(pairing_page(&reg, d, &code, Some(set)))
@@ -358,9 +387,10 @@ pub fn pair_screen(
 fn pairing_busy_page(reg: &crate::pack::Registry, d: &DisplayView) -> Response {
     let body = format!(
         "<h1>Pair this screen</h1><p>Several screens are already waiting to be paired with \
-         <strong>{}</strong>. Their codes expire within 10 minutes; this page tries again by \
+         <strong>{}</strong>. Their codes expire within {} minutes; this page tries again by \
          itself.</p>",
-        esc(&d.name)
+        esc(&d.name),
+        PAIRING_TTL_SECS / 60
     );
     let html = page(reg, &format!("Pair: {}", d.name), &body).replacen(
         "<head>",
@@ -391,10 +421,11 @@ fn pairing_page(
          <p>This screen will show <strong>{name}</strong>. On a device signed in to Den Dash, open \
          <strong>Settings → Displays</strong>, find {name}, and enter this code:</p>\
          <p class=\"pair-code\">{code}</p>\
-         <p class=\"muted\">The code works once, for 10 minutes. This page checks every few \
-         seconds and shows the display once it is paired.</p>",
+         <p class=\"muted\">The code works once, for {minutes} minutes. This page checks every \
+         few seconds and shows the display once it is paired.</p>",
         name = esc(&d.name),
         code = esc(&shown),
+        minutes = PAIRING_TTL_SECS / 60,
     );
     let html = page(reg, &format!("Pair: {}", d.name), &body).replacen(
         "<head>",
@@ -415,18 +446,60 @@ fn pairing_page(
 
 // --- the settings page ----------------------------------------------------------------------------
 
+#[derive(Deserialize)]
+struct DisplaysQuery {
+    /// The display a code was just entered for: the page says when its screen has paired.
+    waiting: Option<String>,
+    /// How many screens it had paired when the code was entered.
+    had: Option<i64>,
+}
+
 async fn displays_page(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
+    q: Result<Query<DisplaysQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Response, AppError> {
     if let Err(r) = admin(&st, &headers, false) {
         return Ok(r);
     }
-    Ok(Html(displays_html(&st, None)?).into_response())
+    // A malformed query is ignored, after the guard (not refused before it).
+    let q = q.map(|Query(q)| q).unwrap_or(DisplaysQuery {
+        waiting: None,
+        had: None,
+    });
+    // After a code was entered: once no accepted code is left for that display, its screen has
+    // picked it up (or, rarely, let it expire).
+    let mut notice = None;
+    if let Some(id) = q.waiting.as_deref()
+        && let Some(d) = st.store.display(id)?
+        && !st.store.pairing_codes(id)?.iter().any(|c| c.accepted)
+    {
+        // Paired: it has more screens than when the code was entered.
+        notice = Some(if st.store.paired_devices(id)? > q.had.unwrap_or(0) {
+            format!("{}: the screen is paired.", d.name)
+        } else {
+            format!(
+                "{}: the screen didn't pick its code up in time. Open the display on it again for a new code.",
+                d.name
+            )
+        });
+    }
+    Ok(Html(displays_html(&st, notice.as_deref().map(|n| ("muted", n)))?).into_response())
+}
+
+/// How long ago, roughly: "just now", "1 min", "4 min".
+fn age(secs: i64) -> String {
+    match secs / 60 {
+        0 => "just now".into(),
+        m => format!("{m} min ago"),
+    }
 }
 
 fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, StoreError> {
     let reg = st.registry()?;
+    // While a code is accepted but its screen hasn't picked it up, the page checks again every
+    // few seconds (and stops once it has).
+    let mut refresh = false;
     let mut body = String::from("<h1>Displays</h1><p><a href=\"/settings\">Settings</a></p>");
     if let Some((class, msg)) = notice {
         let _ = write!(body, "<p class=\"{class}\">{}</p>", esc(msg));
@@ -499,15 +572,33 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
                  <button type=\"submit\">Forget its paired screens</button></form>"
             );
         }
-        // Waiting codes block new ones once there are five; an admin can clear them.
-        let waiting = st.store.waiting_pairings(&d.id)?;
-        if waiting > 0 {
+        let codes = st.store.pairing_codes(&d.id)?;
+        let accepted = codes.iter().filter(|c| c.accepted).count();
+        if accepted > 0 {
+            refresh = true;
+            let _ = write!(
+                body,
+                "<p class=\"pairing-accepted\">Code accepted: waiting for the screen to pick it up \
+                 (it checks every few seconds).</p>"
+            );
+        }
+        // Codes shown on screens nobody has entered yet, with how old each is. Five block new
+        // ones; they expire by themselves, and the admin can clear them.
+        let ages: Vec<String> = codes
+            .iter()
+            .filter(|c| !c.accepted)
+            .map(|c| age(c.age_secs))
+            .collect();
+        if !ages.is_empty() {
             let _ = write!(
                 body,
                 "<form method=\"post\" action=\"/settings/displays/{id}/clear-codes\">\
-                 <span class=\"muted\">{waiting} code{s} waiting.</span> \
-                 <button type=\"submit\">Clear waiting codes</button></form>",
-                s = if waiting == 1 { "" } else { "s" },
+                 <span class=\"muted\">{n} code{s} waiting, shown {ages}; codes expire after {ttl} \
+                 minutes.</span> <button type=\"submit\">Clear waiting codes</button></form>",
+                n = ages.len(),
+                s = if ages.len() == 1 { "" } else { "s" },
+                ages = ages.join(", "),
+                ttl = PAIRING_TTL_SECS / 60,
             );
         }
         let _ = write!(
@@ -523,7 +614,16 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
             },
         );
     }
-    Ok(page(&reg, "Displays", &body))
+    let html = page(&reg, "Displays", &body);
+    Ok(if refresh {
+        html.replacen(
+            "<head>",
+            "<head><meta http-equiv=\"refresh\" content=\"3\">",
+            1,
+        )
+    } else {
+        html
+    })
 }
 
 #[derive(Deserialize)]
@@ -647,14 +747,14 @@ async fn pair_submit(
             .into_response());
     }
     attempt.succeeded();
-    Ok(Html(displays_html(
-        &st,
-        Some((
-            "muted",
-            "Paired. The screen shows the display within a few seconds.",
-        )),
-    )?)
-    .into_response())
+    // The code is accepted; the screen picks it up on its next check. The Displays page shows
+    // that in-between state and says when the screen has paired (it has one more than now).
+    let had = st.store.paired_devices(&id)?;
+    let to = format!(
+        "/settings/displays?waiting={}&had={had}",
+        url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()
+    );
+    Ok(Redirect::to(&to).into_response())
 }
 
 /// Drop a display's waiting pairing codes (paired screens stay paired): for when screens nobody
