@@ -77,7 +77,8 @@ If Immich can't be reached or refuses the key, cards keep the last photos, marke
 ("Immich refused the API key (listing albums)"), never the address or the key.
 
 A single picture Immich doesn't give when a screen asks for it (not found, an error, an empty answer, no answer in
-time) doesn't break the card. The screen hides it and reads its scene again at once, and the portal leaves that
+time) doesn't break the card. The screen hides it and reads its scene again at once (and tries it again after 10
+seconds if the scene still lists it, so a passing failure doesn't hide it for good), and the portal leaves that
 picture out of the binding's photos for 5 minutes, so the card and the picture show move on to the next one. The
 portal doesn't ask Immich for it again until that wait is over, and the wait doubles each time it misses again, up to
 an hour. The log says so once per picture ("picture <id>: the service did not return it; showing the next one").

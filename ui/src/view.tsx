@@ -1,5 +1,5 @@
 import { createContext } from "preact";
-import { useContext, useState } from "preact/hooks";
+import { useContext, useEffect, useState } from "preact/hooks";
 import type { ActNote, ActRequest, UndoOffer, View } from "./types";
 import { FitList } from "./fit";
 import { Chat } from "./chat";
@@ -197,11 +197,27 @@ export function missRefreshDue(last: number | undefined, now: number): boolean {
   return last === undefined || now - last >= MISS_REFRESH_MS;
 }
 
+/** How long a picture that failed to load stays hidden before the screen tries it again. A real
+ * miss is gone from the scene by then (the server leaves it out); a passing one (the server busy or
+ * restarting, the network down for a moment) shows again. */
+export const MISS_RETRY_MS = 10_000;
+
+/** Whether a picture that failed to load at `missedAt` should be tried again at `now`. */
+export function retryDue(missedAt: number | undefined, now: number): boolean {
+  return missedAt === undefined || now - missedAt >= MISS_RETRY_MS;
+}
+
 /** A picture from the portal's media route. One that can't be loaded is not drawn (no broken
- * image), and the screen is told, so it moves on to the next picture straight away. */
+ * image), and the screen is told, so it moves on to the next picture straight away; if the scene
+ * still lists it, it is tried again after `MISS_RETRY_MS`. */
 function Picture({ src, alt, fit }: { src: string; alt: string; fit?: string }) {
-  const [missed, setMissed] = useState(false);
-  if (missed) return null;
+  const [missedAt, setMissedAt] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (missedAt === undefined) return;
+    const timer = setTimeout(() => setMissedAt(undefined), MISS_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [missedAt]);
+  if (!retryDue(missedAt, Date.now())) return null;
   return (
     <img
       class={`v-image v-${fit === "contain" ? "contain" : "cover"}`}
@@ -210,7 +226,7 @@ function Picture({ src, alt, fit }: { src: string; alt: string; fit?: string }) 
       loading="lazy"
       draggable={false}
       onError={() => {
-        setMissed(true);
+        setMissedAt(Date.now());
         pictureMisses.dispatchEvent(new Event("missed"));
       }}
     />
