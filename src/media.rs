@@ -127,7 +127,9 @@ pub(crate) async fn media(
         return not_found();
     }
     // The sample household's invented pictures are part of the binary (samples.rs).
-    if let Some(bytes) = crate::samples::sample_picture(&b.provider, &id) {
+    if b.capability == crate::capability::Capability::Photos
+        && let Some(bytes) = crate::samples::sample_picture(&b.provider, &id)
+    {
         return Ok(picture(art::Art {
             mime: "image/png",
             bytes: hyper::body::Bytes::from_static(bytes),

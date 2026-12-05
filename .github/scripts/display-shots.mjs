@@ -57,7 +57,7 @@ const report = {};
 // (object-fit: contain), inside its card (a box larger than the card is cut by it) and not empty,
 // and its caption, if it has one, not hidden behind it.
 const photos = {};
-const PHOTOS = "JSON.stringify([...document.querySelectorAll('.card-photo img.v-image')].map((i) => ({ loaded: i.complete && i.naturalWidth > 0, fit: getComputedStyle(i).objectFit, natural: i.naturalWidth + 'x' + i.naturalHeight, box: Math.round(i.getBoundingClientRect().width) + 'x' + Math.round(i.getBoundingClientRect().height), caption: (() => { const c = i.parentElement && i.parentElement.querySelector('.v-image ~ .v-caption'); if (!c) return null; const r = c.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { text: c.textContent.trim().slice(0, 30), box: Math.round(r.width) + 'x' + Math.round(r.height), onTop: top === c || c.contains(top), display: getComputedStyle(c).display }; })(), inCard: (() => { const r = i.getBoundingClientRect(), c = i.closest('.card').getBoundingClientRect(); return r.top >= c.top - 1 && r.bottom <= c.bottom + 1 && r.left >= c.left - 1 && r.right <= c.right + 1; })() })))";
+const PHOTOS = "JSON.stringify([...document.querySelectorAll('.card-photo img.v-image')].map((i) => ({ loaded: i.complete && i.naturalWidth > 0, fit: getComputedStyle(i).objectFit, natural: i.naturalWidth + 'x' + i.naturalHeight, box: Math.round(i.getBoundingClientRect().width) + 'x' + Math.round(i.getBoundingClientRect().height), caption: (() => { const c = i.parentElement && i.parentElement.querySelector('.v-image ~ .v-caption'); if (!c) return null; const r = c.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { text: c.textContent.trim().slice(0, 30), box: Math.round(r.width) + 'x' + Math.round(r.height), onTop: top === c || c.contains(top), display: getComputedStyle(c).display }; })(), notes: [...i.closest('.card').querySelectorAll(':scope > .v-stack > .v-badge, :scope > .v-stack > .v-text')].map((n) => { const r = n.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { text: n.textContent.trim().slice(0, 30), onTop: top === n || n.contains(top) }; }), inCard: (() => { const r = i.getBoundingClientRect(), c = i.closest('.card').getBoundingClientRect(); return r.top >= c.top - 1 && r.bottom <= c.bottom + 1 && r.left >= c.left - 1 && r.right <= c.right + 1; })() })))";
 const glance = {};
 for (const scene of scenes) {
   await s("Page.navigate", { url: base + "/d/" + display + "?scene=" + scene });
@@ -104,7 +104,7 @@ if (bad.length) {
 
 if (process.env.SHOT_WHOLE_PHOTO) {
   const cut = Object.entries(photos).flatMap(([scene, list]) =>
-    list.filter((p) => !p.loaded || p.fit !== "contain" || !p.inCard || p.box.split("x").some((n) => Number(n) < 10) || (p.caption && !p.caption.onTop)).map((p) => scene + ": " + JSON.stringify(p)),
+    list.filter((p) => !p.loaded || p.fit !== "contain" || !p.inCard || p.box.split("x").some((n) => Number(n) < 10) || (p.caption && !p.caption.onTop) || p.notes.some((n) => !n.onTop)).map((p) => scene + ": " + JSON.stringify(p)),
   );
   const none = Object.entries(photos).filter(([, list]) => list.length === 0).map(([scene]) => scene);
   if (cut.length || none.length) {

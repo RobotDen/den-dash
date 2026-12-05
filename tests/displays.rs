@@ -1572,6 +1572,21 @@ async fn the_sample_household_has_pictures_and_a_display_can_show_one_album() {
     )
     .await;
     assert_eq!(none.status, StatusCode::NOT_FOUND);
+    // A binding to the sample for anything but photos has no pictures, though its provider does.
+    let weather = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "weather")
+        .unwrap();
+    let not_photos = get(
+        &app,
+        &format!("/media/{}/p1", weather.id),
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert_eq!(not_photos.status, StatusCode::NOT_FOUND);
 
     // New display offers the albums; the one chosen is the photo cards' and the picture show's.
     let page = get(
