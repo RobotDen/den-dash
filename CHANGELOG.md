@@ -35,6 +35,11 @@ checks all three.
 - A ledger posting still waiting for an adult expires when the person it is for is removed, and changing someone's
   role to or from service actor revokes the agent tokens that no longer fit (theirs, or the ones acting for them).
 
+### Changed
+
+- CI's display screenshots (the day board and the lab's command center) fail when a button, link or form field is under
+  48 px either way, and name each one; before, they only counted them.
+
 ## [0.1.0-beta.3] - 2026-12-05
 
 The kitchen day board made for a 1920x860 wall panel, the agent surface (an MCP server and tokens for agents and
