@@ -330,6 +330,29 @@ html.dd-app .v-chat-send {
   min-width: 48px;
 }
 
+/* A tick's undo, for a few seconds: one line under the bar, with a large button. */
+.dd-undo {
+  display: flex;
+  align-items: center;
+  gap: var(--dd-gap);
+  margin: 0;
+  color: var(--dd-text);
+  font-size: clamp(0.9rem, 2.2vmin, 1.25rem);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.dd-undo-button {
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 1rem;
+  font: inherit;
+  color: var(--dd-on-accent);
+  background: var(--dd-accent);
+  border: 1px solid var(--dd-accent);
+  border-radius: var(--dd-radius);
+  cursor: pointer;
+}
+
 /* Proposals waiting for an adult (D44): one line under the bar on adults-only displays; no buttons. */
 .dd-waiting {
   margin: 0;

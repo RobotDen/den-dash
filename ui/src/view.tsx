@@ -1,6 +1,6 @@
 import { createContext } from "preact";
 import { useContext, useState } from "preact/hooks";
-import type { ActNote, ActRequest, View } from "./types";
+import type { ActNote, ActRequest, UndoOffer, View } from "./types";
 import { FitList } from "./fit";
 import { Chat } from "./chat";
 
@@ -97,6 +97,26 @@ export function actNote(status: number, body: unknown): ActNote {
   const b = (body ?? {}) as { reason?: unknown; error?: unknown };
   const text = typeof b.reason === "string" ? b.reason : typeof b.error === "string" ? b.error : "that didn't work";
   return { text, tone: "warning" };
+}
+
+/** The undo a tick's answer offers, if it is well formed. */
+export function undoOffer(body: unknown): UndoOffer | null {
+  const u = (body as { undo?: unknown } | null)?.undo as Partial<UndoOffer> | undefined;
+  if (!u || typeof u.intent !== "string" || typeof u.params !== "object" || u.params === null) return null;
+  const params: Record<string, string> = {};
+  for (const [k, v] of Object.entries(u.params)) {
+    if (typeof v !== "string") return null;
+    params[k] = v;
+  }
+  const seconds = typeof u.seconds === "number" && Number.isFinite(u.seconds) ? Math.min(Math.max(u.seconds, 0), 60) : 0;
+  if (seconds === 0) return null;
+  return {
+    intent: u.intent,
+    binding: typeof u.binding === "string" ? u.binding : null,
+    params,
+    label: typeof u.label === "string" ? u.label : null,
+    seconds,
+  };
 }
 
 function textStyle(s: string): string {

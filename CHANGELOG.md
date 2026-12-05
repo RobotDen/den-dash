@@ -7,6 +7,14 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- Undo a chore ticked off on the wall: for 10 seconds the screen offers **Undo**, which reopens the chore through the
+  same checks as the tick (the same paired screen, unlocked in safe mode, its audience's grants) and withdraws the coins
+  it proposed while they still wait for an adult. A new intent, `tasks.reopen_item`, reopens a done item (Home
+  Assistant: `todo.update_item` with status needs_action; children may by default). A display may only undo its own
+  tick, and only within the window; after that it is an adult's job.
+
 ### Changed
 
 - The first field results are recorded: 0.1.0-beta.5 on a Raspberry Pi 5 (Raspberry Pi OS trixie, 16 KiB pages), with
@@ -17,6 +25,13 @@ checks all three.
   bound to, instead of a row of "No … is connected" boxes, and on an install with nothing bound at all it shows one
   calm **Nearly ready** card that says an adult connects things on **Settings**. The admin's preview still shows every
   card, with the unconnected ones marked "Only you see this" ([displays](docs/displays.md)).
+
+### Fixed
+
+- A Music Assistant that answers the sign-in with an error that isn't a refusal (an older server, or one whose
+  first frame names no API schema) no longer leaves its binding waiting: the players are asked for. And a connection
+  that is up but has shown nothing for 30 seconds says the service hasn't answered, with what to check, rather than
+  "waiting for the first answer" for good; an answer that comes later still counts.
 
 ## [0.1.0-beta.6] - 2026-12-05
 

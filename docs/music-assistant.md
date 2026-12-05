@@ -22,8 +22,10 @@ Den Dash keeps one WebSocket open to the server's `/ws`. When it connects, Den D
 (API schema 28 on) require before anything else. The token goes from the host straight onto the connection and never
 reaches the component. If the server turns it down (error 20, 21 or 23), the binding says Music Assistant needs a
 token and the connection stops, so a wrong token isn't tried again; saving the binding starts it afresh. An older
-server, from before sign-in, says so by its API schema and answers the sign-in as an unknown command, which is
-ignored. Once signed in, the component asks for every player
+server, from before sign-in, says so by its API schema and answers the sign-in as an unknown command; any error on
+the sign-in that isn't a refusal is taken that way, and the players are asked for (once per connection). A server
+that takes the connection and then answers nothing leaves the binding saying so after 30 seconds, rather than
+waiting for good. Once signed in, the component asks for every player
 (`players/all`), and from then on it follows `player_added`, `player_updated` and `player_removed` events. A player the
 server marks unavailable or powered off shows as off. While the connection is down, cards keep the last players,
 shown as off, and Den Dash reconnects on its own.

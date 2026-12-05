@@ -407,6 +407,21 @@ fn intents_become_service_calls() {
         (Some("update_item"), Some("completed"))
     );
 
+    // Its undo: the same item, open again.
+    let (_, f) = act(
+        "tasks.reopen_item",
+        json!({ "list": "todo.shopping", "item": "a1" }),
+    );
+    let f = f.unwrap();
+    assert_eq!(
+        (
+            f["service"].as_str(),
+            f["service_data"]["item"].as_str(),
+            f["service_data"]["status"].as_str()
+        ),
+        (Some("update_item"), Some("a1"), Some("needs_action"))
+    );
+
     let (_, f) = act("timers.start", json!({ "name": "pasta", "seconds": 300 }));
     let f = f.unwrap();
     assert_eq!(

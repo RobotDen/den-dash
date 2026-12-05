@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { renderToString } from "preact-render-to-string";
 import { Display, WaitingNotice, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
-import type { ActNote, ActRequest, DisplayInfo, Scene, View } from "./types";
-import { ViewNode, actNote, chimeKeys, chimesToPlay, mediaPath } from "./view";
+import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer, View } from "./types";
+import { ViewNode, actNote, chimeKeys, chimesToPlay, mediaPath, undoOffer } from "./view";
 import { EventSplitter, MAX_HISTORY, historyFor } from "./chat";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
 
@@ -230,6 +230,45 @@ describe("display", () => {
     expect(positive(Number.NaN)).toBe(1);
     expect(positive(3.7)).toBe(3);
     expect(cssIdent('a"b c')).toBe("a-b-c");
+  });
+});
+
+describe("a tick's undo", () => {
+  const offer: UndoOffer = {
+    intent: "tasks.reopen_item",
+    binding: "sample-tasks",
+    params: { list: "chores", item: "c1" },
+    label: "Feed the cat",
+    seconds: 10,
+  };
+
+  it("takes only a well-formed offer from the answer", () => {
+    expect(undoOffer({ status: "executed", undo: offer })).toEqual(offer);
+    expect(undoOffer({ status: "executed" })).toBeNull();
+    expect(undoOffer({ undo: { ...offer, params: { item: 1 } } })).toBeNull();
+    expect(undoOffer({ undo: { ...offer, seconds: 0 } })).toBeNull();
+    expect(undoOffer({ undo: { ...offer, seconds: 9999 } })?.seconds).toBe(60);
+    expect(undoOffer("<html>")).toBeNull();
+  });
+
+  it("shows under the bar on a screen that can act, and never on a locked one", () => {
+    const draw = (d: DisplayInfo) =>
+      renderToString(
+        <Display
+          display={d}
+          scene={scene}
+          stale={false}
+          onScene={() => {}}
+          onAct={async () => null}
+          undo={offer}
+          onUndo={async () => null}
+        />,
+      );
+    const shown = draw({ ...display, acts: true, locked: false });
+    expect(shown).toContain("Done: Feed the cat");
+    expect(shown).toContain(">Undo</button>");
+    expect(draw({ ...display, acts: true, locked: true })).not.toContain("Undo");
+    expect(draw({ ...display, acts: false, locked: false })).not.toContain("Undo");
   });
 });
 

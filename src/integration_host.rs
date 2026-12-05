@@ -31,6 +31,7 @@
 //! \`\`\`
 
 mod connections;
+pub use connections::NO_ANSWER;
 
 pub use connections::{MAX_CONNECTION_STATE_BYTES, MAX_MESSAGE_BYTES};
 
@@ -416,6 +417,20 @@ impl Integrations {
             .or_default()
             .insert((list.to_string(), item.to_string()));
         Ok(json!({ "done": true }))
+    }
+
+    /// Open item `item` of list `list` on a sample binding again (the undo of a tick).
+    pub fn untick_sample(&self, b: &Binding, list: &str, item: &str) -> Result<Value, String> {
+        let removed = self
+            .sample_done
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_mut(&b.id)
+            .is_some_and(|done| done.remove(&(list.to_string(), item.to_string())));
+        if !removed {
+            return Err("that item isn't ticked off".into());
+        }
+        Ok(json!({ "done": false }))
     }
 
     /// A sample binding's data with the chores ticked off since start marked done.
