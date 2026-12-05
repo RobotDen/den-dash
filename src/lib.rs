@@ -22,6 +22,7 @@ pub mod mcp;
 pub mod media;
 pub mod ops;
 pub mod pack;
+pub mod plain;
 pub mod push;
 pub mod samples;
 pub mod settings;

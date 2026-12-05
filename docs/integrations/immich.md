@@ -52,12 +52,22 @@ this walkthrough against a fake Immich with invented data.
 
 ## If it doesn't work
 
-Look under the binding on **Settings**:
+Look under the binding on **Settings**. When it isn't working, it says what happened and what to do, in the same
+words as below; it never repeats the address or the API key. Den Dash's log has the details.
 
-- **Not working: Immich refused the API key**: the key is wrong or was deleted. Create a new one, open the binding with
-  **Edit**, type it and save.
-- **Not working: could not connect**, or it stays on *Waiting for the first answer*: check the address and port from
-  the machine Den Dash runs on (`curl http://192.0.2.30:2283/api/server/ping` answers `pong`).
+- **Immich turned down the API key.** The key is wrong or was deleted. In Immich, open **Account settings**, then
+  **API keys**, create one, open the binding with **Edit**, paste it and save.
+- **Den Dash can't find Immich's server.** The name in the address doesn't resolve on the machine Den Dash runs on.
+  Check it for typos, or use the IP address, like `http://192.0.2.30:2283`.
+- **Nothing at that address accepted the connection.** Immich isn't running there, or listens on another port (it's
+  usually 2283).
+- **Immich didn't answer in time**, or **Den Dash can't reach Immich**: it's off, or not reachable from the machine
+  Den Dash runs on. `curl http://192.0.2.30:2283/api/server/ping` answers `pong` there when it is.
+- **Something answers at that address, but it isn't Immich.** The host or port points to another program, or to a
+  proxy's sign-in page. Use the address you open Immich at in a browser.
+- **Immich's HTTPS certificate isn't trusted** by this machine: self-signed, expired, or made for another name. Use
+  the `http://` address on your home network, or a certificate the machine trusts. Den Dash never skips certificate
+  checks.
 - **The form says the address can't be used:** write the whole address, starting with `http://`, then the host and
   the port.
 - The card says there are no pictures: check the album names (they must match Immich's exactly), or leave **Albums**

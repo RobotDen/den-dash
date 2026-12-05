@@ -68,6 +68,14 @@ impl Link {
             Link::Mqtt(c) => c.is_connected(),
         }
     }
+
+    /// Why the last attempt to connect failed (a fixed message), while it isn't connected.
+    fn failure(&self) -> Option<String> {
+        match self {
+            Link::Ws(c) => c.failure(),
+            Link::Mqtt(_) => None,
+        }
+    }
 }
 
 pub(super) struct Shared {
@@ -198,6 +206,7 @@ impl Socket {
                 data: None,
                 updated: None,
                 error: self.failed.clone(),
+                cause: None,
             };
         };
         let inner = shared.lock();
@@ -217,9 +226,12 @@ impl Socket {
             .clone()
             .or_else(|| inner.refused.clone())
             .or_else(|| match (inner.open, &data) {
-                (false, _) if self.connection.is_some() => {
-                    Some("not connected to the service right now".into())
-                }
+                (false, _) if self.connection.is_some() => Some(
+                    self.connection
+                        .as_ref()
+                        .and_then(|c| c.failure())
+                        .unwrap_or_else(|| "not connected to the service right now".into()),
+                ),
                 (true, None) => Some("connected; no data yet".into()),
                 _ => None,
             });
@@ -227,6 +239,7 @@ impl Socket {
             data,
             updated: inner.updated.clone(),
             error,
+            cause: None,
         }
     }
 
@@ -255,7 +268,7 @@ impl Socket {
             false,
         );
         if let Some(e) = out.error {
-            return Err(e);
+            return Err(crate::plain::action(&shared.provider, &e));
         }
         // Only what the manifest lets this intent send, or nothing at all: a component can't turn
         // a granted intent into another call.
@@ -664,7 +677,7 @@ impl Dial for EndpointDial {
                 .map_err(|e| refused(&e))?;
             let tcp = tokio::net::TcpStream::connect(addr)
                 .await
-                .map_err(|_| "could not connect".to_string())?;
+                .map_err(|e| refused(&egress::connect_failure(&e)))?;
             if !self.endpoint.tls() {
                 return Ok(Box::new(tcp) as BoxStream);
             }
@@ -674,7 +687,7 @@ impl Dial for EndpointDial {
             let stream = tls
                 .connect(name, tcp)
                 .await
-                .map_err(|_| "the service's certificate is not trusted".to_string())?;
+                .map_err(|e| refused(&egress::handshake_failure(&e)))?;
             Ok(Box::new(stream) as BoxStream)
         })
     }

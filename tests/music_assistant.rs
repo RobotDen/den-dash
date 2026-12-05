@@ -198,9 +198,15 @@ async fn music_assistant_lists_players_updates_live_acts_and_reconnects() {
         cmd["args"],
         json!({ "player_id": "kitchen", "volume_level": 40 })
     );
-    // A player the server never listed is refused by the component; nothing is sent.
+    // A player the server never listed is refused by the component, said plainly with what to
+    // do; nothing is sent.
     params.insert("player".into(), "nobody".into());
-    assert!(ints.act(&b, "media_player.play", &params).is_err());
+    let e = ints.act(&b, "media_player.play", &params).unwrap_err();
+    assert!(
+        e.contains("That player isn't on the Music Assistant server now")
+            && e.contains("check the speaker is on"),
+        "{e}"
+    );
 
     // The link drops: the host dials again and the component lists the players afresh.
     fake.drop_now.notify_waiters();

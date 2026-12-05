@@ -45,6 +45,8 @@ wasmtime = { version = "36.0.23", default-features = false, features = ["craneli
 wasmtime-wasi = { version = "36.0.23", default-features = false }
 
 [dev-dependencies]
+# A self-signed certificate made at test time, for the "certificate not trusted" cases (no key in the repository).
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem", "ring"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 wat = "1.264.0"
