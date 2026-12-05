@@ -6,8 +6,10 @@
 //! - **a paired screen** (the `dd_display` device cookie), held to its display's audience (D37).
 //!
 //! Anyone else gets 401 with no data, and the same answer whether or not what they asked for
-//! exists. A request that presents a bearer token that is unknown or revoked is refused, even if
-//! it also carries a cookie.
+//! exists. A request that presents a bearer token is an agent's: refused if the token is unknown or
+//! revoked, even with a cookie beside it, on every route that answers callers (the display routes
+//! and pictures too, through [`presents_bearer`]). Other `Authorization` schemes, such as a
+//! reverse proxy's Basic credentials, aren't Den Dash's and are ignored.
 
 use crate::fixture::Role;
 use crate::intent::Actor;
@@ -26,9 +28,18 @@ pub enum Caller {
     Display(DisplayView),
 }
 
+/// Whether the request presents a bearer token (`Authorization: Bearer ...`): an agent's way in,
+/// and nobody else's. A cookie beside one never counts.
+pub fn presents_bearer(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::AUTHORIZATION)
+        .iter()
+        .any(|v| v.as_bytes().len() >= 7 && v.as_bytes()[..7].eq_ignore_ascii_case(b"bearer "))
+}
+
 /// Who is asking, or `None` for nobody Den Dash knows.
 pub fn caller(st: &AppState, headers: &HeaderMap) -> Result<Option<Caller>, StoreError> {
-    if headers.contains_key(header::AUTHORIZATION) {
+    if presents_bearer(headers) {
         return Ok(crate::mcp::authenticate(st, headers)?
             .ok()
             .map(Caller::Agent));

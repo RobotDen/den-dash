@@ -75,6 +75,8 @@ enum As<'a> {
     Bearer(&'a str),
     /// A bearer token and a cookie together.
     Both(&'a str, &'a str),
+    /// A cookie, with a reverse proxy's Basic credentials beside it.
+    Basic(&'a str),
 }
 
 fn request(method: &str, uri: &str, who: As<'_>, body: Option<Value>) -> Request<Body> {
@@ -89,6 +91,11 @@ fn request(method: &str, uri: &str, who: As<'_>, body: Option<Value>) -> Request
         As::Both(t, c) => {
             r = r
                 .header(header::AUTHORIZATION, format!("Bearer {t}"))
+                .header(header::COOKIE, c)
+        }
+        As::Basic(c) => {
+            r = r
+                .header(header::AUTHORIZATION, "Basic aW52ZW50ZWQ6cGFzc3dvcmQ=")
                 .header(header::COOKIE, c)
         }
     }
@@ -438,4 +445,97 @@ async fn an_agent_reads_itself_the_person_it_acts_for_and_no_display() {
         get(&app, "/api/v0/people", As::Bearer(&solo)).await.ids(),
         ["house-helper"]
     );
+}
+
+/// The display routes and pictures follow the same rule as the rest: a request that presents a
+/// bearer token is an agent's, refused unless the token is good, and an agent is never a display's
+/// caller, whatever cookie comes with it.
+#[tokio::test]
+async fn a_bearer_token_beside_a_cookie_is_refused_on_display_routes_and_pictures() {
+    let (app, st) = household();
+    let admin = sign_in(&app, &st).await;
+    let screen = pair(&app, &admin, "kitchen-panel").await;
+    let good = issue(&app, &admin, "person=house-helper&label=x").await;
+    let unknown = format!("dd_agent_{}", "0".repeat(64));
+    let routes = [
+        "/api/v0/displays/kitchen-panel".to_string(),
+        "/api/v0/displays/kitchen-panel/scenes/day-board".to_string(),
+        "/api/v0/displays/kitchen-panel/rules?scene=day-board&idle=0&hour=12&minute=0&weekday=1"
+            .to_string(),
+    ];
+    for uri in &routes {
+        // Each cookie alone is let in.
+        for c in [&admin, &screen] {
+            assert_eq!(
+                get(&app, uri, As::Cookie(c)).await.status,
+                StatusCode::OK,
+                "{uri}"
+            );
+        }
+        // With a bearer token beside it, unknown or good: refused, as nobody is.
+        let nobody = get(&app, uri, As::Nobody).await;
+        for (t, c) in [
+            (&unknown, &admin),
+            (&unknown, &screen),
+            (&good, &admin),
+            (&good, &screen),
+        ] {
+            let r = get(&app, uri, As::Both(t, c)).await;
+            assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{uri}: {}", r.body);
+            assert_eq!(r.body, nobody.body, "{uri}");
+        }
+    }
+
+    // Pictures: the same guard. The admin's cookie may see a binding; not with a bearer beside it.
+    let photos = st
+        .store
+        .binding("sample-photos")
+        .unwrap()
+        .expect("the sample binds photos");
+    let headers = |auth: Option<String>, cookie: &str| {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(header::COOKIE, cookie.parse().unwrap());
+        if let Some(a) = auth {
+            h.insert(header::AUTHORIZATION, a.parse().unwrap());
+        }
+        h
+    };
+    let may = |h: &axum::http::HeaderMap| {
+        den_dash::display_web::request_may_see(&st, h, &photos).unwrap()
+    };
+    assert!(may(&headers(None, &admin)));
+    assert!(may(&headers(None, &screen)));
+    for c in [&admin, &screen] {
+        assert!(!may(&headers(Some(format!("Bearer {unknown}")), c)));
+        assert!(
+            !may(&headers(Some(format!("bearer {good}")), c)),
+            "any case"
+        );
+    }
+}
+
+/// A reverse proxy in front of Den Dash may add Basic credentials of its own: they aren't Den
+/// Dash's, and neither let anyone in nor shut the admin or a screen out.
+#[tokio::test]
+async fn a_proxys_basic_credentials_are_ignored() {
+    let (app, st) = household();
+    let admin = sign_in(&app, &st).await;
+    let screen = pair(&app, &admin, "kitchen-panel").await;
+    for uri in ["/api/v0/people", "/api/v0/displays/kitchen-panel"] {
+        assert_eq!(
+            get(&app, uri, As::Basic(&admin)).await.status,
+            StatusCode::OK,
+            "{uri}"
+        );
+        assert_eq!(
+            get(&app, uri, As::Basic(&screen)).await.status,
+            StatusCode::OK,
+            "{uri}"
+        );
+        assert_eq!(
+            get(&app, uri, As::Basic("dd_none=1")).await.status,
+            StatusCode::UNAUTHORIZED,
+            "{uri}"
+        );
+    }
 }

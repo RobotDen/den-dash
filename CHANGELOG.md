@@ -14,6 +14,13 @@ checks all three.
   move to [Unreleased]. A deliberate correction to released notes is recorded in `.github/changelog-corrections`,
   pinned by the corrected text's SHA-256; 0.1.0-beta.2's installer note is the first.
 
+### Security
+
+- A request that sends a bearer token is refused on a display's routes and pictures, even with the admin's or a
+  screen's cookie beside it: an agent is never a display's caller, and an unknown or revoked token is refused on every
+  route, as the rest of the API already did. Other `Authorization` schemes, such as a reverse proxy's Basic
+  credentials, aren't Den Dash's and are now ignored rather than refusing the request.
+
 ## [0.1.0-beta.5] - 2026-12-05
 
 The JSON API now needs a caller, the day board knows what day it is and dims at night, integration errors say what to
