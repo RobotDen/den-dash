@@ -8,7 +8,21 @@ export type View =
   | { type: "image"; src: string; alt: string; fit: "cover" | "contain" }
   | { type: "chime"; key: string }
   | { type: "chat"; name: string; binding: string }
+  | {
+      type: "button";
+      text: string;
+      intent: string;
+      binding?: string;
+      params: Record<string, string>;
+    }
   | { type: "list"; items: View[] };
+
+/** What a button asks for: POST /api/v0/displays/{display}/intents. */
+export interface ActRequest {
+  intent: string;
+  binding?: string;
+  params: Record<string, string>;
+}
 
 /** GET /api/v0/displays/{display} */
 export interface DisplayInfo {
@@ -18,6 +32,8 @@ export interface DisplayInfo {
   safe_mode: boolean;
   /** Safe mode, and this screen is not unlocked: every action is refused (D37). */
   locked: boolean;
+  /** A paired screen, which acts as the display; false for the admin's preview. */
+  acts?: boolean;
   /** Scene rules (D34): the server evaluates them; the screen moves itself. */
   rules: { when: string; show: string; back: "touch" | "clear" }[];
   /** The household's time zone (an IANA name): scene time rules use its local time. */

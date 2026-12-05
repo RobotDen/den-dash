@@ -187,6 +187,31 @@ html.dd-app .v-more {
   color: var(--dd-muted);
 }
 
+/* A button on a card (D13): a 48px target, in the theme's accent. */
+html.dd-app .v-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+html.dd-app .v-button {
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 0.9em;
+  font: inherit;
+  font-size: clamp(0.85rem, 4.5cqmin, 1.2rem);
+  color: var(--dd-on-accent);
+  background: var(--dd-accent);
+  border: 1px solid var(--dd-accent);
+  border-radius: var(--dd-radius);
+  cursor: pointer;
+}
+html.dd-app .v-button:active {
+  filter: brightness(0.9);
+}
+html.dd-app .v-button:disabled {
+  opacity: 0.6;
+}
+
 /* Safe mode (D37): the lock is a large target; the PIN form fits in the bar. */
 .dd-lock,
 .dd-unlock button,

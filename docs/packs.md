@@ -110,13 +110,28 @@ Any widget can take a `when` condition, and it is left out when the condition is
 | `badge` | `text`; `tone`: `neutral` (default), `accent` or `warning` |
 | `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path), `empty` (text shown when there is nothing to list) and `plain` (`true`: a column without bullets, and no "+N more" when it doesn't fit; for picking items out, or a list nested in a list) |
 | `chat` | `name` (who the screen talks to) and `binding` (the assistant binding, usually `{{ source.binding }}`): a box to type in and the reply as it streams, from [the assistant](assistant.md). Only the browser renderer draws it; the server-drawn page shows the name |
+| `button` | `text`; `intent` (a capability's intent by name, written as it is: a device or a list, never a setting); optional `params` (that intent's parameters, each text with bindings) and `binding` (the binding it acts on, usually `{{ source.binding }}`; the capability's default otherwise). A tap asks for the intent as the display. See [buttons](#buttons) |
 | `image` | `src`: a binding that gives a picture on this portal's media route, `/media/<binding>/<id>` with at most `?size=<size>`; optional `alt` (text) and `fit`: `cover` (default) or `contain` |
 
 An image comes only from the portal's own `/media/` route, which checks on every request that the display may see
 the binding the picture comes from. When `src` gives anything else (another site, another path on the portal, a
 `data:` URL, a dot segment such as `..` or `%2e`, any other query), the widget is left out. Den Dash checks this where it renders the tree and again where it draws it.
 
-Charts and buttons with actions (D13) arrive with the integrations that need them.
+### Buttons
+
+A button asks for an intent when it is tapped, as the display it is on (D13, D32). A template can't widen what a
+display may do:
+- the template is refused unless `intent` is a capability's intent and `params` are its own;
+- Den Dash leaves the button out on a display whose audience's roles may not ask for the intent;
+- a tap is checked like any request from a screen: refused while the display is locked in safe mode (D37), for a
+  binding its audience may not see, and for what its roles aren't granted. A sensitive intent waits for an adult;
+- the server-drawn page never shows buttons. In the browser, a button shows but can't be pressed until the screen
+  is unlocked, and never in the admin's preview (only a paired screen acts as the display).
+
+The to-do card's **Done** is one: `tasks.complete_item` on the item's list. Its own rule: a display ticks off only
+the chores of people whose role may act there, so a guests' screen can't tick off a child's chore.
+
+Charts arrive with the integrations that need them.
 
 A layout names a card by its kind. A bare name (`clock`, `weather`, …) means that card from `basic-cards`, and
 `pack-id/card-id` means a card from another pack. An installed pack's cards are loaded, checked and rendered, but

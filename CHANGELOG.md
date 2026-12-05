@@ -15,6 +15,12 @@ checks all three.
 
 ### Added
 
+- Chores are ticked off from the wall: the to-do card has a **Done** button per open chore (D13). A new `button` widget
+  in the view language asks for a capability's intent as the display. Den Dash leaves a button out where the
+  display's audience may not ask for it, and checks each tap like any request from a screen: refused while locked in
+  safe mode (D37), and a display ticks off only the chores of people whose role may act there. With the Chore coins
+  pack, a chore done proposes its coins for an adult to approve. `GET /api/v0/displays/<display>` says whether the
+  caller `acts` (a paired screen) or only previews (the admin).
 - A `docs` check that every released CHANGELOG section still matches its text at its release tag. A merge can put a new
   entry inside a released section without a conflict (it happened to 0.1.0-beta.4); this fails and names the lines to
   move to [Unreleased]. A deliberate correction to released notes is recorded in `.github/changelog-corrections`,

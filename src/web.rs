@@ -678,7 +678,44 @@ fn card_view(
         }
     };
     let data = pack::card_data(&card.id, &card.settings, extra);
-    Ok(Some(c.template.render_in(&data, tz)))
+    let mut view = c.template.render_in(&data, tz);
+    if let Some(d) = display {
+        let actor = crate::intent::Actor::Display(d.id.clone());
+        keep_usable(store, &actor, &mut view, &mut Default::default())?;
+    }
+    Ok(Some(view))
+}
+
+/// Leave out the buttons a display may not use: an intent the roles its audience lets act there
+/// may not ask for (D32, D37). Every tap is checked again when it comes, as any request is.
+/// Whether `v` itself stays.
+fn keep_usable(
+    store: &Store,
+    actor: &crate::intent::Actor,
+    v: &mut View,
+    allowed: &mut std::collections::HashMap<String, bool>,
+) -> Result<bool, StoreError> {
+    match v {
+        View::Button { intent, .. } => {
+            if let Some(&ok) = allowed.get(intent.as_str()) {
+                return Ok(ok);
+            }
+            let ok = crate::intent::allowed(store, actor, intent)?;
+            allowed.insert(intent.clone(), ok);
+            Ok(ok)
+        }
+        View::Stack { children: vs, .. } | View::List { items: vs } => {
+            let mut kept = Vec::with_capacity(vs.len());
+            for mut c in std::mem::take(vs) {
+                if keep_usable(store, actor, &mut c, allowed)? {
+                    kept.push(c);
+                }
+            }
+            *vs = kept;
+            Ok(true)
+        }
+        _ => Ok(true),
+    }
 }
 
 /// A card on a capability gets the data of the binding its settings name (`binding`), or of the
@@ -876,6 +913,8 @@ fn draw(v: &View, out: &mut String) {
         }
         // Sound is the browser renderer's; the server-drawn page has none.
         View::Chime { .. } => {}
+        // The server-drawn page is read-only: a button needs the browser renderer.
+        View::Button { .. } => {}
         // A conversation needs the browser renderer; the server-drawn page names who it is with.
         View::Chat { name, .. } => {
             let _ = write!(out, "<p class=\"v-text v-caption\">{}</p>", esc(name));
@@ -989,6 +1028,8 @@ async fn api_display(
     };
     let mut v = serde_json::to_value(&d).map_err(|e| AppError(e.into()))?;
     v["locked"] = access.locked(&d).into();
+    // Only a paired screen acts as the display; the admin's browser previews it.
+    v["acts"] = matches!(access, crate::display_web::Access::Device { .. }).into();
     v["rules"] = st
         .store
         .display_rules(&id)?
