@@ -54,7 +54,7 @@ const MEASURE = `(() => {
 const report = {};
 // Each photo card's picture: loaded, how it's fitted, its own size, the box it's drawn in and whether
 // that box is inside its card. With SHOT_WHOLE_PHOTO, every one must be loaded, fitted whole
-// (object-fit: contain) and inside its card (a box larger than the card is cut by it).
+// (object-fit: contain), inside its card (a box larger than the card is cut by it) and not empty.
 const photos = {};
 const PHOTOS = "JSON.stringify([...document.querySelectorAll('.card-photo img.v-image')].map((i) => ({ loaded: i.complete && i.naturalWidth > 0, fit: getComputedStyle(i).objectFit, natural: i.naturalWidth + 'x' + i.naturalHeight, box: Math.round(i.getBoundingClientRect().width) + 'x' + Math.round(i.getBoundingClientRect().height), inCard: (() => { const r = i.getBoundingClientRect(), c = i.closest('.card').getBoundingClientRect(); return r.top >= c.top - 1 && r.bottom <= c.bottom + 1 && r.left >= c.left - 1 && r.right <= c.right + 1; })() })))";
 const glance = {};
@@ -103,7 +103,7 @@ if (bad.length) {
 
 if (process.env.SHOT_WHOLE_PHOTO) {
   const cut = Object.entries(photos).flatMap(([scene, list]) =>
-    list.filter((p) => !p.loaded || p.fit !== "contain" || !p.inCard).map((p) => scene + ": " + JSON.stringify(p)),
+    list.filter((p) => !p.loaded || p.fit !== "contain" || !p.inCard || p.box.split("x").some((n) => Number(n) < 10)).map((p) => scene + ": " + JSON.stringify(p)),
   );
   const none = Object.entries(photos).filter(([, list]) => list.length === 0).map(([scene]) => scene);
   if (cut.length || none.length) {
