@@ -144,6 +144,29 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked --release
       - run: python3 .github/scripts/idle_memory.py target/release/den-dash 120
+      - name: The Pi measurement script, against the real server (short settle, a stand-in browser)
+        # packaging/measure-memory.py is what a person runs on the Pi (docs/operations.md). Here the "browser" is
+        # a shell named chromium with two children, to check that the whole tree is found and summed.
+        run: |
+          d="$RUNNER_TEMP/measure"; mkdir -p "$d"
+          target/release/den-dash --data-dir "$d/data" --listen 127.0.0.1:18080 --fixture sample-household \
+            > "$d/server.log" 2>&1 &
+          server=$!
+          for _ in $(seq 120); do curl -fsS -o /dev/null http://127.0.0.1:18080/readyz && break; sleep 0.5; done
+          curl -fsS -o /dev/null http://127.0.0.1:18080/d/kitchen-panel || true
+          cp "$(command -v sh)" "$d/chromium"
+          "$d/chromium" -c 'sleep 600 & sleep 600 & wait' &
+          browser=$!
+          python3 packaging/measure-memory.py --settle 20 --interval 5 --json "$d/memory.json"
+          python3 -c '
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          assert r["browser_processes"] == 3, r["browser_processes"]
+          assert r["server_pss_mib"] > 1, r["server_pss_mib"]
+          assert r["versions"]["den_dash"].startswith("den-dash "), r["versions"]["den_dash"]
+          print("measure-memory.py: ok")
+          ' "$d/memory.json"
+          kill "$browser" "$server"
 
   # The day board template at its panel's size (1920x860), from the sample household: each scene is
   # drawn by Chrome, must fit without scrolling or cut-off cards, and is kept as an artifact.

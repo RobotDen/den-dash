@@ -15,6 +15,10 @@ checks all three.
   fails if anything scrolls or is cut off, and keeps the screenshots.
 - A `chime` card widget: timers that are done show so, and a screen with sound chimes when one becomes done.
 - The to-do card says who does each item, and can show one person's items (`assignee`).
+- `packaging/measure-memory.py`: measures Den Dash's and the kiosk browser's idle memory on a Raspberry Pi by the
+  method in docs/operations.md (10 minutes' settle, three readings a minute apart, the worst kept), as PSS, with the
+  browser's processes summed. It prints one line and writes a JSON file, and names nothing about the device but its
+  model. The method now measures PSS rather than RSS.
 - A Raspberry Pi kiosk recipe (docs/kiosk.md) and `kiosk-setup.sh`. It's POSIX `sh`, run with
   `sh kiosk-setup.sh --display <display> [--ssid <ssid>] [--dry-run]`, and is also a release asset. It starts
   Chromium full screen on one display at desktop start, with a persistent profile of its own so the screen stays
@@ -27,7 +31,9 @@ checks all three.
 - `den-dash-admin` on the one-line install: a root-only script that runs the admin commands as the service's own
   user (`code`, `setup-code`, `export FILE`, `restore FILE`), so the database keeps its owner and nothing goes to the
   journal. `den-dash export --to -` and `den-dash restore -` stream through standard output and input. CI runs each
-  of them against a real systemd install.
+  of them against a real systemd install. Its export writes through the same new file it creates, never through one
+  put there by someone else; a failed restore leaves the data directory as it was, and says where anything it wrote
+  went. The installer checks `--prefix` (written into the script) before it downloads or writes anything.
 - The household can change after setup (docs/household.md):
   - **Settings → Household** adds, renames and removes people (with their role), places and lists, and edits list
     items. At least one adult always remains. A place with a display in it stays. A removed person's own grants go
@@ -37,6 +43,9 @@ checks all three.
     bindings. It refuses, with nothing changed, if a display would lose its place.
   - A list card whose list was removed says so instead of showing an empty list.
   - `--fixture` given to an install that's already set up logs that it is ignored and what to run instead.
+- Pairing feedback on **Settings → Displays**: after a code is entered the page says it is accepted and waiting for
+  the screen, checks again every few seconds, and says when the screen has paired. Waiting codes show how long ago
+  they were shown.
 
 ### Changed
 
@@ -45,7 +54,9 @@ checks all three.
   the log says to run `sudo den-dash-admin setup-code`. Any install can do the same with `--setup-code-file`.
 - The installer's last lines say how to get the setup and admin codes, that the service answers on the device only,
   how to reach it over an SSH tunnel, and what `--listen 0.0.0.0:8080` opens up.
-
+- Pairing codes last 5 minutes (was 10); an entered code gives the screen 2 minutes to pick it up. A browser that
+  signs in as the admin, or the admin opening a display, drops the code that browser was shown, so none is left
+  waiting for a screen that never comes.
 - The installer says how it runs: it is POSIX `sh`, run by the `sh` in the documented one-liner, so the login shell
   (bash, zsh, fish, ...) doesn't matter. CI runs it under dash and bash, piped as documented and from a zsh prompt,
   and `--help` now works when it is piped.
