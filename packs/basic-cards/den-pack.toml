@@ -4,7 +4,7 @@ format = "den-dash/pack@0"
 id = "basic-cards"
 name = "Basic cards"
 version = "0.1.0"
-description = "The first-party cards: clock, date, weather, agenda, tasks, groceries, dinner, timers, now playing, photo, lists and status, described as view trees."
+description = "The first-party cards: clock, date, weather, agenda, countdown, tasks, groceries, dinner, timers, now playing, photo, lists and status, described as view trees."
 license = "Apache-2.0"
 
 [[cards]]
@@ -24,6 +24,12 @@ id = "agenda"
 name = "Agenda"
 data = "calendar"
 template = "cards/agenda.toml"
+
+[[cards]]
+id = "countdown"
+name = "Countdown"
+data = "calendar"
+template = "cards/countdown.toml"
 
 [[cards]]
 id = "status"

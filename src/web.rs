@@ -725,15 +725,20 @@ fn largest_free(
     let taken = |cx: u32, cy: u32| {
         cards.iter().any(|c| on(c, cx, cy)) || !within.iter().any(|c| on(c, cx, cy))
     };
+    // From each top-left cell, grow down a row at a time; each row can only narrow the widest
+    // free width, so a rectangle is never checked twice (cubic in the grid's side, not quartic).
     let mut best: Option<(u32, u32, u32, u32)> = None;
     for y in 0..rows {
         for x in 0..cols {
+            let mut width = cols - x;
             for h in 1..=rows - y {
-                for w in 1..=cols - x {
-                    let free = (y..y + h).all(|cy| (x..x + w).all(|cx| !taken(cx, cy)));
-                    if free && best.is_none_or(|(_, _, bw, bh)| w * h > bw * bh) {
-                        best = Some((x, y, w, h));
-                    }
+                let row = y + h - 1;
+                width = (0..width).find(|&w| taken(x + w, row)).unwrap_or(width);
+                if width == 0 {
+                    break;
+                }
+                if best.is_none_or(|(_, _, bw, bh)| width * h > bw * bh) {
+                    best = Some((x, y, width, h));
                 }
             }
         }

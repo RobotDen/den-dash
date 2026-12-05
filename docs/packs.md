@@ -153,11 +153,12 @@ takes an optional `binding` setting to pick a binding other than the default one
 | `date` | time | none | the weekday and the date, large |
 | `list` | list | `list`, `max_items` | a list from the install's own lists |
 | `status` | status | `group`, `title`, `max_items` | machines, hardware, agents and jobs, each with its state |
-| `agenda` | calendar | `max_items`, `skip_calendar` (a calendar to leave out, such as dinner's) | the next events, with their day and time |
+| `agenda` | calendar | `max_items`, `skip_calendar` (a calendar to leave out, such as dinner's), `skip_calendars` (a list of them, such as the countdowns') | the next events, with their day and time |
 | `weather` | weather | `days` (3 if unset) | now, and the days ahead |
 | `tasks` | tasks | `list` (every list if unset), `title`, `max_items` | open to-dos; done ones are left out |
 | `groceries` | tasks | `list` (required), `max_items` | what's left to buy on one tasks list |
 | `dinner` | calendar | `calendar` (required), `max_items` | the next dinners on one calendar, tonight's and tomorrow's marked |
+| `countdown` | calendar | `calendar` (required), `max_items` | "14 days until …" for each next event on one calendar, today's and tomorrow's by name |
 | `timers` | timers | none | running and paused timers, with when they end or how long is left |
 | `now-playing` | media_player | `player` (the first playing or paused one if unset) | the track, the artist and the album art |
 | `photo` | photos | `album`, `caption` (`false` hides it), `show = "slideshow"` (with `hour_cycle`) | the first picture the portal serves; a slideshow with nothing to show shows the time and date |
@@ -166,7 +167,7 @@ takes an optional `binding` setting to pick a binding other than the default one
 The built-in `lab` pack has a lab's cards (Kubernetes, Proxmox, GPUs, jobs, alerts, sensors, cameras, runbooks and an
 experiment log) and the command center template: see [the lab pack](lab.md).
 
-Groceries and dinner have no capability of their own: each is a tasks list or a calendar the admin picks. Pictures
+Groceries, dinner and countdown have no capability of their own: each is a tasks list or a calendar the admin picks. Pictures
 (`photo`, and album art on `now-playing`) come only through `/media/`; until a provider serves album art there,
 `now-playing` shows a note symbol in its place.
 

@@ -2163,7 +2163,7 @@ mod tests {
         assert_eq!(panel.home_scene, "day-board");
         assert!(panel.safe_mode);
         assert_eq!(panel.scenes[0].layout.grid.columns, 12);
-        assert_eq!(panel.scenes[0].layout.cards.len(), 10);
+        assert_eq!(panel.scenes[0].layout.cards.len(), 11);
         // Its night scene is drawn dark and dim.
         assert!(panel.scenes.iter().any(|s| s.id == "night" && s.layout.dim));
         assert!(s.display("missing").unwrap().is_none());

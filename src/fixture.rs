@@ -21,6 +21,7 @@ pub const CARD_KINDS: &[&str] = &[
     "tasks",
     "groceries",
     "dinner",
+    "countdown",
     "timers",
     "now-playing",
     "photo",

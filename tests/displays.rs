@@ -1186,11 +1186,17 @@ async fn a_day_board_starts_with_dinner_and_groceries_chosen_and_dims_at_night()
         page.body
             .contains("<option value=\"groceries\" selected>Groceries</option>")
     );
+    assert!(
+        page.body
+            .contains("<option value=\"countdowns\" selected>Countdowns</option>"),
+        "{}",
+        page.body
+    );
 
     let r = admin_form(
         &app,
         "/settings/displays/new",
-        "name=Kitchen+wall&place=kitchen&template=day-board%2Fday-board&dinner_calendar=dinners&groceries_list=groceries",
+        "name=Kitchen+wall&place=kitchen&template=day-board%2Fday-board&dinner_calendar=dinners&groceries_list=groceries&countdown_calendar=countdowns",
     )
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
@@ -1208,6 +1214,7 @@ async fn a_day_board_starts_with_dinner_and_groceries_chosen_and_dims_at_night()
     };
     assert_eq!(card("dinner")["calendar"], "dinners");
     assert_eq!(card("groceries")["list"], "groceries");
+    assert_eq!(card("countdown")["calendar"], "countdowns");
     // The calendar card leaves the dinners to the dinner card.
     assert_eq!(card("agenda")["skip_calendar"], "dinners");
 
@@ -1439,4 +1446,53 @@ async fn a_bound_board_gets_no_set_up_card() {
             r.body
         );
     }
+}
+
+/// Every text in a scene card's view, joined.
+fn texts_of(scene: &serde_json::Value, id: &str) -> String {
+    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if let Some(t) = m.get("text").and_then(|t| t.as_str()) {
+                    out.push(t.to_string());
+                }
+                m.values().for_each(|x| walk(x, out));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let card = scene["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap_or_else(|| panic!("no card {id}"));
+    let mut out = vec![];
+    walk(&card["view"], &mut out);
+    out.join(" | ")
+}
+
+#[tokio::test]
+async fn the_day_board_counts_down_to_the_events_in_its_countdown_calendar() {
+    let (st, app) = household();
+    // The sample's countdowns are 14 and 35 days ahead of its day.
+    st.fix_clock("2026-12-05T09:30:00Z".parse().unwrap());
+    let device = pair(&app, "kitchen-panel").await;
+    let r = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/scenes/day-board",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let scene: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    let t = texts_of(&scene, "countdown");
+    assert!(t.contains("14 | days until the winter holidays"), "{t}");
+    assert!(t.contains("35 | days until Pip's birthday"), "{t}");
+    // Only that calendar's events: the family's are on the calendar card.
+    assert!(!t.contains("Bike repair"), "{t}");
+
+    // The sample's dates move with today (`dates_from`), so its countdowns stay this far ahead;
+    // today's and tomorrow's are worked out by `today::annotate` (see its tests).
 }

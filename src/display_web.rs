@@ -689,6 +689,9 @@ struct NewDisplayForm {
     /// The tasks list a groceries card shows (empty: choose later).
     #[serde(default)]
     groceries_list: String,
+    /// The calendar a countdown card counts down to (empty: choose later).
+    #[serde(default)]
+    countdown_calendar: String,
 }
 
 /// The calendars and tasks lists the default bindings give now, as (id, name), for the new display
@@ -732,12 +735,13 @@ fn choices(
         .collect())
 }
 
-/// The new display form's choices for a template with a dinner or groceries card: which calendar
-/// is dinner, and which list is groceries. A calendar or list whose name says so is chosen to start
+/// The new display form's choices for a template with a dinner, groceries or countdown card: which
+/// calendar is dinner, which list is groceries, and which calendar is counted down to. A calendar or list whose name says so is chosen to start
 /// with; "later" leaves the card asking for one.
 fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, StoreError> {
-    let mut out =
-        String::from("<fieldset><legend>For a template with a dinner or groceries card</legend>");
+    let mut out = String::from(
+        "<fieldset><legend>For a template with a dinner, groceries or countdown card</legend>",
+    );
     let pick = |label: &str, name: &str, options: &[(String, String)], hint: &[&str]| {
         let chosen = options.iter().position(|(id, n)| {
             let (id, n) = (id.to_lowercase(), n.to_lowercase());
@@ -760,17 +764,24 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
         s.push_str("</select></label></p>");
         s
     };
+    let calendars = choices(
+        st,
+        reg,
+        crate::capability::Capability::Calendar,
+        "calendar",
+        "calendars",
+    )?;
     out.push_str(&pick(
         "Dinner calendar",
         "dinner_calendar",
-        &choices(
-            st,
-            reg,
-            crate::capability::Capability::Calendar,
-            "calendar",
-            "calendars",
-        )?,
+        &calendars,
         &["dinner", "meal"],
+    ));
+    out.push_str(&pick(
+        "Countdown calendar",
+        "countdown_calendar",
+        &calendars,
+        &["countdown"],
     ));
     out.push_str(&pick(
         "Groceries list",
@@ -786,14 +797,15 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
     ));
     out.push_str(
         "<p class=\"muted\">The dinner card shows that calendar, and the calendar card leaves it out. \
-         Without a choice, the card says to choose one.</p></fieldset>",
+         The countdown card counts down to each event in its calendar. Without a choice, the card says \
+         to choose one.</p></fieldset>",
     );
     Ok(out)
 }
 
 /// Give a new display's dinner and groceries cards the calendar and list chosen for them, and
 /// leave the dinner calendar out of its calendar cards. A card that already names one keeps it.
-fn apply_choices(d: &mut crate::fixture::Display, dinner: &str, groceries: &str) {
+fn apply_choices(d: &mut crate::fixture::Display, dinner: &str, groceries: &str, countdown: &str) {
     let ok = |s: &str| !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control);
     // The dinner calendar shows once: on the dinner card, not on any of the display's calendar
     // cards (the night scene's "next" too).
@@ -801,6 +813,11 @@ fn apply_choices(d: &mut crate::fixture::Display, dinner: &str, groceries: &str)
         .scenes
         .iter()
         .any(|s| s.cards.iter().any(|c| c.kind == "dinner"));
+    // So is the countdown calendar: on the countdown card, not in the calendar cards' lists.
+    let has_countdown = d
+        .scenes
+        .iter()
+        .any(|s| s.cards.iter().any(|c| c.kind == "countdown"));
     for scene in &mut d.scenes {
         for c in &mut scene.cards {
             if !c.settings.is_object() {
@@ -813,11 +830,19 @@ fn apply_choices(d: &mut crate::fixture::Display, dinner: &str, groceries: &str)
                 "dinner" if ok(dinner) && !s.contains_key("calendar") => {
                     s.insert("calendar".into(), dinner.into());
                 }
-                "agenda" if ok(dinner) && has_dinner && !s.contains_key("skip_calendar") => {
-                    s.insert("skip_calendar".into(), dinner.into());
+                "agenda" => {
+                    if ok(dinner) && has_dinner && !s.contains_key("skip_calendar") {
+                        s.insert("skip_calendar".into(), dinner.into());
+                    }
+                    if ok(countdown) && has_countdown && !s.contains_key("skip_calendars") {
+                        s.insert("skip_calendars".into(), serde_json::json!([countdown]));
+                    }
                 }
                 "groceries" if ok(groceries) && !s.contains_key("list") => {
                     s.insert("list".into(), groceries.into());
+                }
+                "countdown" if ok(countdown) && !s.contains_key("calendar") => {
+                    s.insert("calendar".into(), countdown.into());
                 }
                 _ => {}
             }
@@ -879,6 +904,7 @@ async fn new_display(
         &mut display,
         form.dinner_calendar.trim(),
         form.groceries_list.trim(),
+        form.countdown_calendar.trim(),
     );
     match st.store.create_display(&display, "admin") {
         Ok(()) => {}

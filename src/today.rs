@@ -121,6 +121,12 @@ fn event(e: &mut Value, tz: &TimeZone, now: Timestamp, today: Date) {
     if let Some(start) = parse(e.get("start")).map(|w| w.date(tz)) {
         set(e, "today", start <= today && ended != Some(true));
         set(e, "tomorrow", Some(start) == today.tomorrow().ok());
+        // Whole days from today to the day it starts, for a countdown: "12 days until …".
+        if start > today
+            && let Ok(span) = today.until(start)
+        {
+            set(e, "days_until", i64::from(span.get_days()));
+        }
     }
 }
 
@@ -262,6 +268,9 @@ mod tests {
         assert_eq!(e[3]["today"], json!(true));
         // What doesn't parse gets nothing.
         assert!(e[4].get("ended").is_none() && e[4].get("today").is_none());
+        // Whole days until what's ahead; nothing for what has started.
+        assert_eq!(e[2]["days_until"], json!(1));
+        assert!(e[1].get("days_until").is_none() && e[0].get("days_until").is_none());
 
         // The next day, the all-day event is over.
         let d = calendar("2026-12-06T00:30:00Z", "Etc/UTC");

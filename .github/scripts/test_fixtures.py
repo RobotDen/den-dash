@@ -33,6 +33,7 @@ CARD_KINDS = {
     "tasks",
     "groceries",
     "dinner",
+    "countdown",
     "timers",
     "now-playing",
     "photo",
