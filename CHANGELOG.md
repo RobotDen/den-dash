@@ -28,6 +28,9 @@ nothing until an admin issues one on **Settings → Agents and robots**: an upgr
 
 ### Added
 
+- `den-dash-admin household-replace FILE [--dry-run]` on the one-line install. It reads the household file as root,
+  so the file can stay private to its owner, and runs the replace as the service's own user. CI runs it on a real
+  systemd install with a file only root can read.
 - The agent surface (docs/mcp.md): an MCP server at `/mcp` (streamable HTTP, JSON answers) through which agents and
   robots, as service actors, reach the same intents as a finger on a card, with the same grants, sensitivity rule and
   event log. `discover` returns the agent, the person it acts for, its place and the state it may see in one call;
@@ -61,6 +64,11 @@ nothing until an admin issues one on **Settings → Agents and robots**: an upgr
 
 ### Fixed
 
+- Removing a person, on **Settings → Household** or by a household replace, now also ends what they left behind:
+  their proposals still waiting for an adult expire (also those made by an agent token of theirs or acting for them),
+  and every agent token that belongs to them or acts for them is revoked. Before, a token stayed in the store, and
+  adding someone again under the same id brought it back to life.
+- Renaming a place and removing a list are logged once each, and either happens whole or not at all.
 - Installing again over a running service restarts it, so an upgrade or a new `--listen` takes effect at once. Before,
   the service kept running the replaced binary and the old settings until it was restarted (the 0.1.0-beta.2 upgrade
   notes assumed it had been stopped first). CI installs over the running service and checks the new binary runs.
