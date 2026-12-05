@@ -6,6 +6,7 @@ import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer, View } from ".
 import { ViewNode, actNote, chimeKeys, chimesToPlay, mediaPath, undoOffer } from "./view";
 import { EventSplitter, MAX_HISTORY, historyFor } from "./chat";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
+import { ServerWatch, UP_MS, act, afterRefresh, backoff, type Seen, type WatchEvent } from "./server";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
 
@@ -530,5 +531,95 @@ describe("waiting notice", () => {
     expect(out).toContain("Confirm or decline in Settings");
     expect(out).not.toContain("<button");
     expect(out).not.toContain("<b>Bot</b>");
+  });
+});
+
+describe("server watch", () => {
+  // A probe that answers from a script: a Seen, or "down" for a failed ask.
+  const scripted = (answers: (Seen | "down")[]) => {
+    let i = 0;
+    return async () => {
+      const a = answers[Math.min(i++, answers.length - 1)];
+      if (a === "down") throw new Error("connection refused");
+      return a;
+    };
+  };
+  const run = async (answers: (Seen | "down")[]) => {
+    const events: WatchEvent[] = [];
+    const w = new ServerWatch(scripted(answers), (e) => events.push(e));
+    const waits: number[] = [];
+    for (let k = 0; k < answers.length; k++) waits.push(await w.tick());
+    return { events, waits };
+  };
+  const v1a: Seen = { version: "0.1.0", start: "a" };
+
+  it("says reconnecting while the server is away, backing off, and back when it answers", async () => {
+    const { events, waits } = await run([v1a, "down", "down", "down", v1a]);
+    expect(events).toEqual(["down", "back"]);
+    expect(waits).toEqual([UP_MS, 2000, 4000, 8000, UP_MS]);
+  });
+
+  it("tells a restart (a new start, the same version) so the board reads everything again", async () => {
+    const { events } = await run([v1a, "down", { version: "0.1.0", start: "b" }, { version: "0.1.0", start: "b" }]);
+    expect(events).toEqual(["down", "restarted"]);
+  });
+
+  it("tells an upgrade (a new version) so the page reloads with the new script", async () => {
+    const { events } = await run([v1a, "down", { version: "0.2.0", start: "b" }]);
+    expect(events).toEqual(["down", "upgraded"]);
+  });
+
+  it("starts quietly, and waits out a server that was away from the first ask", async () => {
+    expect((await run([v1a, v1a])).events).toEqual([]);
+    expect((await run(["down", v1a])).events).toEqual(["down", "back"]);
+  });
+
+  it("reloads the page for a new version, and tells the board everything else", async () => {
+    const reloads: number[] = [];
+    const told: WatchEvent[] = [];
+    const to = { reload: () => reloads.push(1), tell: (n: WatchEvent) => told.push(n) };
+    const w = new ServerWatch(scripted([v1a, "down", { version: "0.2.0", start: "b" }]), (e) => act(e, to));
+    for (let k = 0; k < 3; k++) await w.tick();
+    expect(reloads).toEqual([1]);
+    expect(told).toEqual(["down"]);
+  });
+
+  it("backs off to 30 seconds at most", () => {
+    expect([1, 2, 3, 4, 5, 9].map(backoff)).toEqual([2000, 4000, 8000, 16000, 30000, 30000]);
+  });
+});
+
+describe("a refresh after the server comes back", () => {
+  const failing: Scene = {
+    ...scene,
+    cards: [{ id: "show", kind: "photo", x: 0, y: 0, w: 4, h: 2, view: { type: "text", text: "Immich answered with an error (HTTP 400).", style: "caption" } }],
+  };
+  const good: Scene = {
+    ...scene,
+    cards: [{ id: "show", kind: "photo", x: 0, y: 0, w: 4, h: 2, view: { type: "text", text: "Lanterns by the pond", style: "body" } }],
+  };
+  const draw = (s: Scene, stale: boolean) =>
+    renderToString(<Display display={display} scene={s} stale={stale} onScene={() => {}} />);
+
+  it("keeps the board, marked, while the data route fails, and clears a card's error on the next good data", () => {
+    let b = { data: failing, stale: false };
+    b = afterRefresh(b, { ok: false });
+    expect(b.stale).toBe(true);
+    expect(draw(b.data, b.stale)).toContain("HTTP 400");
+    expect(draw(b.data, b.stale)).toContain("not updated");
+    b = afterRefresh(b, { ok: true, data: good });
+    expect(b.stale).toBe(false);
+    const out = draw(b.data, b.stale);
+    expect(out).not.toContain("HTTP 400");
+    expect(out).not.toContain("not updated");
+    expect(out).toContain("Lanterns by the pond");
+  });
+
+  it("says reconnecting, calmly, while the server is away", () => {
+    const out = renderToString(
+      <Display display={display} scene={failing} stale={true} reconnecting={true} onScene={() => {}} />,
+    );
+    expect(out).toContain("reconnecting");
+    expect(out).not.toContain("not updated");
   });
 });

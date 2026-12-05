@@ -11,6 +11,8 @@ export interface DisplayProps {
   scene: Scene;
   /** Set when the last refresh failed: the board keeps showing what it had, marked stale. */
   stale: boolean;
+  /** Set while the server is away (restarting, say): the board keeps what it had, calmly. */
+  reconnecting?: boolean;
   onScene: (id: string) => void;
   /** Unlock with a PIN; resolves to an error message, or null when unlocked. */
   onUnlock?: (pin: string) => Promise<string | null>;
@@ -26,6 +28,7 @@ export function Display({
   display,
   scene,
   stale,
+  reconnecting,
   onScene,
   onUnlock,
   onLock,
@@ -44,7 +47,13 @@ export function Display({
           {display.safe_mode && (
             <SafeMode locked={display.locked} onUnlock={onUnlock} onLock={onLock} />
           )}
-          {stale && <span class="badge v-warning">not updated</span>}
+          {reconnecting ? (
+            <span class="badge" role="status">
+              reconnecting…
+            </span>
+          ) : (
+            stale && <span class="badge v-warning">not updated</span>
+          )}
           <span class="dd-scenes">
             {display.scenes.map((s) => (
               <button

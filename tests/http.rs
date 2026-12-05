@@ -255,3 +255,30 @@ async fn a_display_page_boots_the_renderer_under_a_strict_policy() {
     let (_, _, theme) = get_full(&app, "/theme.css").await;
     assert!(theme.contains("--dd-"), "the theme's tokens");
 }
+
+/// A screen tells a restart and an upgrade apart by two headers on every response: the version, and
+/// this process's start, the same on every request until the server restarts.
+#[tokio::test]
+async fn every_response_says_its_version_and_since_when_it_runs() {
+    let app = app();
+    let mut starts = vec![];
+    for uri in ["/readyz", "/healthz", "/api/v0/displays", "/no-such-page"] {
+        let res = app.clone().oneshot(request(uri)).await.unwrap();
+        let h = res.headers();
+        assert_eq!(
+            h.get("x-den-dash-version").unwrap().to_str().unwrap(),
+            env!("CARGO_PKG_VERSION"),
+            "{uri}"
+        );
+        starts.push(
+            h.get("x-den-dash-start")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_string(),
+        );
+    }
+    assert!(!starts[0].is_empty());
+    assert!(starts.iter().all(|s| *s == starts[0]), "{starts:?}");
+    assert_eq!(starts[0], web::start_id());
+}

@@ -235,6 +235,33 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::agents_web::routes())
         .merge(crate::push::routes())
         .with_state(state)
+        .layer(axum::middleware::map_response(server_headers))
+}
+
+/// This server process's start: a different value after every restart, so a screen can tell that
+/// the server went away and came back (and refresh everything), as the version tells it a new
+/// screen script ships (and reloads the page).
+pub fn start_id() -> &'static str {
+    static START: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    START.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        format!("{nanos:x}-{:x}", std::process::id())
+    })
+}
+
+/// Every response says which version answered and since when it has run (`start_id`).
+async fn server_headers(mut res: Response) -> Response {
+    let h = res.headers_mut();
+    h.insert(
+        "x-den-dash-version",
+        header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+    );
+    if let Ok(v) = header::HeaderValue::from_str(start_id()) {
+        h.insert("x-den-dash-start", v);
+    }
+    res
 }
 
 // --- health (D24: probes need no host allowlist and no setup) --------------------------------
