@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Changed
+
+- The first field results are recorded: 0.1.0-beta.5 on a Raspberry Pi 5 (Raspberry Pi OS trixie, 16 KiB pages), with
+  Home Assistant and iCal working, and the Immich 3.x and Music Assistant failures that 0.1.0-beta.6 fixes
+  (docs/integrations/README.md, docs/m0-proofs.md). Rows wait for the 0.1.0-beta.6 confirmation and the night scene
+  and chime check on a real panel.
+
 ## [0.1.0-beta.6] - 2026-12-05
 
 Chores ticked off from the wall, dinner and groceries on the day board, a dark night scene, a picture show that's never
