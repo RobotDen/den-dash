@@ -925,6 +925,17 @@ pub(crate) fn capability_data(
                 {
                     crate::today::shift_dates(&mut v, crate::today::days_since(&from, today));
                 }
+                // The sample household's photos have pictures the portal serves (samples.rs).
+                if cap == Capability::Photos
+                    && let Some(photos) = v.get_mut("photos").and_then(|p| p.as_array_mut())
+                {
+                    for p in photos {
+                        let id = p.get("id").and_then(|i| i.as_str()).unwrap_or_default();
+                        if crate::samples::sample_picture(&b.provider, id).is_some() {
+                            p["url"] = format!("/media/{}/{id}", b.id).into();
+                        }
+                    }
+                }
                 (v, provider::source_json(Some(b), None))
             }
             Err(e) => {

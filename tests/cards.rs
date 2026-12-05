@@ -530,3 +530,57 @@ fn a_picture_show_with_nothing_to_show_shows_the_time() {
         "No pictures yet."
     );
 }
+
+/// Every picture in a view, as (src, fit).
+fn pictures(v: &View) -> Vec<(String, String)> {
+    fn walk(v: &Value, out: &mut Vec<(String, String)>) {
+        match v {
+            Value::Object(m) => {
+                if m.get("type").and_then(Value::as_str) == Some("image") {
+                    out.push((
+                        m["src"].as_str().unwrap_or_default().to_string(),
+                        m["fit"].as_str().unwrap_or_default().to_string(),
+                    ));
+                }
+                m.values().for_each(|x| walk(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    walk(&serde_json::to_value(v).unwrap(), &mut out);
+    out
+}
+
+#[test]
+fn a_photo_shows_whole_unless_the_card_asks_for_cover() {
+    // A portrait (p2) and a panorama (p3), each alone in its album: the card shows the whole picture
+    // (contain), in a card and in a picture show, unless its settings ask for cover.
+    let mut photos = sample("photos");
+    for p in photos["photos"].as_array_mut().unwrap() {
+        let id = p["id"].as_str().unwrap().to_string();
+        p["url"] = json!(format!("/media/photos/{id}"));
+    }
+    let data = json!({ "photos": photos, "source": connected() });
+    for (album, id) in [("garden", "p2"), ("coast", "p3")] {
+        let src = format!("/media/photos/{id}");
+        for show in [
+            json!({ "album": album }),
+            json!({ "album": album, "show": "slideshow" }),
+        ] {
+            let v = render("photo", show.clone(), data.clone());
+            assert_eq!(
+                pictures(&v),
+                [(src.clone(), "contain".to_string())],
+                "{show}"
+            );
+        }
+        let v = render(
+            "photo",
+            json!({ "album": album, "fit": "cover" }),
+            data.clone(),
+        );
+        assert_eq!(pictures(&v), [(src.clone(), "cover".to_string())]);
+    }
+}

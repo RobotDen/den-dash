@@ -16,7 +16,7 @@ template ships in a pack, like a theme or a card. Two are built in:
 | Command center | For a lab's 1920x1080 wall screen, read-only: Kubernetes, Proxmox, the GPUs, the job queue, sensors, cameras and alerts; an incident scene with the runbook and the experiment log. From the [lab pack](lab.md). |
 
 Their picture show uses the photo card from the first-party card pack. Until that pack is installed, the card says it
-is not available. With no pictures to show (no photo source bound, or one without pictures, such as the sample's), the
+is not available. With no pictures to show (no photo source bound, or one without pictures), the
 picture show shows the time and the date instead of an empty screen, and **Settings** says so under Photos.
 
 **The night scene is dark.** From 21:00 to 06:00 the day board shows a low clock, what's next on the calendar and the
@@ -30,6 +30,14 @@ an install knows. When starting a display, **New display** offers both: the defa
 the default tasks binding's lists, with one whose name says "dinner" or "groceries" (or "meal", "shopping") chosen to
 start with. The calendar card then leaves the dinner calendar out, so dinners show once. Choose later, and the card
 says to choose one.
+
+**Pictures show whole.** A photo card and the picture show draw the whole picture, so a portrait on the wide
+1920x860 panel, or a panorama, is never cut down to a strip: where the picture doesn't fill its space, a plain dark
+backdrop shows, by day and at night (no blurred copy, which is heavy for a small board's GPU). The picture fills its
+card's space exactly, and its caption sits over the foot of it on a dark band. A card that would rather
+fill its space and crop takes `fit = "cover"` in its settings. **New display** offers a **Picture album**: every
+album to start with, or one, for the display's photo cards and its picture show. The sample household has three
+invented pictures (a landscape, a portrait and a panorama), so its picture show has something to show.
 
 **Countdowns.** The day board's countdown card says "14 days until the winter holidays" for each event in one
 calendar: make a calendar for them in your calendar app ("Countdowns", say), put birthdays, trips and holidays there,

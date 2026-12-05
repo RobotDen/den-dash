@@ -52,18 +52,27 @@ const MEASURE = `(() => {
   return { timeText: time ? time.textContent.trim() : null, timeClipped: time ? clipped(time) : null, nextClipped: next ? clipped(next) : null, clipped: cut, timePx: px(time), timeContrast: time ? ratio(time) : null, nextPx: px(next), nextContrast: next ? ratio(next) : null, nextText: next ? next.textContent.trim().slice(0, 30) : null, smallestPx: Math.min(...texts.map(px)), lowestContrast: low[0], lowestContrastText: low[1], inactiveContrast: lowInactive ? lowInactive[0] : null };
 })()`;
 const report = {};
+// Each photo card's picture: loaded, how it's fitted, its own size, the box it's drawn in and whether
+// that box is inside its card. With SHOT_WHOLE_PHOTO, every one must be loaded, fitted whole
+// (object-fit: contain), inside its card (a box larger than the card is cut by it) and not empty,
+// and its caption, if it has one, not hidden behind it.
+const photos = {};
+const PHOTOS = "JSON.stringify([...document.querySelectorAll('.card-photo img.v-image')].map((i) => ({ loaded: i.complete && i.naturalWidth > 0, fit: getComputedStyle(i).objectFit, natural: i.naturalWidth + 'x' + i.naturalHeight, box: Math.round(i.getBoundingClientRect().width) + 'x' + Math.round(i.getBoundingClientRect().height), caption: (() => { const c = i.parentElement && i.parentElement.querySelector('.v-image ~ .v-caption'); if (!c) return null; const r = c.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { text: c.textContent.trim().slice(0, 30), box: Math.round(r.width) + 'x' + Math.round(r.height), onTop: top === c || c.contains(top), display: getComputedStyle(c).display }; })(), inCard: (() => { const r = i.getBoundingClientRect(), c = i.closest('.card').getBoundingClientRect(); return r.top >= c.top - 1 && r.bottom <= c.bottom + 1 && r.left >= c.left - 1 && r.right <= c.right + 1; })() })))";
 const glance = {};
 for (const scene of scenes) {
   await s("Page.navigate", { url: base + "/d/" + display + "?scene=" + scene });
   await new Promise((r) => setTimeout(r, 5000));
   const m = await s("Runtime.evaluate", { returnByValue: true, expression: "JSON.stringify({scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight, viewWidth: innerWidth, viewHeight: innerHeight, over: [...document.querySelectorAll('.card, [class*=card]')].filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).length, small: [...document.querySelectorAll('button, a, [role=button], input, select, textarea')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.width < 48 || r.height < 48); }).map(e => { const r = e.getBoundingClientRect(); return e.tagName.toLowerCase() + ' \"' + (e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 30) + '\" ' + Math.round(r.width) + 'x' + Math.round(r.height); })})" });
   report[scene] = JSON.parse(m.result.result.value);
+  const ph = await s("Runtime.evaluate", { returnByValue: true, expression: PHOTOS });
+  photos[scene] = JSON.parse(ph.result.result.value);
   const g = await s("Runtime.evaluate", { returnByValue: true, expression: MEASURE });
   glance[scene] = g.result.result.value;
   const shot = await s("Page.captureScreenshot", { format: "png" });
   writeFileSync(outdir + "/" + display + "-" + scene + ".png", Buffer.from(shot.result.data, "base64"));
 }
 console.log(JSON.stringify(report));
+console.log("photos " + JSON.stringify(photos));
 console.log("glance " + JSON.stringify(glance));
 // SHOT_GLANCE: a board read from about 3 m (docs/displays.md, "Read from across the room"): the time at
 // least 100 px and the next event at least 36 px, both at least 7:1 against their card, and every
@@ -91,4 +100,15 @@ const bad = Object.entries(report).filter(([, r]) => r.scrollWidth > r.viewWidth
 if (bad.length) {
   console.error("does not fit: " + JSON.stringify(Object.fromEntries(bad)));
   process.exitCode = 1;
+}
+
+if (process.env.SHOT_WHOLE_PHOTO) {
+  const cut = Object.entries(photos).flatMap(([scene, list]) =>
+    list.filter((p) => !p.loaded || p.fit !== "contain" || !p.inCard || p.box.split("x").some((n) => Number(n) < 10) || (p.caption && !p.caption.onTop)).map((p) => scene + ": " + JSON.stringify(p)),
+  );
+  const none = Object.entries(photos).filter(([, list]) => list.length === 0).map(([scene]) => scene);
+  if (cut.length || none.length) {
+    console.error("a photo isn't shown whole: " + JSON.stringify({ cut, none }));
+    process.exitCode = 1;
+  }
 }

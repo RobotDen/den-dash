@@ -505,7 +505,10 @@ fn photos_to_show(reg: &Registry, photos: &[&Binding]) -> bool {
         return true;
     }
     match crate::capability::provider::read(reg, b) {
-        Ok(crate::capability::model::Data::Photos(p)) => p.photos.iter().any(|p| p.url.is_some()),
+        // The sample household's pictures are built in (samples.rs).
+        Ok(crate::capability::model::Data::Photos(p)) => p.photos.iter().any(|p| {
+            p.url.is_some() || crate::samples::sample_picture(&b.provider, &p.id).is_some()
+        }),
         _ => false,
     }
 }

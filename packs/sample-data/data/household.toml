@@ -78,10 +78,12 @@ events = [
 albums = [
   { id = "summer", name = "Summer" },
   { id = "garden", name = "Garden" },
+  { id = "coast", name = "Coast" },
 ]
 photos = [
   { id = "p1", album = "summer", caption = "The sandcastle", taken_at = "2026-07-14T11:20:00Z", width = 1600, height = 1200 },
   { id = "p2", album = "garden", caption = "First tomatoes", taken_at = "2026-08-02T09:05:00Z", width = 1200, height = 1600 },
+  { id = "p3", album = "coast", caption = "The bay at dusk", taken_at = "2026-09-20T18:40:00Z", width = 2400, height = 800 },
 ]
 
 [media_player]

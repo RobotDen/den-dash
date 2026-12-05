@@ -10,8 +10,8 @@ checks all three.
 ## [0.1.0-beta.8] - 2026-12-05
 
 The fixes from the first 0.1.0-beta.7 field run: a screen that recovers by itself after the server restarts or is
-upgraded, a binding that says where it is stuck instead of waiting for good, Immich pictures that can't be fetched
-skipped, and an older Immich that shows its albums again.
+upgraded, a picture show that shows the whole photo, a binding that says where it is stuck instead of waiting for good,
+Immich pictures that can't be fetched skipped, and an older Immich that shows its albums again.
 
 **Upgrading from 0.1.0-beta.7.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
 `den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.8` and the same `--listen` (it
@@ -23,9 +23,20 @@ restarts the service), or move to the `0.1.0-beta.8` image or chart. The databas
 - **A binding that waits says why** after a minute, under the binding on **Settings**, and the log names it. For Music
   Assistant as a Home Assistant add-on, check its port and the add-on's Network settings
   ([Music Assistant](docs/integrations/music-assistant.md)).
+- **Photos are no longer cropped:** the picture show and the photo card show the whole picture on a dark backdrop. A
+  card that should crop as before takes `fit = "cover"` in its settings.
+
+### Added
+
+- **New display** offers a **Picture album** for the display's photo cards and picture show (every album to start
+  with). The sample household has three invented pictures (a landscape, a portrait and a panorama), served at `/media`
+  like any photo source's, so its picture show has something to show ([displays](docs/displays.md)).
 
 ### Changed
 
+- The picture show and the photo card show the whole picture, on a plain dark backdrop where it doesn't fill the
+  space, rather than cropping it to fill: a portrait on the 1920x860 panel was cut down to a strip of its middle. A
+  card that would rather crop takes `fit = "cover"` in its settings.
 - The 0.1.0-beta.7 field results are recorded, from the same Raspberry Pi 5: Immich 3.4.2 shows real photos again,
   Home Assistant and iCal work, and Music Assistant asks for its token as designed. One open issue: after the service
   restarts, a screen can keep an old picture show error until its browser is restarted (docs/integrations/README.md,
