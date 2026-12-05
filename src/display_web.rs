@@ -692,6 +692,9 @@ struct NewDisplayForm {
     /// The calendar a countdown card counts down to (empty: choose later).
     #[serde(default)]
     countdown_calendar: String,
+    /// The clocks' hour cycle, "24h" or "12h" (empty: as the template has it).
+    #[serde(default)]
+    hour_cycle: String,
 }
 
 /// The calendars and tasks lists the default bindings give now, as (id, name), for the new display
@@ -796,6 +799,11 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
         &["grocer", "shopping"],
     ));
     out.push_str(
+        "<p><label>Clock <select name=\"hour_cycle\"><option value=\"\">As the template has it</option>\
+         <option value=\"24h\">24-hour (14:05)</option><option value=\"12h\">12-hour (2:05 PM)</option>\
+         </select></label></p>",
+    );
+    out.push_str(
         "<p class=\"muted\">The dinner card shows that calendar, and the calendar card leaves it out. \
          The countdown card counts down to each event in its calendar. Without a choice, the card says \
          to choose one.</p></fieldset>",
@@ -805,7 +813,13 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
 
 /// Give a new display's dinner and groceries cards the calendar and list chosen for them, and
 /// leave the dinner calendar out of its calendar cards. A card that already names one keeps it.
-fn apply_choices(d: &mut crate::fixture::Display, dinner: &str, groceries: &str, countdown: &str) {
+fn apply_choices(
+    d: &mut crate::fixture::Display,
+    dinner: &str,
+    groceries: &str,
+    countdown: &str,
+    hour_cycle: &str,
+) {
     let ok = |s: &str| !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control);
     // The dinner calendar shows once: on the dinner card, not on any of the display's calendar
     // cards (the night scene's "next" too).
@@ -843,6 +857,10 @@ fn apply_choices(d: &mut crate::fixture::Display, dinner: &str, groceries: &str,
                 }
                 "countdown" if ok(countdown) && !s.contains_key("calendar") => {
                     s.insert("calendar".into(), countdown.into());
+                }
+                // The household's own way of telling the time, whatever the template has.
+                "clock" if matches!(hour_cycle, "24h" | "12h") => {
+                    s.insert("hour_cycle".into(), hour_cycle.into());
                 }
                 _ => {}
             }
@@ -905,6 +923,7 @@ async fn new_display(
         form.dinner_calendar.trim(),
         form.groceries_list.trim(),
         form.countdown_calendar.trim(),
+        form.hour_cycle.trim(),
     );
     match st.store.create_display(&display, "admin") {
         Ok(()) => {}

@@ -22,10 +22,12 @@ checks all three.
 
 ### Changed
 
-- The day board reads from across the kitchen. The time is as large as its card allows, and the next event (the
-  calendar's first) is larger than the rest and free to wrap. The night scene's text is lighter, at least 7:1 against
-  its dark cards, which stay dark. CI checks the board at 1920x860, by day, at night and with nothing connected: the
-  time at least 100 px, the next event at least 36 px, both at least 7:1, and every text at least 4.5:1
+- On the day board, the time and the next event are legible from about 3 m with good eyesight. The time is as large
+  as its card allows (a 12-hour time has its AM/PM beside the digits, smaller), and the next event (the calendar's
+  first) is larger than the rest and free to wrap. **New display** offers a **Clock** choice, 24-hour or 12-hour, and
+  the `time` formatter takes `"12h-short"` and `"ampm"`. The night scene's text is lighter, at least 7:1 against
+  its dark cards, which stay dark. CI checks the board at 1920x860, by day, at night, with a 12-hour clock and with nothing
+  connected: nothing cut off, the time at least 100 px, the next event at least 36 px, both at least 7:1, and every text at least 4.5:1
   ([displays](docs/displays.md), "Read from across the room"). And the calendar card ignores a `skip_calendars` that
   isn't a list, rather than hiding every event.
 - Coins an undo on the wall withdrew no longer just vanish: for a day, the Balances card says "N withdrawn (undone

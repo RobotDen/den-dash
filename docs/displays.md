@@ -41,10 +41,12 @@ as you count down. The sample household counts down to the winter holidays and a
 ![The day board at 1920x860, from the sample household](images/day-board-1920x860.png)
 
 **Read from across the room.** A day board is read from about 3 m, at a glance, so the template sizes what matters
-most for that: the time as large as its card allows (by height, and by width so a 12-hour time still fits), and the
-next event (the calendar card's first) larger than the rest and free to wrap. CI draws the day board at 1920x860, by
-day, at night and with nothing connected, and fails it if the time is under 100 px, the next event under 36 px, either
-under 7:1 contrast against its card, or any text under 4.5:1. On a panel of about 0.19 mm per pixel that is digits about
+most for that: the time as large as its card allows (by height and by width; a 12-hour time has its AM/PM beside the
+digits, smaller), and the next event (the calendar card's first) larger than the rest and free to wrap. **New display**
+offers a **Clock** choice, 24-hour or 12-hour, for every clock on the display. CI draws the day board at 1920x860, by
+day, at night, with a 12-hour clock at 12:45 and with nothing connected, and fails it if the time or the next event is
+cut off, the time is under 100 px, the next event under 36 px, either under 7:1 contrast against its card (counting
+opacity), or any text under 4.5:1. On a panel of about 0.19 mm per pixel that is digits about
 14 mm tall and capitals about 5 mm, a little above what a 20/20 eye resolves at 3 m (4.4 mm). The night scene's
 palette meets the same contrast while staying dark. If your panel is smaller per pixel or further away, check it
 there and record what you find ([below](#record-your-result-on-a-real-panel)).

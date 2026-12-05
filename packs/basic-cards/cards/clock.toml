@@ -1,8 +1,14 @@
 # The time now, and the date if the card's settings ask for it.
 # settings: hour_cycle = "24h" (default) or "12h"; show_date = true or false.
+# A 12-hour time has its AM/PM beside the digits, smaller, so the digits can be as large as a 24-hour
+# time's and still fit the card.
 [view]
 type = "stack"
 children = [
-  { type = "text", style = "display", text = "{{ now | time settings.hour_cycle }}" },
+  { type = "text", style = "display", when = "!has(settings.hour_cycle) || settings.hour_cycle != \"12h\"", text = "{{ now | time settings.hour_cycle }}" },
+  { type = "stack", direction = "row", when = "has(settings.hour_cycle) && settings.hour_cycle == \"12h\"", children = [
+    { type = "text", style = "display", text = "{{ now | time \"12h-short\" }}" },
+    { type = "text", style = "title", text = "{{ now | time \"ampm\" }}" },
+  ] },
   { type = "text", style = "caption", when = "settings.show_date", text = "{{ now | date }}" },
 ]

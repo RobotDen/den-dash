@@ -112,8 +112,9 @@ html.dd-app .card {
 }
 
 /* Read from across the kitchen (about 3 m): the time as large as its card allows by height and by
- * width (a 12-hour time still fits), and the next event, the calendar's first, larger than the rest
- * and free to wrap. CI measures both on the day board (display-shots.mjs, SHOT_GLANCE). */
+ * width (a 12-hour time's AM/PM sits beside its digits, smaller: see the clock card), and the next
+ * event, the calendar's first, larger than the rest and free to wrap. CI measures both on the day
+ * board, with a 24-hour and a 12-hour clock (display-shots.mjs, SHOT_GLANCE). */
 html.dd-app .card-clock .v-display {
   font-size: clamp(1.5rem, min(52cqmin, 25cqw), 16rem);
 }
