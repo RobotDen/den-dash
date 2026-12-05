@@ -17,6 +17,19 @@ checks all three.
   (docs/integrations/README.md), and the night scene, the chime and the picture show (docs/displays.md).
 - docs/assistant.md: an install started from a sample, not any new install, binds the sample assistant.
 
+## [0.1.0-beta.4] - 2026-12-05
+
+The rest of milestone 2: an assistant on the displays (a chat card, with Hermes or any OpenAI-compatible chat server
+as the first assistant), a notice on adults-only displays of what agents have proposed, the lab pack with its
+command center, and more clean-up when a person is removed or changes role.
+
+**Upgrading from 0.1.0-beta.3.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.4` and the same `--listen`
+(it restarts the service), or move to the `0.1.0-beta.4` image or chart. The database schema is unchanged (version 8).
+Nothing new is switched on by an upgrade: the assistant has no binding until an admin adds one under **Assistant**
+on **Settings** (no key is needed to try it; a fresh install's sample assistant answers with a fixed reply), and no
+display shows a chat card until one is placed in a scene.
+
 ### Added
 
 - The assistant on the displays (docs/assistant.md):
