@@ -16,9 +16,10 @@ do, and a getting-started page takes a new person from the install command to a 
 `den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.5` and the same `--listen` (it
 restarts the service), or move to the `0.1.0-beta.5` image or chart. The database schema is unchanged (version 8).
 **Every read under `/api/v0/` now needs a caller:** the signed-in admin, a paired screen, or an agent with its token
-([who may read it](docs/api.md)). A script or dashboard that read the API anonymously gets `401` now: issue it a token
-on **Settings → Intents → Agents and robots** and send it as `Authorization: Bearer ...`. Displays and the settings
-pages work as before.
+([who may read it](docs/api.md)). A script that read the API anonymously gets `401` now. An agent token
+(**Settings → Intents → Agents and robots**, sent as `Authorization: Bearer ...`) reads itself and the person it acts for,
+the places, the packs, capabilities and intents, but no display, binding or the ledger.
+Displays and the settings pages work as before.
 
 ### Added
 
@@ -43,7 +44,6 @@ pages work as before.
 
 - CI's display screenshots (the day board and the lab's command center) fail when a button, link or form field is under
   48 px either way, and name each one; before, they only counted them.
-
 - The day board's chores show who does each by name, not by id, and the board has the household's coins
   (`ledger/balances`) under the calendar.
 - docs/m0-proofs.md: running on a Raspberry Pi (1c) is proved, by the first one-command install on a Raspberry Pi 5
