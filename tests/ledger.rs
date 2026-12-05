@@ -27,6 +27,21 @@ impl Executor for Done {
     }
 }
 
+/// A tasks provider that can't be reached: every request fails.
+struct Unreachable;
+
+impl Executor for Unreachable {
+    fn execute(
+        &self,
+        _: &Registry,
+        _: Option<&Binding>,
+        _: &Intent,
+        _: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        Err("the to-do service didn't answer".into())
+    }
+}
+
 fn household() -> (Store, Registry, Integrations) {
     let store = Store::open_in_memory().unwrap();
     store
@@ -173,11 +188,11 @@ fn a_chore_done_proposes_coins_and_an_adult_approves_them() {
 #[test]
 fn only_what_was_done_earns_and_the_ledger_never_feeds_itself() {
     let (store, reg, ints) = household();
-    // The sample data takes no actions: the completion fails, and a failure earns nothing.
+    // A completion that fails earns nothing.
     let out = intent::request(
         &store,
         &reg,
-        &intent::Providers::default(),
+        &Unreachable,
         Request {
             actor: &Actor::Person("juniper".into()),
             intent: "tasks.complete_item",

@@ -300,3 +300,52 @@ async fn a_guest_display_cant_tick_a_childs_chore_even_when_guests_may() {
     assert!(r.body.contains("doesn't act on this display"), "{}", r.body);
     assert!(rec.0.lock().unwrap().is_empty());
 }
+
+/// On a sample install (the sample data pack's binding, the real executor), "Done" works too: the
+/// sample's chores are ticked off in memory, so the demo works, until a restart.
+#[tokio::test]
+async fn on_a_sample_install_done_ticks_the_chore_off_in_memory() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let st = AppState::new(store, None);
+    let app = web::router(st.clone());
+    let device = pair(&app).await;
+    unlock(&app, &device).await;
+
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let tick = tick_feed_the_cat(&buttons(&app, &device).await);
+    let r = screen_json(&app, uri, &device, tick.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // Done: it leaves the card, and only Pip's chore has its button.
+    let left = buttons(&app, &device).await;
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0]["params"]["item"], "c2");
+    // Its coins wait for an adult, as for a real to-do list.
+    let reg = st.registry().unwrap();
+    assert_eq!(
+        den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap(),
+        1
+    );
+    // Only an item that is on the sample's list.
+    let mut nope = tick.clone();
+    nope["params"]["item"] = json!("c99");
+    let r = screen_json(&app, uri, &device, nope).await;
+    assert_eq!(r.status, StatusCode::BAD_GATEWAY, "{}", r.body);
+    assert!(r.body.contains("no such item"), "{}", r.body);
+
+    // Another install (a restart) starts from the sample as shipped.
+    let other = Store::open_in_memory().unwrap();
+    other
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&other, "test").unwrap();
+    other.add_admin_session(ADMIN, 3600).unwrap();
+    let app2 = web::router(AppState::new(other, None));
+    let device2 = pair(&app2).await;
+    assert_eq!(buttons(&app2, &device2).await.len(), 2);
+}

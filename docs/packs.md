@@ -128,8 +128,10 @@ display may do:
 - the server-drawn page never shows buttons. In the browser, a button shows but can't be pressed until the screen
   is unlocked, and never in the admin's preview (only a paired screen acts as the display).
 
-The to-do card's **Done** is one: `tasks.complete_item` on the item's list. Its own rule: a display ticks off only
-the chores of people whose role may act there, so a guests' screen can't tick off a child's chore.
+The to-do card's **Done** is one: `tasks.complete_item` on the item's list. Its own rule: a chore assigned to one
+of the household's people is ticked off only where that person's role may act, so a guests' screen can't tick off a
+child's chore. A chore with no assignee, or an assignee who isn't one of the household's people, follows the
+display's grants alone.
 
 Charts arrive with the integrations that need them.
 
