@@ -22,16 +22,67 @@ await s("Network.setCookie", { name: process.env.SHOT_COOKIE || "dd_admin", valu
 // The screen's size: SHOT_WIDTH x SHOT_HEIGHT, 1920x860 (the day board's panel) if unset.
 const width = Number(process.env.SHOT_WIDTH || 1920), height = Number(process.env.SHOT_HEIGHT || 860);
 await s("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+
+// What a person 3 m away needs: the time and the next event large, and every text clear of its
+// background. Each scene reports the time's and the next event's font size (px), the smallest text,
+// and the lowest contrast ratio of any text (WCAG), with the time's and next event's own.
+const MEASURE = `(() => {
+  // rgb()/rgba() as [r, g, b, a]; anything else (color(), oklch()) as null, which counts as a failure.
+  const rgba = (c) => { if (!/^rgba?\\(/.test(c)) return null; const m = c.match(/[\\d.]+/g); return m && m.length >= 3 ? [+m[0], +m[1], +m[2], m.length > 3 ? +m[3] : 1] : null; };
+  const lum = ([r, g, b]) => { const [R, G, B] = [r, g, b].map((v) => { v = v / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * R + 0.7152 * G + 0.0722 * B; };
+  // The element's own opacity and every ancestor's, which fade its text into what is behind it.
+  const opacity = (e) => { let o = 1; for (let n = e; n; n = n.parentElement) o *= parseFloat(getComputedStyle(n).opacity); return o; };
+  const bgOf = (e) => { for (let n = e; n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; const a = c.match(/[\\d.]+/g); if (a && (a.length < 4 || +a[3] > 0.5)) return c; } return 'rgb(255,255,255)'; };
+  const ratio = (e) => { const fg = rgba(getComputedStyle(e).color), bg = rgba(bgOf(e)); if (!fg || !bg) return 0; const a = fg[3] * opacity(e); const mixed = [0, 1, 2].map((i) => a * fg[i] + (1 - a) * bg[i]); const f = lum(mixed), b = lum(bg); const [hi, lo] = f > b ? [f, b] : [b, f]; return Math.round(((hi + 0.05) / (lo + 0.05)) * 10) / 10; };
+  // Text cut off inside its own box (an ellipsis), which no card overflow shows.
+  const clipped = (e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible';
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const texts = [...document.querySelectorAll('.card *')].filter((e) => shown(e) && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()));
+  const px = (e) => e ? parseFloat(getComputedStyle(e).fontSize) : null;
+  const time = document.querySelector('.card-clock .v-display');
+  const cut = texts.filter((e) => e.classList.contains('v-text') && clipped(e)).map((e) => (e.textContent || '').trim().slice(0, 30));
+  const firstItem = document.querySelector('.card-agenda li');
+  const next = firstItem ? [...firstItem.querySelectorAll('.v-text')].filter((e) => !e.classList.contains('v-caption')).pop() : null;
+  // A control that can't be pressed (a locked screen's Done) is faded on purpose; like WCAG 1.4.3, the floor is for
+  // what can be read and used, so it is reported apart.
+  const inactive = (e) => !!e.closest('[disabled], [aria-disabled="true"]');
+  const rated = texts.map((e) => [ratio(e), (e.textContent || '').trim().slice(0, 24), inactive(e)]).sort((a, b) => a[0] - b[0]);
+  const low = rated.find((r) => !r[2]) || [21, ''];
+  const lowInactive = rated.find((r) => r[2]);
+  return { timeText: time ? time.textContent.trim() : null, timeClipped: time ? clipped(time) : null, nextClipped: next ? clipped(next) : null, clipped: cut, timePx: px(time), timeContrast: time ? ratio(time) : null, nextPx: px(next), nextContrast: next ? ratio(next) : null, nextText: next ? next.textContent.trim().slice(0, 30) : null, smallestPx: Math.min(...texts.map(px)), lowestContrast: low[0], lowestContrastText: low[1], inactiveContrast: lowInactive ? lowInactive[0] : null };
+})()`;
 const report = {};
+const glance = {};
 for (const scene of scenes) {
   await s("Page.navigate", { url: base + "/d/" + display + "?scene=" + scene });
   await new Promise((r) => setTimeout(r, 5000));
   const m = await s("Runtime.evaluate", { returnByValue: true, expression: "JSON.stringify({scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight, viewWidth: innerWidth, viewHeight: innerHeight, over: [...document.querySelectorAll('.card, [class*=card]')].filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).length, small: [...document.querySelectorAll('button, a, [role=button], input, select, textarea')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.width < 48 || r.height < 48); }).map(e => { const r = e.getBoundingClientRect(); return e.tagName.toLowerCase() + ' \"' + (e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 30) + '\" ' + Math.round(r.width) + 'x' + Math.round(r.height); })})" });
   report[scene] = JSON.parse(m.result.result.value);
+  const g = await s("Runtime.evaluate", { returnByValue: true, expression: MEASURE });
+  glance[scene] = g.result.result.value;
   const shot = await s("Page.captureScreenshot", { format: "png" });
   writeFileSync(outdir + "/" + display + "-" + scene + ".png", Buffer.from(shot.result.data, "base64"));
 }
 console.log(JSON.stringify(report));
+console.log("glance " + JSON.stringify(glance));
+// SHOT_GLANCE: a board read from about 3 m (docs/displays.md, "Read from across the room"): the time at
+// least 100 px and the next event at least 36 px, both at least 7:1 against their card, and every
+// text at least 4.5:1, by day and at night.
+if (process.env.SHOT_GLANCE) {
+  const short = Object.entries(glance).flatMap(([scene, g]) => [
+    g.timeClipped && `${scene}: the time "${g.timeText}" is cut off`,
+    g.nextClipped && `${scene}: the next event "${g.nextText}" is cut off`,
+    g.timePx != null && g.timePx < 100 && `${scene}: the time is ${g.timePx}px, under 100`,
+    g.timeContrast != null && g.timeContrast < 7 && `${scene}: the time's contrast is ${g.timeContrast}:1, under 7:1`,
+    g.nextPx != null && g.nextPx < 36 && `${scene}: the next event is ${g.nextPx}px, under 36`,
+    g.nextContrast != null && g.nextContrast < 7 && `${scene}: the next event's contrast is ${g.nextContrast}:1, under 7:1`,
+    g.lowestContrast < 4.5 && `${scene}: "${g.lowestContrastText}" has contrast ${g.lowestContrast}:1, under 4.5:1`,
+  ]).filter(Boolean);
+  if (short.length) {
+    console.error("not readable from across the room: " + short.join("; "));
+    process.exitCode = 1;
+  }
+}
 ws.close();
 // The board must fit its screen: nothing to scroll, no card whose content is cut off, and every
 // touch target (a button, link or form field) at least 48 px each way, the size a finger needs
