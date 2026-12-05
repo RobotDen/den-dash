@@ -33,8 +33,8 @@ The check passes only when the request's `Origin` (or `Referer`) names the same 
 `src/settings.rs`). `X-Forwarded-Host` isn't read. A proxy that sends its own upstream address as `Host` makes every
 change fail with **cross-site request refused**.
 
-A client that sends no `Origin` isn't affected. That covers an agent on `/mcp` and a service calling
-`/api/v0/intents` with its token: neither is a browser, and each is checked by its token.
+A client that sends no `Origin`, such as an agent calling `/mcp` with its token, isn't affected: it isn't a browser,
+and its token is checked instead.
 
 ## 3. Say it was HTTPS
 
