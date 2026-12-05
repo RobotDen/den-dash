@@ -7,6 +7,25 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.8] - 2026-12-05
+
+The fixes from the first 0.1.0-beta.7 field run: a screen that recovers by itself after the server restarts or is
+upgraded, a picture show that shows the whole photo, a binding that says where it is stuck instead of waiting for good,
+Immich pictures that can't be fetched skipped, and an older Immich that shows its albums again.
+
+**Upgrading from 0.1.0-beta.7.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.8` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.8` image or chart. The database schema is unchanged (version 8).
+
+- **Restart each screen's browser once after this upgrade** (or reboot the kiosk). A screen still runs the 0.1.0-beta.7
+  page until it reloads, and that page can't recover by itself. From 0.1.0-beta.8 on, a screen recovers and reloads
+  by itself after a restart or an upgrade ([kiosk](docs/kiosk.md)).
+- **A binding that waits says why** after a minute, under the binding on **Settings**, and the log names it. For Music
+  Assistant as a Home Assistant add-on, check its port and the add-on's Network settings
+  ([Music Assistant](docs/integrations/music-assistant.md)).
+- **Photos are no longer cropped:** the picture show and the photo card show the whole picture on a dark backdrop. A
+  card that should crop as before takes `fit = "cover"` in its settings.
+
 ### Added
 
 - **New display** offers a **Picture album** for the display's photo cards and picture show (every album to start
