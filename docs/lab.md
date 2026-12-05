@@ -57,5 +57,6 @@ display**
 The sample lab's shelf screen is this command center, and its data is invented
 (`packs/sample-data/data/lab.toml`): four machines in Kubernetes and Proxmox, four GPUs (one gone missing),
 a job queue with a failed job, shelf and bench sensors, a runbook, an experiment log and three cameras without
-pictures. CI draws both scenes at 1920x1080 from it, fails if anything scrolls or is cut off, and keeps the
+pictures. CI draws both scenes at 1920x1080 from it, fails if anything scrolls or is cut off or a touch target is under
+48 px, and keeps the
 screenshots.

@@ -138,14 +138,38 @@ CI runs it on every pull request against the release build with a stand-in brows
 | not yet measured | Raspberry Pi 4, 2 GB | | | | |
 | not yet measured | Raspberry Pi 5, 2 GB | | | | |
 
+**Filling a row** from `measure-memory.py`'s output. It prints one line, like this (invented numbers):
+
+```
+Den Dash 21.3 MiB PSS (limit 64); browser 402.7 MiB PSS over 9 processes; system 788.0 MiB used, 1121.4 MiB available (minimum 512): PASS. Written to den-dash-memory-20261205-081500.json.
+```
+
+| Column | From |
+|---|---|
+| Date | `measured_at` in the JSON file, the date only |
+| Device | `versions.device_model` (for example "Raspberry Pi 5 Model B Rev 1.0") and the board's memory |
+| Den Dash | "Den Dash 21.3 MiB PSS", and `versions.den_dash` |
+| Browser (all processes) | "browser 402.7 MiB PSS over 9 processes", and `versions.browser` |
+| System used / available | "788.0 MiB used, 1121.4 MiB available" |
+| Pass | PASS or FAIL, as printed |
+
+Add `versions.os` and `versions.kernel` after the device if the row has room. Leave the JSON file out of the
+repository: it holds nothing that names the device, but the table is the record.
+
 **Proposed for D25:** Den Dash idle PSS under 64 MiB on a Pi, and at least 512 MiB available on a 2 GB Pi with the
 kiosk browser showing the day board, by the method above. The rows above are filled when it has been measured on the
 devices; until then this is a proposal.
 
 **A proxy, until then.** CI's `memory-arm64` job runs the release build on an Arm runner with the sample household,
 opens the day board once and samples the server's RSS for two minutes (`.github/scripts/idle_memory.py`). It has no
-browser and is not a Pi; it shows what the server holds and whether a change moved it. Its number is in the job's
-summary.
+browser and is not a Pi; it shows what the server holds and whether a change moved it. Each run puts its number in the
+job's summary and in an artifact, `idle-memory-arm64` (both files, kept 90 days), on the
+[`rust` workflow's runs](https://github.com/RobotDen/den-dash/actions/workflows/rust.yml?query=branch%3Amain). Its
+values are recorded here when they move:
+
+| Date | Commit | Server idle RSS, 120 s (`idle_memory.py`) | Server PSS, short settle (`measure-memory.py`) |
+|---|---|---|---|
+| 2026-12-05 | `372ea01` (after the assistant, #62) | 16.6 MiB | 14.9 MiB |
 
 ### Home Assistant in a busy home
 

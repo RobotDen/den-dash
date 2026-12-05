@@ -7,6 +7,29 @@ checks all three.
 
 ## [Unreleased]
 
+### Changed
+
+- docs/m0-proofs.md: running on a Raspberry Pi (1c) is proved, by the first one-command install on a Raspberry Pi 5
+  on 2026-12-04, with what wasn't recorded that day and a table for the next runs.
+- docs/operations.md says how to fill a Pi memory row from `measure-memory.py`'s output, and records CI's Arm proxy
+  numbers. CI keeps them as an `idle-memory-arm64` artifact for 90 days, as well as in the job summary.
+- "Record your result" sections for the checks only a real panel can make: binding the four services
+  (docs/integrations/README.md), and the night scene, the chime and the picture show (docs/displays.md).
+- docs/assistant.md: an install started from a sample, not any new install, binds the sample assistant.
+
+## [0.1.0-beta.4] - 2026-12-05
+
+The rest of milestone 2: an assistant on the displays (a chat card, with Hermes or any OpenAI-compatible chat server
+as the first assistant), a notice on adults-only displays of what agents have proposed, the lab pack with its
+command center, and more clean-up when a person is removed or changes role.
+
+**Upgrading from 0.1.0-beta.3.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.4` and the same `--listen`
+(it restarts the service), or move to the `0.1.0-beta.4` image or chart. The database schema is unchanged (version 8).
+Nothing new is switched on by an upgrade: the assistant has no binding until an admin adds one under **Assistant**
+on **Settings** (no key is needed to try it; a fresh install's sample assistant answers with a fixed reply), and no
+display shows a chat card until one is placed in a scene.
+
 ### Added
 
 - The assistant on the displays (docs/assistant.md):
@@ -39,6 +62,11 @@ checks all three.
 
 - A ledger posting still waiting for an adult expires when the person it is for is removed, and changing someone's
   role to or from service actor revokes the agent tokens that no longer fit (theirs, or the ones acting for them).
+
+### Changed
+
+- CI's display screenshots (the day board and the lab's command center) fail when a button, link or form field is under
+  48 px either way, and name each one; before, they only counted them.
 
 ## [0.1.0-beta.3] - 2026-12-05
 
