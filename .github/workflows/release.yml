@@ -317,9 +317,9 @@ jobs:
   # writes it, on amd64 and arm64: bound on the settings page to a fake feed on the runner, and its
   # data must reach a display's card. Also prints which of the unit's directives, if any, stops an
   # executable mapping of a file in the service's StateDirectory (.github/scripts/systemd-components.sh).
-  # Three times per architecture: on the runner's own systemd (Ubuntu 24.04); in Debian trixie's, a
-  # container with systemd as its init, as on a Raspberry Pi OS install; and on the runner's systemd
-  # with a noexec state directory.
+  # Four times per architecture: on the runner's own systemd (Ubuntu 24.04); in Debian trixie's, a
+  # container with systemd as its init, as on a Raspberry Pi OS install; on the runner's systemd with
+  # a noexec state directory; and the published 0.1.0-beta.4 there with the operator's workaround.
   components-systemd:
     name: components on the systemd install (${{ matrix.arch }}, ${{ matrix.system }})
     needs: build
@@ -327,7 +327,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        system: [ubuntu-24.04, debian-trixie, noexec-state]
+        system: [ubuntu-24.04, debian-trixie, noexec-state, noexec-state-beta4-workaround]
         include:
           - arch: amd64
             runner: ubuntu-24.04
@@ -353,6 +353,11 @@ jobs:
       - name: On the runner's systemd, with a noexec state directory
         if: matrix.system == 'noexec-state'
         run: NOEXEC_STATE=1 bash .github/scripts/systemd-components.sh rel
+      # The operator's workaround, on the release such an install runs today (0.1.0-beta.4, which
+      # maps the compiled file): with the drop-in, its components load from the noexec state directory.
+      - name: The published 0.1.0-beta.4 with the ExecPaths workaround, on a noexec state directory
+        if: matrix.system == 'noexec-state-beta4-workaround'
+        run: NOEXEC_STATE=1 VERSION=v0.1.0-beta.4 WORKAROUND=1 bash .github/scripts/systemd-components.sh rel
       - name: In Debian trixie's systemd
         if: matrix.system == 'debian-trixie'
         run: |

@@ -19,6 +19,11 @@
 set -euo pipefail
 REL=$1
 NOEXEC_STATE=${NOEXEC_STATE:-0}
+# With VERSION=vX.Y.Z, that published release is installed instead of RELEASE_DIR's build; with
+# WORKAROUND=1, the operator's workaround for a noexec state directory is applied after installing:
+# a drop-in that lets the state directory be mapped executable (docs/install.md).
+VERSION=${VERSION:-}
+WORKAROUND=${WORKAROUND:-0}
 BASE=http://127.0.0.1:8080
 ORIGIN=(-H "Origin: $BASE")
 
@@ -33,8 +38,18 @@ if [ "$NOEXEC_STATE" = 1 ]; then
 fi
 
 echo "::group::install"
-(cd "$REL" && sha256sum den-dash-*.tar.gz > SHA256SUMS)
-sudo sh packaging/install.sh --base-url "file://$PWD/$REL"
+if [ -n "$VERSION" ]; then
+  sudo sh packaging/install.sh --version "$VERSION"
+else
+  (cd "$REL" && sha256sum den-dash-*.tar.gz > SHA256SUMS)
+  sudo sh packaging/install.sh --base-url "file://$PWD/$REL"
+fi
+if [ "$WORKAROUND" = 1 ]; then
+  sudo mkdir -p /etc/systemd/system/den-dash.service.d
+  printf '[Service]\nExecPaths=/var/lib/private/den-dash\n' | sudo tee /etc/systemd/system/den-dash.service.d/exec.conf
+  sudo systemctl daemon-reload
+  sudo systemctl restart den-dash
+fi
 for _ in $(seq 1 50); do curl -fsS "$BASE/readyz" >/dev/null 2>&1 && break; sleep 0.2; done
 systemctl --version | head -1
 uname -r
