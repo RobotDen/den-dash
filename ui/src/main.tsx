@@ -2,8 +2,8 @@ import { render } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
 import { afterAnswer, afterTouch, ruleQuery, type RuleAnswer, type Ruled } from "./rules";
-import type { ActNote, ActRequest, DisplayInfo, Scene } from "./types";
-import { actNote, chimeKeys, chimesToPlay, playChime } from "./view";
+import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
+import { actNote, chimeKeys, chimesToPlay, playChime, undoOffer } from "./view";
 import "./style.css";
 
 // Boots on /d/{display}: reads the display and the scene in the address, draws them, and polls
@@ -173,10 +173,28 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   };
 
   // A button's tap (D13): the server checks it as it checks any request from this screen.
+  // A tick's undo, while it lasts (UNDO_SECS on the server): one at a time, the latest.
+  const [undo, setUndo] = useState<UndoOffer | null>(null);
+  useEffect(() => {
+    if (!undo) return;
+    const t = setTimeout(() => setUndo(null), Math.max(0, undo.seconds) * 1000);
+    return () => clearTimeout(t);
+  }, [undo]);
+
   const onAct = async (req: ActRequest): Promise<ActNote> => {
     const r = await post("intents", req);
     const out: unknown = await r.json().catch(() => ({}));
     await refresh();
+    const offer = undoOffer(out);
+    if (r.status === 200 && offer) setUndo(offer);
+    return actNote(r.status, out);
+  };
+
+  const onUndo = async (u: UndoOffer): Promise<ActNote> => {
+    const r = await post("intents", { intent: u.intent, binding: u.binding ?? undefined, params: u.params });
+    const out: unknown = await r.json().catch(() => ({}));
+    await refresh();
+    if (r.status === 200) setUndo(null);
     return actNote(r.status, out);
   };
 
@@ -189,6 +207,8 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       onUnlock={onUnlock}
       onLock={onLock}
       onAct={onAct}
+      undo={undo}
+      onUndo={onUndo}
     />
   );
 }

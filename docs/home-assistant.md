@@ -48,7 +48,7 @@ Each item carries its area when Home Assistant knows it, from the entity or its 
 | `lights.turn_on`, `lights.turn_off` | `light.turn_on`, `light.turn_off` |
 | `lights.set_brightness` | `light.turn_on` with `brightness_pct` |
 | `lights.activate_scene` | `scene.turn_on` |
-| `tasks.add_item`, `tasks.complete_item` | `todo.add_item`, `todo.update_item` (status completed) |
+| `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item` | `todo.add_item`, `todo.update_item` (status completed, or needs_action to reopen) |
 | `tasks.remove_item` (sensitive) | `todo.remove_item` |
 | `timers.start`, `timers.pause`, `timers.cancel` | `timer.start` with a duration, `timer.pause`, `timer.cancel` |
 

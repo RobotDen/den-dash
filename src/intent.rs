@@ -182,6 +182,7 @@ pub fn default_grants(role: &str) -> &'static [&'static str] {
             "timers.*",
             "tasks.add_item",
             "tasks.complete_item",
+            "tasks.reopen_item",
         ],
         "guest" => &["lights.*", "media_player.*", "timers.*"],
         _ => &[],
@@ -391,13 +392,20 @@ impl Executor for Providers {
             Some(i) if i.entry.source == crate::pack::IntegrationSource::Component => {
                 self.integrations.act(b, &intent.name, params)
             }
-            // The sample's chores tick off in memory, so "Done" works on a sample install.
+            // The sample's chores tick off (and back on) in memory, so "Done" and its undo work on
+            // a sample install.
             Some(i)
                 if i.entry.source == crate::pack::IntegrationSource::Static
                     && crate::integration_host::Integrations::is_sample(b)
-                    && intent.name == "tasks.complete_item" =>
+                    && (intent.name == "tasks.complete_item"
+                        || intent.name == "tasks.reopen_item") =>
             {
                 let text = |k: &str| params.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+                if intent.name == "tasks.reopen_item" {
+                    return self
+                        .integrations
+                        .untick_sample(b, text("list"), text("item"));
+                }
                 let data = crate::capability::provider::read(reg, b)?;
                 self.integrations
                     .tick_sample(b, &data, text("list"), text("item"))

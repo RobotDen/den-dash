@@ -7,6 +7,14 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- Undo a chore ticked off on the wall: for 10 seconds the screen offers **Undo**, which reopens the chore through the
+  same checks as the tick (the same paired screen, unlocked in safe mode, its audience's grants) and withdraws the coins
+  it proposed while they still wait for an adult. A new intent, `tasks.reopen_item`, reopens a done item (Home
+  Assistant: `todo.update_item` with status needs_action; children may by default). A display may only undo its own
+  tick, and only within the window; after that it is an adult's job.
+
 ### Changed
 
 - The released-changelog check prints how many released sections it compared and names any tag it skipped (no

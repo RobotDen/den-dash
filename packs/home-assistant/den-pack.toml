@@ -15,7 +15,7 @@ name = "Home Assistant"
 provides = ["weather", "lights", "sensors", "presence", "tasks", "timers"]
 source = "component"
 component = "home-assistant.wasm"
-component_sha256 = "51ea11a4ee1e870c973972db790b315d09738942d79a14824fedc2752d710036"
+component_sha256 = "3ce07927bdae48b42344d1c7e02cbc292bf62e7ea149d88ab1568ced6a83f131"
 
 # The connection the host holds. On events the component may send only these read-only requests;
 # service calls that change anything go out only through actions, behind intents (D44), and each
@@ -46,6 +46,7 @@ on_events = [
 "lights.activate_scene" = [{ type = "call_service", domain = "scene", service = "turn_on", "target.entity_id" = "{params.scene}" }]
 "tasks.add_item" = [{ type = "call_service", domain = "todo", service = "add_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.text}" }]
 "tasks.complete_item" = [{ type = "call_service", domain = "todo", service = "update_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}", "service_data.status" = "completed" }]
+"tasks.reopen_item" = [{ type = "call_service", domain = "todo", service = "update_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}", "service_data.status" = "needs_action" }]
 "tasks.remove_item" = [{ type = "call_service", domain = "todo", service = "remove_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}" }]
 "timers.start" = [{ type = "call_service", domain = "timer", service = "start", "target.entity_id" = "{any}", "service_data.duration" = "{params.seconds}" }]
 "timers.pause" = [{ type = "call_service", domain = "timer", service = "pause", "target.entity_id" = "{params.timer}" }]

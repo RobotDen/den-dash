@@ -42,6 +42,13 @@ aren't). With the [Chore coins](ledger.md) pack, a chore done proposes its coins
 household, **Done** ticks the sample's chores off in memory, so the demo works; they come back when Den Dash restarts.
 Bind a to-do list (Home Assistant, for one) to tick off real chores.
 
+**Undo.** For 10 seconds after a tick, the screen shows what was done with an **Undo** button. Undo reopens the chore
+(`tasks.reopen_item`), through the same checks as the tick: the same paired screen, unlocked in safe mode, with its
+audience's grants. If the tick proposed coins that still wait for an adult, the undo withdraws them (they show as
+declined, by the display), and the ledger won't propose them later either. Coins an adult has already approved stay:
+reversing them is an adult's job. After the 10 seconds, or from another screen, reopening a chore is an adult's job,
+where the list lives.
+
 **Chores per person.** The day board's chores card shows every open chore with who does it, by name. For one card per
 person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
 

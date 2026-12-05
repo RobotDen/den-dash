@@ -846,6 +846,12 @@ impl State {
                 known(need("list")?, "todo")?,
                 json!({ "item": need("item")?, "status": "completed" }),
             ),
+            "tasks.reopen_item" => (
+                "todo",
+                "update_item",
+                known(need("list")?, "todo")?,
+                json!({ "item": need("item")?, "status": "needs_action" }),
+            ),
             "tasks.remove_item" => (
                 "todo",
                 "remove_item",

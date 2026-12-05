@@ -24,6 +24,16 @@ export interface ActRequest {
   params: Record<string, string>;
 }
 
+/** A tick's undo, offered for `seconds` after it (POST .../intents again, as the display). */
+export interface UndoOffer {
+  intent: string;
+  binding?: string | null;
+  params: Record<string, string>;
+  /** What was ticked off, to name it. */
+  label?: string | null;
+  seconds: number;
+}
+
 /** What a tap came to, to show beside the button: null when it was done. A sensitive intent
  * waiting for an adult is news (accent); a refusal or failure is a warning. */
 export type ActNote = { text: string; tone: "accent" | "warning" } | null;

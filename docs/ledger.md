@@ -18,6 +18,9 @@ its assignee 5 coins, once an adult approves, and the **Balances** card shows ev
    - An adult confirms or declines on **Settings → Intents**. Displays and an adult's own device will offer the same
      once the agent surface lands.
    - A child, a guest, a display or an agent can't confirm.
+   - A chore ticked off and undone on the same display within its 10 seconds earns nothing: the undo logs
+     `intent.undone`, the coins it proposed are declined if they still wait, and a rule never proposes for an undone
+     completion, however late the ledger reads it ([displays](displays.md)).
 4. **It lands.** A confirmed posting is recorded with the adult who approved it.
    - Postings are append-only: nothing changes or removes one. A correction is another posting with a negative
      amount, which is sensitive too.

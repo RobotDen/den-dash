@@ -180,6 +180,68 @@ impl Store {
         Ok(())
     }
 
+    /// The event of a completion of `item` on `list` (binding `binding`) that `actor` made in the
+    /// last `within_secs` seconds and that isn't undone yet: what a display may undo itself.
+    pub fn recent_completion(
+        &self,
+        actor: &str,
+        binding: &str,
+        list: &str,
+        item: &str,
+        within_secs: i64,
+    ) -> Result<Option<i64>> {
+        let conn = self.conn();
+        let seq: Option<i64> = conn
+            .query_row(
+                "SELECT seq FROM events WHERE actor = ?1 AND action = 'intent.executed'                  AND subject = 'tasks.complete_item'                  AND json_extract(detail, '$.binding') = ?2                  AND json_extract(detail, '$.params.list') = ?3                  AND json_extract(detail, '$.params.item') = ?4                  AND at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?5)                  ORDER BY seq DESC LIMIT 1",
+                params![actor, binding, list, item, format!("-{within_secs} seconds")],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match seq {
+            Some(s) if !undone(&conn, s)? => Ok(Some(s)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Record that completion `event` was undone by `by`, and decline the postings it proposed that
+    /// still wait for an adult. One approved already stays: that is an adult's to reverse. Returns
+    /// how many were declined.
+    pub fn undo_completion(&self, event: i64, by: &str) -> Result<usize> {
+        let now = now_unix();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        log_event(
+            &tx,
+            by,
+            "intent.undone",
+            "tasks.complete_item",
+            &serde_json::json!({ "event": event }),
+        )?;
+        let ids: Vec<String> = {
+            let mut q = tx.prepare(
+                "SELECT id FROM proposals WHERE status = 'proposed' AND expires_at > ?1                  AND intent = 'ledger.post' AND json_extract(params, '$.event') = ?2",
+            )?;
+            q.query_map(params![now, event], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        for id in &ids {
+            tx.execute(
+                "UPDATE proposals SET status = 'declined', decided_by = ?2, decided_at = ?3                  WHERE id = ?1 AND status = 'proposed'",
+                params![id, by, now],
+            )?;
+            log_event(
+                &tx,
+                by,
+                "intent.declined",
+                "ledger.post",
+                &serde_json::json!({ "proposal": id, "undone": event }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(ids.len())
+    }
+
     /// Propose a posting for `rule` and `event`, unless that rule already has for that event: the
     /// note that it has and the proposal are one transaction, so a rule proposes once per event,
     /// however often the events are read. False if it already had.
@@ -197,6 +259,12 @@ impl Store {
         let now = now_unix();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        // A completion undone from the wall earns nothing, however late the ledger reads it. Checked
+        // in this transaction, so an undo and a scan can't cross.
+        if undone(&tx, event)? {
+            tx.commit()?;
+            return Ok(false);
+        }
         let fresh = tx.execute(
             "INSERT OR IGNORE INTO ledger_matched (rule, event, at) VALUES (?1, ?2, ?3)",
             params![rule, event, now],
@@ -225,4 +293,16 @@ impl Store {
         tx.commit()?;
         Ok(fresh)
     }
+}
+
+/// Whether completion `event` was undone (an `intent.undone` naming it).
+fn undone(conn: &rusqlite::Connection, event: i64) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM events WHERE action = 'intent.undone' AND json_extract(detail, '$.event') = ?1",
+            [event],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
 }
