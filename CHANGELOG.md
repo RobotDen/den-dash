@@ -21,7 +21,11 @@ checks all three.
     only that a turn happened.
   - **Works out of the box.** A fresh install's sample assistant answers with a fixed reply.
   - **Voice** is documented as the same path.
-
+- The lab pack (docs/lab.md): read-only cards for a lab's command center (Kubernetes and Proxmox state, GPUs, the
+  job queue, sensor panels, camera tiles, an alert feed, runbooks and an experiment log), and the **Command center**
+  display template at 1920x1080 built from them. The cards read the existing status, sensors, photos and tasks
+  capabilities, so any provider of those fills them. The sample lab's shelf screen is now this command center, with
+  invented data for every card, and CI draws its two scenes and checks they fit.
 
 ## [0.1.0-beta.3] - 2026-12-05
 

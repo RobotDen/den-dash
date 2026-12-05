@@ -9,8 +9,8 @@ use std::collections::HashSet;
 
 pub const FORMAT_V0: &str = "den-dash/fixture@0";
 
-/// The card kinds format v0 knows: the first-party cards in `basic-cards`, and the ledger pack's
-/// balances (D16). Packs bring more in a later format.
+/// The card kinds format v0 knows: the first-party cards in `basic-cards`, the ledger pack's
+/// balances (D16) and the lab pack's cards (D20). Packs bring more in a later format.
 pub const CARD_KINDS: &[&str] = &[
     "clock",
     "list",
@@ -27,6 +27,16 @@ pub const CARD_KINDS: &[&str] = &[
     "chat",
     // The ledger pack's balances card (D16).
     "ledger/balances",
+    // The lab pack's cards (D20).
+    "lab/kubernetes",
+    "lab/proxmox",
+    "lab/gpus",
+    "lab/jobs",
+    "lab/alerts",
+    "lab/sensors",
+    "lab/cameras",
+    "lab/runbook",
+    "lab/experiment-log",
 ];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -597,7 +607,8 @@ mod tests {
     #[test]
     fn a_list_card_must_name_a_list() {
         let mut f = lab();
-        let card = f.displays[0].scenes[0]
+        // The bench tablet's experiment list.
+        let card = f.displays[1].scenes[0]
             .cards
             .iter_mut()
             .find(|c| c.kind == "list")

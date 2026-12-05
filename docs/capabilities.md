@@ -86,8 +86,10 @@ kind = "secret"
 | `connector` | A program outside the portal that pushes data in, proving it knows the binding's `push_secret` (a declared secret setting, at least 32 characters). | Works now: `POST /api/v0/push/<binding>` ([pushing data in](push.md)). The built-in `push` pack's `webhook` connector takes any capability. |
 
 A provider's id is `pack-id/integration-id`. The built-in `sample-data` pack's `household` integration provides every
-capability but `status` with the invented sample household's data, and its `lab` integration provides `status` with
-the invented sample lab's machines, agents and jobs. An install started from a sample is bound to them from the start.
+capability but `status` with the invented sample household's data, and its `lab` integration provides `status`,
+`sensors`, `tasks` and `photos` with the invented sample lab's machines, jobs, sensors, runbook, experiment log and
+cameras. An install started from a sample is bound to them from the start: the sample lab to the `lab` integration for
+those four, the sample household to it for `status` only.
 The built-in `ical` pack's `feeds` integration provides calendars from iCal addresses ([iCal](ical.md)), and the `immich`
 pack's `photos` integration provides photos from an Immich server on the home network ([Immich](immich.md)).
 The built-in `json-feed` pack's `public` and `local` integrations provide any capability from an internet address or an

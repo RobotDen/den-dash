@@ -121,7 +121,8 @@ Charts and buttons with actions (D13) arrive with the integrations that need the
 A layout names a card by its kind. A bare name (`clock`, `weather`, …) means that card from `basic-cards`, and
 `pack-id/card-id` means a card from another pack. An installed pack's cards are loaded, checked and rendered, but
 **placing one on a display waits for the layout editor (D12)**, which arrives with sign-in and write access. Until
-then, layouts come from fixtures, and fixture format v0 names only the `basic-cards` kinds and `ledger/balances`.
+then, layouts come from fixtures and display templates. Fixture format v0 names only the `basic-cards` kinds,
+`ledger/balances` and the [lab pack's](lab.md) cards.
 
 ### The first-party cards
 
@@ -144,6 +145,9 @@ takes an optional `binding` setting to pick a binding other than the default one
 | `now-playing` | media_player | `player` (the first playing or paused one if unset) | the track, the artist and the album art |
 | `photo` | photos | `album`, `caption` (`false` hides it) | the first picture the portal serves |
 | `chat` | assistant | none | the assistant's name and greeting, and a conversation with it ([the assistant](assistant.md)) |
+
+The built-in `lab` pack has a lab's cards (Kubernetes, Proxmox, GPUs, jobs, alerts, sensors, cameras, runbooks and an
+experiment log) and the command center template: see [the lab pack](lab.md).
 
 Groceries and dinner have no capability of their own: each is a tasks list or a calendar the admin picks. Pictures
 (`photo`, and album art on `now-playing`) come only through `/media/`; until a provider serves album art there,

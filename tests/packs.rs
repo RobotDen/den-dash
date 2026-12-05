@@ -617,6 +617,7 @@ async fn a_display_switches_to_an_installed_theme_without_a_restart() {
             "ical",
             "immich",
             "json-feed",
+            "lab",
             "ledger",
             "mqtt-status",
             "music-assistant",
@@ -638,7 +639,8 @@ async fn the_scene_api_serves_view_trees_and_theme_tokens() {
     store.add_admin_session(ADMIN, 3600).unwrap();
     let app = web::router(web::AppState::new(store, None));
     let lab = fixture::parse(samples::SAMPLE_LAB).unwrap();
-    let d = &lab.displays[0];
+    // The bench tablet, whose scene has a list card.
+    let d = &lab.displays[1];
     let s = &d.scenes[0];
     let (status, json) = get(&app, &format!("/api/v0/displays/{}/scenes/{}", d.id, s.id)).await;
     assert_eq!(status, StatusCode::OK);
