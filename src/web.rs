@@ -519,9 +519,8 @@ async fn display_page(
         &scene.layout,
         st.now(),
     )?;
-    let mut res = ui::with_display_csp(
-        Html(display_doc(&d.name, &body, scene.layout.dim)).into_response(),
-    );
+    let mut res =
+        ui::with_display_csp(Html(display_doc(&d.name, &body, scene.layout.dim)).into_response());
     if let crate::display_web::Access::Device { token, .. } = &access
         && let Ok(v) = crate::display_web::renew_device_cookie(&headers, token).parse()
     {
@@ -1315,7 +1314,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert!(texts(&shown).contains("Swimming lesson"));
+        assert!(texts(&shown).contains("Grandpa Teo visits"));
 
         // Limited to adults, the calendar is not shown there: not one event in the view.
         store
@@ -1335,7 +1334,7 @@ mod tests {
         let t = texts(&hidden);
         assert!(t.contains("Not shown on this display"), "{t}");
         assert!(
-            !t.contains("Swimming lesson") && !t.contains("Sample calendar"),
+            !t.contains("Grandpa Teo visits") && !t.contains("Sample calendar"),
             "{t}"
         );
         // A display for adults only still shows it.
@@ -1352,16 +1351,17 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert!(texts(&v).contains("Swimming lesson"));
+        assert!(texts(&v).contains("Grandpa Teo visits"));
     }
 
     fn texts(v: &View) -> String {
         serde_json::to_string(v).unwrap()
     }
 
-    /// The sample household's Friday, before the swimming lesson.
+    /// The sample household's day (its data's `dates_from`), in the morning: its dates are as
+    /// written, Friday's swimming lesson is over, and Saturday's and Sunday's events are to come.
     fn test_now() -> jiff::Timestamp {
-        "2026-12-04T12:00:00Z".parse().unwrap()
+        "2026-12-05T08:00:00Z".parse().unwrap()
     }
 
     #[test]
@@ -1402,13 +1402,10 @@ mod tests {
         .unwrap();
         let t = texts(&v);
         assert!(
-            t.contains("Sample calendar") && t.contains("Swimming lesson"),
+            t.contains("Sample calendar") && t.contains("Grandpa Teo visits"),
             "{t}"
         );
-        assert!(
-            t.find("Swimming lesson") < t.find("Grandpa Teo visits"),
-            "{t}"
-        );
+        assert!(t.find("Grandpa Teo visits") < t.find("Lasagne"), "{t}");
         assert!(!t.contains("Bike repair"), "max_items holds: {t}");
 
         // A card's settings may name another binding of the same capability...

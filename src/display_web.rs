@@ -686,7 +686,11 @@ fn choices(
         .flatten()
         .filter_map(|c| {
             let id = c.get("id")?.as_str()?.to_string();
-            let name = c.get("name").and_then(|n| n.as_str()).unwrap_or(&id).to_string();
+            let name = c
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or(&id)
+                .to_string();
             Some((id, name))
         })
         .collect())
@@ -696,9 +700,8 @@ fn choices(
 /// is dinner, and which list is groceries. A calendar or list whose name says so is chosen to start
 /// with; "later" leaves the card asking for one.
 fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, StoreError> {
-    let mut out = String::from(
-        "<fieldset><legend>For a template with a dinner or groceries card</legend>",
-    );
+    let mut out =
+        String::from("<fieldset><legend>For a template with a dinner or groceries card</legend>");
     let pick = |label: &str, name: &str, options: &[(String, String)], hint: &[&str]| {
         let chosen = options.iter().position(|(id, n)| {
             let (id, n) = (id.to_lowercase(), n.to_lowercase());
@@ -724,13 +727,25 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
     out.push_str(&pick(
         "Dinner calendar",
         "dinner_calendar",
-        &choices(st, reg, crate::capability::Capability::Calendar, "calendar", "calendars")?,
+        &choices(
+            st,
+            reg,
+            crate::capability::Capability::Calendar,
+            "calendar",
+            "calendars",
+        )?,
         &["dinner", "meal"],
     ));
     out.push_str(&pick(
         "Groceries list",
         "groceries_list",
-        &choices(st, reg, crate::capability::Capability::Tasks, "tasks", "lists")?,
+        &choices(
+            st,
+            reg,
+            crate::capability::Capability::Tasks,
+            "tasks",
+            "lists",
+        )?,
         &["grocer", "shopping"],
     ));
     out.push_str(

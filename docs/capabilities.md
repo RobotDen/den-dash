@@ -81,7 +81,7 @@ kind = "secret"
 
 | `source` | Where the data comes from | Status |
 |---|---|---|
-| `static` | A TOML file in the pack with one table per capability it provides, exactly those, each in its shape. Nothing runs. | Works now. Installable from a Git URL like any pack. |
+| `static` | A TOML file in the pack with one table per capability it provides, exactly those, each in its shape. Nothing runs. With `dates_from = "YYYY-MM-DD"`, every date and time in it moves by whole days so that day is today in the household's time zone (the built-in samples use it, so they never go stale). | Works now. Installable from a Git URL like any pack. |
 | `component` | A WebAssembly component (`component = "….wasm"`, pinned by `component_sha256`) run in the sandbox. The host fetches for it (see [component integrations](#component-integrations)). | Runs for the built-in packs (`ical`, `home-assistant`, `immich`). Components in installed packs come with the installer's permission screen (D6). |
 | `connector` | A program outside the portal that pushes data in, proving it knows the binding's `push_secret` (a declared secret setting, at least 32 characters). | Works now: `POST /api/v0/push/<binding>` ([pushing data in](push.md)). The built-in `push` pack's `webhook` connector takes any capability. |
 

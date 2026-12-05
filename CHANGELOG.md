@@ -13,6 +13,20 @@ checks all three.
   entry inside a released section without a conflict (it happened to 0.1.0-beta.4); this fails and names the lines to
   move to [Unreleased]. A deliberate correction to released notes is recorded in `.github/changelog-corrections`,
   pinned by the corrected text's SHA-256; 0.1.0-beta.2's installer note is the first.
+- Dinner and groceries on the day board. **New display** offers a dinner calendar and a groceries list for a template
+  with those cards (the default bindings' calendars and lists, one whose name says so chosen to start with), and the
+  calendar card then leaves the dinner calendar out. The dinner card marks tonight's and tomorrow's and leaves out past
+  ones. The sample household has a dinners calendar.
+- A picture show with nothing to show (no photo source, or one without pictures) shows the time and date instead of an
+  empty screen, and **Settings** says under Photos that no photo source with pictures is bound.
+- A static integration can say which day its data is written for (`dates_from`); its dates then move with today. The
+  sample household and the sample lab do, so their calendars, chores, timers and logs never go stale.
+
+### Fixed
+
+- A night (dim) scene is dark from the server's first page, before the display's script runs. Its muted text and badges
+  are now at least 4.5:1 on what they are drawn on.
+- Setting `DEN_DASH_NOW` logs a warning at startup, so a real install can't keep a fixed clock unnoticed.
 
 ## [0.1.0-beta.5] - 2026-12-05
 
