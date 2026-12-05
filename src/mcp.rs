@@ -64,7 +64,10 @@ fn refuse(status: StatusCode, msg: &str) -> Response {
 }
 
 /// The actor a request's bearer token stands for, or the response refusing it.
-fn authenticate(st: &AppState, headers: &HeaderMap) -> Result<Result<Actor, Response>, StoreError> {
+pub(crate) fn authenticate(
+    st: &AppState,
+    headers: &HeaderMap,
+) -> Result<Result<Actor, Response>, StoreError> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())

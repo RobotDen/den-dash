@@ -24,7 +24,7 @@ async fn ledger_api(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    if let Err(r) = admin(&st, &headers, false) {
+    if let Some(r) = crate::api_caller::admin_only(&st, &headers)? {
         return Ok(r);
     }
     let reg = st.registry()?;

@@ -236,6 +236,20 @@ fn device_token(headers: &HeaderMap) -> Option<String> {
         .filter(|v| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
+/// The display this request's screen is paired with, if it carries a device token that is.
+pub fn paired_display(
+    st: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<DisplayView>, StoreError> {
+    let Some(token) = device_token(headers) else {
+        return Ok(None);
+    };
+    match st.store.device(&token)? {
+        Some(d) => st.store.display(&d.display),
+        None => Ok(None),
+    }
+}
+
 /// The admin, a paired screen of `display`, or nobody.
 pub fn access(
     st: &AppState,
@@ -981,11 +995,12 @@ async fn display_intent(
             "cross-site request refused",
         ));
     }
-    let Some(d) = st.store.display(&id)? else {
-        return Ok(json_error(StatusCode::NOT_FOUND, "no such display"));
-    };
+    // Who may ask comes first, so a stranger learns nothing about which displays exist.
     let Some(acc @ Access::Device { .. }) = access(&st, &headers, &id)? else {
         return Ok(not_paired());
+    };
+    let Some(d) = st.store.display(&id)? else {
+        return Ok(json_error(StatusCode::NOT_FOUND, "no such display"));
     };
     let actor = Actor::Display(id.clone());
     let deny = |reason: &str| -> Result<Response, AppError> {

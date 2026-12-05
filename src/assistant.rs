@@ -97,14 +97,18 @@ async fn ask(
             "cross-site request refused",
         ));
     }
-    let Some(d) = st.store.display(&id)? else {
-        return Ok(json_error(StatusCode::NOT_FOUND, "no such display"));
-    };
+    // Who may ask comes first, so a stranger learns nothing about which displays exist.
     let Some(acc @ Access::Device { .. }) = access(&st, &headers, &id)? else {
+        if crate::api_caller::caller(&st, &headers)?.is_none() {
+            return Ok(crate::api_caller::unauthorized());
+        }
         return Ok(json_error(
             StatusCode::FORBIDDEN,
             "this browser is not one of this display's paired screens",
         ));
+    };
+    let Some(d) = st.store.display(&id)? else {
+        return Ok(json_error(StatusCode::NOT_FOUND, "no such display"));
     };
     let actor = Actor::Display(id.clone());
     let deny = |status: StatusCode, reason: &str| -> Result<Response, AppError> {

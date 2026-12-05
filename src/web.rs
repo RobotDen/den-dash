@@ -7,6 +7,7 @@
 //! including installing packs from the browser, arrive together with authentication (pairing
 //! codes, PINs and tokens, D17 and D32). Until then packs are installed with `den-dash pack`.
 
+use crate::api_caller::{Caller, caller, unauthorized};
 use crate::capability::{Capability, provider};
 use crate::fixture;
 use crate::pack::{self, DataSource, Registry, View};
@@ -831,16 +832,66 @@ fn draw(v: &View, out: &mut String) {
 
 // --- read-only API ------------------------------------------------------------------------------
 
-async fn api_people(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
-    Ok(Json(st.store.people()?).into_response())
+/// The household's people. The admin sees everyone; a paired screen, the people whose role its
+/// display's audience sees (D37); an agent, itself and the person it acts for.
+async fn api_people(
+    State(st): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, AppError> {
+    let Some(who) = caller(&st, &headers)? else {
+        return Ok(unauthorized());
+    };
+    let people = st.store.people()?;
+    let people: Vec<_> = match who {
+        Caller::Admin => people,
+        Caller::Display(d) => people
+            .into_iter()
+            .filter(|p| crate::api_caller::audience_sees_role(&d, &p.role))
+            .collect(),
+        Caller::Agent(crate::intent::Actor::Service {
+            person, for_person, ..
+        }) => people
+            .into_iter()
+            .filter(|p| p.id == person || for_person.as_deref() == Some(p.id.as_str()))
+            .collect(),
+        Caller::Agent(_) => Vec::new(),
+    };
+    Ok(Json(people).into_response())
 }
 
-async fn api_places(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
-    Ok(Json(st.store.places()?).into_response())
+/// The household's places. The admin and agents see them all (rooms, no people); a paired
+/// screen, its display's place.
+async fn api_places(
+    State(st): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, AppError> {
+    let Some(who) = caller(&st, &headers)? else {
+        return Ok(unauthorized());
+    };
+    let places = st.store.places()?;
+    let places: Vec<_> = match who {
+        Caller::Admin | Caller::Agent(_) => places,
+        Caller::Display(d) => places.into_iter().filter(|p| p.id == d.place).collect(),
+    };
+    Ok(Json(places).into_response())
 }
 
-async fn api_displays(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
-    Ok(Json(st.store.displays()?).into_response())
+/// The displays. The admin sees them all; a paired screen, its own; an agent, none (it reaches
+/// the household through /mcp, not through displays).
+async fn api_displays(
+    State(st): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, AppError> {
+    let Some(who) = caller(&st, &headers)? else {
+        return Ok(unauthorized());
+    };
+    let displays = st.store.displays()?;
+    let displays: Vec<_> = match who {
+        Caller::Admin => displays,
+        Caller::Display(d) => displays.into_iter().filter(|x| x.id == d.id).collect(),
+        Caller::Agent(_) => Vec::new(),
+    };
+    Ok(Json(displays).into_response())
 }
 
 async fn api_display(
@@ -848,15 +899,16 @@ async fn api_display(
     Path(id): Path<String>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response, AppError> {
+    // Who may ask comes first, so a stranger learns nothing about which displays exist.
+    let Some(access) = crate::display_web::access(&st, &headers, &id)? else {
+        return Ok(crate::display_web::not_paired());
+    };
     let Some(d) = st.store.display(&id)? else {
         return Ok((
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": "no such display" })),
         )
             .into_response());
-    };
-    let Some(access) = crate::display_web::access(&st, &headers, &id)? else {
-        return Ok(crate::display_web::not_paired());
     };
     let mut v = serde_json::to_value(&d).map_err(|e| AppError(e.into()))?;
     v["locked"] = access.locked(&d).into();
@@ -886,12 +938,12 @@ async fn api_scene(
         )
             .into_response()
     };
-    let Some(d) = st.store.display(&display)? else {
-        return Ok(not_found("display"));
-    };
     if crate::display_web::access(&st, &headers, &display)?.is_none() {
         return Ok(crate::display_web::not_paired());
     }
+    let Some(d) = st.store.display(&display)? else {
+        return Ok(not_found("display"));
+    };
     let Some(s) = d.scenes.iter().find(|s| s.id == scene) else {
         return Ok(not_found("scene"));
     };
@@ -916,7 +968,13 @@ async fn api_scene(
 }
 
 /// The packs in use: built in and installed, what each provides, and the theme.
-async fn api_packs(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
+async fn api_packs(
+    State(st): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, AppError> {
+    if caller(&st, &headers)?.is_none() {
+        return Ok(unauthorized());
+    }
     let reg = st.registry()?;
     let packs: Vec<_> = reg
         .packs()

@@ -108,7 +108,7 @@ async fn settings_need_an_admin_session() {
     );
     assert_eq!(
         send(&app, get("/api/v0/bindings", None)).await.status,
-        StatusCode::FORBIDDEN
+        StatusCode::UNAUTHORIZED
     );
     // A made-up session is no session.
     let fake = format!("dd_admin={}", "a".repeat(64));
@@ -303,8 +303,11 @@ async fn signing_out_ends_the_session() {
 
 #[tokio::test]
 async fn the_capabilities_api_lists_interfaces_actions_and_providers() {
-    let (app, _) = sample_app();
+    let (app, st) = sample_app();
     let r = send(&app, get("/api/v0/capabilities", None)).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let cookie = sign_in(&app, &st).await;
+    let r = send(&app, get("/api/v0/capabilities", Some(&cookie))).await;
     assert_eq!(r.status, StatusCode::OK);
     let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
     let caps = v.as_array().unwrap();

@@ -793,9 +793,15 @@ async fn binding_delete(
 
 // --- the API --------------------------------------------------------------------------------------
 
-/// The capabilities, their actions, and who provides each: public, as it says nothing about the
-/// house.
-async fn api_capabilities(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
+/// The capabilities, their actions, and who provides each. It says nothing about the house, but
+/// like every API read it needs a caller (the admin, an agent or a paired screen).
+async fn api_capabilities(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    if crate::api_caller::caller(&st, &headers)?.is_none() {
+        return Ok(crate::api_caller::unauthorized());
+    }
     let reg = st.registry()?;
     let caps: Vec<_> = Capability::ALL
         .iter()
@@ -823,15 +829,8 @@ async fn api_bindings(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    match signed_in(&st, &headers)? {
-        true => {}
-        false => {
-            return Ok((
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({ "error": "sign in first" })),
-            )
-                .into_response());
-        }
+    if let Some(r) = crate::api_caller::admin_only(&st, &headers)? {
+        return Ok(r);
     }
     let reg = st.registry()?;
     let out: Vec<_> = st

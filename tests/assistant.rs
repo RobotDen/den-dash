@@ -493,9 +493,9 @@ async fn an_unreachable_assistant_is_an_error_event_without_its_address() {
 #[tokio::test]
 async fn a_conversation_gets_the_refusals_a_display_action_gets() {
     let (st, app) = household();
-    // Not a paired screen.
+    // Not a paired screen, nor anyone else Den Dash knows: 401, whatever the display.
     let r = ask(&app, "nope", json!({ "message": "hi" })).await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     // A paired screen still locked in safe mode.
     let first = get(&app, "/d/kitchen-panel", None).await;
     let pairing = first.cookie("dd_pairing").unwrap();

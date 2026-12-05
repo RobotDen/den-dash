@@ -20,7 +20,8 @@ is written to the event log with the actor. Agents and robots reach the same int
   so ledger rules can tell which chore was done. Free text (an item's text, a timer's name, a memo) is not logged:
   the log is append-only and travels in exports.
 
-`GET /api/v0/intents` lists them with their parameters and whether each is sensitive now.
+`GET /api/v0/intents` lists them with their parameters and whether each is sensitive now, to any caller Den Dash knows
+([who may read the API](api.md)).
 
 ## Sensitive by default (D44)
 

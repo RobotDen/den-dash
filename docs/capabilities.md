@@ -33,7 +33,7 @@ them before a card sees it: unknown fields, duplicate ids, bad times and out-of-
   by default.
 
 `GET /api/v0/capabilities` lists the capabilities, their actions and every installed provider, with the settings each
-provider asks for.
+provider asks for. Like every API read, it answers only a caller Den Dash knows ([who may read the API](api.md)).
 
 ## A card on a capability
 
@@ -318,7 +318,8 @@ The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistan
   addresses.
 - Every change is a same-origin form `POST` and is written to the event log with the provider's name, never the
   settings.
-- `GET /api/v0/bindings` lists the bindings, with secrets redacted, to a signed-in admin only.
+- `GET /api/v0/bindings` lists the bindings, with secrets redacted, to a signed-in admin only (`401` for nobody,
+  `403` for an agent or a screen).
 
 This interim admin access is replaced by people, roles and grants when intents arrive (milestone 1 step 2), and by
 pairing and PINs for displays (step 10).

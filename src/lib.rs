@@ -1,6 +1,7 @@
 //! Den Dash core: one binary serving every display in a home or a home lab.
 
 pub mod agents_web;
+pub mod api_caller;
 pub mod art;
 pub mod assistant;
 pub mod capability;

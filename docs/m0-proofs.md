@@ -67,7 +67,7 @@ sleep 2
 curl -fsS http://127.0.0.1:8080/healthz    # expect: ok
 curl -fsS http://127.0.0.1:8080/readyz     # expect: ready
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/d/kitchen-panel   # expect: 200
-curl -fsS http://127.0.0.1:8080/api/v0/packs | head -c 200; echo                     # expect: JSON naming basic-cards
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/api/v0/packs        # expect: 401 (the API answers only a caller)
 ps -o rss=,vsz= -p $!                      # note the resident memory (kB)
 kill -TERM $!; wait $!                     # expect it to log "stopped" and exit 0
 ```
