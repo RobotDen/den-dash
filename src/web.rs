@@ -235,24 +235,20 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::agents_web::routes())
         .merge(crate::push::routes())
         .with_state(state)
-        .layer(axum::middleware::map_response(server_headers))
 }
 
-/// This server process's start: a different value after every restart, so a screen can tell that
-/// the server went away and came back (and refresh everything), as the version tells it a new
-/// screen script ships (and reloads the page).
+/// This server process's start: a different random value after every restart, so a screen can tell
+/// that the server went away and came back (and refresh everything), as the version tells it a new
+/// screen script ships (and reloads the page). Random, so it says nothing about when or as which
+/// process the server started.
 pub fn start_id() -> &'static str {
     static START: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    START.get_or_init(|| {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        format!("{nanos:x}-{:x}", std::process::id())
-    })
+    START.get_or_init(|| crate::settings::new_token()[..16].to_string())
 }
 
-/// Every response says which version answered and since when it has run (`start_id`).
-async fn server_headers(mut res: Response) -> Response {
+/// /readyz says which version answered and since when it has run (`start_id`): the one place a
+/// screen's watch reads them. No other route says (#75: strangers learn nothing they needn't).
+fn server_headers(mut res: Response) -> Response {
     let h = res.headers_mut();
     h.insert(
         "x-den-dash-version",
@@ -271,13 +267,13 @@ async fn healthz() -> &'static str {
 }
 
 async fn readyz(State(st): State<Arc<AppState>>) -> Response {
-    match st.store.ping() {
+    server_headers(match st.store.ping() {
         Ok(()) => (StatusCode::OK, "ready\n").into_response(),
         Err(e) => {
             tracing::warn!("readiness check failed: {e}");
             (StatusCode::SERVICE_UNAVAILABLE, "not ready\n").into_response()
         }
-    }
+    })
 }
 
 // --- pages --------------------------------------------------------------------------------------

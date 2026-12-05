@@ -37,7 +37,7 @@ export class ServerWatch {
 
   constructor(
     private readonly probe: () => Promise<Seen>,
-    private readonly emit: (e: WatchEvent) => void,
+    private readonly emit: (e: WatchEvent, seen?: Seen) => void,
   ) {}
 
   async tick(): Promise<number> {
@@ -58,7 +58,7 @@ export class ServerWatch {
     }
     const change = compare(this.first, seen);
     if (change === "upgraded") {
-      this.emit("upgraded");
+      this.emit("upgraded", seen);
     } else if (change === "restarted") {
       this.first = { ...this.first, start: seen.start };
       this.emit("restarted");
@@ -69,11 +69,30 @@ export class ServerWatch {
   }
 }
 
-/** What a screen does with the watch's news: a new version reloads the page (so the new screen
- * script runs); anything else goes to the board. */
-export function act(news: WatchEvent, to: { reload: () => void; tell: (news: WatchEvent) => void }): void {
-  if (news === "upgraded") to.reload();
-  else to.tell(news);
+/** The versions a page has reloaded for, in this tab (sessionStorage, in a browser). */
+export interface Memo {
+  has(version: string): boolean;
+  add(version: string): void;
+}
+
+/**
+ * What a screen does with the watch's news: a new version reloads the page, so the new screen script
+ * runs, but at most once per version. Two versions answering at one address (Den Dash runs one, but a
+ * rolling upgrade could) then can't reload it over and over: the second time, the board just reads
+ * everything again. Anything else goes to the board.
+ */
+export function act(
+  news: WatchEvent,
+  version: string | null | undefined,
+  to: { reload: () => void; tell: (news: WatchEvent) => void; memo: Memo },
+): void {
+  if (news !== "upgraded") return to.tell(news);
+  if (version && !to.memo.has(version)) {
+    to.memo.add(version);
+    to.reload();
+  } else {
+    to.tell("restarted");
+  }
 }
 
 /** Ask the server: its readiness, and the two headers. A non-2xx answer counts as away. */

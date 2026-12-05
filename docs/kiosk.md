@@ -64,8 +64,9 @@ now, press Alt+F4.
 **After a restart or an upgrade** the screen needs no one. The display page asks the server every 15 seconds. While
 the server is away (the installer restarts it, say), the board keeps what it had with a calm **reconnecting…** and asks
 again sooner. When the server is back it reads everything again, and when the server's version changed it reloads
-itself, so a new screen script runs too. Every response says which version answered (`x-den-dash-version`) and since
-when that process runs (`x-den-dash-start`).
+itself (once per version), so a new screen script runs too. `/readyz` says which version answered
+(`x-den-dash-version`) and since when that process runs (`x-den-dash-start`, a random value per start); no other
+route does.
 
 ## 2. Resolution, scale and screen blanking
 
