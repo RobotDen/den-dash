@@ -312,12 +312,17 @@ impl Host {
         let path = self.artifact(key);
         check_private(&self.cache_dir, self.owner, true)?;
         check_private(&path, self.owner, false)?;
+        // Read into memory, not mapped from the file: wasmtime then makes its own anonymous copy
+        // executable. Mapping the file (deserialize_file) needs the file's mount to allow
+        // executable mappings, and a hardened service's state directory may not (a noexec mount),
+        // which left every component unloadable there. The cache stays a cache of data files.
+        let bytes = read_artifact(&path)?;
         // Safety: the artifact was produced by this host's own compile process from a component
         // it was given. It sits, owner-only, in a cache directory that this process's user owns
         // and nobody else can write (both checked just above, and the directory at start), and an
         // artifact is never accepted from outside. Wasmtime also checks that it was compiled by
         // this version with this configuration.
-        let component = unsafe { Component::deserialize_file(&self.engine, &path)? };
+        let component = unsafe { Component::deserialize(&self.engine, &bytes)? };
         let pre = self.linker.instantiate_pre(&component)?;
         Ok(Loaded { pre })
     }
@@ -368,6 +373,22 @@ impl Drop for Host {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
     }
+}
+
+/// The largest compiled artifact read back from the cache. A compiled component is a few times its
+/// source's size at most; anything larger is not one of ours.
+const MAX_ARTIFACT_BYTES: u64 = 4 * MAX_COMPONENT_BYTES as u64;
+
+/// A cached artifact's bytes, read whole (see `Host::load`), refusing one past the size cap.
+fn read_artifact(path: &Path) -> anyhow::Result<Vec<u8>> {
+    use std::io::Read;
+    let f = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    f.take(MAX_ARTIFACT_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_ARTIFACT_BYTES {
+        anyhow::bail!("the compiled component is larger than {MAX_ARTIFACT_BYTES} bytes");
+    }
+    Ok(bytes)
 }
 
 fn run_compiler(exe: &Path, input: &Path, output: &Path) -> anyhow::Result<()> {
