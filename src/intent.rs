@@ -109,6 +109,13 @@ fn core_runs(name: &str) -> bool {
     CORE_RUN.iter().any(|(n, _)| *n == name)
 }
 
+/// Whether anyone but an admin on the settings pages may request this intent: a capability's
+/// action, or one the core carries out itself (the ledger's). The settings-page core changes are
+/// not. The agent surface lists these.
+pub fn agent_callable(i: &Intent) -> bool {
+    i.capability.is_some() || core_runs(&i.name)
+}
+
 pub fn find(name: &str) -> Option<Intent> {
     all().into_iter().find(|i| i.name == name)
 }
@@ -373,7 +380,7 @@ pub fn request(
     // The core's own changes are made on the settings pages, by an adult on their own device;
     // nothing carries them out through this path yet, so they are refused here rather than
     // proposed and then failing. The ledger's intents are carried out by the core itself.
-    if i.capability.is_none() && !core_runs(&i.name) {
+    if !agent_callable(&i) {
         return deny(format!("{} is made on the settings pages", i.name));
     }
     if !allowed(store, r.actor, &i.name)? {
@@ -573,6 +580,15 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "names are unique");
+    }
+
+    #[test]
+    fn agents_may_call_capability_intents_and_the_ledger_s_not_settings_changes() {
+        assert!(agent_callable(&find("lights.turn_on").unwrap()));
+        assert!(agent_callable(&find("ledger.post").unwrap()));
+        assert!(find("ledger.post").unwrap().default_sensitive);
+        assert!(!agent_callable(&find("settings.bind").unwrap()));
+        assert!(!agent_callable(&find("grants.change").unwrap()));
     }
 
     #[test]

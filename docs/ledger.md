@@ -75,5 +75,5 @@ still waits for an adult.
 
 `ledger.post` takes `person` (an id), `unit` (`pack-id/unit-id`), `amount` (a non-zero whole number) and `memo`. It is
 sensitive by default, and adults hold it through their default grant (`*`). An admin can grant it to an agent
-(**Settings → Intents**), which then proposes postings and never makes them. The agent surface lists it with every
-other intent.
+(**Settings → Intents**), which then proposes postings and never makes them. `intent::agent_callable` marks it
+as callable by agents, as capability intents are.
