@@ -456,3 +456,157 @@ fn removing_a_person_revokes_their_tokens_and_ends_their_agents_proposals() {
     assert!(live(&s).is_empty());
     assert_eq!(events(&s, "tokens.revoked"), ["t-r"]);
 }
+
+#[test]
+fn a_ledger_posting_waiting_for_a_removed_person_expires() {
+    let s = sample();
+    let posting = |person: &str| {
+        let mut p = serde_json::Map::new();
+        p.insert("person".into(), serde_json::json!(person));
+        p.insert("unit".into(), serde_json::json!("ledger/coins"));
+        p.insert("amount".into(), serde_json::json!(5));
+        p
+    };
+    // Proposed by something that stays (here a display), for someone who goes.
+    s.add_proposal(
+        "p-juniper",
+        "ledger.post",
+        None,
+        &posting("juniper"),
+        "display:kitchen-panel",
+        900,
+    )
+    .unwrap();
+    s.add_proposal(
+        "p-pip",
+        "ledger.post",
+        None,
+        &posting("pip"),
+        "display:kitchen-panel",
+        900,
+    )
+    .unwrap();
+    // Not a ledger posting: a `person` parameter means nothing here.
+    s.add_proposal(
+        "p-other",
+        "lights.activate_scene",
+        None,
+        &posting("juniper"),
+        "display:kitchen-panel",
+        900,
+    )
+    .unwrap();
+    s.remove_person("juniper", "admin").unwrap();
+    let mut waiting: Vec<String> = s
+        .waiting_proposals()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    waiting.sort();
+    assert_eq!(waiting, ["p-other", "p-pip"]);
+
+    // A household replace does the same for everyone it removes.
+    s.replace_household(&read_file(OWN).unwrap(), "admin-cli")
+        .unwrap();
+    let waiting: Vec<String> = s
+        .waiting_proposals()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(waiting, ["p-other"]);
+}
+
+#[test]
+fn changing_a_role_to_or_from_service_revokes_the_tokens_that_no_longer_fit() {
+    let live = |s: &Store| -> Vec<String> {
+        let mut v: Vec<String> = s
+            .agent_tokens()
+            .unwrap()
+            .into_iter()
+            .filter(|t| t.revoked_at.is_none())
+            .map(|t| t.id)
+            .collect();
+        v.sort();
+        v
+    };
+    let s = sample();
+    s.add_agent_token(
+        "t-own",
+        "dd_agent_t-own",
+        "house-helper",
+        None,
+        "test",
+        "admin",
+    )
+    .unwrap();
+    s.add_agent_token(
+        "t-pip",
+        "dd_agent_t-pip",
+        "house-helper",
+        Some("pip"),
+        "test",
+        "admin",
+    )
+    .unwrap();
+    s.add_agent_token(
+        "t-teo",
+        "dd_agent_t-teo",
+        "house-helper",
+        Some("teo"),
+        "test",
+        "admin",
+    )
+    .unwrap();
+
+    // A rename or a change between other roles keeps every token.
+    s.update_person("pip", "Pip", Role::Guest, None, "admin")
+        .unwrap();
+    s.update_person(
+        "house-helper",
+        "Helper",
+        Role::Service,
+        Some(ServiceKind::Robot),
+        "admin",
+    )
+    .unwrap();
+    assert_eq!(live(&s), ["t-own", "t-pip", "t-teo"]);
+
+    // Becoming a service actor: no token may act for them any more.
+    s.update_person(
+        "teo",
+        "Grandpa Teo",
+        Role::Service,
+        Some(ServiceKind::Agent),
+        "admin",
+    )
+    .unwrap();
+    assert_eq!(live(&s), ["t-own", "t-pip"]);
+
+    // No longer a service actor: their own tokens go, and changing back doesn't bring them back.
+    s.update_person("house-helper", "Helper", Role::Guest, None, "admin")
+        .unwrap();
+    assert!(live(&s).is_empty());
+    s.update_person(
+        "house-helper",
+        "Helper",
+        Role::Service,
+        Some(ServiceKind::Agent),
+        "admin",
+    )
+    .unwrap();
+    assert!(live(&s).is_empty());
+    assert_eq!(events(&s, "tokens.revoked"), ["t-teo", "t-own", "t-pip"]);
+
+    // A household replace that keeps a service actor as someone else does the same.
+    let s = sample();
+    s.add_agent_token("t-r", "dd_agent_t-r", "house-helper", None, "test", "admin")
+        .unwrap();
+    let file =
+        format!("{OWN}\n[[people]]\nid = \"house-helper\"\nname = \"Helper\"\nrole = \"guest\"\n");
+    s.replace_household(&read_file(&file).unwrap(), "admin-cli")
+        .unwrap();
+    assert!(live(&s).is_empty());
+    assert_eq!(events(&s, "tokens.revoked"), ["t-r"]);
+}

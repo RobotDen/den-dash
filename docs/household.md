@@ -14,9 +14,12 @@ Sign in at `/admin`, open **Settings → Household**, and add, rename or remove 
   - A person's own grants are on **Settings → Intents**.
   - At least one adult always remains, because only adults confirm sensitive changes.
   - Removing a person also removes their own grants, and list items stop naming them (the items stay). Any change
-    they proposed that still waits for an adult expires, and so does one an agent proposed for them.
+    they proposed that still waits for an adult expires, and so does one an agent proposed for them, and a ledger
+    posting for them.
   - Removing a service actor, or a person an agent token acts for, revokes those tokens ([agents](mcp.md)). Adding
     someone later under the same id doesn't bring a token back: issue a new one.
+  - Changing a role does the same for the tokens that no longer fit: a service actor that becomes anything else loses
+    its tokens, and a person who becomes a service actor loses the tokens that acted for them.
 - **Places.** A place a display stands in can't be removed: move or remove the display first.
 - **Lists.** Rename a list and edit its items, one per line. A card that shows a list that has been removed says
   "This list was removed." The rest of the display keeps working.

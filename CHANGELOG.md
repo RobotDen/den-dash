@@ -18,6 +18,11 @@ checks all three.
   capabilities, so any provider of those fills them. The sample lab's shelf screen is now this command center, with
   invented data for every card, and CI draws its two scenes and checks they fit.
 
+### Fixed
+
+- A ledger posting still waiting for an adult expires when the person it is for is removed, and changing someone's
+  role to or from service actor revokes the agent tokens that no longer fit (theirs, or the ones acting for them).
+
 ## [0.1.0-beta.3] - 2026-12-05
 
 The kitchen day board made for a 1920x860 wall panel, the agent surface (an MCP server and tokens for agents and
