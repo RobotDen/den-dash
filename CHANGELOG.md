@@ -35,6 +35,10 @@ checks all three.
   again rather than leaving the page as the server first drew it. `/readyz` now carries `x-den-dash-version` and
   `x-den-dash-start` (random per start), and no other route does; a page reloads at most once per version
   ([kiosk](docs/kiosk.md)).
+- An Immich older than 1.133 with no album named shows its albums again, as before 0.1.0-beta.7, instead of nothing and a
+  note that there are no favourites: that older timeline can't be asked for favourites (or for the whole library), so
+  its albums are read the old way in their place. And the Settings note for an Immich with nothing to show no longer
+  has a run of spaces in it.
 
 ## [0.1.0-beta.7] - 2026-12-05
 

@@ -687,3 +687,69 @@ fn no_album_and_no_favourites_is_a_calm_empty_show_with_a_note() {
     let (_, r2) = favourites_round_two(json!({ "without_albums": "whole library" }), json!([]));
     assert!(r2.get("note").is_none(), "{r2}");
 }
+
+#[test]
+fn an_immich_before_the_compact_timeline_with_no_album_named_shows_its_albums() {
+    // Before 1.133 the timeline can't be asked for favourites (or this way at all): its albums
+    // show instead, read as before, and nothing claims there are no favourites.
+    for settings in [json!({}), json!({ "without_albums": "whole library" })] {
+        let r1 = call(
+            1,
+            settings.clone(),
+            Value::Null,
+            json!([ok(
+                "/api/albums",
+                json!([
+                    { "id": "a-2", "albumName": "Garden" }, { "id": "a-1", "albumName": "Family" },
+                ])
+            )]),
+        );
+        let months = paths(&r1)[0].clone();
+        let r2 = call(
+            2,
+            settings.clone(),
+            r1["state"].clone(),
+            json!([
+                status(&months, 400),
+                status("/api/memories?for=2026-12-04&type=on_this_day", 404),
+            ]),
+        );
+        let mut asked = paths(&r2);
+        asked.sort();
+        assert_eq!(
+            asked,
+            [
+                "/api/albums/a-1?withoutAssets=false",
+                "/api/albums/a-2?withoutAssets=false",
+                "/api/assets/memory-lane?day=4&month=12",
+            ]
+        );
+        assert!(r2.get("note").is_none(), "{r2}");
+        let r3 = call(
+            3,
+            settings,
+            r2["state"].clone(),
+            json!([
+                ok(
+                    "/api/albums/a-1?withoutAssets=false",
+                    json!({ "assets": [asset("p-1", "IMAGE", json!({}))] })
+                ),
+                ok(
+                    "/api/albums/a-2?withoutAssets=false",
+                    json!({ "assets": [asset("p-2", "IMAGE", json!({}))] })
+                ),
+                ok("/api/assets/memory-lane?day=4&month=12", json!([])),
+            ]),
+        );
+        let mut got = ids(&r3);
+        got.sort();
+        assert_eq!(got, ["p-1", "p-2"]);
+        assert!(r3.get("note").is_none(), "{r3}");
+        assert_eq!(
+            r3["data"]["photos"]["albums"],
+            json!([
+                { "id": "a-1", "name": "Family" }, { "id": "a-2", "name": "Garden" },
+            ])
+        );
+    }
+}
