@@ -265,11 +265,11 @@ pub fn execute(
     Ok(json!({ "posting": seq }))
 }
 
-/// The ledger as a card or a report sees it: units, each person's balances, what waits for
-/// approval, and the latest postings, with people's names.
 /// How long the report shows a posting an undo withdrew: a day.
 pub const WITHDRAWN_SHOWN_SECS: i64 = 24 * 60 * 60;
 
+/// The ledger as a card or a report sees it: units, each person's balances, what waits for
+/// approval, the latest postings, and what an undo withdrew in the last day, with people's names.
 pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, StoreError> {
     let names: std::collections::HashMap<String, String> = store
         .people()?
