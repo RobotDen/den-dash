@@ -134,6 +134,8 @@ const LIGHT_ACTIONS: &[Action] = &[
 const TASK_ACTIONS: &[Action] = &[
     Action::new("add_item", &[("list", "id"), ("text", "text")], false),
     Action::new("complete_item", &[("list", "id"), ("item", "id")], false),
+    // Undo a completion: the item is open again.
+    Action::new("reopen_item", &[("list", "id"), ("item", "id")], false),
     // Deletions are sensitive by default (D44).
     Action::new("remove_item", &[("list", "id"), ("item", "id")], true),
 ];

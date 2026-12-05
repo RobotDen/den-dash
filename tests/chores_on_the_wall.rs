@@ -349,3 +349,218 @@ async fn on_a_sample_install_done_ticks_the_chore_off_in_memory() {
     let device2 = pair(&app2).await;
     assert_eq!(buttons(&app2, &device2).await.len(), 2);
 }
+
+/// The undo a tick's answer offers, as the screen would send it.
+fn undo_of(answer: &Res) -> Value {
+    let v: Value = serde_json::from_str(&answer.body).unwrap();
+    let u = &v["undo"];
+    assert_eq!(u["intent"], "tasks.reopen_item", "{v}");
+    json!({ "intent": u["intent"], "binding": u["binding"], "params": u["params"] })
+}
+
+fn waiting_coins(st: &AppState) -> Vec<den_dash::store::Proposal> {
+    st.store
+        .waiting_proposals()
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.intent == "ledger.post")
+        .collect()
+}
+
+#[tokio::test]
+async fn an_undo_in_the_window_reopens_the_chore_and_withdraws_its_waiting_coins() {
+    let (st, app, rec) = household(|_| {});
+    let device = pair(&app).await;
+    unlock(&app, &device).await;
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let tick = tick_feed_the_cat(&buttons(&app, &device).await);
+    let done = screen_json(&app, uri, &device, tick).await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let v: Value = serde_json::from_str(&done.body).unwrap();
+    assert_eq!(v["undo"]["label"], "Feed the cat");
+    assert_eq!(v["undo"]["seconds"], 10);
+    assert_eq!(
+        v["undo"]["params"],
+        json!({ "list": "chores", "item": "c1" })
+    );
+
+    // The ledger has read the tick: Juniper's coins wait for an adult.
+    let reg = st.registry().unwrap();
+    assert_eq!(
+        den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap(),
+        1
+    );
+    let id = waiting_coins(&st)[0].id.clone();
+    let binding = serde_json::from_str::<Value>(&done.body).unwrap()["undo"]["binding"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let seq = st
+        .store
+        .recent_completion("display:kitchen-panel", &binding, "chores", "c1", 10)
+        .unwrap()
+        .expect("the tick is in the log");
+
+    let r = screen_json(&app, uri, &device, undo_of(&done)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["withdrawn"], 1);
+    // Two undos that crossed: the second records nothing more.
+    assert_eq!(
+        st.store
+            .undo_completion(seq, "display:kitchen-panel")
+            .unwrap(),
+        0
+    );
+    assert!(v.get("undo").is_none(), "an undo offers no undo");
+    let asked: Vec<_> = rec.0.lock().unwrap().iter().map(|d| d.0.clone()).collect();
+    assert_eq!(asked, ["tasks.complete_item", "tasks.reopen_item"]);
+    assert!(waiting_coins(&st).is_empty());
+    assert_eq!(st.store.proposal(&id).unwrap().unwrap().status, "declined");
+
+    // Once is all: the same undo again is too late.
+    let r = screen_json(&app, uri, &device, undo_of(&done)).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("too late"), "{}", r.body);
+}
+
+#[tokio::test]
+async fn an_undo_before_the_ledger_reads_the_tick_earns_nothing() {
+    let (st, app, _) = household(|_| {});
+    let device = pair(&app).await;
+    unlock(&app, &device).await;
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let done = screen_json(
+        &app,
+        uri,
+        &device,
+        tick_feed_the_cat(&buttons(&app, &device).await),
+    )
+    .await;
+    let r = screen_json(&app, uri, &device, undo_of(&done)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // The ledger reads the tick after its undo: nothing is proposed.
+    let reg = st.registry().unwrap();
+    assert_eq!(
+        den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap(),
+        0
+    );
+    assert!(waiting_coins(&st).is_empty());
+}
+
+#[tokio::test]
+async fn an_undo_is_this_displays_own_short_and_held_to_safe_mode() {
+    let (st, app, rec) = household(|_| {});
+    let device = pair(&app).await;
+    unlock(&app, &device).await;
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let reopen =
+        json!({ "intent": "tasks.reopen_item", "params": { "list": "chores", "item": "c1" } });
+
+    // Nothing ticked off here: nothing to undo, even for a display allowed to reopen.
+    let r = screen_json(&app, uri, &device, reopen.clone()).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("too late"), "{}", r.body);
+
+    let done = screen_json(
+        &app,
+        uri,
+        &device,
+        tick_feed_the_cat(&buttons(&app, &device).await),
+    )
+    .await;
+    assert_eq!(done.status, StatusCode::OK);
+    let binding = serde_json::from_str::<Value>(&done.body).unwrap()["undo"]["binding"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Another actor's completion of the same item isn't this display's to undo, and the window
+    // is short: a second later, a one-second window has closed.
+    assert!(
+        st.store
+            .recent_completion("display:hall-glance", &binding, "chores", "c1", 10)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        st.store
+            .recent_completion("display:kitchen-panel", &binding, "chores", "c1", 10)
+            .unwrap()
+            .is_some()
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert!(
+        st.store
+            .recent_completion("display:kitchen-panel", &binding, "chores", "c1", 1)
+            .unwrap()
+            .is_none()
+    );
+
+    // Locked again, in safe mode: the undo is refused like any action, and nothing is carried out.
+    screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/lock",
+        &device,
+        json!({}),
+    )
+    .await;
+    let r = screen_json(&app, uri, &device, undo_of(&done)).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("safe mode"), "{}", r.body);
+    assert_eq!(rec.0.lock().unwrap().len(), 1, "only the tick ran");
+}
+
+#[tokio::test]
+async fn coins_an_adult_already_approved_stay_when_the_tick_is_undone() {
+    let (st, app, _) = household(|_| {});
+    let device = pair(&app).await;
+    unlock(&app, &device).await;
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let done = screen_json(
+        &app,
+        uri,
+        &device,
+        tick_feed_the_cat(&buttons(&app, &device).await),
+    )
+    .await;
+    let reg = st.registry().unwrap();
+    den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap();
+    let id = waiting_coins(&st)[0].id.clone();
+    st.store
+        .claim_proposal(&id, true, "admin")
+        .unwrap()
+        .unwrap();
+
+    let r = screen_json(&app, uri, &device, undo_of(&done)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        serde_json::from_str::<Value>(&r.body).unwrap()["withdrawn"],
+        0
+    );
+    assert_eq!(st.store.proposal(&id).unwrap().unwrap().status, "confirmed");
+}
+
+#[tokio::test]
+async fn on_a_sample_install_an_undo_puts_the_chore_back() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let app = web::router(AppState::new(store, None));
+    let device = pair(&app).await;
+    unlock(&app, &device).await;
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let done = screen_json(
+        &app,
+        uri,
+        &device,
+        tick_feed_the_cat(&buttons(&app, &device).await),
+    )
+    .await;
+    assert_eq!(buttons(&app, &device).await.len(), 1);
+    let r = screen_json(&app, uri, &device, undo_of(&done)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(buttons(&app, &device).await.len(), 2, "the chore is back");
+}

@@ -18,7 +18,7 @@ them before a card sees it: unknown fields, duplicate ids, bad times and out-of-
 | `lights` | `lights` (on, brightness 0 to 100, area) and `scenes` | `turn_on`, `turn_off`, `set_brightness`, `activate_scene` |
 | `sensors` | `sensors` (kind, value, unit, area, updated) | none |
 | `presence` | `people` (home, away or unknown, since) | none |
-| `tasks` | `lists`, each with `items` (done, due, assignee) | `add_item`, `complete_item`, `remove_item` (sensitive) |
+| `tasks` | `lists`, each with `items` (done, due, assignee) | `add_item`, `complete_item`, `reopen_item` (open a done item again), `remove_item` (sensitive) |
 | `timers` | `timers` (running, paused or done, ends at, remaining) | `start`, `pause`, `cancel` |
 | `calendar` | `calendars` and `events` (start and end: a time, or a date when all day) | none |
 | `photos` | `albums` and `photos` (caption, taken at, size, a portal address) | none |

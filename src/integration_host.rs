@@ -418,6 +418,20 @@ impl Integrations {
         Ok(json!({ "done": true }))
     }
 
+    /// Open item `item` of list `list` on a sample binding again (the undo of a tick).
+    pub fn untick_sample(&self, b: &Binding, list: &str, item: &str) -> Result<Value, String> {
+        let removed = self
+            .sample_done
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_mut(&b.id)
+            .is_some_and(|done| done.remove(&(list.to_string(), item.to_string())));
+        if !removed {
+            return Err("that item isn't ticked off".into());
+        }
+        Ok(json!({ "done": false }))
+    }
+
     /// A sample binding's data with the chores ticked off since start marked done.
     pub fn with_sample_ticks(&self, b: &Binding, mut data: Data) -> Data {
         if let Data::Tasks(t) = &mut data
