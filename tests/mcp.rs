@@ -520,7 +520,7 @@ async fn the_endpoint_refuses_other_origins_streams_and_batches() {
     .await;
     let v: Value = serde_json::from_str(&r.body).unwrap();
     assert_eq!(v["error"]["code"], -32600);
-    // A token whose service actor has been removed from the household stops working.
+    // Removing the token's service actor from the household revokes the token: refused at the door.
     st.store.remove_person("house-helper", "test").unwrap();
     let r = rpc(
         &app,
@@ -529,8 +529,9 @@ async fn the_endpoint_refuses_other_origins_streams_and_batches() {
         json!({ "name": "lights_turn_on", "arguments": { "light": "kitchen" } }),
     )
     .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.body);
     let v: Value = serde_json::from_str(&r.body).unwrap();
-    assert_eq!(v["result"]["structuredContent"]["status"], "denied", "{v}");
+    assert_eq!(v["error"], "token revoked", "{v}");
 }
 
 #[tokio::test]
@@ -609,4 +610,35 @@ async fn an_agent_may_propose_a_ledger_posting_and_never_make_one() {
     .await;
     assert_eq!(held["structuredContent"]["status"], "proposed", "{held}");
     assert!(st.store.balances().unwrap().is_empty(), "nothing posted");
+}
+
+#[tokio::test]
+async fn an_agent_cant_post_an_amount_outside_the_ledger_s_range() {
+    let (app, st, _) = app();
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["ledger.post".to_string()], "test")
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=x").await;
+    // i64::MIN.abs() overflows: the server's own check holds whatever the schema says.
+    for amount in [i64::MIN, i64::MAX, 1_000_001, 0] {
+        let r = call(
+            &app,
+            &token,
+            "ledger_post",
+            json!({ "person": "pip", "unit": "ledger/coins", "amount": amount, "memo": "x" }),
+        )
+        .await;
+        assert_eq!(r["structuredContent"]["status"], "denied", "{amount}: {r}");
+    }
+    // In range: proposed, never posted (the agent isn't an adult).
+    let r = call(
+        &app,
+        &token,
+        "ledger_post",
+        json!({ "person": "pip", "unit": "ledger/coins", "amount": 3, "memo": "x" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "proposed", "{r}");
+    assert!(st.store.postings(10).unwrap().is_empty());
 }

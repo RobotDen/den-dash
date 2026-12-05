@@ -3,8 +3,9 @@
 //!
 //! Every change is one transaction and one event in the log. What refers to a person, a place or
 //! a list is kept consistent: a place a display stands in can't be removed; a removed person's
-//! own grants go and list items stop naming them; a removed list's cards say so. At least one
-//! adult always remains, because only adults confirm sensitive intents (D44).
+//! own grants, waiting proposals and agent tokens go, and list items stop naming them; a removed
+//! list's cards say so. At least one adult always remains, because only adults confirm sensitive
+//! intents (D44).
 
 use super::{Result, Store, StoreError, log_event};
 use crate::fixture::{self, Fixture, ListItem, Role, ServiceKind};
@@ -104,6 +105,56 @@ fn unname_in_lists(conn: &Connection, person: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// End a person's proposals still waiting for an adult (D44): they expire now, as if their time
+/// had run out, so nobody confirms a change asked for by someone no longer in the household. That
+/// covers their own, an agent token of theirs (`person:<id> (token …)`) and a token acting for
+/// them (`… for person:<id>)`). Returns how many.
+fn expire_proposals_by(conn: &Connection, person: &str) -> Result<usize> {
+    let now = super::now_unix();
+    let own = format!("person:{person}");
+    // Compared as plain text, not LIKE: an id may hold `_`, which LIKE would take as a wildcard.
+    let by_token = format!("{own} (");
+    let for_them = format!(", for {own})");
+    Ok(conn.execute(
+        "UPDATE proposals SET expires_at = ?4 \
+         WHERE status = 'proposed' AND expires_at > ?4 \
+           AND (proposed_by = ?1 \
+                OR substr(proposed_by, 1, length(?2)) = ?2 \
+                OR (length(proposed_by) >= length(?3) AND substr(proposed_by, -length(?3)) = ?3))",
+        params![own, by_token, for_them, now],
+    )?)
+}
+
+/// Revoke every live agent token that belongs to a person or acts for them (D17, D18), each one
+/// logged. A token is checked against its person when used, but ids come from names and a
+/// household file keeps its own, so someone added later under the same id would bring it back.
+/// Returns how many.
+fn revoke_tokens_of(conn: &Connection, person: &str, actor: &str) -> Result<usize> {
+    let ids: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM agent_tokens \
+             WHERE (person = ?1 OR for_person = ?1) AND revoked_at IS NULL ORDER BY id",
+        )?;
+        let rows = stmt.query_map([person], |r| r.get(0))?;
+        rows.collect::<std::result::Result<_, _>>()?
+    };
+    let now = super::now_unix();
+    for id in &ids {
+        conn.execute(
+            "UPDATE agent_tokens SET revoked_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )?;
+        log_event(
+            conn,
+            actor,
+            "tokens.revoked",
+            id,
+            &serde_json::json!({ "because": "people.removed", "person": person }),
+        )?;
+    }
+    Ok(ids.len())
 }
 
 /// A role and, for a service actor, its kind, checked together.
@@ -334,13 +385,19 @@ impl Store {
             [format!("person:{id}")],
         )?;
         unname_in_lists(&tx, id)?;
+        let expired = expire_proposals_by(&tx, id)?;
+        let revoked = revoke_tokens_of(&tx, id, actor)?;
         tx.execute("DELETE FROM people WHERE id = ?1", [id])?;
         log_event(
             &tx,
             actor,
             "people.removed",
             id,
-            &serde_json::json!({ "role": role }),
+            &serde_json::json!({
+                "role": role,
+                "proposals_expired": expired,
+                "tokens_revoked": revoked,
+            }),
         )?;
         tx.commit()?;
         Ok(())
@@ -364,15 +421,17 @@ impl Store {
 
     pub fn rename_place(&self, id: &str, name: &str, actor: &str) -> Result<()> {
         let name = clean_name("place", name)?;
-        let conn = self.conn();
-        if conn.execute(
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        if tx.execute(
             "UPDATE places SET name = ?2 WHERE id = ?1",
             params![id, name],
         )? == 0
         {
             return Err(StoreError::Invalid(format!("there is no place {id}")));
         }
-        log_event(&conn, actor, "places.changed", id, &serde_json::json!({}))?;
+        log_event(&tx, actor, "places.changed", id, &serde_json::json!({}))?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -471,11 +530,13 @@ impl Store {
 
     /// Remove a list. Cards that show it say it was removed.
     pub fn remove_list(&self, id: &str, actor: &str) -> Result<()> {
-        let conn = self.conn();
-        if conn.execute("DELETE FROM lists WHERE id = ?1", [id])? == 0 {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        if tx.execute("DELETE FROM lists WHERE id = ?1", [id])? == 0 {
             return Err(StoreError::Invalid(format!("there is no list {id}")));
         }
-        log_event(&conn, actor, "lists.removed", id, &serde_json::json!({}))?;
+        log_event(&tx, actor, "lists.removed", id, &serde_json::json!({}))?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -508,6 +569,8 @@ impl Store {
                 "DELETE FROM grants WHERE subject = ?1",
                 [format!("person:{id}")],
             )?;
+            expire_proposals_by(&tx, id)?;
+            revoke_tokens_of(&tx, id, actor)?;
         }
         tx.execute("DELETE FROM people", [])?;
         for person in &f.people {
