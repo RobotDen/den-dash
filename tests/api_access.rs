@@ -77,6 +77,10 @@ enum As<'a> {
     Both(&'a str, &'a str),
     /// A cookie, with a reverse proxy's Basic credentials beside it.
     Basic(&'a str),
+    /// A cookie, with a reverse proxy's own bearer token (not an agent's) beside it.
+    ProxyBearer(&'a str),
+    /// An agent token, sent with the scheme in lower case.
+    LowerBearer(&'a str),
 }
 
 fn request(method: &str, uri: &str, who: As<'_>, body: Option<Value>) -> Request<Body> {
@@ -98,6 +102,15 @@ fn request(method: &str, uri: &str, who: As<'_>, body: Option<Value>) -> Request
                 .header(header::AUTHORIZATION, "Basic aW52ZW50ZWQ6cGFzc3dvcmQ=")
                 .header(header::COOKIE, c)
         }
+        As::ProxyBearer(c) => {
+            r = r
+                .header(
+                    header::AUTHORIZATION,
+                    "Bearer eyJpbnZlbnRlZCI6InByb3h5In0.e30.c2ln",
+                )
+                .header(header::COOKIE, c)
+        }
+        As::LowerBearer(t) => r = r.header(header::AUTHORIZATION, format!("bearer {t}")),
     }
     match body {
         Some(b) => r
@@ -514,28 +527,54 @@ async fn a_bearer_token_beside_a_cookie_is_refused_on_display_routes_and_picture
     }
 }
 
-/// A reverse proxy in front of Den Dash may add Basic credentials of its own: they aren't Den
-/// Dash's, and neither let anyone in nor shut the admin or a screen out.
+/// A reverse proxy in front of Den Dash may add credentials of its own, Basic or its own bearer
+/// token: they aren't Den Dash's, and neither let anyone in nor shut the admin or a screen out.
 #[tokio::test]
-async fn a_proxys_basic_credentials_are_ignored() {
+async fn a_proxys_own_credentials_are_ignored() {
     let (app, st) = household();
     let admin = sign_in(&app, &st).await;
     let screen = pair(&app, &admin, "kitchen-panel").await;
     for uri in ["/api/v0/people", "/api/v0/displays/kitchen-panel"] {
-        assert_eq!(
-            get(&app, uri, As::Basic(&admin)).await.status,
-            StatusCode::OK,
-            "{uri}"
-        );
-        assert_eq!(
-            get(&app, uri, As::Basic(&screen)).await.status,
-            StatusCode::OK,
-            "{uri}"
-        );
-        assert_eq!(
-            get(&app, uri, As::Basic("dd_none=1")).await.status,
-            StatusCode::UNAUTHORIZED,
-            "{uri}"
-        );
+        for who in [
+            As::Basic(&admin),
+            As::Basic(&screen),
+            As::ProxyBearer(&admin),
+            As::ProxyBearer(&screen),
+        ] {
+            assert_eq!(get(&app, uri, who).await.status, StatusCode::OK, "{uri}");
+        }
+        for who in [As::Basic("dd_none=1"), As::ProxyBearer("dd_none=1")] {
+            assert_eq!(
+                get(&app, uri, who).await.status,
+                StatusCode::UNAUTHORIZED,
+                "{uri}"
+            );
+        }
     }
+}
+
+/// The scheme is matched in any case, as HTTP says: a good agent token sent as "bearer" is the
+/// agent's, on the API and on /mcp alike.
+#[tokio::test]
+async fn an_agent_token_is_taken_whatever_the_schemes_case() {
+    let (app, st) = household();
+    let admin = sign_in(&app, &st).await;
+    let token = issue(&app, &admin, "person=house-helper&label=x").await;
+    let r = get(&app, "/api/v0/people", As::LowerBearer(&token)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.ids(), ["house-helper"]);
+    let r = send(
+        &app,
+        Request::post("/mcp")
+            .header(header::HOST, "den.example")
+            .header(header::AUTHORIZATION, format!("bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .body(Body::from(
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 }

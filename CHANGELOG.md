@@ -42,10 +42,11 @@ checks all three.
 
 ### Security
 
-- A request that sends a bearer token is refused on a display's routes and pictures, even with the admin's or a
+- A request that sends an agent token is refused on a display's routes and pictures, even with the admin's or a
   screen's cookie beside it: an agent is never a display's caller, and an unknown or revoked token is refused on every
-  route, as the rest of the API already did. Other `Authorization` schemes, such as a reverse proxy's Basic
-  credentials, aren't Den Dash's and are now ignored rather than refusing the request.
+  route, as the rest of the API already did. Anything else in `Authorization`, such as a reverse proxy's Basic
+  credentials or its own bearer token, isn't Den Dash's and is now ignored rather than refusing the request. The
+  `Bearer` scheme is matched in any case, on the API and on `/mcp`.
 
 ## [0.1.0-beta.5] - 2026-12-05
 

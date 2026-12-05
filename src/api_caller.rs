@@ -28,13 +28,23 @@ pub enum Caller {
     Display(DisplayView),
 }
 
-/// Whether the request presents a bearer token (`Authorization: Bearer ...`): an agent's way in,
-/// and nobody else's. A cookie beside one never counts.
+/// The agent token a request presents, if any: `Authorization: Bearer dd_agent_...`, the scheme in
+/// any case. That is an agent's way in and nobody else's, and a cookie beside it never counts.
+/// Anything else in `Authorization` (a reverse proxy's Basic credentials, or its own bearer token)
+/// isn't Den Dash's and is ignored.
+pub fn agent_token(headers: &HeaderMap) -> Option<&str> {
+    headers.get_all(header::AUTHORIZATION).iter().find_map(|v| {
+        let v = v.to_str().ok()?;
+        let (scheme, rest) = v.split_once(' ')?;
+        let token = rest.trim();
+        (scheme.eq_ignore_ascii_case("bearer") && token.starts_with(crate::mcp::TOKEN_PREFIX))
+            .then_some(token)
+    })
+}
+
+/// Whether the request presents an agent token (see [`agent_token`]).
 pub fn presents_bearer(headers: &HeaderMap) -> bool {
-    headers
-        .get_all(header::AUTHORIZATION)
-        .iter()
-        .any(|v| v.as_bytes().len() >= 7 && v.as_bytes()[..7].eq_ignore_ascii_case(b"bearer "))
+    agent_token(headers).is_some()
 }
 
 /// Who is asking, or `None` for nobody Den Dash knows.
