@@ -3,9 +3,9 @@
 //!
 //! Every change is one transaction and one event in the log. What refers to a person, a place or
 //! a list is kept consistent: a place a display stands in can't be removed; a removed person's
-//! own grants and waiting proposals go, and list items stop naming them; a removed list's cards
-//! say so. At least one
-//! adult always remains, because only adults confirm sensitive intents (D44).
+//! own grants, waiting proposals and agent tokens go, and list items stop naming them; a removed
+//! list's cards say so. At least one adult always remains, because only adults confirm sensitive
+//! intents (D44).
 
 use super::{Result, Store, StoreError, log_event};
 use crate::fixture::{self, Fixture, ListItem, Role, ServiceKind};
