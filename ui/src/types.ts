@@ -18,6 +18,8 @@ export interface DisplayInfo {
   locked: boolean;
   /** Scene rules (D34): the server evaluates them; the screen moves itself. */
   rules: { when: string; show: string; back: "touch" | "clear" }[];
+  /** The household's time zone (an IANA name): scene time rules use its local time. */
+  time_zone?: string;
   profile: { width: number; height: number; orientation: "landscape" | "portrait"; input: string };
   scenes: { id: string; name: string }[];
 }

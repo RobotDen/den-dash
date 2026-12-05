@@ -9,6 +9,10 @@ checks all three.
 
 ### Added
 
+- The household has a time zone (**Settings → Time zone**, an IANA name like `Europe/Lisbon`). Until one is chosen it
+  is the machine's (`TZ`, `/etc/localtime`, `/etc/timezone`), else UTC, and Settings says which. Clocks, dates, the
+  date-showing cards and scene time rules use it, and iCal and Immich bindings whose own time zone is empty do too.
+  It is kept with the install's data, so an export carries it.
 - `packaging/measure-memory.py`: measures Den Dash's and the kiosk browser's idle memory on a Raspberry Pi by the
   method in docs/operations.md (10 minutes' settle, three readings a minute apart, the worst kept), as PSS, with the
   browser's processes summed. It prints one line and writes a JSON file, and names nothing about the device but its
@@ -49,6 +53,7 @@ checks all three.
 
 ### Changed
 
+- The clock card no longer says "(UTC)": it shows the household's local time.
 - The first-run setup code no longer goes to the journal on the one-line install (members of `adm` and
   `systemd-journal` can read it): it is kept in a file only root and the service can read, removed after setup, and
   the log says to run `sudo den-dash-admin setup-code`. Any install can do the same with `--setup-code-file`.

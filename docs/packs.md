@@ -91,7 +91,7 @@ draw it itself.
 type = "stack"
 children = [
   { type = "text", style = "display", text = "{{ now | time settings.hour_cycle }}" },
-  { type = "text", style = "caption", when = "settings.show_date", text = "{{ now | date }} (UTC)" },
+  { type = "text", style = "caption", when = "settings.show_date", text = "{{ now | date }}" },
 ]
 ```
 
@@ -154,7 +154,7 @@ A path starts with one of these names:
 |---|---|
 | `card` | `card.id` |
 | `settings` | the card's settings from its layout |
-| `now` | for `data = "time"`: the time now, in UTC (RFC 3339) |
+| `now` | for `data = "time"`: the time now (RFC 3339); `time` and `date` show it in the household's time zone |
 | `list` | for `data = "list"`: the list named by `settings.list`, with `name` and `items` |
 | a capability's id (`calendar`, `weather`, …) | for `data = "<capability>"`: the data of the card's binding, in that capability's shape, or null when nothing is bound ([capabilities](capabilities.md)) |
 | `source` | for a capability card: `connected`, and the binding's `label`, `binding` id and `provider` |

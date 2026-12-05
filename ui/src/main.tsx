@@ -76,6 +76,10 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   const current = useRef(sceneId);
   current.current = sceneId;
   const hasRules = data.display.rules.length > 0;
+  // Read when the rules are asked, so a zone changed in Settings applies at the next refresh
+  // without restarting the timer.
+  const timeZone = useRef(data.display.time_zone);
+  timeZone.current = data.display.time_zone;
 
   useEffect(() => {
     const onTouch = (e: Event) => {
@@ -99,7 +103,12 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     }
     const ask = async () => {
       try {
-        const q = ruleQuery(current.current, Date.now() - lastTouch.current, new Date());
+        const q = ruleQuery(
+          current.current,
+          Date.now() - lastTouch.current,
+          new Date(),
+          timeZone.current,
+        );
         const a = await getJson<RuleAnswer>(
           `/api/v0/displays/${encodeURIComponent(displayId)}/rules?${q}`,
         );

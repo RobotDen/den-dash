@@ -12,7 +12,7 @@ On `/settings`, choose **iCal feeds** for the calendar capability and fill in:
 | Setting | |
 |---|---|
 | Feed addresses | One or more `https://` addresses, separated by spaces (at most 10). Each becomes a calendar of its own. |
-| Time zone | The household's time zone, like `Europe/Berlin`. Times are shown in it. UTC if empty. |
+| Time zone | The zone this calendar's times are read in when the feed names none (after its `X-WR-TIMEZONE`). Empty: the household's (**Settings → Time zone**). Cards always show times in the household's zone. |
 | Days ahead | How many days of events to show, from the start of today: 1 to 366. 30 if empty. |
 
 **The addresses are kept as a secret.** A private iCal address (Google's "secret address in iCal format", for example)
@@ -32,7 +32,7 @@ Every 15 minutes Den Dash fetches each address (https only, that address's own h
   weekly event stays at 09:00 across a daylight-saving change.
 - **Time zones** by IANA name (`Europe/Berlin`), by the Windows names Outlook and Exchange use (`W. Europe Standard
   Time`), by vendor-prefixed names (`/vendor.example/…/Europe/Berlin`), or from the feed's own `VTIMEZONE` definition.
-  Times without a zone use the calendar's `X-WR-TIMEZONE`, else the household's. A time that falls in a
+  Times without a zone use the calendar's `X-WR-TIMEZONE`, else the binding's time zone, else the household's. A time that falls in a
   daylight-saving gap is read with the offset before the gap (02:30 becomes 03:30), as RFC 5545 says.
 - The calendar's name comes from `X-WR-CALNAME`, else "Calendar 1", "Calendar 2"…
 
