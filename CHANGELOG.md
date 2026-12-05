@@ -29,6 +29,11 @@ checks all three.
   display template at 1920x1080 built from them. The cards read the existing status, sensors, photos and tasks
   capabilities, so any provider of those fills them. The sample lab's shelf screen is now this command center, with
   invented data for every card, and CI draws its two scenes and checks they fit.
+- Two end-to-end tests (tests/end_to_end.rs), driven only through the setup page, the settings pages and a paired
+  screen. In one, a fresh install binds Home Assistant, an iCal feed, Immich and Music Assistant against fake servers,
+  starts a display from the day board template and pairs a screen by its code, and every card on the board shows its
+  data. In the other, one install runs a day board and a lab command center: the day board pauses a timer in Home
+  Assistant, and the command center, even unlocked, has every intent refused, with nothing run or proposed.
 
 ### Fixed
 
