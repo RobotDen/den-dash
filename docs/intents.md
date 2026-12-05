@@ -13,6 +13,11 @@ is written to the event log with the actor. Milestone 2's agent surface (MCP) ex
   `intents.set_sensitivity`, `plugins.install` and `people.change`. They are listed and flagged so the agent surface
   shows them, but for now they are made only on the settings pages: a request for one through `POST
   /api/v0/intents` is refused, not proposed.
+- The ledger's `ledger.post` (person, unit, amount, memo) is carried out by the core itself, through this same path
+  ([ledger](ledger.md)).
+- Every intent that is carried out or fails is logged with its id and number parameters (ids cut to 100 characters),
+  so ledger rules can tell which chore was done. Free text (an item's text, a timer's name, a memo) is not logged:
+  the log is append-only and travels in exports.
 
 `GET /api/v0/intents` lists them with their parameters and whether each is sensitive now.
 
@@ -20,7 +25,8 @@ is written to the event log with the actor. Milestone 2's agent surface (MCP) ex
 
 These are sensitive by default:
 - deletions (`tasks.remove_item`);
-- people, roles, grants, plugins and settings (every core intent).
+- people, roles, grants, plugins and settings (every core intent);
+- ledger postings and approvals (`ledger.post`).
 
 Locks, doors, garage, alarm, cameras, money and messages to anyone outside the house will be sensitive by default
 when their capabilities arrive. Lights, scenes, media, timers and lists are everyday.

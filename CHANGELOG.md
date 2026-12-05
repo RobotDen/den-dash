@@ -9,6 +9,11 @@ checks all three.
 
 ### Added
 
+- The ledger (D16, docs/ledger.md): accounts per person, units from packs (coins, points, minutes), and rule tables that
+  propose postings when logged events match, held for an adult's approval like any sensitive intent. Postings are
+  append-only, and an export carries them. The built-in Chore coins pack earns a chore's assignee 5 coins when it is
+  ticked off, with a Balances card (on the sample kitchen panel's new Chores scene) and a report at `/ledger`.
+  `ledger.post` is a sensitive intent in the named-intent registry. Schema version 7.
 - The upgrade drill runs from every published build: 0.1.0-alpha.1, 0.1.0-beta.1 and 0.1.0-beta.2. From a build that
   pairs screens, it first uses the install through its own pages (pairs a screen, sets a PIN, binds a service with a
   secret) and checks that those survive the upgrade and are left out of an export.
@@ -36,6 +41,10 @@ checks all three.
 - An address without `http://` is refused with what to write instead ("write the whole address, starting with
   http://…") rather than "not a usable URL", and a `webcal://` calendar address is refused with "write https:// in
   place of webcal://".
+
+### Changed
+
+- Intents that are carried out or fail are logged with their id and number parameters (no free text), for ledger rules.
 
 ## [0.1.0-beta.2] - 2026-12-04
 

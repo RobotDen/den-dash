@@ -208,6 +208,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::display_web::routes())
         .merge(crate::household_web::routes())
         .merge(crate::intent_web::routes())
+        .merge(crate::ledger_web::routes())
         .merge(crate::push::routes())
         .with_state(state)
 }
@@ -611,6 +612,10 @@ fn card_view(
                 .format(&time::format_description::well_known::Rfc3339)
                 .unwrap_or_default(),
         }),
+        // The household's balances (D16): whoever sees the card sees everyone's, as on a fridge.
+        DataSource::Ledger => {
+            serde_json::json!({ "ledger": crate::ledger::report(store, reg, 5)? })
+        }
         DataSource::List => {
             let id = card.settings.get("list").and_then(|v| v.as_str());
             let list = match id {

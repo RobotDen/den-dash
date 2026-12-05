@@ -1,0 +1,220 @@
+//! The ledger's storage (D16): postings, append-only, and which rule has already proposed for
+//! which event.
+//!
+//! A balance is the sum of a person's postings in a unit. A posting is never changed or removed;
+//! a correction is another posting. What a rule proposes waits in `proposals` like any sensitive
+//! intent until an adult approves it.
+
+use super::{Result, Store, log_event, now_unix};
+use rusqlite::{OptionalExtension, params};
+use serde::Serialize;
+
+/// One posting.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Posting {
+    pub seq: i64,
+    pub at: String,
+    pub person: String,
+    /// `pack-id/unit-id`.
+    pub unit: String,
+    /// Whole units; negative takes away.
+    pub amount: i64,
+    pub memo: String,
+    /// The rule that proposed it (`pack-id/rule-id`), if one did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// The adult who approved it, as the event log names actors.
+    pub approved_by: String,
+}
+
+/// What a posting needs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewPosting<'a> {
+    pub person: &'a str,
+    pub unit: &'a str,
+    pub amount: i64,
+    pub memo: &'a str,
+    pub rule: Option<&'a str>,
+    /// The event a rule matched.
+    pub event: Option<i64>,
+    pub proposal: Option<&'a str>,
+}
+
+/// A person's balance in one unit.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Balance {
+    pub person: String,
+    pub unit: String,
+    pub balance: i64,
+}
+
+/// A logged event, as ledger rules see it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Event {
+    pub seq: i64,
+    pub at: String,
+    pub actor: String,
+    pub action: String,
+    pub subject: String,
+    pub detail: serde_json::Value,
+}
+
+impl Store {
+    /// Record a posting (after an adult's approval) and log it. Returns its number.
+    pub fn post(&self, p: &NewPosting<'_>, approved_by: &str) -> Result<i64> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO ledger_entries (person, unit, amount, memo, rule, event, proposal, approved_by) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                p.person,
+                p.unit,
+                p.amount,
+                p.memo,
+                p.rule,
+                p.event,
+                p.proposal,
+                approved_by
+            ],
+        )?;
+        let seq = tx.last_insert_rowid();
+        log_event(
+            &tx,
+            approved_by,
+            "ledger.posted",
+            p.person,
+            &serde_json::json!({ "posting": seq, "unit": p.unit, "amount": p.amount, "rule": p.rule }),
+        )?;
+        tx.commit()?;
+        Ok(seq)
+    }
+
+    /// Every person's balance in every unit they have postings in, by person then unit.
+    pub fn balances(&self) -> Result<Vec<Balance>> {
+        let conn = self.conn();
+        let mut q = conn.prepare(
+            "SELECT person, unit, SUM(amount) FROM ledger_entries GROUP BY person, unit ORDER BY person, unit",
+        )?;
+        let rows = q
+            .query_map([], |r| {
+                Ok(Balance {
+                    person: r.get(0)?,
+                    unit: r.get(1)?,
+                    balance: r.get(2)?,
+                })
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// The latest postings, newest first.
+    pub fn postings(&self, limit: u32) -> Result<Vec<Posting>> {
+        let conn = self.conn();
+        let mut q = conn.prepare(
+            "SELECT seq, at, person, unit, amount, memo, rule, approved_by FROM ledger_entries \
+             ORDER BY seq DESC LIMIT ?1",
+        )?;
+        let rows = q
+            .query_map([limit], |r| {
+                Ok(Posting {
+                    seq: r.get(0)?,
+                    at: r.get(1)?,
+                    person: r.get(2)?,
+                    unit: r.get(3)?,
+                    amount: r.get(4)?,
+                    memo: r.get(5)?,
+                    rule: r.get(6)?,
+                    approved_by: r.get(7)?,
+                })
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Up to `limit` events after the ledger's cursor, oldest first.
+    pub fn ledger_events(&self, limit: u32) -> Result<Vec<Event>> {
+        let conn = self.conn();
+        let after: i64 = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'ledger_cursor'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let mut q = conn.prepare(
+            "SELECT seq, at, actor, action, subject, detail FROM events WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+        )?;
+        let rows = q
+            .query_map(params![after, limit], |r| {
+                Ok(Event {
+                    seq: r.get(0)?,
+                    at: r.get(1)?,
+                    actor: r.get(2)?,
+                    action: r.get(3)?,
+                    subject: r.get(4)?,
+                    detail: serde_json::from_str(&r.get::<_, String>(5)?)
+                        .unwrap_or(serde_json::Value::Null),
+                })
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Move the ledger's cursor past `seq`.
+    pub fn set_ledger_cursor(&self, seq: i64) -> Result<()> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('ledger_cursor', ?1)",
+            [seq.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// Propose a posting for `rule` and `event`, unless that rule already has for that event: the
+    /// note that it has and the proposal are one transaction, so a rule proposes once per event,
+    /// however often the events are read. False if it already had.
+    #[allow(clippy::too_many_arguments)]
+    pub fn propose_posting(
+        &self,
+        rule: &str,
+        event: i64,
+        id: &str,
+        intent: &str,
+        params: &serde_json::Map<String, serde_json::Value>,
+        proposed_by: &str,
+        ttl_secs: i64,
+    ) -> Result<bool> {
+        let now = now_unix();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let fresh = tx.execute(
+            "INSERT OR IGNORE INTO ledger_matched (rule, event, at) VALUES (?1, ?2, ?3)",
+            params![rule, event, now],
+        )? == 1;
+        if fresh {
+            tx.execute(
+                "INSERT INTO proposals (id, intent, binding, params, proposed_by, created_at, expires_at, status) \
+                 VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, 'proposed')",
+                params![
+                    id,
+                    intent,
+                    serde_json::Value::Object(params.clone()).to_string(),
+                    proposed_by,
+                    now,
+                    now + ttl_secs
+                ],
+            )?;
+            log_event(
+                &tx,
+                proposed_by,
+                "intent.proposed",
+                intent,
+                &serde_json::json!({ "proposal": id, "binding": null }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(fresh)
+    }
+}

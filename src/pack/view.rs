@@ -28,6 +28,8 @@ pub const CONDITION_BUDGET: std::time::Duration = std::time::Duration::from_mill
 pub const ROOTS: &[&str] = &[
     "now",
     "list",
+    // A card on the ledger (D16): balances and recent postings.
+    "ledger",
     "settings",
     "card",
     "item",

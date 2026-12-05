@@ -1,0 +1,488 @@
+//! The ledger engine (D16) on the sample household: a chore ticked off proposes coins for whoever
+//! it was assigned to; an adult approves or declines; balances and the card follow. Only the
+//! tasks provider is stood in for (the sample data takes no actions); everything else is the real
+//! path: the intent, the event log, the rule, the proposal, the adult's decision, the posting.
+
+use den_dash::capability::Binding;
+use den_dash::integration_host::Integrations;
+use den_dash::intent::{self, Actor, Executor, Intent, Outcome, Request};
+use den_dash::ledger::{self, Proposed, RuleSource};
+use den_dash::pack::{self, Registry, View};
+use den_dash::store::Store;
+use den_dash::{fixture, samples};
+use serde_json::{Map, Value, json};
+
+/// A tasks provider that carries out what it's asked, as a real to-do service would.
+struct Done;
+
+impl Executor for Done {
+    fn execute(
+        &self,
+        _: &Registry,
+        _: Option<&Binding>,
+        _: &Intent,
+        _: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        Ok(json!({}))
+    }
+}
+
+fn household() -> (Store, Registry, Integrations) {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    (store, Registry::builtin_only(), Integrations::inert())
+}
+
+fn params(v: Value) -> Map<String, Value> {
+    v.as_object().unwrap().clone()
+}
+
+fn complete(store: &Store, reg: &Registry, who: &str, item: &str) -> Outcome {
+    intent::request(
+        store,
+        reg,
+        &Done,
+        Request {
+            actor: &Actor::Person(who.into()),
+            intent: "tasks.complete_item",
+            binding: None,
+            params: params(json!({ "list": "chores", "item": item })),
+        },
+    )
+    .unwrap()
+}
+
+fn waiting_postings(store: &Store) -> Vec<den_dash::store::Proposal> {
+    store
+        .waiting_proposals()
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.intent == "ledger.post")
+        .collect()
+}
+
+fn balance(report: &Value, person: &str) -> (i64, i64) {
+    report["balances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["person"] == person)
+        .map(|b| {
+            (
+                b["balance"].as_i64().unwrap(),
+                b["pending"].as_i64().unwrap(),
+            )
+        })
+        .unwrap_or((0, 0))
+}
+
+#[test]
+fn a_chore_done_proposes_coins_and_an_adult_approves_them() {
+    let (store, reg, ints) = household();
+
+    // Juniper (a child) ticks off her chore on the kitchen panel.
+    assert!(matches!(
+        complete(&store, &reg, "juniper", "c1"),
+        Outcome::Executed { .. }
+    ));
+    // The rule proposes 5 coins for her, once however often the log is read.
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 1);
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 0);
+    let w = waiting_postings(&store);
+    assert_eq!(w.len(), 1);
+    let p = &w[0];
+    assert_eq!(p.params["person"], "juniper");
+    assert_eq!(p.params["unit"], "ledger/coins");
+    assert_eq!(p.params["amount"], 5);
+    assert_eq!(p.params["memo"], "Chore: Feed the cat");
+    assert_eq!(p.params["rule"], "ledger/chore-done");
+    assert_eq!(p.proposed_by, "ledger:ledger/chore-done");
+    // It waits a week, not the 15 minutes an agent's proposal does.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert!(p.expires_at > now + 6 * 24 * 3600);
+    // Nothing has landed yet: it shows as waiting.
+    let r = ledger::report(&store, &reg, 10).unwrap();
+    assert_eq!(balance(&r, "juniper"), (0, 5));
+    assert_eq!(r["pending"], 1);
+
+    // Neither the child nor the household's agent can approve it (D44).
+    for who in ["juniper", "house-helper"] {
+        let out =
+            intent::decide(&store, &reg, &Done, &Actor::Person(who.into()), &p.id, true).unwrap();
+        assert!(matches!(out, Outcome::Denied { .. }), "{who}: {out:?}");
+    }
+    assert!(store.postings(10).unwrap().is_empty());
+
+    // An adult approves: it lands, naming who approved it.
+    let out = intent::decide(
+        &store,
+        &reg,
+        &Done,
+        &Actor::Person("ada".into()),
+        &p.id,
+        true,
+    )
+    .unwrap();
+    assert!(matches!(out, Outcome::Executed { .. }), "{out:?}");
+    let posted = store.postings(10).unwrap();
+    assert_eq!(posted.len(), 1);
+    assert_eq!(
+        (
+            posted[0].person.as_str(),
+            posted[0].amount,
+            posted[0].approved_by.as_str()
+        ),
+        ("juniper", 5, "person:ada")
+    );
+    let r = ledger::report(&store, &reg, 10).unwrap();
+    assert_eq!(balance(&r, "juniper"), (5, 0));
+    assert_eq!(r["recent"][0]["memo"], "Chore: Feed the cat");
+    assert_eq!(r["recent"][0]["name"], "Juniper");
+
+    // Pip's chore is declined: nothing lands.
+    assert!(matches!(
+        complete(&store, &reg, "pip", "c2"),
+        Outcome::Executed { .. }
+    ));
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 1);
+    let pip = waiting_postings(&store).pop().unwrap();
+    assert_eq!(pip.params["person"], "pip");
+    let out = intent::decide(
+        &store,
+        &reg,
+        &Done,
+        &Actor::Person("rowan".into()),
+        &pip.id,
+        false,
+    )
+    .unwrap();
+    assert!(matches!(out, Outcome::Denied { .. }));
+    assert_eq!(
+        balance(&ledger::report(&store, &reg, 10).unwrap(), "pip"),
+        (0, 0)
+    );
+    assert_eq!(store.postings(10).unwrap().len(), 1);
+}
+
+#[test]
+fn only_what_was_done_earns_and_the_ledger_never_feeds_itself() {
+    let (store, reg, ints) = household();
+    // The sample data takes no actions: the completion fails, and a failure earns nothing.
+    let out = intent::request(
+        &store,
+        &reg,
+        &intent::Providers::default(),
+        Request {
+            actor: &Actor::Person("juniper".into()),
+            intent: "tasks.complete_item",
+            binding: None,
+            params: params(json!({ "list": "chores", "item": "c1" })),
+        },
+    )
+    .unwrap();
+    assert!(matches!(out, Outcome::Failed { .. }), "{out:?}");
+    // Groceries have no assignee: ticking one off earns nothing either.
+    let out = intent::request(
+        &store,
+        &reg,
+        &Done,
+        Request {
+            actor: &Actor::Person("ada".into()),
+            intent: "tasks.complete_item",
+            binding: None,
+            params: params(json!({ "list": "groceries", "item": "g1" })),
+        },
+    )
+    .unwrap();
+    assert!(matches!(out, Outcome::Executed { .. }));
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 0);
+    assert!(waiting_postings(&store).is_empty());
+}
+
+#[test]
+fn a_posting_by_hand_is_sensitive_and_agents_need_a_grant() {
+    let (store, reg, ints) = household();
+    let post = |who: Actor, amount: i64| {
+        intent::request(
+            &store,
+            &reg,
+            &Done,
+            Request {
+                actor: &who,
+                intent: "ledger.post",
+                binding: None,
+                params: params(json!({
+                    "person": "pip", "unit": "ledger/coins", "amount": amount, "memo": "Birthday bonus",
+                })),
+            },
+        )
+        .unwrap()
+    };
+    // The household's agent has no grant for it.
+    assert!(matches!(
+        post(Actor::Person("house-helper".into()), 10),
+        Outcome::Denied { .. }
+    ));
+    // An adult's posting is proposed, like any ledger posting (D44), and lands when confirmed.
+    let Outcome::Proposed { id, .. } = post(Actor::Person("ada".into()), 10) else {
+        panic!("proposed");
+    };
+    assert!(store.postings(10).unwrap().is_empty());
+    let out = intent::decide(&store, &reg, &Done, &Actor::Admin, &id, true).unwrap();
+    assert!(matches!(out, Outcome::Executed { .. }), "{out:?}");
+    // A correction is another posting, with a negative amount.
+    let Outcome::Proposed { id, .. } = post(Actor::Person("rowan".into()), -3) else {
+        panic!("proposed");
+    };
+    intent::decide(&store, &reg, &Done, &Actor::Person("ada".into()), &id, true).unwrap();
+    assert_eq!(
+        balance(&ledger::report(&store, &reg, 10).unwrap(), "pip"),
+        (7, 0)
+    );
+    // A zero, an unknown unit or person is refused.
+    assert!(matches!(
+        post(Actor::Person("ada".into()), 0),
+        Outcome::Denied { .. }
+    ));
+    for (k, v) in [("unit", "ledger/stars"), ("person", "nobody")] {
+        let mut p =
+            params(json!({ "person": "pip", "unit": "ledger/coins", "amount": 1, "memo": "x" }));
+        p.insert(k.into(), json!(v));
+        let Outcome::Proposed { id, .. } = intent::request(
+            &store,
+            &reg,
+            &Done,
+            Request {
+                actor: &Actor::Person("ada".into()),
+                intent: "ledger.post",
+                binding: None,
+                params: p,
+            },
+        )
+        .unwrap() else {
+            panic!("proposed");
+        };
+        let out = intent::decide(&store, &reg, &Done, &Actor::Admin, &id, true).unwrap();
+        assert!(matches!(out, Outcome::Failed { .. }), "{k}: {out:?}");
+    }
+    let _ = ints;
+}
+
+/// A rule with real logic is a component behind the same interface: here, a stand-in that pays
+/// a tiered bonus.
+struct Tiered;
+
+impl RuleSource for Tiered {
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed> {
+        if event["subject"] != "tasks.complete_item" || task["assignee"].is_null() {
+            return vec![];
+        }
+        vec![Proposed {
+            rule: "tiered/bonus".into(),
+            person: task["assignee"].as_str().unwrap().into(),
+            unit: "ledger/coins".into(),
+            amount: if task["due"].is_null() { 1 } else { 3 },
+            memo: "Bonus".into(),
+        }]
+    }
+}
+
+#[test]
+fn a_component_rule_proposes_through_the_same_door() {
+    let (store, reg, ints) = household();
+    complete(&store, &reg, "juniper", "c1");
+    complete(&store, &reg, "pip", "c2");
+    assert_eq!(ledger::scan_with(&store, &reg, &ints, &Tiered).unwrap(), 2);
+    let mut amounts: Vec<(String, i64)> = waiting_postings(&store)
+        .iter()
+        .map(|p| {
+            (
+                p.params["person"].as_str().unwrap().to_string(),
+                p.params["amount"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    amounts.sort();
+    // Juniper's chore had a due date: the tiered bonus.
+    assert_eq!(amounts, [("juniper".into(), 3), ("pip".into(), 1)]);
+}
+
+#[test]
+fn the_balances_card_shows_everyone_and_what_waits() {
+    let (store, reg, ints) = household();
+    complete(&store, &reg, "juniper", "c1");
+    ledger::scan(&store, &reg, &ints).unwrap();
+    let id = waiting_postings(&store)[0].id.clone();
+    intent::decide(&store, &reg, &Done, &Actor::Admin, &id, true).unwrap();
+    complete(&store, &reg, "pip", "c2");
+    ledger::scan(&store, &reg, &ints).unwrap();
+
+    let card = reg.card("ledger/balances").expect("the ledger pack's card");
+    let data = pack::card_data(
+        "coins",
+        &json!({ "title": "Coins" }),
+        json!({ "ledger": ledger::report(&store, &reg, 5).unwrap() }),
+    );
+    let mut out = Vec::new();
+    fn walk(v: &View, out: &mut Vec<String>) {
+        match v {
+            View::Stack { children, .. } => children.iter().for_each(|c| walk(c, out)),
+            View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
+            View::List { items } => items.iter().for_each(|c| walk(c, out)),
+            View::Image { .. } | View::Chime { .. } => {}
+        }
+    }
+    walk(&card.template.render(&data), &mut out);
+    assert_eq!(
+        out.join(" | "),
+        "Coins | 1 waiting for an adult | Juniper | 5 | Coins | Pip | 0 | Coins | +5 waiting"
+    );
+}
+
+#[test]
+fn an_export_carries_the_ledger() {
+    let from = tempfile::tempdir().unwrap();
+    let db = den_dash::store::prepare_data_dir(from.path()).unwrap();
+    {
+        let store = Store::open(&db).unwrap();
+        store
+            .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+            .unwrap();
+        let reg = Registry::builtin_only();
+        let Outcome::Proposed { id, .. } = intent::request(
+            &store,
+            &reg,
+            &Done,
+            Request {
+                actor: &Actor::Person("ada".into()),
+                intent: "ledger.post",
+                binding: None,
+                params: params(json!({ "person": "juniper", "unit": "ledger/coins", "amount": 4, "memo": "Tidy room" })),
+            },
+        )
+        .unwrap() else {
+            panic!("proposed");
+        };
+        intent::decide(&store, &reg, &Done, &Actor::Admin, &id, true).unwrap();
+    }
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("export.db");
+    den_dash::ops::export(from.path(), &file).unwrap();
+    let to = tempfile::tempdir().unwrap();
+    let data = to.path().join("data");
+    den_dash::ops::restore(&file, &data).unwrap();
+    let s = Store::open(&data.join(den_dash::store::DB_FILE)).unwrap();
+    let p = s.postings(10).unwrap();
+    assert_eq!(p.len(), 1);
+    assert_eq!((p[0].person.as_str(), p[0].amount), ("juniper", 4));
+}
+
+#[tokio::test]
+async fn the_report_is_for_the_admin_and_the_chores_scene_shows_the_coins() {
+    use axum::body::Body;
+    use axum::http::{Request as HttpRequest, StatusCode, header};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    let (store, reg, _) = household();
+    let Outcome::Proposed { id, .. } = intent::request(
+        &store,
+        &reg,
+        &Done,
+        Request {
+            actor: &Actor::Person("ada".into()),
+            intent: "ledger.post",
+            binding: None,
+            params: params(
+                json!({ "person": "juniper", "unit": "ledger/coins", "amount": 4, "memo": "Tidy room" }),
+            ),
+        },
+    )
+    .unwrap() else {
+        panic!("proposed");
+    };
+    intent::decide(&store, &reg, &Done, &Actor::Admin, &id, true).unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let app = den_dash::web::router(den_dash::web::AppState::new(store, None));
+    let get = |uri: &str, admin: bool| {
+        let mut r = HttpRequest::get(uri);
+        if admin {
+            r = r.header(header::COOKIE, format!("dd_admin={ADMIN}"));
+        }
+        let app = app.clone();
+        let req = r.body(Body::empty()).unwrap();
+        async move {
+            let res = app.oneshot(req).await.unwrap();
+            let status = res.status();
+            let body = res.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+    // Signed out: no report, no JSON.
+    for uri in ["/ledger", "/api/v0/ledger"] {
+        let (status, body) = get(uri, false).await;
+        assert_ne!(status, StatusCode::OK, "{uri}");
+        assert!(!body.contains("Tidy room"), "{uri}");
+    }
+    let (status, page) = get("/ledger", true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains("<h2>Balances</h2>") && page.contains("Juniper"),
+        "{page}"
+    );
+    assert!(
+        page.contains("Tidy room") && page.contains("A chore done"),
+        "{page}"
+    );
+    let (status, json) = get("/api/v0/ledger", true).await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["balances"][0]["balance"], 4);
+    assert_eq!(v["rules"][0]["id"], "ledger/chore-done");
+
+    // The sample kitchen panel's Chores scene: the chores beside everyone's coins.
+    let (status, json) = get("/api/v0/displays/kitchen-panel/scenes/chores", true).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(
+        json.contains("Feed the cat") && json.contains("Juniper"),
+        "{json}"
+    );
+    assert!(json.contains("\"text\":\"4\""), "{json}");
+}
+
+#[test]
+fn the_event_log_keeps_ids_and_numbers_never_free_text() {
+    let (store, reg, _) = household();
+    let out = intent::request(
+        &store,
+        &reg,
+        &Done,
+        Request {
+            actor: &Actor::Person("ada".into()),
+            intent: "tasks.add_item",
+            binding: None,
+            params: params(json!({ "list": "groceries", "text": "A private note" })),
+        },
+    )
+    .unwrap();
+    assert!(matches!(out, Outcome::Executed { .. }), "{out:?}");
+    let logged = store.ledger_events(1000).unwrap();
+    let e = logged
+        .iter()
+        .rev()
+        .find(|e| e.subject == "tasks.add_item")
+        .unwrap();
+    assert_eq!(e.detail["params"], json!({ "list": "groceries" }));
+    assert!(
+        !serde_json::to_string(&logged)
+            .unwrap()
+            .contains("A private note")
+    );
+}

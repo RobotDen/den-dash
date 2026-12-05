@@ -36,6 +36,7 @@ CARD_KINDS = {
     "timers",
     "now-playing",
     "photo",
+    "ledger/balances",
 }
 DOC_NETS = [
     ipaddress.ip_network(n)

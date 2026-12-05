@@ -297,6 +297,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Err(e) => tracing::warn!("time zone: {e}"),
                 }
                 state.integrations.poll_due(&reg, &bindings);
+                // Ledger rules (D16): propose what the new events earn. Off the async workers: a
+                // costly pack's rules can't stall polling or requests.
+                let (st, r) = (state.clone(), reg.clone());
+                match tokio::task::spawn_blocking(move || {
+                    den_dash::ledger::scan(&st.store, &r, &st.integrations)
+                })
+                .await
+                {
+                    Ok(Err(e)) => tracing::warn!("ledger: {e}"),
+                    Err(e) => tracing::warn!("ledger: {e}"),
+                    Ok(Ok(_)) => {}
+                }
             }
         });
     }
