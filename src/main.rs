@@ -297,6 +297,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Err(e) => tracing::warn!("time zone: {e}"),
                 }
                 state.integrations.poll_due(&reg, &bindings);
+                // Ledger rules (D16): propose what the new events earn.
+                if let Err(e) = den_dash::ledger::scan(&state.store, &reg, &state.integrations) {
+                    tracing::warn!("ledger: {e}");
+                }
             }
         });
     }

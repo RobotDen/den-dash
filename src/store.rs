@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 pub mod household;
+pub mod ledger;
 pub use household::ReplacePlan;
 
 /// The schema version this build writes: the number of migrations in [`MIGRATIONS`].
@@ -250,8 +251,37 @@ ALTER TABLE displays ADD COLUMN rules TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE bindings ADD COLUMN audience TEXT;
 "#;
 
-const MIGRATIONS: [&str; 6] = [
-    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
+/// Version 7: the ledger (D16). Postings are append-only, like the event log: a correction is
+/// another posting. `ledger_matched` remembers which rule has proposed for which event, so each
+/// proposes once; the cursor over the event log is `meta.ledger_cursor`.
+const SCHEMA_V7: &str = r#"
+CREATE TABLE ledger_entries (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    person      TEXT NOT NULL,
+    unit        TEXT NOT NULL,
+    amount      INTEGER NOT NULL CHECK (amount != 0),
+    memo        TEXT NOT NULL DEFAULT '',
+    rule        TEXT,
+    event       INTEGER,
+    proposal    TEXT,
+    approved_by TEXT NOT NULL
+);
+CREATE INDEX ledger_entries_person ON ledger_entries (person, unit);
+CREATE TRIGGER ledger_entries_append_only_update BEFORE UPDATE ON ledger_entries
+    BEGIN SELECT RAISE(ABORT, 'ledger postings are append-only'); END;
+CREATE TRIGGER ledger_entries_append_only_delete BEFORE DELETE ON ledger_entries
+    BEGIN SELECT RAISE(ABORT, 'ledger postings are append-only'); END;
+CREATE TABLE ledger_matched (
+    rule  TEXT NOT NULL,
+    event INTEGER NOT NULL,
+    at    INTEGER NOT NULL,
+    PRIMARY KEY (rule, event)
+);
+"#;
+
+const MIGRATIONS: [&str; 7] = [
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
