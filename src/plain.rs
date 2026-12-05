@@ -337,6 +337,18 @@ fn explain(name: &str, service: Service, key: &str) -> Option<Plain> {
     None
 }
 
+/// A working binding's note, in plain words, when it is one this knows; anything else is not
+/// shown (a component's own words are never repeated).
+pub fn note(provider: &str, note: &str) -> Option<&'static str> {
+    match (Service::of(provider), note) {
+        (Service::Immich, "memories unavailable") => Some(
+            "\u{201c}On this day\u{201d} isn't available: Immich didn't give its memories. The albums show as usual. \
+             If you want it, check the API key has the memory.read permission in Immich.",
+        ),
+        _ => None,
+    }
+}
+
 /// An action's error from a first-party component, in plain words where one is known; anything
 /// else as it is (the component's action messages are already short and address-free).
 pub fn action(provider: &str, error: &str) -> String {
@@ -548,6 +560,17 @@ mod tests {
             "{p:?}"
         );
         assert!(p.what.contains("Immich isn't working"));
+    }
+
+    #[test]
+    fn only_known_notes_are_shown() {
+        assert!(
+            note(IMMICH, "memories unavailable")
+                .unwrap()
+                .contains("On this day")
+        );
+        assert_eq!(note(IMMICH, "anything else: /some/path"), None);
+        assert_eq!(note(HA, "memories unavailable"), None);
     }
 
     #[test]

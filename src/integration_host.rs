@@ -298,6 +298,10 @@ pub struct Read {
     /// refusal messages, or `HTTP <status>` for an answer of 400 or more. The settings page says
     /// this rather than the component's own words when both are there.
     pub cause: Option<String>,
+    /// A note from a working binding's last answer: something it couldn't do that doesn't stop it
+    /// working (Immich's memories, say). The component's own short words; Settings shows only
+    /// the notes it knows (`plain::note`), never this text.
+    pub note: Option<String>,
 }
 
 struct Live {
@@ -487,6 +491,7 @@ impl Integrations {
                     updated: Some(now_rfc3339()),
                     error: None,
                     cause: None,
+                    note: None,
                 },
             },
         );
@@ -575,6 +580,7 @@ impl Integrations {
                     updated: None,
                     error: None,
                     cause: None,
+                    note: None,
                 },
             });
             if l.fingerprint != fp {
@@ -587,6 +593,7 @@ impl Integrations {
                         updated: None,
                         error: None,
                         cause: None,
+                        note: None,
                     },
                 };
             }
@@ -652,6 +659,7 @@ impl Integrations {
         let mut state = state;
         let (mut data, mut new_state, mut error) = (None, None, None);
         let mut cause: Option<String> = None;
+        let mut note: Option<String> = None;
         // The component may ask for more under a local_url address (paths it only knows once it
         // has read the first answers): a few more rounds, each bounded.
         for round in 1..=1 + MAX_FETCH_ROUNDS {
@@ -681,6 +689,9 @@ impl Integrations {
                 }
             };
             let (d, s, e) = interpret(&text, b.capability);
+            note = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v["note"].as_str().map(|n| n.chars().take(100).collect()));
             if d.is_some() {
                 data = d;
             }
@@ -739,6 +750,7 @@ impl Integrations {
         }
         l.read.error = error.clone();
         l.read.cause = error.as_ref().and(cause);
+        l.read.note = if error.is_none() { note } else { None };
         l.next = Instant::now() + every;
         match error {
             Some(e) => Err(e),

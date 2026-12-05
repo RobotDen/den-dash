@@ -531,7 +531,17 @@ fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {
                     esc(&p.next)
                 )
             }
-            (None, Some(_)) => "<br><span class=\"muted\">Working</span>".into(),
+            (None, Some(_)) => match r
+                .note
+                .as_deref()
+                .and_then(|n| crate::plain::note(&b.provider, n))
+            {
+                Some(n) => format!(
+                    "<br><span class=\"muted\">Working</span><br><span class=\"next\">{}</span>",
+                    esc(n)
+                ),
+                None => "<br><span class=\"muted\">Working</span>".into(),
+            },
             (None, None) => "<br><span class=\"muted\">Waiting for the first answer</span>".into(),
         },
         None => "<br><span class=\"muted\">Waiting for the first answer</span>".into(),
