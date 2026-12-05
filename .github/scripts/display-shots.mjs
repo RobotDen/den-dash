@@ -53,6 +53,22 @@ for (const scene of scenes) {
 }
 console.log(JSON.stringify(report));
 console.log("glance " + JSON.stringify(glance));
+// SHOT_GLANCE: a board read from about 3 m (docs/displays.md, "Read from across the room"): the time at
+// least 100 px and the next event at least 36 px, both at least 7:1 against their card, and every
+// text at least 4.5:1, by day and at night.
+if (process.env.SHOT_GLANCE) {
+  const short = Object.entries(glance).flatMap(([scene, g]) => [
+    g.timePx != null && g.timePx < 100 && `${scene}: the time is ${g.timePx}px, under 100`,
+    g.timeContrast != null && g.timeContrast < 7 && `${scene}: the time's contrast is ${g.timeContrast}:1, under 7:1`,
+    g.nextPx != null && g.nextPx < 36 && `${scene}: the next event is ${g.nextPx}px, under 36`,
+    g.nextContrast != null && g.nextContrast < 7 && `${scene}: the next event's contrast is ${g.nextContrast}:1, under 7:1`,
+    g.lowestContrast < 4.5 && `${scene}: "${g.lowestContrastText}" has contrast ${g.lowestContrast}:1, under 4.5:1`,
+  ]).filter(Boolean);
+  if (short.length) {
+    console.error("not readable from across the room: " + short.join("; "));
+    process.exitCode = 1;
+  }
+}
 ws.close();
 // The board must fit its screen: nothing to scroll, no card whose content is cut off, and every
 // touch target (a button, link or form field) at least 48 px each way, the size a finger needs
