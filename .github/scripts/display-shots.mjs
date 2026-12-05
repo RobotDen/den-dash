@@ -43,8 +43,13 @@ const MEASURE = `(() => {
   const cut = texts.filter((e) => e.classList.contains('v-text') && clipped(e)).map((e) => (e.textContent || '').trim().slice(0, 30));
   const firstItem = document.querySelector('.card-agenda li');
   const next = firstItem ? [...firstItem.querySelectorAll('.v-text')].filter((e) => !e.classList.contains('v-caption')).pop() : null;
-  const low = texts.map((e) => [ratio(e), (e.textContent || '').trim().slice(0, 24)]).sort((a, b) => a[0] - b[0])[0] || [21, ''];
-  return { timeText: time ? time.textContent.trim() : null, timeClipped: time ? clipped(time) : null, nextClipped: next ? clipped(next) : null, clipped: cut, timePx: px(time), timeContrast: time ? ratio(time) : null, nextPx: px(next), nextContrast: next ? ratio(next) : null, nextText: next ? next.textContent.trim().slice(0, 30) : null, smallestPx: Math.min(...texts.map(px)), lowestContrast: low[0], lowestContrastText: low[1] };
+  // A control that can't be pressed (a locked screen's Done) is faded on purpose; like WCAG 1.4.3, the floor is for
+  // what can be read and used, so it is reported apart.
+  const inactive = (e) => !!e.closest('[disabled], [aria-disabled="true"]');
+  const rated = texts.map((e) => [ratio(e), (e.textContent || '').trim().slice(0, 24), inactive(e)]).sort((a, b) => a[0] - b[0]);
+  const low = rated.find((r) => !r[2]) || [21, ''];
+  const lowInactive = rated.find((r) => r[2]);
+  return { timeText: time ? time.textContent.trim() : null, timeClipped: time ? clipped(time) : null, nextClipped: next ? clipped(next) : null, clipped: cut, timePx: px(time), timeContrast: time ? ratio(time) : null, nextPx: px(next), nextContrast: next ? ratio(next) : null, nextText: next ? next.textContent.trim().slice(0, 30) : null, smallestPx: Math.min(...texts.map(px)), lowestContrast: low[0], lowestContrastText: low[1], inactiveContrast: lowInactive ? lowInactive[0] : null };
 })()`;
 const report = {};
 const glance = {};
