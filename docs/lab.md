@@ -4,6 +4,8 @@ The built-in `lab` pack (D20) is a set of read-only cards for a lab's wall scree
 display template (D36) built from them. It shows what the machines and jobs are doing, and what to do when one of
 them isn't. Nothing on it acts: its audience can't act, and no card has an action.
 
+![The command center's overview at 1920x1080, from the sample lab](images/command-center-1920x1080.png)
+
 ## The cards
 
 Every card reads a capability any provider can serve ([capabilities](capabilities.md)). So the pack is a plugin
@@ -41,6 +43,8 @@ What a provider sends, in each capability's shape:
 **Settings → Displays → New display → Command center** makes a 1920x1080 display with two scenes:
 - **Overview:** the clock, the alerts, the sensors, Kubernetes, Proxmox, the GPUs, the job queue and the cameras.
 - **Incident:** the alerts, the job queue, the runbook, the experiment log and the sensors.
+
+![The incident scene at 1920x1080, from the sample lab](images/command-center-incident-1920x1080.png)
 
 It is for adults and service actors (`audience.see`), and nobody acts from it (`act = []`). Status lists are
 for adults and service actors anyway, so on a display for anyone else the status cards say **Not shown on this
