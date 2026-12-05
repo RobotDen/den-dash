@@ -12,6 +12,10 @@ checks all three.
 - The released-changelog check prints how many released sections it compared and names any tag it skipped (no
   changelog at the tag, or no section for it), so a run that checks less says so. For a version that already has a
   correction, its message says to replace that line rather than add one.
+- The day board's night scene shows what's next on the calendar beside the low clock and the timers, all dark and dim.
+- The sample household's kitchen panel is the day board template's 1920x860 board (with its picture show and its dark
+  night scene, and the sample's dinners and groceries chosen), not the older 1280x800 layout. Its family, chores and
+  lists scenes stay.
 
 ### Added
 
@@ -33,6 +37,8 @@ checks all three.
   empty screen, and **Settings** says under Photos that no photo source with pictures is bound.
 - A static integration can say which day its data is written for (`dates_from`); its dates then move with today. The
   sample household and the sample lab do, so their calendars, chores, timers and logs never go stale.
+- **Settings → Displays** can draw any of a display's scenes dark and dim, or back as the theme has it: for a night
+  scene on a display started from the day board template before 0.1.0-beta.5, which kept its scenes as they were.
 
 ### Fixed
 
