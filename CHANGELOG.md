@@ -9,8 +9,9 @@ checks all three.
 
 ## [0.1.0-beta.7] - 2026-12-05
 
-Undo for a chore ticked off on the wall, countdowns on the day board, a board with nothing connected that looks
-intentional, withdrawn coins on the ledger, a Music Assistant that never waits for good, and the first field results.
+A day board readable from across the room, undo for a chore ticked off on the wall, countdowns, a board with nothing
+connected that looks intentional, withdrawn coins on the ledger, a Music Assistant that never waits for good, and the
+first field results.
 
 **Upgrading from 0.1.0-beta.6.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
 `den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.7` and the same `--listen` (it
