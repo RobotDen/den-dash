@@ -660,8 +660,8 @@ fn unbound(store: &Store, reg: &Registry, card: &fixture::Card) -> Result<bool, 
 
 /// A scene's cards for a screen (`for_screen`) or the admin's preview. A screen gets no card that
 /// would only say nothing is connected: an unbound board never shows a wall of empty boxes. On a
-/// fresh install, with nothing bound at all, it gets one calm card that says what to do instead,
-/// where the largest left-out card was.
+/// fresh install, with nothing bound at all, it gets one calm card that says what to do instead, in
+/// the largest space the left-out cards leave.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn scene_cards<'a>(
     store: &Store,
@@ -690,14 +690,16 @@ pub(crate) fn scene_cards<'a>(
     if let Some(at) = left_out.iter().max_by_key(|c| c.w * c.h)
         && store.bindings()?.is_empty()
     {
+        let kept: Vec<&fixture::Card> = out.iter().map(|s| s.card.as_ref()).collect();
+        let (x, y, w, h) = largest_free(&layout.grid, &kept).unwrap_or((at.x, at.y, at.w, at.h));
         out.push(ShownCard {
             card: std::borrow::Cow::Owned(fixture::Card {
                 id: "set-up".into(),
                 kind: "set-up".into(),
-                x: at.x,
-                y: at.y,
-                w: at.w,
-                h: at.h,
+                x,
+                y,
+                w,
+                h,
                 settings: serde_json::json!({}),
             }),
             view: Some(set_up_view()),
@@ -705,6 +707,31 @@ pub(crate) fn scene_cards<'a>(
         });
     }
     Ok(out)
+}
+
+/// The largest rectangle of the grid that none of `cards` covers, as (x, y, w, h): the first in
+/// reading order among the largest. `None` when every cell is taken.
+fn largest_free(grid: &fixture::Grid, cards: &[&fixture::Card]) -> Option<(u32, u32, u32, u32)> {
+    let (cols, rows) = (grid.columns.min(64), grid.rows.min(64));
+    let taken = |cx: u32, cy: u32| {
+        cards
+            .iter()
+            .any(|c| cx >= c.x && cx < c.x + c.w && cy >= c.y && cy < c.y + c.h)
+    };
+    let mut best: Option<(u32, u32, u32, u32)> = None;
+    for y in 0..rows {
+        for x in 0..cols {
+            for h in 1..=rows - y {
+                for w in 1..=cols - x {
+                    let free = (y..y + h).all(|cy| (x..x + w).all(|cx| !taken(cx, cy)));
+                    if free && best.is_none_or(|(_, _, bw, bh)| w * h > bw * bh) {
+                        best = Some((x, y, w, h));
+                    }
+                }
+            }
+        }
+    }
+    best
 }
 
 /// The calm card an unbound board shows in place of its empty ones.
@@ -1340,6 +1367,31 @@ fn display_doc(title: &str, body: &str, dim: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_set_up_card_takes_the_largest_free_space() {
+        let card = |x, y, w, h| fixture::Card {
+            id: "c".into(),
+            kind: "k".into(),
+            x,
+            y,
+            w,
+            h,
+            settings: serde_json::json!({}),
+        };
+        let grid = fixture::Grid {
+            columns: 4,
+            rows: 3,
+        };
+        // A clock top left and one card in the middle: the free 2x2 below the clock wins.
+        let (a, b) = (card(0, 0, 1, 1), card(2, 1, 1, 1));
+        assert_eq!(super::largest_free(&grid, &[&a, &b]), Some((0, 1, 2, 2)));
+        // Nothing kept: the whole grid.
+        assert_eq!(super::largest_free(&grid, &[]), Some((0, 0, 4, 3)));
+        // Everything taken: none.
+        let all = card(0, 0, 4, 3);
+        assert_eq!(super::largest_free(&grid, &[&all]), None);
+    }
+
     use super::*;
     use crate::capability::Binding;
 
