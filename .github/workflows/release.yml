@@ -313,6 +313,35 @@ jobs:
           exe=$(sudo readlink "/proc/$after/exe")
           [ "$exe" = /usr/local/bin/den-dash ] || { echo "the service runs $exe" >&2; exit 1; }
 
+  # A component integration on the one-line install, under the systemd unit exactly as the installer
+  # writes it, on amd64 and arm64: bound on the settings page to a fake feed on the runner, and its
+  # data must reach a display's card. Also prints which of the unit's directives, if any, stops an
+  # executable mapping of a file in the service's StateDirectory (.github/scripts/systemd-components.sh).
+  components-systemd:
+    name: components on the systemd install (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: den-dash-${{ matrix.target }}
+          path: rel
+      - run: bash .github/scripts/systemd-components.sh rel
+
   kiosk-setup:
     # The Pi kiosk script (docs/kiosk.md): POSIX sh, documented as `sh kiosk-setup.sh`. Checked as sh, and
     # run under dash and bash with stand-ins for Chromium and nmcli: a dry run writes nothing, a run writes
