@@ -48,6 +48,7 @@ so record them the next time a Pi runs it, and for a Pi 4.
 | Date | Device | Den Dash | OS and kernel | Page size | Result |
 |---|---|---|---|---|---|
 | 2026-12-04 | Raspberry Pi 5 | 0.1.0-beta.1, one-line installer | not recorded | not recorded | runs as a service; kiosk paired on the day board |
+| 2026-12-05 | Raspberry Pi 5 | 0.1.0-beta.5, one-line installer | Raspberry Pi OS (trixie); kernel not recorded | 16 KiB | runs as a service, components included; four services bound ([results](integrations/README.md#record-your-result)) |
 
 Record the device by model only: no hostname, address or serial number.
 
