@@ -7,6 +7,19 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.5] - 2026-12-05
+
+The JSON API now needs a caller, the day board knows what day it is and dims at night, integration errors say what to
+do, and a getting-started page takes a new person from the install command to a wall panel.
+
+**Upgrading from 0.1.0-beta.4.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.5` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.5` image or chart. The database schema is unchanged (version 8).
+**Every read under `/api/v0/` now needs a caller:** the signed-in admin, a paired screen, or an agent with its token
+([who may read it](docs/api.md)). A script or dashboard that read the API anonymously gets `401` now: issue it a token
+on **Settings → Intents → Agents and robots** and send it as `Authorization: Bearer ...`. Displays and the settings
+pages work as before.
+
 ### Added
 
 - The day board knows what day it is. The calendar card leaves out events that are over and marks today's and
@@ -27,6 +40,9 @@ checks all three.
   Assistant, and the command center, even unlocked, has every intent refused, with nothing run or proposed.
 
 ### Changed
+
+- CI's display screenshots (the day board and the lab's command center) fail when a button, link or form field is under
+  48 px either way, and name each one; before, they only counted them.
 
 - The day board's chores show who does each by name, not by id, and the board has the household's coins
   (`ledger/balances`) under the calendar.
@@ -88,11 +104,6 @@ display shows a chat card until one is placed in a scene.
 
 - A ledger posting still waiting for an adult expires when the person it is for is removed, and changing someone's
   role to or from service actor revokes the agent tokens that no longer fit (theirs, or the ones acting for them).
-
-### Changed
-
-- CI's display screenshots (the day board and the lab's command center) fail when a button, link or form field is under
-  48 px either way, and name each one; before, they only counted them.
 
 ## [0.1.0-beta.3] - 2026-12-05
 

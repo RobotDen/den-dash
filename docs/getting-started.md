@@ -10,7 +10,7 @@ a browser for the settings pages. The wall panel can be the same Pi with a scree
 ## 1. Install
 
 On the machine that will run Den Dash, with the newest version from the
-[releases page](https://github.com/RobotDen/den-dash/releases) in place of `vX.Y.Z` (for example `v0.1.0-beta.4`):
+[releases page](https://github.com/RobotDen/den-dash/releases) in place of `vX.Y.Z` (for example `v0.1.0-beta.5`):
 
 ```sh
 curl -fsSL https://github.com/RobotDen/den-dash/releases/download/vX.Y.Z/install.sh | sh -s -- --version vX.Y.Z
