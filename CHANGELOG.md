@@ -44,6 +44,16 @@ checks all three.
 
 ### Fixed
 
+- Immich 3's albums show their photos again. Immich 3 no longer lists an album's assets with the album, so the picture
+  show had only "on this day". Albums are now read through Immich's timeline, by the month: a refresh asks for each
+  album's months and up to six of them at random, about nine small requests for a 75,000-photo library (under a
+  megabyte together), the same whatever the library's size, and the show changes with each refresh. Videos are still
+  left out, and pictures are still only ever fetched at preview or thumbnail size. An Immich older than 1.133 is read
+  as before ([Immich](docs/immich.md)).
+- With no album named, an Immich binding shows your **favourites** in Immich, no longer every album; the whole library
+  only if **Without albums** says so (it can show anything in it). With no album and no favourites, Settings says what
+  to do and the card says, calmly, "Pick an album or mark favourites in Immich". Album and favourites photos are
+  captioned with where they're from and the day, as Immich's timeline has no description.
 - A Music Assistant that answers the sign-in with an error that isn't a refusal (an older server, or one whose
   first frame names no API schema) no longer leaves its binding waiting: the players are asked for. And a connection
   that is up but has shown nothing for 30 seconds says the service hasn't answered, with what to check, rather than

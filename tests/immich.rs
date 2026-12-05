@@ -89,6 +89,23 @@ fn memories_3x(mode: Memories, q: &HashMap<String, String>) -> (StatusCode, Stri
     (StatusCode::OK, json!([memory]).to_string())
 }
 
+/// A month of the timeline as Immich 3 answers it (TimeBucketAssetResponseDto): one column per
+/// field. `entries`: (id, is an image, aspect ratio).
+fn month_3x(entries: &[(&str, bool, f64)], taken: &str) -> Value {
+    let n = entries.len();
+    json!({
+        "id": entries.iter().map(|e| e.0).collect::<Vec<_>>(),
+        "isImage": entries.iter().map(|e| e.1).collect::<Vec<_>>(),
+        "ratio": entries.iter().map(|e| e.2).collect::<Vec<_>>(),
+        "isTrashed": vec![false; n], "isFavorite": vec![false; n],
+        "visibility": vec!["timeline"; n], "fileCreatedAt": vec![taken; n], "createdAt": vec![taken; n],
+        "ownerId": vec!["f0e1d2c3-0000-4000-8000-0000000000b2"; n], "thumbhash": vec![Value::Null; n],
+        "duration": entries.iter().map(|e| if e.1 { Value::Null } else { json!(12000) }).collect::<Vec<_>>(),
+        "livePhotoVideoId": vec![Value::Null; n], "localOffsetHours": vec![1; n],
+        "projectionType": vec![Value::Null; n],
+    })
+}
+
 async fn immich_with(sizes: Arc<Mutex<Vec<String>>>, memories: Memories) -> u16 {
     fn authed(h: &HeaderMap) -> bool {
         h.get("x-api-key").and_then(|v| v.to_str().ok()) == Some(KEY)
@@ -100,37 +117,92 @@ async fn immich_with(sizes: Arc<Mutex<Vec<String>>>, memories: Memories) -> u16 
                 if !authed(&h) {
                     return (StatusCode::UNAUTHORIZED, String::new());
                 }
-                (StatusCode::OK, json!([{ "id": "a-1", "albumName": "Garden" }]).to_string())
+                (
+                    StatusCode::OK,
+                    json!([{ "id": "a-1", "albumName": "Garden" }]).to_string(),
+                )
             }),
         )
+        // Immich 3 lists no assets with an album: they come by the month, from the timeline.
         .route(
             "/api/albums/{id}",
-            get(|h: HeaderMap| async move {
+            get(|h: HeaderMap, Path(id): Path<String>| async move {
                 if !authed(&h) {
                     return (StatusCode::UNAUTHORIZED, String::new());
                 }
-                let asset = |id: &str| json!({ "id": id, "type": "IMAGE", "fileCreatedAt": "2026-08-02T09:05:00.000Z",
-                    "exifInfo": { "exifImageWidth": 1200, "exifImageHeight": 1600, "description": "First tomatoes" } });
-                (StatusCode::OK, json!({ "assets": [asset("p-1"), asset("p-svg")] }).to_string())
+                (
+                    StatusCode::OK,
+                    json!({ "id": id, "albumName": "Garden", "assetCount": 2 }).to_string(),
+                )
             }),
+        )
+        .route(
+            "/api/timeline/buckets",
+            get(
+                |h: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
+                    if !authed(&h) {
+                        return (StatusCode::UNAUTHORIZED, String::new());
+                    }
+                    let n = if q.get("albumId").map(String::as_str) == Some("a-1") {
+                        2
+                    } else {
+                        0
+                    };
+                    (
+                        StatusCode::OK,
+                        json!([{ "timeBucket": "2026-08-01", "count": n }]).to_string(),
+                    )
+                },
+            ),
+        )
+        .route(
+            "/api/timeline/bucket",
+            get(
+                |h: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
+                    if !authed(&h) || q.get("albumId").map(String::as_str) != Some("a-1") {
+                        return (StatusCode::UNAUTHORIZED, String::new());
+                    }
+                    (
+                        StatusCode::OK,
+                        month_3x(
+                            &[("p-1", true, 0.75), ("p-svg", true, 1.0)],
+                            "2026-08-02T09:05:00.000Z",
+                        )
+                        .to_string(),
+                    )
+                },
+            ),
         )
         .route(
             "/api/memories",
-            get(move |Query(q): Query<HashMap<String, String>>| async move { memories_3x(memories, &q) }),
+            get(move |Query(q): Query<HashMap<String, String>>| async move {
+                memories_3x(memories, &q)
+            }),
         )
         .route(
             "/api/assets/{id}/thumbnail",
-            get(move |h: HeaderMap, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>| {
-                let sizes = sizes.clone();
-                async move {
-                    sizes.lock().unwrap().push(q.get("size").cloned().unwrap_or_default());
-                    match (authed(&h), id.as_str()) {
-                        (false, _) => (StatusCode::UNAUTHORIZED, Vec::new()),
-                        (true, "p-svg") => (StatusCode::OK, b"<svg xmlns='http://www.w3.org/2000/svg'><script>x</script></svg>".to_vec()),
-                        (true, _) => (StatusCode::OK, PNG.to_vec()),
+            get(
+                move |h: HeaderMap,
+                      Path(id): Path<String>,
+                      Query(q): Query<HashMap<String, String>>| {
+                    let sizes = sizes.clone();
+                    async move {
+                        sizes
+                            .lock()
+                            .unwrap()
+                            .push(q.get("size").cloned().unwrap_or_default());
+                        match (authed(&h), id.as_str()) {
+                            (false, _) => (StatusCode::UNAUTHORIZED, Vec::new()),
+                            (true, "p-svg") => (
+                                StatusCode::OK,
+                                b"<svg xmlns='http://www.w3.org/2000/svg'><script>x</script></svg>"
+                                    .to_vec(),
+                            ),
+                            (true, _) => (StatusCode::OK, PNG.to_vec()),
+                        }
                     }
-                }
-            }),
+                },
+            ),
         );
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
@@ -147,6 +219,7 @@ fn binding(port: u16, key: &str) -> Binding {
         format!("http://photos.example:{port}").into(),
     );
     settings.insert("api_key".into(), key.into());
+    settings.insert("albums".into(), "Garden".into());
     Binding {
         id: "family-photos".into(),
         capability: Capability::Photos,
@@ -213,7 +286,8 @@ async fn photos_are_listed_and_served_through_the_bound_address_only() {
     let Some(Data::Photos(p)) = read.data else {
         panic!("{:?}", read.error)
     };
-    let urls: Vec<Option<&str>> = p.photos.iter().map(|x| x.url.as_deref()).collect();
+    let mut urls: Vec<Option<&str>> = p.photos.iter().map(|x| x.url.as_deref()).collect();
+    urls.sort();
     assert_eq!(
         urls,
         [
@@ -221,7 +295,9 @@ async fn photos_are_listed_and_served_through_the_bound_address_only() {
             Some("/media/family-photos/p-svg")
         ]
     );
-    assert_eq!(p.photos[0].caption.as_deref(), Some("First tomatoes"));
+    // The timeline gives a picture's shape, not its size: a 3:4 picture, at a nominal size.
+    let p1 = p.photos.iter().find(|x| x.id == "p-1").unwrap();
+    assert_eq!((p1.width, p1.height), (1000, 1333));
     assert_eq!(
         serde_json::to_value(&p.albums).unwrap(),
         json!([{ "id": "a-1", "name": "Garden" }])
@@ -346,7 +422,10 @@ async fn immich_3_memories_are_asked_with_a_plain_date_and_come_first() {
         panic!("{:?}", read.error)
     };
     let ids: Vec<&str> = p.photos.iter().map(|x| x.id.as_str()).collect();
-    assert_eq!(ids, ["p-otd", "p-1", "p-svg"]);
+    assert_eq!(ids[0], "p-otd", "on this day first: {ids:?}");
+    let mut rest = ids[1..].to_vec();
+    rest.sort();
+    assert_eq!(rest, ["p-1", "p-svg"]);
     assert_eq!(p.photos[0].caption.as_deref(), Some("Snow day"));
     assert_eq!(
         serde_json::to_value(&p.albums).unwrap(),
@@ -368,7 +447,8 @@ async fn memories_that_fail_leave_the_albums_working_and_settings_says_so() {
     let Some(Data::Photos(p)) = &read.data else {
         panic!("{:?}", read.error)
     };
-    let ids: Vec<&str> = p.photos.iter().map(|x| x.id.as_str()).collect();
+    let mut ids: Vec<&str> = p.photos.iter().map(|x| x.id.as_str()).collect();
+    ids.sort();
     assert_eq!(ids, ["p-1", "p-svg"]);
     assert!(read.error.is_none(), "{read:?}");
     assert_eq!(read.note.as_deref(), Some("memories unavailable"));
@@ -407,6 +487,208 @@ async fn memories_that_fail_leave_the_albums_working_and_settings_says_so() {
     );
     assert!(
         !line.contains("Not working") && !line.contains("HTTP 400"),
+        "{line}"
+    );
+}
+
+/// What the large fake was asked: each path, and the bytes of each answer.
+type Asked = Arc<Mutex<Vec<(String, usize)>>>;
+
+/// A large invented library, generated on each request (nothing stored): one album of about 75,000
+/// photos and 9,000 videos over twenty years, 240 months of 350 assets. Answers as Immich 3.4 does,
+/// and remembers every request with the size of its answer.
+async fn large_immich(asked: Asked) -> u16 {
+    const MONTHS: usize = 240;
+    const PER_MONTH: usize = 350;
+    fn month_name(m: usize) -> String {
+        format!("{}-{:02}-01", 2006 + m / 12, m % 12 + 1)
+    }
+    let log = |asked: &Asked, path: String, body: String| {
+        asked.lock().unwrap().push((path, body.len()));
+        (StatusCode::OK, body)
+    };
+    let a1 = asked.clone();
+    let a2 = asked.clone();
+    let a3 = asked.clone();
+    let a4 = asked.clone();
+    let a5 = asked.clone();
+    let app = Router::new()
+        .route(
+            "/api/albums",
+            get(move || {
+                let a = a1.clone();
+                async move {
+                    log(
+                        &a,
+                        "/api/albums".into(),
+                        json!([{ "id": "a-all", "albumName": "Everything",
+                "assetCount": MONTHS * PER_MONTH }])
+                        .to_string(),
+                    )
+                }
+            }),
+        )
+        // Asked for its assets, an album would be tens of megabytes: it must never be.
+        .route(
+            "/api/albums/{id}",
+            get(move |Path(id): Path<String>| {
+                let a = a2.clone();
+                async move {
+                    log(
+                        &a,
+                        format!("/api/albums/{id}"),
+                        json!({ "id": id, "albumName": "Everything" }).to_string(),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/api/timeline/buckets",
+            get(move || {
+                let a = a3.clone();
+                async move {
+                    let months: Vec<Value> = (0..MONTHS)
+                        .map(|m| json!({ "timeBucket": month_name(m), "count": PER_MONTH }))
+                        .collect();
+                    log(
+                        &a,
+                        "/api/timeline/buckets".into(),
+                        json!(months).to_string(),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/api/timeline/bucket",
+            get(move |Query(q): Query<HashMap<String, String>>| {
+                let a = a4.clone();
+                async move {
+                    let t = q.get("timeBucket").cloned().unwrap_or_default();
+                    let names: Vec<String> = (0..PER_MONTH)
+                        .map(|i| {
+                            // About one asset in nine is a video.
+                            if i % 9 == 0 {
+                                format!("vid-{t}-{i}")
+                            } else {
+                                format!("img-{t}-{i}")
+                            }
+                        })
+                        .collect();
+                    let entries: Vec<(&str, bool, f64)> = names
+                        .iter()
+                        .map(|n| (n.as_str(), n.starts_with("img-"), 1.5))
+                        .collect();
+                    log(
+                        &a,
+                        format!("/api/timeline/bucket?{t}"),
+                        month_3x(&entries, "2016-05-01T12:00:00.000Z").to_string(),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/api/memories",
+            get(move || {
+                let a = a5.clone();
+                async move { log(&a, "/api/memories".into(), "[]".into()) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    port
+}
+
+#[tokio::test]
+async fn a_large_library_costs_a_few_small_requests_per_refresh() {
+    let tmp = tempfile::tempdir().unwrap();
+    let asked: Asked = Arc::default();
+    let port = large_immich(asked.clone()).await;
+    let ints = host(tmp.path());
+    let reg = Registry::builtin_only();
+    // No album named: the favourites, read the same bounded way.
+    let mut b = binding(port, KEY);
+    b.settings.remove("albums");
+    for poll in 0..3 {
+        asked.lock().unwrap().clear();
+        ints.poll(&reg, &b).await.unwrap();
+        let read = ints.read(&b).unwrap();
+        let Some(Data::Photos(p)) = &read.data else {
+            panic!("{:?}", read.error)
+        };
+        // A full show, of pictures only.
+        assert_eq!(p.photos.len(), 100, "poll {poll}");
+        assert!(
+            p.photos.iter().all(|x| x.id.starts_with("img-")),
+            "no videos"
+        );
+        let a = asked.lock().unwrap().clone();
+        // The album list, its months, today's memories and six months: nine requests, whatever the
+        // library's size; never an album's assets.
+        assert_eq!(a.len(), 9, "{a:?}");
+        assert!(
+            !a.iter().any(|(p, _)| p.starts_with("/api/albums/")),
+            "{a:?}"
+        );
+        let bytes: usize = a.iter().map(|x| x.1).sum();
+        assert!(bytes < 1_000_000, "{bytes} bytes for one refresh");
+        assert!(
+            a.iter()
+                .all(|x| x.1 < den_dash::integration_host::MAX_FETCH_BYTES / 8)
+        );
+    }
+}
+
+#[tokio::test]
+async fn with_no_album_and_no_favourites_the_binding_works_and_says_what_to_do() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The fake has an album, but none is named, and it has no favourites.
+    let port = immich(Arc::default()).await;
+    let ints = Arc::new(host(tmp.path()));
+    let reg = Registry::builtin_only();
+    let mut b = binding(port, KEY);
+    b.settings.remove("albums");
+    ints.poll(&reg, &b).await.unwrap();
+    let read = ints.read(&b).unwrap();
+    assert!(read.error.is_none(), "{read:?}");
+    assert_eq!(read.note.as_deref(), Some("no favourites"));
+    let Some(Data::Photos(p)) = &read.data else {
+        panic!("{read:?}")
+    };
+    assert!(p.photos.is_empty());
+
+    // Settings tells the admin what to do; a card would say it calmly (plain::card_hint).
+    let store = Store::open_in_memory().unwrap();
+    store.save_binding(&b, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let app = web::router(AppState::with_integrations(
+        store,
+        None,
+        None,
+        Box::new(den_dash::intent::Providers::new(ints.clone())),
+        ints,
+    ));
+    let res = app
+        .clone()
+        .oneshot(
+            Request::get("/settings")
+                .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let page =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    let line = page
+        .split("<li>")
+        .find(|l| l.contains("(family-photos)"))
+        .unwrap_or_default();
+    assert!(line.contains("Working"), "{line}");
+    assert!(
+        line.contains("mark favourites in Immich, or choose Whole library"),
         "{line}"
     );
 }

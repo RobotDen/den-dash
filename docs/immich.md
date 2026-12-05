@@ -41,20 +41,37 @@ On `/settings`, choose **Immich** for the photos capability and fill in:
 Every 15 minutes (a service on the house network may be polled every 15 seconds at most often, a public one every
 minute):
 
-1. `GET /api/albums`. The component picks the albums.
-2. Each album's assets (`/api/albums/<id>?withoutAssets=false`) and today's memories
-   (`/api/memories?for=<YYYY-MM-DD>&type=on_this_day`). Immich 3.2 and later take `for` as a plain date. An
-   Immich that answers 400 to that (older versions wanted a date and time) is asked once more with
-   `for=<YYYY-MM-DD>T00:00:00.000Z`, and one too old for `/api/memories` (404) is asked for its memory lane
-   (`/api/assets/memory-lane`) instead.
+1. `GET /api/albums`. The component picks the albums named in the binding's **Albums** (at most 10). With none
+   named, it reads your **favourites** in Immich instead (`isFavorite=true` on the timeline), or the whole library if
+   **Without albums** says so. The whole library can show anything in it, screenshots and documents too.
+2. Each album's months (`/api/timeline/buckets?albumId=<id>&visibility=timeline`: a month and a count each, a
+   short list whatever the album's size) and today's memories (`/api/memories?for=<YYYY-MM-DD>&type=on_this_day`).
+   Immich 3.2 and later take `for` as a plain date. An Immich that answers 400 to that (older versions wanted a date
+   and time) is asked once more with `for=<YYYY-MM-DD>T00:00:00.000Z`, and one too old for `/api/memories` (404) is
+   asked for its memory lane (`/api/assets/memory-lane`) instead.
+3. Up to 6 of those months, chosen at random (a month with more photos is likelier), afresh at each refresh:
+   `/api/timeline/bucket?albumId=<id>&timeBucket=<month>&visibility=timeline`, one month in compact columns. The
+   photos are shared across them, at random. An Immich older than the compact timeline (1.133), which answers the
+   months list with 400 or 404, is asked for its albums with their assets
+   (`/api/albums/<id>?withoutAssets=false`), as those still carry them.
+
+**A large library costs the same.** A refresh is at most 1 + 10 + 1 + 6 + 1 requests, whether an album holds a hundred
+photos or a hundred thousand, and each answer is about a month of one album: a 75,000-photo library is read in nine
+requests of well under a megabyte together. Immich 3 no longer lists an album's assets with the album, and a large
+album's full list would be tens of megabytes; neither is asked for. A month of more than 20,000 assets is passed over.
 
 Memories never stop the albums. When they can't be read (an error, a 400 both ways, or an API key without Immich's
 `memory.read` permission), the albums' photos show as usual, there's no "On this day", and **Settings** says the
 binding is working, with a note that *on this day* isn't available.
 
 Photos are images only (no videos), not trashed or archived, each listed once. On this day comes first, as the
-album "On this day". Each photo has its size (turned for EXIF orientations 5 to 8), the time it was taken, and the
-EXIF description as its caption.
+album "On this day". Each photo has the time it was taken and its shape (from the timeline's aspect ratio, at a
+nominal size). An album's or the favourites' photo is captioned with where it's from and the day ("Garden · 2 August
+2026"), as the timeline has no description; a memory's photos keep their EXIF description and exact size.
+
+With no album named and no favourites, there's nothing to show: the binding still works, **Settings** says what to do
+(name albums, mark favourites in Immich, or choose the whole library), and a photo card or picture show says calmly
+"Pick an album or mark favourites in Immich".
 
 If Immich can't be reached or refuses the key, cards keep the last photos, marked stale, and the log says why
 ("Immich refused the API key (listing albums)"), never the address or the key.
