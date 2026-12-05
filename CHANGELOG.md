@@ -9,6 +9,9 @@ checks all three.
 
 ### Added
 
+- A display whose audience is adults alone says, under its bar, what an agent or robot has proposed that waits for an
+  adult: the action, the agent and who it acts for, never the parameters, with "Confirm or decline in Settings". It
+  has no buttons: displays never confirm (D44). It goes once an adult decides.
 - The agent surface (docs/mcp.md): an MCP server at `/mcp` (streamable HTTP, JSON answers) through which agents and
   robots, as service actors, reach the same intents as a finger on a card, with the same grants, sensitivity rule and
   event log. `discover` returns the agent, the person it acts for, its place and the state it may see in one call;
