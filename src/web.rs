@@ -209,6 +209,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::household_web::routes())
         .merge(crate::intent_web::routes())
         .merge(crate::mcp::routes())
+        .merge(crate::assistant::routes())
         .merge(crate::agents_web::routes())
         .merge(crate::push::routes())
         .with_state(state)
@@ -792,6 +793,10 @@ fn draw(v: &View, out: &mut String) {
         }
         // Sound is the browser renderer's; the server-drawn page has none.
         View::Chime { .. } => {}
+        // A conversation needs the browser renderer; the server-drawn page names who it is with.
+        View::Chat { name, .. } => {
+            let _ = write!(out, "<p class=\"v-text v-caption\">{}</p>", esc(name));
+        }
         View::Image { src, alt, fit } => {
             // The renderer only makes these from /media paths; checked again here all the same.
             if crate::capability::model::is_media_path(src) {

@@ -1,0 +1,60 @@
+format = "den-dash/pack@0"
+id = "hermes"
+name = "Hermes"
+version = "0.1.0"
+description = "A conversational assistant on the displays: a Hermes agent (or any server with an OpenAI-compatible chat API) on the house network, which acts through Den Dash's MCP server with its own token."
+license = "Apache-2.0"
+
+# The assistant capability (D18, D44). Den Dash sends each conversation turn to the address the
+# admin binds, over the OpenAI-compatible chat completions API (streamed), and streams the reply
+# to the display. Den Dash runs no model and gives the assistant no tools: the assistant reaches
+# Den Dash's MCP server at /mcp with a token an admin issued to its service actor, so everything
+# it does goes through that actor's grants, and sensitive actions wait for an adult.
+[[integrations]]
+id = "assistant"
+name = "Hermes"
+provides = ["assistant"]
+source = "openai-chat"
+
+[[integrations.settings]]
+key = "address"
+label = "Hermes address"
+kind = "local_url"
+required = true
+help = "Where Hermes's OpenAI-compatible API answers on the home network, like http://hermes.example:8642. Den Dash posts to /v1/chat/completions under it, and reaches nothing else."
+
+[[integrations.settings]]
+key = "api_key"
+label = "API key"
+kind = "secret"
+help = "The key Hermes's API server expects, if any. Kept secret: it is never shown again."
+
+[[integrations.settings]]
+key = "model"
+label = "Model"
+kind = "text"
+help = "The model name to send (Hermes uses its own if empty)."
+
+[[integrations.settings]]
+key = "name"
+label = "Name"
+kind = "text"
+help = "What the household calls the assistant, shown on the card (the binding's label if empty)."
+
+[[integrations.settings]]
+key = "greeting"
+label = "Greeting"
+kind = "text"
+help = "One line under the name on the card, like what it can help with."
+
+[[integrations.settings]]
+key = "persona"
+label = "Persona"
+kind = "text"
+help = "Added to what Den Dash tells the assistant at the start of each conversation: its manner, what to call people."
+
+[[integrations.settings]]
+key = "agent"
+label = "Service actor"
+kind = "text"
+help = "The id of the service actor whose token the assistant uses on Den Dash's MCP server (like house-helper). Its proposals made during a conversation are shown on the display, waiting for an adult."

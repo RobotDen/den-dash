@@ -44,6 +44,7 @@ pub const ROOTS: &[&str] = &[
     "photos",
     "media_player",
     "status",
+    "assistant",
 ];
 
 // --- the template file, as written ------------------------------------------------------------
@@ -96,6 +97,16 @@ enum RawNode {
         #[serde(default)]
         when: Option<String>,
         key: String,
+    },
+    /// A conversation with the assistant bound as `binding` (D18): a box to type in and the
+    /// reply as it streams. The screen keeps the conversation; the portal keeps none of it.
+    Chat {
+        #[serde(default)]
+        when: Option<String>,
+        /// Who the screen is talking to, for the heading and the box's hint.
+        name: String,
+        /// The assistant binding's id (`{{ source.binding }}`).
+        binding: String,
     },
     List {
         #[serde(default)]
@@ -187,6 +198,11 @@ pub enum View {
     Chime {
         key: String,
     },
+    /// Talk with the assistant bound as `binding`.
+    Chat {
+        name: String,
+        binding: String,
+    },
     List {
         items: Vec<View>,
     },
@@ -226,6 +242,11 @@ enum Node {
     Chime {
         when: Option<Cond>,
         key: Interp,
+    },
+    Chat {
+        when: Option<Cond>,
+        name: Interp,
+        binding: Interp,
     },
     List {
         when: Option<Cond>,
@@ -375,6 +396,15 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
         RawNode::Chime { when, key } => Node::Chime {
             when: cond(when)?,
             key: parse_interp(key, in_each)?,
+        },
+        RawNode::Chat {
+            when,
+            name,
+            binding,
+        } => Node::Chat {
+            when: cond(when)?,
+            name: parse_interp(name, in_each)?,
+            binding: parse_interp(binding, in_each)?,
         },
         RawNode::Image {
             when,
@@ -702,6 +732,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         | Node::Badge { when, .. }
         | Node::Image { when, .. }
         | Node::Chime { when, .. }
+        | Node::Chat { when, .. }
         | Node::List { when, .. } => when,
     };
     if !holds(when, scope) {
@@ -736,6 +767,10 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         },
         Node::Chime { key, .. } => View::Chime {
             key: interp(key, scope),
+        },
+        Node::Chat { name, binding, .. } => View::Chat {
+            name: interp(name, scope),
+            binding: interp(binding, scope),
         },
         Node::Image { src, alt, fit, .. } => View::Image {
             src: interp(src, scope),

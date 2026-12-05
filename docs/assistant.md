@@ -1,0 +1,73 @@
+# The assistant
+
+A household's assistant on its displays (D18, D19): someone at a screen types a message, the reply appears as it is
+written, and anything the assistant wants to do in the home goes through the same door as a finger on a card. Den Dash
+runs no model itself. It passes the conversation to an assistant on the house network and shows its answer.
+
+## Put it on a display
+
+1. **The chat card.** Place the `chat` card (data `assistant`) in a scene. A fresh install binds the sample assistant,
+   which answers with a fixed reply, so the card works before anything is connected.
+2. **Connect Hermes**, or any server with an OpenAI-compatible chat API. Under **Assistant** on **Settings**, choose
+   **Hermes (hermes/assistant)** and fill in:
+
+   | Field | Enter |
+   |---|---|
+   | Hermes address | Where its API server answers, with `http://` and the port, like `http://hermes.example:8642`. Den Dash posts to `/v1/chat/completions` under it and reaches nothing else. |
+   | API key | The key its API server expects, if any. Kept like a password. |
+   | Model | The model name to send (`default` if empty). |
+   | Name, Greeting | What the card shows, and what the household calls the assistant. |
+   | Persona | Added to what Den Dash tells the assistant at the start of each turn. |
+   | Service actor | The id of the service actor whose token the assistant uses on Den Dash's [MCP server](mcp.md), like `house-helper`. |
+3. **Let it act.** Give the service actor its grants on **Settings → Intents**, issue it a token on **Settings → Agents
+   and robots**, and give Hermes's MCP client Den Dash's `/mcp` address and that token ([the agent surface](mcp.md)).
+
+## What happens in a turn
+
+1. The screen sends the message, with the conversation's recent turns, to
+   `POST /api/v0/displays/<display>/assistant`. The request gets the same checks as any of the display's actions:
+   - it must come from one of the display's paired screens, from this site;
+   - the screen must be unlocked if the display is in safe mode;
+   - the display's act roles must be granted the intent `assistant.ask` (adults have it through `*`; give it to
+     `role:child` on the intents page if children's screens should chat too);
+   - the display's audience must be allowed to see the assistant's binding.
+
+   Asking is everyday and can't be made sensitive: a conversation can't wait for an adult.
+2. Den Dash sends the turn to the assistant over the OpenAI-compatible chat completions API, streamed. The request
+   carries:
+   - a first message saying who the assistant is talking with (the display and its place, and who may be standing
+     there), followed by the persona;
+   - at most 20 earlier turns, each up to 2000 characters;
+   - the message, up to 500 characters on one line.
+
+   Den Dash gives it no tools.
+3. The reply streams back to the screen as server-sent events (`delta`, then `done`, or `error`).
+4. **Actions.** The assistant reaches Den Dash's MCP server with its own token while it answers. So its grants apply,
+   and anything sensitive (deletions; later locks, doors, money, messages outside the house) is only *proposed*. The
+   proposals its service actor made during the turn come back as `proposed` events. The card shows them as waiting for
+   an adult, who confirms or declines on **Settings → Intents**. The display never confirms anything.
+
+**Nothing of the conversation is kept by Den Dash.** The screen holds it, and forgets it after five quiet minutes, since
+many people use a shared screen. The event log records `assistant.asked`, then `assistant.replied` or
+`assistant.failed`, with the display, the binding, sizes and the number of proposals, never the words. A failure is
+reported with a fixed message, never the assistant's address.
+
+**Limits:**
+- 30 seconds for the reply to start;
+- 60 seconds between two pieces of it;
+- 5 minutes and 256 KiB for the whole turn.
+
+## Voice (D19)
+
+Voice takes the same path, and Den Dash names no voice product. A house's voice assistant (one that turns speech into
+text and back) either:
+- talks to the assistant as any client of it would, while the assistant acts through Den Dash's MCP server with its token; or
+- calls Den Dash's intents itself: as an MCP client with a token of its own, or through plain HTTP once people sign in.
+
+In both cases the same grants apply, and sensitive actions wait for an adult.
+
+## One more service actor
+
+An assistant is a service actor (D17) like any agent or robot: it has grants, and it acts through the same intents.
+That is why the assistant's own intent, `assistant.ask`, is not offered on the MCP server: an agent talks to it as a
+screen would, not through Den Dash.

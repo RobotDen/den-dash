@@ -229,3 +229,68 @@ html.dd-app .v-more {
   object-fit: contain;
   background: transparent;
 }
+
+/* The chat card (D18): the latest turns at the bottom, the box below them. The conversation is the
+ * one place a card scrolls, inside itself, so a long reply can be read; the board still doesn't. */
+html.dd-app .v-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dd-gap);
+  min-height: 0;
+  flex: 1;
+}
+html.dd-app .v-chat-turns {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  font-size: clamp(0.95rem, 5cqmin, 1.4rem);
+  user-select: text;
+}
+html.dd-app .v-chat-turn {
+  margin: 0;
+  padding: 0.35em 0.6em;
+  border-radius: var(--dd-radius);
+  max-width: 85%;
+  white-space: pre-wrap;
+}
+html.dd-app .v-chat-user {
+  align-self: flex-end;
+  background: var(--dd-accent);
+  color: var(--dd-on-accent);
+}
+html.dd-app .v-chat-assistant {
+  align-self: flex-start;
+  background: var(--dd-surface);
+  border: 1px solid var(--dd-border);
+}
+html.dd-app .v-chat-proposed,
+html.dd-app .v-chat-error {
+  margin: 0;
+  color: var(--dd-muted);
+  font-size: clamp(0.85rem, 4.5cqmin, 1.2rem);
+}
+html.dd-app .v-chat-form {
+  display: flex;
+  gap: var(--dd-gap);
+}
+html.dd-app .v-chat-input,
+html.dd-app .v-chat-send {
+  min-height: 48px;
+  font: inherit;
+  color: var(--dd-text);
+  background: var(--dd-surface);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+  padding: 0 0.75em;
+}
+html.dd-app .v-chat-input {
+  flex: 1;
+  min-width: 0;
+  user-select: text;
+}
+html.dd-app .v-chat-send {
+  min-width: 48px;
+}

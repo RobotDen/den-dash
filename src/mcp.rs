@@ -198,10 +198,12 @@ pub fn tool_name(intent: &str) -> String {
 }
 
 /// The capability intents an agent could ever call (the core's are made on the settings pages).
+/// Not the assistant's: an assistant is itself an agent, and a conversation streams on a display's
+/// own route.
 fn agent_intents() -> Vec<Intent> {
     intent::all()
         .into_iter()
-        .filter(|i| i.capability.is_some())
+        .filter(|i| i.capability.is_some_and(|c| c != Capability::Assistant))
         .collect()
 }
 

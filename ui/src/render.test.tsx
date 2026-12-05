@@ -4,6 +4,7 @@ import { Display, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
 import type { DisplayInfo, Scene, View } from "./types";
 import { ViewNode, chimeKeys, chimesToPlay, mediaPath } from "./view";
+import { EventSplitter, MAX_HISTORY, historyFor } from "./chat";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
@@ -359,5 +360,40 @@ describe("chime", () => {
       return p;
     });
     expect(played).toEqual([["timer:pasta"], [], ["timer:pasta"]]);
+  });
+});
+
+describe("chat", () => {
+  it("draws the box and nothing of a conversation yet", () => {
+    const out = html({ type: "chat", name: "House helper", binding: "assistant-sample" });
+    expect(out).toContain('placeholder="Ask House helper"');
+    expect(out).toContain("v-chat-form");
+    expect(out).not.toContain("v-chat-turn ");
+  });
+
+  it("escapes the assistant's name", () => {
+    const out = html({ type: "chat", name: "<b>x</b>", binding: "b" });
+    expect(out).not.toContain("<b>x</b>");
+  });
+
+  it("splits server-sent events however the chunks fall", () => {
+    const s = new EventSplitter();
+    expect(s.push('event: delta\ndata: {"text":"Hel')).toEqual([]);
+    expect(s.push('lo"}\n\nevent: done\r\ndata: {}\r\n\n')).toEqual([
+      { event: "delta", data: '{"text":"Hello"}' },
+      { event: "done", data: "{}" },
+    ]);
+  });
+
+  it("sends at most the latest turns, each within the limit", () => {
+    const turns = Array.from({ length: 30 }, (_, i) => ({
+      role: (i % 2 ? "assistant" : "user") as "user" | "assistant",
+      text: i === 29 ? "x".repeat(3000) : `t${i}`,
+    }));
+    const h = historyFor(turns);
+    expect(h).toHaveLength(MAX_HISTORY);
+    expect(h[0].text).toBe("t10");
+    expect(h[h.length - 1].text).toHaveLength(2000);
+    expect(historyFor([{ role: "assistant", text: "" }])).toEqual([]);
   });
 });

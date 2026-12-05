@@ -43,6 +43,24 @@ pub fn read(reg: &Registry, b: &Binding) -> Result<Data, String> {
             .get(&b.capability)
             .cloned()
             .ok_or_else(|| format!("{} has no {} data", b.provider, b.capability)),
+        // An assistant's card shows who it is, from its binding's settings.
+        IntegrationSource::OpenaiChat => {
+            let s = |k: &str| {
+                b.settings
+                    .get(k)
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string)
+            };
+            Data::parse(
+                crate::capability::Capability::Assistant,
+                serde_json::json!({
+                    "name": s("name").unwrap_or_else(|| b.label.clone()),
+                    "greeting": s("greeting"),
+                }),
+            )
+        }
         IntegrationSource::Component | IntegrationSource::Connector => Err(format!(
             "{} is not running yet: integrations that run code arrive in later steps",
             b.provider

@@ -44,7 +44,7 @@ isn't granted is not listed, and calling it anyway is refused and logged.
 | `discover` | Call it first. Who you are (and who you act for), where you are, the current state of every capability you may see, the intent tools you may call (each marked sensitive or not), and your proposals still waiting. One call (D39). |
 | `read` | One capability's current state (`{"capability": "lights"}`, optionally `"binding"`). |
 | `proposal` | What became of a proposal you made: `proposed`, `confirmed`, `declined` or `expired`. |
-| `lights_turn_on`, `tasks_add_item`, ... | One intent each: its name with `_` for `.`. Parameters as in [intents](intents.md), plus an optional `binding`. |
+| `lights_turn_on`, `tasks_add_item`, ... | One intent each (not the assistant's own `assistant.ask`: see [the assistant](assistant.md)): its name with `_` for `.`. Parameters as in [intents](intents.md), plus an optional `binding`. |
 
 **Where you are.** `discover`'s `context.place` comes from the presence capability: the place it gives for the agent
 itself (a robot a provider tracks), else for the person the token acts for. When neither is placed, it says so.

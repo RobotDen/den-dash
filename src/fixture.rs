@@ -24,6 +24,7 @@ pub const CARD_KINDS: &[&str] = &[
     "timers",
     "now-playing",
     "photo",
+    "chat",
 ];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

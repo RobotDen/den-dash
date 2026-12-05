@@ -1,0 +1,520 @@
+//! The assistant (D18, D19): a conversation on a display. A message goes in; the reply streams
+//! back as it is written; what the assistant proposed meanwhile is shown, waiting for an adult.
+//!
+//! - **One route**, `POST /api/v0/displays/{id}/assistant`, answered with server-sent events:
+//!   `delta` (a piece of the reply), `proposed` (a sensitive action the assistant proposed
+//!   during this turn), then `done`, or `error`.
+//! - **The same checks as a display's actions:** a paired screen, from this site, not locked, the
+//!   intent `assistant.ask` granted to the display, and the assistant's binding one its audience
+//!   may see. Asking is everyday; it can't be made sensitive, since a proposal can't stream.
+//! - **Den Dash runs no model** (D18). An `openai-chat` binding (Hermes, D44) gets each turn over the
+//!   OpenAI-compatible chat completions API, streamed, at the address the admin bound and nowhere
+//!   else. Den Dash gives it no tools: the assistant acts through the MCP server with its own
+//!   token, so its grants and the sensitivity rule apply, and sensitive actions wait for an adult.
+//! - **Nothing of the conversation is kept.** The display holds it and sends the recent turns with
+//!   each message; the event log records that a turn happened, its size and its outcome, not its
+//!   words.
+//! - The sample provider answers with a fixed reply, so a fresh install's chat card works.
+
+use crate::capability::{Binding, Capability};
+use crate::display_web::{Access, access};
+use crate::intent::{self, Actor};
+use crate::pack::IntegrationSource;
+use crate::store::{Proposal, Store};
+use crate::web::{AppError, AppState};
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::extract::{Json, Path, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+/// The intent a display asks with.
+pub const ASK: &str = "assistant.ask";
+/// The longest message, in characters (the intent's `text` kind).
+pub const MAX_MESSAGE: usize = 500;
+/// How many earlier turns go with a message, and how long each may be.
+pub const MAX_HISTORY: usize = 20;
+pub const MAX_TURN: usize = 2000;
+/// The most of a reply Den Dash reads, in bytes of the stream.
+const MAX_REPLY_BYTES: usize = 256 * 1024;
+/// Until the assistant's answer starts; between two pieces of it; and for the whole turn.
+const CONNECT: Duration = Duration::from_secs(30);
+const IDLE: Duration = Duration::from_secs(60);
+const TURN: Duration = Duration::from_secs(300);
+
+pub fn routes() -> Router<Arc<AppState>> {
+    Router::new().route("/api/v0/displays/{id}/assistant", post(ask))
+}
+
+/// One earlier turn of the conversation, as the display kept it.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Turn {
+    /// `user` or `assistant`.
+    pub role: String,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskBody {
+    message: String,
+    #[serde(default)]
+    history: Vec<Turn>,
+    #[serde(default)]
+    binding: Option<String>,
+}
+
+fn json_error(status: StatusCode, msg: &str) -> Response {
+    (status, axum::Json(json!({ "error": msg }))).into_response()
+}
+
+/// One server-sent event.
+fn sse(event: &str, data: &Value) -> Bytes {
+    Bytes::from(format!(
+        "event: {event}
+data: {data}
+
+"
+    ))
+}
+
+async fn ask(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<AskBody>,
+) -> Result<Response, AppError> {
+    if !crate::settings::same_origin(&headers) {
+        return Ok(json_error(
+            StatusCode::FORBIDDEN,
+            "cross-site request refused",
+        ));
+    }
+    let Some(d) = st.store.display(&id)? else {
+        return Ok(json_error(StatusCode::NOT_FOUND, "no such display"));
+    };
+    let Some(acc @ Access::Device { .. }) = access(&st, &headers, &id)? else {
+        return Ok(json_error(
+            StatusCode::FORBIDDEN,
+            "this browser is not one of this display's paired screens",
+        ));
+    };
+    let actor = Actor::Display(id.clone());
+    let deny = |status: StatusCode, reason: &str| -> Result<Response, AppError> {
+        st.store.log(
+            &actor.log_name(),
+            "intent.denied",
+            ASK,
+            &json!({ "reason": reason }),
+        )?;
+        Ok(json_error(status, reason))
+    };
+    if acc.locked(&d) {
+        return deny(
+            StatusCode::FORBIDDEN,
+            "this display is in safe mode: unlock it with its PIN first",
+        );
+    }
+    if !intent::allowed(&st.store, &actor, ASK)? {
+        return deny(StatusCode::FORBIDDEN, "not granted");
+    }
+    let i = intent::find(ASK).expect("assistant.ask is an intent");
+    if intent::is_sensitive(&st.store, &i)? {
+        return deny(
+            StatusCode::FORBIDDEN,
+            "assistant.ask is set sensitive, and a conversation can't wait for an adult: set it back to everyday on the intents page",
+        );
+    }
+    let message = body.message.trim();
+    if message.is_empty()
+        || message.chars().count() > MAX_MESSAGE
+        || message.contains(char::is_control)
+    {
+        return deny(
+            StatusCode::BAD_REQUEST,
+            "a message is 1 to 500 characters on one line",
+        );
+    }
+    if body.history.len() > MAX_HISTORY
+        || body.history.iter().any(|t| {
+            !matches!(t.role.as_str(), "user" | "assistant") || t.text.chars().count() > MAX_TURN
+        })
+    {
+        return deny(
+            StatusCode::BAD_REQUEST,
+            "the history is at most 20 turns, each user or assistant, of at most 2000 characters",
+        );
+    }
+    let b = match body.binding.as_deref() {
+        Some(b) => st
+            .store
+            .binding(b)?
+            .filter(|b| b.capability == Capability::Assistant),
+        None => st.store.default_binding(Capability::Assistant)?,
+    };
+    let Some(b) = b else {
+        return deny(StatusCode::NOT_FOUND, "no assistant is connected");
+    };
+    if !crate::web::audience_may_see(&st.store, &d, &b)? {
+        return deny(StatusCode::FORBIDDEN, "that is not shown on this display");
+    }
+    let reg = st.registry()?;
+    let Some(source) = reg.integration(&b.provider).map(|i| i.entry.source) else {
+        return deny(StatusCode::NOT_FOUND, "no assistant is connected");
+    };
+    let place = st
+        .store
+        .places()?
+        .into_iter()
+        .find(|p| p.id == d.place)
+        .map(|p| p.name)
+        .unwrap_or_else(|| d.place.clone());
+    let context = Context {
+        display: d.name.clone(),
+        place,
+        audience: d
+            .audience
+            .see
+            .iter()
+            .map(|r| r.as_str().to_string())
+            .collect(),
+    };
+    st.store.log(
+        &actor.log_name(),
+        "assistant.asked",
+        &b.id,
+        &json!({ "characters": message.chars().count(), "history": body.history.len() }),
+    )?;
+    let before: Vec<String> = st
+        .store
+        .waiting_proposals()?
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+
+    let (tx, rx) = mpsc::channel::<Bytes>(64);
+    let turn = Turning {
+        st: st.clone(),
+        display: id,
+        binding: b,
+        source,
+        context,
+        message: message.to_string(),
+        history: body.history,
+        before,
+    };
+    tokio::spawn(async move { turn.run(tx).await });
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv()
+            .await
+            .map(|b| (Ok::<Bytes, std::convert::Infallible>(b), rx))
+    });
+    let mut res = Body::from_stream(stream).into_response();
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    Ok(res)
+}
+
+/// Where the conversation is happening, for the assistant.
+struct Context {
+    display: String,
+    place: String,
+    audience: Vec<String>,
+}
+
+/// One turn, carried out after the response has started.
+struct Turning {
+    st: Arc<AppState>,
+    display: String,
+    binding: Binding,
+    source: IntegrationSource,
+    context: Context,
+    message: String,
+    history: Vec<Turn>,
+    /// The proposals already waiting when the turn began.
+    before: Vec<String>,
+}
+
+impl Turning {
+    async fn run(self, tx: mpsc::Sender<Bytes>) {
+        let who = format!("display:{}", self.display);
+        let result = tokio::time::timeout(TURN, self.reply(&tx))
+            .await
+            .unwrap_or(Err("the assistant took too long".into()));
+        let store = &self.st.store;
+        match result {
+            Ok(characters) => {
+                let proposed = self.proposed(store).unwrap_or_default();
+                for p in &proposed {
+                    let _ = tx
+                        .send(sse(
+                            "proposed",
+                            &json!({
+                                "id": p.id,
+                                "intent": p.intent,
+                                "params": p.params,
+                                "expires_at": p.expires_at,
+                                "message": "waiting for an adult to confirm or decline in Settings",
+                            }),
+                        ))
+                        .await;
+                }
+                let _ = store.log(
+                    &who,
+                    "assistant.replied",
+                    &self.binding.id,
+                    &json!({ "characters": characters, "proposed": proposed.len() }),
+                );
+                let _ = tx.send(sse("done", &json!({}))).await;
+            }
+            Err(reason) => {
+                let _ = store.log(
+                    &who,
+                    "assistant.failed",
+                    &self.binding.id,
+                    &json!({ "reason": reason }),
+                );
+                let _ = tx.send(sse("error", &json!({ "message": reason }))).await;
+            }
+        }
+    }
+
+    /// The proposals this binding's assistant made during the turn, by its service actor's token.
+    fn proposed(&self, store: &Store) -> Result<Vec<Proposal>, crate::store::StoreError> {
+        let Some(agent) = setting(&self.binding, "agent") else {
+            return Ok(Vec::new());
+        };
+        let prefix = format!("person:{agent} (");
+        Ok(store
+            .waiting_proposals()?
+            .into_iter()
+            .filter(|p| !self.before.contains(&p.id) && p.proposed_by.starts_with(&prefix))
+            .collect())
+    }
+
+    /// Stream the reply as `delta` events; the number of characters, or why it failed (a fixed
+    /// message: never an address or what the assistant said).
+    async fn reply(&self, tx: &mpsc::Sender<Bytes>) -> Result<usize, String> {
+        match self.source {
+            IntegrationSource::Static => {
+                let text = format!(
+                    "This is the sample assistant. Connect Hermes on the settings page to talk to a real one. You said: {}",
+                    self.message
+                );
+                for piece in text.split_inclusive(' ') {
+                    let _ = tx.send(sse("delta", &json!({ "text": piece }))).await;
+                }
+                Ok(text.chars().count())
+            }
+            IntegrationSource::OpenaiChat => self.openai_chat(tx).await,
+            _ => Err("this provider can't hold a conversation".into()),
+        }
+    }
+
+    async fn openai_chat(&self, tx: &mpsc::Sender<Bytes>) -> Result<usize, String> {
+        let address = setting(&self.binding, "address").ok_or("the assistant has no address")?;
+        let ep = crate::egress::LocalEndpoint::parse(&address)
+            .map_err(|_| "the assistant's address can't be used".to_string())?;
+        let mut headers = Vec::new();
+        if let Some(key) = setting(&self.binding, "api_key") {
+            let v = HeaderValue::from_str(&format!("Bearer {key}"))
+                .map_err(|_| "the assistant's API key can't be sent".to_string())?;
+            headers.push((header::AUTHORIZATION, v));
+        }
+        let body = request_body(
+            &self.binding,
+            &self.context,
+            &self.history,
+            &self.message,
+            &self.display,
+        );
+        let mut res = ep
+            .post_stream(
+                self.st.integrations.resolver(),
+                "/v1/chat/completions",
+                &headers,
+                Bytes::from(body.to_string()),
+                CONNECT,
+                MAX_REPLY_BYTES,
+            )
+            .await
+            .map_err(|e| crate::integration_host::refused_message(&e))?;
+        if res.status == 401 || res.status == 403 {
+            return Err("the assistant refused the API key".into());
+        }
+        if res.status != 200 {
+            return Err(format!("the assistant answered {}", res.status));
+        }
+        let mut parser = Events::default();
+        let mut characters = 0;
+        while let Some(chunk) = res.next(IDLE).await {
+            let chunk = chunk.map_err(|e| crate::integration_host::refused_message(&e))?;
+            for data in parser.push(&chunk) {
+                if data == "[DONE]" {
+                    return Ok(characters);
+                }
+                let Ok(v) = serde_json::from_str::<Value>(&data) else {
+                    continue;
+                };
+                if let Some(text) = v["choices"][0]["delta"]["content"].as_str()
+                    && !text.is_empty()
+                {
+                    characters += text.chars().count();
+                    if tx
+                        .send(sse("delta", &json!({ "text": text })))
+                        .await
+                        .is_err()
+                    {
+                        // The display went away: stop reading.
+                        return Ok(characters);
+                    }
+                }
+            }
+        }
+        Ok(characters)
+    }
+}
+
+fn setting(b: &Binding, key: &str) -> Option<String> {
+    b.settings
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+/// The chat completions request: who and where, the persona, the recent turns and the message.
+fn request_body(b: &Binding, c: &Context, history: &[Turn], message: &str, display: &str) -> Value {
+    let name = setting(b, "name").unwrap_or_else(|| b.label.clone());
+    let mut system = format!(
+        "You are {name}, a household's assistant, talking with whoever is at the display \"{}\" in the {}. \
+         Who may be standing there: {}. To read or change anything in the home, use Den Dash's tools (its MCP \
+         server); sensitive actions are only proposed there, and wait for an adult to confirm them in Den Dash's \
+         settings, so say so when you propose one.",
+        c.display,
+        c.place,
+        if c.audience.is_empty() {
+            "anyone".to_string()
+        } else {
+            c.audience.join(", ")
+        },
+    );
+    if let Some(p) = setting(b, "persona") {
+        system.push_str("\n\n");
+        system.push_str(&p);
+    }
+    let mut messages = vec![json!({ "role": "system", "content": system })];
+    for t in history {
+        messages.push(json!({ "role": t.role, "content": t.text }));
+    }
+    messages.push(json!({ "role": "user", "content": message }));
+    json!({
+        "model": setting(b, "model").unwrap_or_else(|| "default".into()),
+        "stream": true,
+        "messages": messages,
+        "user": format!("den-dash display {display}"),
+    })
+}
+
+/// Server-sent events from the assistant, split into their data as chunks arrive (a line may be
+/// cut between chunks).
+#[derive(Default)]
+struct Events {
+    buf: Vec<u8>,
+    data: String,
+}
+
+impl Events {
+    fn push(&mut self, chunk: &[u8]) -> Vec<String> {
+        self.buf.extend_from_slice(chunk);
+        let mut out = Vec::new();
+        while let Some(n) = self.buf.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.buf.drain(..=n).collect();
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end_matches(['\n', '\r']);
+            if line.is_empty() {
+                if !self.data.is_empty() {
+                    out.push(std::mem::take(&mut self.data));
+                }
+            } else if let Some(d) = line.strip_prefix("data:") {
+                if !self.data.is_empty() {
+                    self.data.push('\n');
+                }
+                self.data.push_str(d.strip_prefix(' ').unwrap_or(d));
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_are_split_however_the_chunks_fall() {
+        let mut e = Events::default();
+        assert!(e.push(b"data: {\"a\"").is_empty());
+        assert_eq!(e.push(b":1}\n\ndata: [DO"), vec!["{\"a\":1}".to_string()]);
+        assert_eq!(
+            e.push(b"NE]\r\n\r\n: comment\n\n"),
+            vec!["[DONE]".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_request_says_who_and_where_and_carries_the_turns() {
+        let b = Binding {
+            id: "assistant-hermes".into(),
+            capability: Capability::Assistant,
+            provider: "hermes/assistant".into(),
+            label: "Hermes".into(),
+            settings: serde_json::from_value(
+                json!({ "name": "Pat", "persona": "Be brief.", "api_key": "k" }),
+            )
+            .unwrap(),
+            is_default: true,
+            secret_keys: vec!["api_key".into()],
+        };
+        let c = Context {
+            display: "Kitchen panel".into(),
+            place: "Kitchen".into(),
+            audience: vec!["adult".into(), "child".into()],
+        };
+        let h = [Turn {
+            role: "user".into(),
+            text: "hi".into(),
+        }];
+        let v = request_body(&b, &c, &h, "add milk", "kitchen-panel");
+        assert_eq!(v["stream"], true);
+        let sys = v["messages"][0]["content"].as_str().unwrap();
+        assert!(
+            sys.contains("You are Pat")
+                && sys.contains("Kitchen panel")
+                && sys.contains("adult, child")
+        );
+        assert!(sys.ends_with("Be brief."));
+        assert_eq!(v["messages"][1]["content"], "hi");
+        assert_eq!(
+            v["messages"][2],
+            json!({ "role": "user", "content": "add milk" })
+        );
+        assert!(
+            !v.to_string().contains("\"k\""),
+            "the key never goes in the body"
+        );
+    }
+}

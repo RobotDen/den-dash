@@ -401,6 +401,12 @@ pub enum IntegrationSource {
     Static,
     Component,
     Connector,
+    /// An assistant (D18) Den Dash talks to itself over the OpenAI-compatible chat API (streamed),
+    /// at an admin-bound address on the house network. Hermes is the first (D44). Nothing runs
+    /// in Den Dash but the request; the assistant acts back through the MCP server with its own
+    /// token.
+    #[serde(rename = "openai-chat")]
+    OpenaiChat,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -567,6 +573,10 @@ impl IntegrationEntry {
                     ));
                 }
             }
+            IntegrationSource::OpenaiChat => {}
+        }
+        if self.source == IntegrationSource::OpenaiChat {
+            self.validate_openai_chat(id)?;
         }
         if self.source != IntegrationSource::Connector && self.push_secret.is_some() {
             return Err(format!(
@@ -962,6 +972,63 @@ impl IntegrationEntry {
     }
 
     /// The setting keys that are secret in this manifest.
+    /// The settings an `openai-chat` assistant reads; `address` is the only one required.
+    pub const OPENAI_CHAT_SETTINGS: &'static [(&'static str, SettingKind)] = &[
+        ("address", SettingKind::LocalUrl),
+        ("api_key", SettingKind::Secret),
+        ("model", SettingKind::Text),
+        ("name", SettingKind::Text),
+        ("greeting", SettingKind::Text),
+        ("persona", SettingKind::Text),
+        ("agent", SettingKind::Text),
+    ];
+
+    /// An `openai-chat` integration provides the assistant only, runs nothing, reaches nothing but
+    /// its admin-bound `address` (http or https), and declares only settings Den Dash reads.
+    fn validate_openai_chat(&self, id: &str) -> Result<(), String> {
+        if self.provides != [crate::capability::Capability::Assistant] {
+            return Err(format!(
+                "integration {id}: an openai-chat integration provides the assistant only"
+            ));
+        }
+        if self.data.is_some()
+            || self.component.is_some()
+            || !self.hosts.is_empty()
+            || self.component_sha256.is_some()
+            || self.poll.is_some()
+            || !self.expose_secrets.is_empty()
+            || self.auth.is_some()
+            || self.connection.is_some()
+            || self.media.is_some()
+            || self.push_secret.is_some()
+        {
+            return Err(format!(
+                "integration {id}: an openai-chat integration has no data, component, hosts or connection: Den Dash talks to its address itself"
+            ));
+        }
+        for f in &self.settings {
+            match Self::OPENAI_CHAT_SETTINGS.iter().find(|(k, _)| *k == f.key) {
+                Some((_, kind)) if *kind == f.kind => {}
+                _ => {
+                    return Err(format!(
+                        "integration {id}: setting {}: an openai-chat integration takes address (local_url), api_key (secret), model, name, greeting, persona and agent (text)",
+                        f.key
+                    ));
+                }
+            }
+        }
+        if !self
+            .settings
+            .iter()
+            .any(|f| f.key == "address" && f.required)
+        {
+            return Err(format!(
+                "integration {id}: an openai-chat integration needs a required address setting"
+            ));
+        }
+        Ok(())
+    }
+
     pub fn secret_keys(&self) -> impl Iterator<Item = &str> {
         self.settings
             .iter()

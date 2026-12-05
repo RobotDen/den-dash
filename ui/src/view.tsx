@@ -1,5 +1,6 @@
 import type { View } from "./types";
 import { FitList } from "./fit";
+import { Chat } from "./chat";
 
 // One widget per view-tree node (D13, D42). Every string is rendered as text, never as markup,
 // and class names come from this file only, so a card's data cannot inject anything.
@@ -21,6 +22,8 @@ export function ViewNode({ view }: { view: View }) {
     case "chime":
       // Played by the screen when the key appears between two refreshes (chimesToPlay), not here.
       return null;
+    case "chat":
+      return <Chat name={view.name} binding={view.binding} />;
     case "image":
       // Only the portal's own media route, whatever the server sent (the page's policy allows
       // nothing else either).

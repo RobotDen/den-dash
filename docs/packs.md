@@ -105,6 +105,7 @@ Any widget can take a `when` condition, and it is left out when the condition is
 | `text` | `text`; `style`: `display`, `title`, `body` (default) or `caption` |
 | `badge` | `text`; `tone`: `neutral` (default), `accent` or `warning` |
 | `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path), `empty` (text shown when there is nothing to list) and `plain` (`true`: a column without bullets, and no "+N more" when it doesn't fit; for picking items out, or a list nested in a list) |
+| `chat` | `name` (who the screen talks to) and `binding` (the assistant binding, usually `{{ source.binding }}`): a box to type in and the reply as it streams, from [the assistant](assistant.md). Only the browser renderer draws it; the server-drawn page shows the name |
 | `image` | `src`: a binding that gives a picture on this portal's media route, `/media/<binding>/<id>` with at most `?size=<size>`; optional `alt` (text) and `fit`: `cover` (default) or `contain` |
 
 An image comes only from the portal's own `/media/` route, which checks on every request that the display may see
@@ -138,6 +139,7 @@ takes an optional `binding` setting to pick a binding other than the default one
 | `timers` | timers | none | running and paused timers, with when they end or how long is left |
 | `now-playing` | media_player | `player` (the first playing or paused one if unset) | the track, the artist and the album art |
 | `photo` | photos | `album`, `caption` (`false` hides it) | the first picture the portal serves |
+| `chat` | assistant | none | the assistant's name and greeting, and a conversation with it ([the assistant](assistant.md)) |
 
 Groceries and dinner have no capability of their own: each is a tasks list or a calendar the admin picks. Pictures
 (`photo`, and album art on `now-playing`) come only through `/media/`; until a provider serves album art there,

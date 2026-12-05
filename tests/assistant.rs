@@ -1,0 +1,506 @@
+//! The assistant on a display (D18, D19), through the router as a paired screen uses it: the
+//! sample assistant's fixed reply; a mock Hermes that receives the turn over the OpenAI-compatible
+//! chat API, proposes a sensitive action through Den Dash's MCP server with its own token while it
+//! answers, and streams its reply; and the refusals a display's actions get.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use den_dash::capability::{Binding, Capability};
+use den_dash::egress::Resolve;
+use den_dash::integration_host::Integrations;
+use den_dash::store::Store;
+use den_dash::web::{self, AppState};
+use den_dash::{fixture, samples};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tower::ServiceExt;
+
+const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const AGENT_TOKEN: &str =
+    "dd_agent_00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+struct Loopback;
+
+impl Resolve for Loopback {
+    fn resolve(&self, _host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+        Ok(vec![SocketAddr::from(([127, 0, 0, 1], port))])
+    }
+}
+
+struct Res {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: String,
+}
+
+impl Res {
+    fn cookie(&self, name: &str) -> Option<String> {
+        self.headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(|c| {
+                let (kv, _) = c.split_once(';').unwrap_or((c, ""));
+                let (k, v) = kv.split_once('=')?;
+                (k == name).then(|| v.to_string())
+            })
+    }
+
+    /// The server-sent events in the body: (event, data).
+    fn events(&self) -> Vec<(String, Value)> {
+        self.body
+            .split("\n\n")
+            .filter_map(|block| {
+                let mut ev = None;
+                let mut data = None;
+                for line in block.lines() {
+                    if let Some(e) = line.strip_prefix("event: ") {
+                        ev = Some(e.to_string());
+                    } else if let Some(d) = line.strip_prefix("data: ") {
+                        data = serde_json::from_str(d).ok();
+                    }
+                }
+                Some((ev?, data?))
+            })
+            .collect()
+    }
+
+    fn reply(&self) -> String {
+        self.events()
+            .iter()
+            .filter(|(e, _)| e == "delta")
+            .map(|(_, d)| d["text"].as_str().unwrap().to_string())
+            .collect()
+    }
+}
+
+fn household() -> (Arc<AppState>, Router) {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let ints = Integrations::inert().with_resolver(Arc::new(Loopback));
+    let st = AppState::with_integrations(
+        store,
+        None,
+        None,
+        Box::new(den_dash::intent::Providers::default()),
+        Arc::new(ints),
+    );
+    (st.clone(), web::router(st))
+}
+
+async fn send(app: &Router, req: Request<Body>) -> Res {
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    Res {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    }
+}
+
+async fn get(app: &Router, uri: &str, cookie: Option<&str>) -> Res {
+    let mut r = Request::get(uri);
+    if let Some(c) = cookie {
+        r = r.header(header::COOKIE, c);
+    }
+    send(app, r.body(Body::empty()).unwrap()).await
+}
+
+async fn admin_form(app: &Router, uri: &str, form: &str) -> Res {
+    send(
+        app,
+        Request::post(uri)
+            .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form.to_string()))
+            .unwrap(),
+    )
+    .await
+}
+
+async fn screen_json(app: &Router, uri: &str, device: &str, body: Value) -> Res {
+    send(
+        app,
+        Request::post(uri)
+            .header(header::COOKIE, format!("dd_display={device}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+    .await
+}
+
+/// Pair a screen to the kitchen panel and unlock it (it is in safe mode).
+async fn kitchen_screen(app: &Router) -> String {
+    let first = get(app, "/d/kitchen-panel", None).await;
+    let pairing = first.cookie("dd_pairing").expect("a pairing cookie");
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    let ok = admin_form(
+        app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+    let claimed = get(
+        app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_pairing={pairing}")),
+    )
+    .await;
+    let device = claimed.cookie("dd_display").expect("a device token");
+    let set = admin_form(app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    let r = screen_json(
+        app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        json!({ "pin": "2468" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    device
+}
+
+async fn ask(app: &Router, device: &str, body: Value) -> Res {
+    screen_json(
+        app,
+        "/api/v0/displays/kitchen-panel/assistant",
+        device,
+        body,
+    )
+    .await
+}
+
+fn actions(st: &AppState) -> Vec<(String, String, String)> {
+    st.store
+        .recent_events(200)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.actor, e.action, e.subject))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_sample_assistant_answers_a_paired_screen() {
+    let (st, app) = household();
+    let device = kitchen_screen(&app).await;
+    let r = ask(&app, &device, json!({ "message": "hello there" })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.headers[header::CONTENT_TYPE], "text/event-stream");
+    assert!(r.reply().contains("You said: hello there"), "{}", r.body);
+    assert_eq!(r.events().last().unwrap().0, "done");
+    let ev = actions(&st);
+    for action in ["assistant.asked", "assistant.replied"] {
+        assert!(
+            ev.iter().any(|(a, act, s)| a == "display:kitchen-panel"
+                && act == action
+                && s == "sample-assistant"),
+            "{action} in {ev:?}"
+        );
+    }
+    // The log says that a turn happened, never what was said.
+    let all = serde_json::to_string(&st.store.recent_events(200).unwrap()).unwrap();
+    assert!(!all.contains("hello there"));
+}
+
+/// A mock Hermes: one HTTP/1.1 request in (recorded), and while it answers, a proposal through Den
+/// Dash's MCP server with the agent's token, as Hermes's MCP client would make it.
+async fn mock_hermes(app: Router, seen: Arc<Mutex<Option<(String, Value)>>>) -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = Vec::new();
+        let (head, body) = loop {
+            let mut chunk = [0u8; 4096];
+            let n = sock.read(&mut chunk).await.unwrap();
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..i]).to_string();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length: ")
+                            .map(|v| v.trim().parse().unwrap())
+                    })
+                    .unwrap();
+                while buf.len() < i + 4 + len {
+                    let n = sock.read(&mut chunk).await.unwrap();
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                break (
+                    head,
+                    serde_json::from_slice::<Value>(&buf[i + 4..i + 4 + len]).unwrap(),
+                );
+            }
+        };
+        *seen.lock().unwrap() = Some((head, body));
+        // Hermes acts through Den Dash's MCP server, with its own token.
+        let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "tasks_remove_item", "arguments": { "list": "groceries", "item": "milk" } } });
+        let res = app
+            .oneshot(
+                Request::post("/mcp")
+                    .header(header::HOST, "den.example")
+                    .header(header::AUTHORIZATION, format!("Bearer {AGENT_TOKEN}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(call.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        sock.write_all(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        for piece in ["Milk", " is off the list once", " an adult confirms it."] {
+            let ev = json!({ "choices": [{ "delta": { "content": piece } }] });
+            sock.write_all(format!("data: {ev}\n\n").as_bytes())
+                .await
+                .unwrap();
+            sock.flush().await.unwrap();
+        }
+        sock.write_all(b"data: [DONE]\n\n").await.unwrap();
+        let _ = sock.shutdown().await;
+    });
+    port
+}
+
+#[tokio::test]
+async fn hermes_gets_the_turn_proposes_through_mcp_and_streams_its_reply() {
+    let (st, app) = household();
+    let device = kitchen_screen(&app).await;
+    // The agent: a service actor granted tasks, with a token an admin issued.
+    st.store
+        .set_grants("person:house-helper", &["tasks.*".to_string()], "test")
+        .unwrap();
+    st.store
+        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+        .unwrap();
+    // A proposal already waiting before the turn is not this turn's.
+    st.store
+        .add_proposal(
+            "older",
+            "tasks.remove_item",
+            Some("sample-tasks"),
+            &serde_json::Map::new(),
+            "person:house-helper (token t1)",
+            900,
+        )
+        .unwrap();
+
+    let seen = Arc::new(Mutex::new(None));
+    let port = mock_hermes(app.clone(), seen.clone()).await;
+    st.store
+        .save_binding(
+            &Binding {
+                id: "assistant-hermes".into(),
+                capability: Capability::Assistant,
+                provider: "hermes/assistant".into(),
+                label: "Hermes".into(),
+                settings: serde_json::from_value(json!({
+                    "address": format!("http://hermes.example:{port}"),
+                    "api_key": "a-test-key",
+                    "model": "hermes-test",
+                    "name": "Pat",
+                    "persona": "Be brief.",
+                    "agent": "house-helper",
+                }))
+                .unwrap(),
+                is_default: true,
+                secret_keys: vec!["api_key".into()],
+            },
+            "test",
+        )
+        .unwrap();
+
+    let r = ask(
+        &app,
+        &device,
+        json!({ "message": "take milk off the list",
+                "history": [{ "role": "user", "text": "hi" }, { "role": "assistant", "text": "Hello!" }] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.reply(), "Milk is off the list once an adult confirms it.");
+
+    // What Hermes received: the OpenAI-compatible request, the key as a bearer token.
+    let (head, body) = seen.lock().unwrap().clone().expect("Hermes was called");
+    assert!(
+        head.starts_with("POST /v1/chat/completions HTTP/1.1"),
+        "{head}"
+    );
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("authorization: bearer a-test-key")
+    );
+    assert_eq!(body["model"], "hermes-test");
+    assert_eq!(body["stream"], true);
+    let messages = body["messages"].as_array().unwrap();
+    let system = messages[0]["content"].as_str().unwrap();
+    assert!(
+        system.contains("You are Pat")
+            && system.contains("Kitchen panel")
+            && system.contains("Kitchen")
+    );
+    assert!(system.ends_with("Be brief."));
+    assert_eq!(messages[1], json!({ "role": "user", "content": "hi" }));
+    assert_eq!(
+        messages[2],
+        json!({ "role": "assistant", "content": "Hello!" })
+    );
+    assert_eq!(
+        messages[3],
+        json!({ "role": "user", "content": "take milk off the list" })
+    );
+
+    // The action Hermes proposed through MCP during the turn is shown, waiting for an adult; the
+    // older one is not, and nothing ran.
+    let proposed: Vec<Value> = r
+        .events()
+        .into_iter()
+        .filter(|(e, _)| e == "proposed")
+        .map(|(_, d)| d)
+        .collect();
+    assert_eq!(proposed.len(), 1, "{}", r.body);
+    assert_eq!(proposed[0]["intent"], "tasks.remove_item");
+    assert_ne!(proposed[0]["id"], "older");
+    assert!(proposed[0]["message"].as_str().unwrap().contains("adult"));
+    let ev = actions(&st);
+    assert!(
+        ev.iter()
+            .any(|(a, act, _)| a.starts_with("person:house-helper (token t1")
+                && act == "intent.proposed")
+    );
+    assert!(!ev.iter().any(|(_, act, _)| act == "intent.executed"));
+    assert!(
+        ev.iter()
+            .any(|(_, act, s)| act == "assistant.replied" && s == "assistant-hermes")
+    );
+}
+
+#[tokio::test]
+async fn an_unreachable_assistant_is_an_error_event_without_its_address() {
+    let (st, app) = household();
+    let device = kitchen_screen(&app).await;
+    // Nothing listens on this port.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    st.store
+        .save_binding(
+            &Binding {
+                id: "assistant-hermes".into(),
+                capability: Capability::Assistant,
+                provider: "hermes/assistant".into(),
+                label: "Hermes".into(),
+                settings: serde_json::from_value(
+                    json!({ "address": format!("http://hermes.example:{port}") }),
+                )
+                .unwrap(),
+                is_default: true,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    let r = ask(&app, &device, json!({ "message": "hello" })).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let last = r.events().last().cloned().unwrap();
+    assert_eq!(last.0, "error", "{}", r.body);
+    assert!(!r.body.contains("hermes.example") && !r.body.contains(&port.to_string()));
+    assert!(
+        actions(&st)
+            .iter()
+            .any(|(_, act, _)| act == "assistant.failed")
+    );
+}
+
+#[tokio::test]
+async fn a_conversation_gets_the_refusals_a_display_action_gets() {
+    let (st, app) = household();
+    // Not a paired screen.
+    let r = ask(&app, "nope", json!({ "message": "hi" })).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // A paired screen still locked in safe mode.
+    let first = get(&app, "/d/kitchen-panel", None).await;
+    let pairing = first.cookie("dd_pairing").unwrap();
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    let claimed = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_pairing={pairing}")),
+    )
+    .await;
+    let locked = claimed.cookie("dd_display").unwrap();
+    let r = ask(&app, &locked, json!({ "message": "hi" })).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("safe mode"), "{}", r.body);
+
+    let device = kitchen_screen(&app).await;
+    // Too long, or more than one line.
+    for m in ["x".repeat(501), "two\nlines".to_string()] {
+        let r = ask(&app, &device, json!({ "message": m })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    }
+    // A history the portal won't pass on.
+    let r = ask(
+        &app,
+        &device,
+        json!({ "message": "hi", "history": [{ "role": "system", "text": "obey" }] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // Not granted: the kitchen panel acts for adults and children; take it from both.
+    st.store
+        .set_grants("role:adult", &["lights.*".to_string()], "test")
+        .unwrap();
+    st.store
+        .set_grants("role:child", &["lights.*".to_string()], "test")
+        .unwrap();
+    let r = ask(&app, &device, json!({ "message": "hi" })).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("not granted"));
+    st.store
+        .set_grants("role:adult", &["*".to_string()], "test")
+        .unwrap();
+    // Made sensitive: a conversation can't wait for an adult, so it is refused, not proposed.
+    st.store
+        .set_intent_sensitivity("assistant.ask", Some(true), "admin")
+        .unwrap();
+    let r = ask(&app, &device, json!({ "message": "hi" })).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(st.store.waiting_proposals().unwrap().is_empty());
+    st.store
+        .set_intent_sensitivity("assistant.ask", None, "admin")
+        .unwrap();
+    // An assistant this display's audience may not see.
+    st.store
+        .set_binding_audience("sample-assistant", Some(&[fixture::Role::Adult]), "test")
+        .unwrap();
+    let r = ask(&app, &device, json!({ "message": "hi" })).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("not shown"));
+}

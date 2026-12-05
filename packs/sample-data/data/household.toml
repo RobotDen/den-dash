@@ -83,3 +83,7 @@ players = [
   { id = "kitchen-speaker", name = "Kitchen speaker", area = "kitchen", state = "playing", title = "Rainy Day Waltz", artist = "The Sample Quartet", album = "Indoor Weather", volume = 30 },
   { id = "living-room-tv", name = "Living room", area = "living-room", state = "off" },
 ]
+
+[assistant]
+name = "House helper"
+greeting = "Ask me to add to a list, start a timer or turn on a light."

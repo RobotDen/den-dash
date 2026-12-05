@@ -24,6 +24,7 @@ pub enum Data {
     Photos(Photos),
     MediaPlayer(MediaPlayer),
     Status(Status),
+    Assistant(Assistant),
 }
 
 impl Data {
@@ -43,6 +44,7 @@ impl Data {
             Capability::Photos => Data::Photos(typed(value)?),
             Capability::MediaPlayer => Data::MediaPlayer(typed(value)?),
             Capability::Status => Data::Status(typed(value)?),
+            Capability::Assistant => Data::Assistant(typed(value)?),
         };
         data.check().map_err(|e| format!("{cap}: {e}"))?;
         Ok(data)
@@ -50,6 +52,7 @@ impl Data {
 
     fn check(&self) -> Result<(), String> {
         match self {
+            Data::Assistant(a) => text("assistant name", &a.name),
             Data::Weather(w) => {
                 text("location", &w.location)?;
                 for d in &w.forecast {
@@ -664,6 +667,18 @@ pub struct StatusItem {
     /// For a running job, how far along it is, 0 to 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<u8>,
+}
+
+/// An assistant (D18): who it is. The conversation itself is not capability data: it streams on its
+/// own route, and nothing of it is kept.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assistant {
+    /// What people call it (a setting: the name and persona are not core).
+    pub name: String,
+    /// One line on what it can help with, for the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greeting: Option<String>,
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ export type View =
   | { type: "badge"; text: string; tone: "neutral" | "accent" | "warning" }
   | { type: "image"; src: string; alt: string; fit: "cover" | "contain" }
   | { type: "chime"; key: string }
+  | { type: "chat"; name: string; binding: string }
   | { type: "list"; items: View[] };
 
 /** GET /api/v0/displays/{display} */
