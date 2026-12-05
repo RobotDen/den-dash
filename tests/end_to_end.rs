@@ -768,6 +768,7 @@ fn board_expectations() -> Vec<(&'static str, Vec<String>)> {
         // Started from the template without choosing (the form's choices are tested elsewhere): each
         // asks for one.
         ("dinner", vec!["Choose a calendar for this card.".into()]),
+        ("countdown", vec!["Choose a calendar for this card.".into()]),
         ("groceries", vec!["Choose a list for this card.".into()]),
         ("timers", vec!["Soup".into()]),
         ("photo", vec!["Lanterns by the pond".into()]),

@@ -18,8 +18,9 @@ NAME=${SHOT_NAME:-Kitchen wall}
 PLACE=${SHOT_PLACE:-kitchen}
 DISPLAY_ID=${SHOT_DISPLAY:-kitchen-wall}
 SCENES=${SHOT_SCENES:-board night pictures}
-# The new display form's choices for a dinner and a groceries card (ignored by a template without them).
-EXTRA=${SHOT_EXTRA-dinner_calendar=dinners groceries_list=groceries}
+# The new display form's choices for a dinner, a groceries and a countdown card (ignored by a template
+# without them).
+EXTRA=${SHOT_EXTRA-dinner_calendar=dinners groceries_list=groceries countdown_calendar=countdowns}
 FORM=()
 for f in $EXTRA; do FORM+=(--data-urlencode "$f"); done
 DEN_DASH_NOW=${DEN_DASH_NOW:-2026-12-05T09:30:00Z} DEN_DASH_LOG=warn $B --data-dir "$D" --listen 127.0.0.1:$PORT --fixture "$FIXTURE" > "$D.log" 2>&1 &

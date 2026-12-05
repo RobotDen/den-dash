@@ -1,0 +1,20 @@
+# Countdowns: "12 days until …" for the next events in a calendar the admin picks (a "Countdowns"
+# calendar in the family's calendar app, say: an event put there is counted down to). From whichever
+# calendar binding the card is bound to (the default, or settings.binding).
+# settings: calendar = the calendar's id (required for this card to show anything); binding
+# (optional); max_items = how many to show. One that is over is left out, and today's and tomorrow's
+# say so instead of a number (the server works out `days_until` in the household's time zone).
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No calendar is connected." },
+  { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
+  { type = "text", style = "caption", when = "source.connected && !has(settings.calendar)", text = "Choose a calendar for this card." },
+  { type = "list", when = "source.connected && has(settings.calendar)", each = "calendar.events", sort = "item.start", limit = "settings.max_items", empty = "Nothing to count down to.", item = { type = "stack", direction = "row", when = "item.calendar == settings.calendar && (!has(item.ended) || !item.ended)", children = [
+    { type = "badge", tone = "accent", when = "has(item.today) && item.today", text = "Today" },
+    { type = "badge", tone = "accent", when = "has(item.tomorrow) && item.tomorrow", text = "Tomorrow" },
+    { type = "text", style = "title", when = "has(item.days_until) && item.days_until > 1", text = "{{ item.days_until }}" },
+    { type = "text", when = "has(item.days_until) && item.days_until > 1", text = "days until {{ item.title }}" },
+    { type = "text", when = "!(has(item.days_until) && item.days_until > 1)", text = "{{ item.title }}" },
+  ] } },
+]

@@ -193,7 +193,20 @@ fn dinner_binds_to_a_calendar() {
 #[test]
 fn the_cards_know_what_day_it_is() {
     // Friday's lesson is over and left out; today's and tomorrow's events say so.
-    let a = on_saturday("agenda", "calendar", json!({ "skip_calendar": "dinners" }));
+    let a = on_saturday(
+        "agenda",
+        "calendar",
+        json!({ "skip_calendar": "dinners", "skip_calendars": ["countdowns"] }),
+    );
+    // The countdowns are the countdown card's: "N days until …", today's and tomorrow's by name.
+    assert_eq!(
+        on_saturday(
+            "countdown",
+            "calendar",
+            json!({ "calendar": "countdowns", "max_items": 2 })
+        ),
+        "14 | days until the winter holidays | 35 | days until Pip's birthday"
+    );
     assert_eq!(
         a,
         "Sample | Today | Grandpa Teo visits | Tomorrow | 10:00 | Bike repair"

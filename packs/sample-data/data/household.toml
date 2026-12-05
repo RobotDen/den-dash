@@ -62,6 +62,7 @@ calendars = [
   { id = "family", name = "Family" },
   { id = "school", name = "School" },
   { id = "dinners", name = "Dinners" },
+  { id = "countdowns", name = "Countdowns" },
 ]
 events = [
   { id = "e1", calendar = "school", title = "Swimming lesson", start = "2026-12-04T16:00:00Z", end = "2026-12-04T17:00:00Z", location = "Sample Town pool" },
@@ -69,6 +70,8 @@ events = [
   { id = "e3", calendar = "family", title = "Bike repair", start = "2026-12-06T10:00:00Z", end = "2026-12-06T11:00:00Z" },
   { id = "d1", calendar = "dinners", title = "Lasagne", start = "2026-12-05", end = "2026-12-06", all_day = true },
   { id = "d2", calendar = "dinners", title = "Fish pie", start = "2026-12-06", end = "2026-12-07", all_day = true },
+  { id = "c1", calendar = "countdowns", title = "the winter holidays", start = "2026-12-19", end = "2026-12-20", all_day = true },
+  { id = "c2", calendar = "countdowns", title = "Pip's birthday", start = "2027-01-09", end = "2027-01-10", all_day = true },
 ]
 
 [photos]
