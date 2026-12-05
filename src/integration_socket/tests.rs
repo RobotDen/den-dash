@@ -54,6 +54,7 @@ fn fast() -> Timing {
         ping_every: Duration::from_millis(50),
         dead_after: Duration::from_millis(200),
         connect_timeout: Duration::from_secs(2),
+        first_answer: Duration::from_secs(30),
     }
 }
 
