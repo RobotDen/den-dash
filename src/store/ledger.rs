@@ -62,6 +62,14 @@ pub struct Event {
 impl Store {
     /// Record a posting (after an adult's approval) and log it. Returns its number.
     pub fn post(&self, p: &NewPosting<'_>, approved_by: &str) -> Result<i64> {
+        // The last guard before the append-only table: a balance is a SUM of these.
+        if !crate::pack::ledger::amount_ok(p.amount) {
+            return Err(super::StoreError::Invalid(format!(
+                "a posting moves 1 to {m} units either way, not {}",
+                p.amount,
+                m = crate::pack::ledger::MAX_AMOUNT
+            )));
+        }
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(

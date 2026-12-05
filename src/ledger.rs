@@ -227,7 +227,7 @@ pub fn execute(
     let amount = params
         .get("amount")
         .and_then(Value::as_i64)
-        .filter(|a| *a != 0 && a.abs() <= crate::pack::ledger::MAX_AMOUNT)
+        .filter(|a| crate::pack::ledger::amount_ok(*a))
         .ok_or("ledger.post needs a whole, non-zero amount")?;
     let memo: String = s("memo").unwrap_or("").chars().take(MAX_MEMO).collect();
     if !reg.ledger_units().iter().any(|(u, _)| u == unit) {
@@ -281,9 +281,13 @@ pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, Store
             p.params.get("unit").and_then(Value::as_str),
             p.params.get("amount").and_then(Value::as_i64),
         ) {
-            *pending
-                .entry((person.to_string(), unit.to_string()))
-                .or_default() += amount;
+            // Only amounts a posting may move count; and the total can't overflow.
+            if crate::pack::ledger::amount_ok(amount) {
+                let e = pending
+                    .entry((person.to_string(), unit.to_string()))
+                    .or_default();
+                *e = e.saturating_add(amount);
+            }
         }
     }
     let mut accounts: std::collections::BTreeMap<(String, String), (i64, i64)> = Default::default();

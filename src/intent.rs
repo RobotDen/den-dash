@@ -345,9 +345,7 @@ fn check_params(
             }),
             "number" => v.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0),
             "0-100" => v.as_u64().is_some_and(|n| n <= 100),
-            "integer" => v
-                .as_i64()
-                .is_some_and(|n| n != 0 && n.abs() <= crate::pack::ledger::MAX_AMOUNT),
+            "integer" => v.as_i64().is_some_and(crate::pack::ledger::amount_ok),
             _ => false,
         };
         if !ok {
