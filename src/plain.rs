@@ -114,6 +114,22 @@ fn explain(name: &str, service: Service, key: &str) -> Option<Plain> {
     let has = |s: &str| key.contains(s);
     let ical = service == Service::Ical;
 
+    // The binding names a provider no installed pack has (removed since).
+    if has("is not installed") || has("not installed") {
+        return Some(plain(
+            "The integration this binding uses isn't installed any more.",
+            "Remove this binding on Settings and bind the capability again, or install its pack again.",
+        ));
+    }
+    // Its code couldn't be loaded at all (integration_host::start_failure): nothing was tried.
+    if let Some(reason) = key.strip_prefix(crate::integration_host::START_FAILED) {
+        return Some(plain(
+            format!("Could not start this integration: {}.", reason.trim()),
+            "Restart Den Dash (on the one-line install: sudo systemctl restart den-dash), and update it to \
+             the latest release if that doesn't help. The journal has the details: journalctl -u den-dash.",
+        ));
+    }
+
     // A name that doesn't resolve.
     if has("could not be found") || has("could not resolve") {
         return Some(if ical {
@@ -437,6 +453,21 @@ mod tests {
             assert!(!p.next.is_empty(), "{error}: no next step");
             assert!(!p.what.contains("feed 1"), "{error}: {p:?}");
         }
+    }
+
+    #[test]
+    fn an_integration_that_could_not_start_says_so() {
+        let p = binding(
+            "iCal feeds",
+            ICAL,
+            "could not start: this machine refused to run its code",
+            None,
+        );
+        assert_eq!(
+            p.what,
+            "Could not start this integration: this machine refused to run its code."
+        );
+        assert!(p.next.contains("journalctl -u den-dash"), "{p:?}");
     }
 
     #[test]

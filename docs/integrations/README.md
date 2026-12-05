@@ -17,6 +17,17 @@ again, point the test at a headless Chrome or Chromium:
 DEN_DASH_WALKTHROUGH_SHOTS=$(command -v chromium) cargo test --test walkthroughs
 ```
 
+## When a card says it isn't working
+
+A card on a bound service shows one of three things when it has nothing to show:
+
+- **No calendar is connected** (or photos, music, ...): nothing is bound. Bind it on **Settings**.
+- **Waiting for the first answer.** It's bound and hasn't answered yet; this goes within a minute.
+- **Not working: ...** or **Could not start this integration: ...**, then *See Settings*. **Settings** says the same
+  next to the binding, with what to do. *Could not start* means Den Dash couldn't run the integration's code at all on
+  this machine: restart Den Dash (`sudo systemctl restart den-dash` on the one-line install), and update it if that
+  doesn't help; `journalctl -u den-dash` has the details.
+
 ## Record your result
 
 The tests run against fake services. When you bind a real one on a real panel, record what you saw here, so the next
