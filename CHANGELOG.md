@@ -9,6 +9,10 @@ checks all three.
 
 ### Added
 
+- The upgrade drill runs from every published build: 0.1.0-alpha.1, 0.1.0-beta.1 and 0.1.0-beta.2. From a build that
+  pairs screens, it first uses the install through its own pages (pairs a screen, sets a PIN, binds a service with a
+  secret) and checks that those survive the upgrade and are left out of an export.
+
 - Walkthroughs for connecting Home Assistant, an iCal calendar, Immich and Music Assistant on the settings pages, from
   a new install to the cards showing the service's data (`docs/integrations/`), linked from the landing page's next
   steps and the install guide. A test follows each one through the real settings forms against a fake service with

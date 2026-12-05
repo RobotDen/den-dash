@@ -159,13 +159,13 @@ def use_like_a_household(binary: str, data: Path) -> None:
         # A screen opens the display and is shown a code; the admin enters it; the screen comes back.
         status, headers, page = srv.request("GET", f"/d/{DISPLAY}")
         screen = cookies_from(headers)
-        shown = re.search(r"\b([0-9a-f]{5})-([0-9a-f]{5})\b", page)
+        shown = re.search(r'class="pair-code">([0-9A-Za-z-]+)<', page)
         if not shown or not screen:
             raise SystemExit(f"the old build showed no pairing code (HTTP {status})")
         status, _, body = srv.request(
             "POST",
             f"/settings/displays/{DISPLAY}/pair",
-            {"code": shown.group(1) + shown.group(2)},
+            {"code": shown.group(1).replace("-", "")},
             admin_cookie,
         )
         if status >= 400:
@@ -315,7 +315,9 @@ def main() -> None:
         # The upgrade: the new build serves the old directory.
         serve_once(new, data)
         new_version, upgraded = snapshot(db)
-        if new_version <= old_version:
+        # A baseline at the newest schema (no migration since) upgrades to the same version; a
+        # lower one would mean the new build can't read the old data.
+        if new_version < old_version:
             raise SystemExit(
                 f"schema after the upgrade is {new_version} (old {old_version})"
             )
@@ -328,7 +330,11 @@ def main() -> None:
             raise SystemExit(
                 "the paired screen, the PIN or the secret changed in the upgrade"
             )
-        print(f"upgrade: schema {old_version} -> {new_version}, nothing lost")
+        print(
+            f"upgrade: schema {old_version} -> {new_version}"
+            + (", no newer migration" if new_version == old_version else "")
+            + ", nothing lost"
+        )
 
         # Wipe, and restore the export taken before the upgrade: the restore migrates it the same.
         for p in sorted(data.rglob("*"), reverse=True):

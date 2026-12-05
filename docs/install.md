@@ -69,7 +69,9 @@ Then open `http://127.0.0.1:8080/setup` (or the address you chose) and enter it.
 ssh -L 8080:127.0.0.1:8080 <user>@<device>     # then open http://127.0.0.1:8080 on that computer
 ```
 
-To serve the screens around the home, install again with `--listen 0.0.0.0:8080` (it keeps the data). Anyone who
+To serve the screens around the home, install again with `--listen 0.0.0.0:8080` (it keeps the data).
+Installing again, to upgrade or to change `--listen`, starts the service on the new binary and settings, also when
+it was stopped. Give the same `--listen` each time: without it the service goes back to `127.0.0.1:8080`. Anyone who
 can reach that address then sees the display pages, which have no sign-in yet, so do it only on a network you trust.
 
 For the settings pages, get an admin code with `sudo den-dash-admin code` ([getting an admin
