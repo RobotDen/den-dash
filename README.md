@@ -5,15 +5,17 @@ board in the dining room, a console next to the rack, an e-paper glance by the d
 display, each with its own people, scenes and cards, and runs on a Raspberry Pi or in a Kubernetes cluster without
 a database or language runtime to install. Almost everything beyond a small core is a plugin: themes and layouts
 are data-only packs, cards and integrations with real logic run as sandboxed WebAssembly components, and agents
-and larger systems connect from outside through the same permissioned API. The project is at its very start: what
-exists is the core skeleton below. It is licensed under Apache-2.0, and contributions are welcome under the rules
-in [CONTRIBUTING.md](CONTRIBUTING.md).
+and larger systems connect from outside through the same permissioned API. It is in pre-release (0.1.0 betas). It is
+licensed under Apache-2.0, and contributions are welcome under the rules in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+**New here? Start with [Getting started](docs/getting-started.md):** from the install command to your own household on a
+wall panel, step by step.
 
 ## Installing
 
 Three ways in, one binary behind all of them: a one-line installer for a Pi or any Linux machine with systemd, a
-multi-arch container image, and a Helm chart. See [docs/install.md](docs/install.md). Release artifacts appear
-with the first tagged version; until then, build from source as below. Export, restore, upgrading and memory on a
+multi-arch container image, and a Helm chart. See [docs/install.md](docs/install.md); each release on GitHub has the
+binaries, the installer and the chart. Export, restore, upgrading and memory on a
 Pi: [docs/operations.md](docs/operations.md). Replacing the sample household with your own, on the settings page or
 from a private household file: [docs/household.md](docs/household.md).
 A Raspberry Pi as a full-screen display: [docs/kiosk.md](docs/kiosk.md).
@@ -36,9 +38,9 @@ own page at `/d/<display>`, with its scenes one click apart.
 | Directory for the database and installed packs | `--data-dir` | `DEN_DASH_DATA_DIR` |
 | Set up a fresh install without the setup page, from a fixture file or `sample-household` / `sample-lab` | `--fixture` | `DEN_DASH_FIXTURE` |
 
-`/healthz` and `/readyz` are the liveness and readiness probes. Nothing can be changed after setup yet, and the
-pages and the read-only API at `/api/v0/` have no sign-in: changes arrive together with pairing codes, PINs and
-tokens. Until then, keep the default address or put it on a network you trust.
+`/healthz` and `/readyz` are the liveness and readiness probes. The settings pages need an admin code
+(`den-dash admin code`), a display shows only to the screens paired with it, and agents use tokens. Keep the default
+address, or put Den Dash on a network you trust.
 
 ## Packs
 
