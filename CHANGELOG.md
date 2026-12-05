@@ -7,11 +7,19 @@ checks all three.
 
 ## [Unreleased]
 
-### Changed
+## [0.1.0-beta.6] - 2026-12-05
 
-- The released-changelog check prints how many released sections it compared and names any tag it skipped (no
-  changelog at the tag, or no section for it), so a run that checks less says so. For a version that already has a
-  correction, its message says to replace that line rather than add one.
+Chores ticked off from the wall, dinner and groceries on the day board, a picture show that's never blank, sample
+data that stays current, and plainer integration errors.
+
+**Upgrading from 0.1.0-beta.5.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.6` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.6` image or chart. The database schema is unchanged (version 8).
+**Ticking chores off from the wall is new:** a display's to-do card now has a **Done** button. A display in safe mode
+refuses it until unlocked, it shows only where the display's audience may act (`audience.act`, from its template or
+household file), and a screen ticks off only the chores of people whose role may act there. A display with `act = []`,
+like the lab's command center, shows chores without the button; a PIN for safe mode keeps a panel read-only until
+someone unlocks it.
 
 ### Added
 
@@ -34,17 +42,20 @@ checks all three.
 - A static integration can say which day its data is written for (`dates_from`); its dates then move with today. The
   sample household and the sample lab do, so their calendars, chores, timers and logs never go stale.
 
+### Changed
+
+- The released-changelog check prints how many released sections it compared and names any tag it skipped (no
+  changelog at the tag, or no section for it), so a run that checks less says so. For a version that already has a
+  correction, its message says to replace that line rather than add one.
+- Settings repeats an HTTP status in a binding's "Not working" line only when it is a three-digit number, and a
+  service that closes the connection while Den Dash signs in is said plainly ("closed the connection while Den Dash
+  was signing in"), with what to do, instead of in general words.
+
 ### Fixed
 
 - A night (dim) scene is dark from the server's first page, before the display's script runs. Its muted text and badges
   are now at least 4.5:1 on what they are drawn on.
 - Setting `DEN_DASH_NOW` logs a warning at startup, so a real install can't keep a fixed clock unnoticed.
-
-### Changed
-
-- Settings repeats an HTTP status in a binding's "Not working" line only when it is a three-digit number, and a
-  service that closes the connection while Den Dash signs in is said plainly ("closed the connection while Den Dash
-  was signing in"), with what to do, instead of in general words.
 
 ## [0.1.0-beta.5] - 2026-12-05
 
