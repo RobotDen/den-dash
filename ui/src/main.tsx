@@ -2,7 +2,7 @@ import { render } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
 import { afterAnswer, afterTouch, ruleQuery, type RuleAnswer, type Ruled } from "./rules";
-import type { DisplayInfo, Scene } from "./types";
+import type { ActRequest, DisplayInfo, Scene } from "./types";
 import { chimeKeys, chimesToPlay, playChime } from "./view";
 import "./style.css";
 
@@ -172,6 +172,17 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     await refresh();
   };
 
+  // A button's tap (D13): the server checks it as it checks any request from this screen.
+  const onAct = async (req: ActRequest): Promise<string | null> => {
+    const r = await post("intents", req);
+    const out = (await r.json().catch(() => ({}))) as { status?: string; reason?: string; error?: string };
+    await refresh();
+    if (r.status === 200) return null;
+    if (r.status === 202) return "waiting for an adult";
+    if (r.status === 401) return "this screen is not paired";
+    return out.reason ?? out.error ?? "that didn't work";
+  };
+
   return (
     <Display
       display={data.display}
@@ -180,6 +191,7 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       onScene={onScene}
       onUnlock={onUnlock}
       onLock={onLock}
+      onAct={onAct}
     />
   );
 }

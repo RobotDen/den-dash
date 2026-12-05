@@ -27,6 +27,12 @@ due date is marked late.
 **Night scenes are dim.** A scene with `dim = true` is drawn in a fixed dark palette, whatever the theme, so a screen
 in a dark room doesn't light it up. The day board's night scene is one.
 
+**Ticking off a chore.** Each open chore has a **Done** button. On a display in safe mode, unlock it with its PIN
+first. A display ticks off only the chores of people whose role may act there, and only if its audience's roles are
+granted `tasks.complete_item` (children are by default; guests aren't). With the [Chore coins](ledger.md) pack, a
+chore done proposes its coins for an adult to approve. The sample household's binding serves data only, so there the
+button says the provider takes no actions; bind a to-do list (Home Assistant, for one) to tick off real chores.
+
 **Chores per person.** The day board's chores card shows every open chore with who does it, by name. For one card per
 person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
 

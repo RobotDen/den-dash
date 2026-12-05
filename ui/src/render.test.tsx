@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToString } from "preact-render-to-string";
 import { Display, WaitingNotice, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
-import type { DisplayInfo, Scene, View } from "./types";
+import type { ActRequest, DisplayInfo, Scene, View } from "./types";
 import { ViewNode, chimeKeys, chimesToPlay, mediaPath } from "./view";
 import { EventSplitter, MAX_HISTORY, historyFor } from "./chat";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
@@ -173,6 +173,41 @@ describe("display", () => {
       />,
     );
     expect(night).toContain('class="dd-display dd-dim"');
+  });
+
+  it("draws a button that can be pressed only on an unlocked paired screen", () => {
+    const tick: Scene = {
+      ...scene,
+      cards: [
+        {
+          id: "chores",
+          kind: "tasks",
+          x: 0,
+          y: 0,
+          w: 2,
+          h: 2,
+          view: {
+            type: "button",
+            text: "Done",
+            intent: "tasks.complete_item",
+            params: { list: "chores", item: "c1" },
+          },
+        },
+      ],
+    };
+    const draw = (d: DisplayInfo, onAct?: (r: ActRequest) => Promise<string | null>) =>
+      renderToString(
+        <Display display={d} scene={tick} stale={false} onScene={() => {}} onAct={onAct} />,
+      );
+    const act = async () => null;
+    const pressable = draw({ ...display, acts: true, locked: false }, act);
+    expect(pressable).toContain(">Done</button>");
+    expect(pressable).not.toContain("disabled");
+    // Locked in safe mode, or the admin's preview: shown, not pressable.
+    expect(draw({ ...display, acts: true, locked: true }, act)).toContain("disabled");
+    expect(draw({ ...display, acts: false, locked: false }, act)).toContain("disabled");
+    // Nowhere to send a tap: no button.
+    expect(draw({ ...display, acts: true, locked: false })).not.toContain("Done");
   });
 
   it("keeps grid numbers and class names sane whatever the server sends", () => {

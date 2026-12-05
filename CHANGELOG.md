@@ -9,6 +9,13 @@ checks all three.
 
 ### Added
 
+- Chores are ticked off from the wall: the to-do card has a **Done** button per open chore (D13). A new `button` widget
+  in the view language asks for a capability's intent as the display. Den Dash leaves a button out where the
+  display's audience may not ask for it, and checks each tap like any request from a screen: refused while locked in
+  safe mode (D37), and a display ticks off only the chores of people whose role may act there. With the Chore coins
+  pack, a chore done proposes its coins for an adult to approve. `GET /api/v0/displays/<display>` says whether the
+  caller `acts` (a paired screen) or only previews (the admin).
+
 - The day board knows what day it is. The calendar card leaves out events that are over and marks today's and
   tomorrow's instead of their date; the weather card starts its forecast at today; a chore past its due date is marked
   late. The server works this out in the household's time zone (src/today.rs), since providers send times with any

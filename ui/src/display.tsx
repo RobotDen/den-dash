@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
-import type { DisplayInfo, Scene } from "./types";
-import { ViewNode } from "./view";
+import type { ActRequest, DisplayInfo, Scene } from "./types";
+import { Act, ViewNode } from "./view";
 
 // A display: its name and scene switcher on one bar, then the scene's grid filling the rest of
 // the screen. Touch-first: the scene buttons are large targets, nothing depends on hover, and
@@ -15,57 +15,64 @@ export interface DisplayProps {
   /** Unlock with a PIN; resolves to an error message, or null when unlocked. */
   onUnlock?: (pin: string) => Promise<string | null>;
   onLock?: () => void;
+  /** A button's tap: resolves to a message to show, or null when it was done. */
+  onAct?: (req: ActRequest) => Promise<string | null>;
 }
 
-export function Display({ display, scene, stale, onScene, onUnlock, onLock }: DisplayProps) {
+export function Display({ display, scene, stale, onScene, onUnlock, onLock, onAct }: DisplayProps) {
+  // A paired screen acts, once unlocked in safe mode (D37); locked, or in the admin's preview, the
+  // buttons show but can't be pressed.
+  const act = onAct ? { tap: onAct, enabled: display.acts === true && !display.locked } : null;
   return (
-    <div class={scene.dim ? "dd-display dd-dim" : "dd-display"}>
-      <nav class="dd-bar">
-        <strong class="dd-name">{display.name}</strong>
-        {display.safe_mode && (
-          <SafeMode locked={display.locked} onUnlock={onUnlock} onLock={onLock} />
-        )}
-        {stale && <span class="badge v-warning">not updated</span>}
-        <span class="dd-scenes">
-          {display.scenes.map((s) => (
-            <button
-              type="button"
-              key={s.id}
-              class={s.id === scene.scene ? "dd-scene current" : "dd-scene"}
-              aria-pressed={s.id === scene.scene}
-              onClick={() => onScene(s.id)}
+    <Act.Provider value={act}>
+      <div class={scene.dim ? "dd-display dd-dim" : "dd-display"}>
+        <nav class="dd-bar">
+          <strong class="dd-name">{display.name}</strong>
+          {display.safe_mode && (
+            <SafeMode locked={display.locked} onUnlock={onUnlock} onLock={onLock} />
+          )}
+          {stale && <span class="badge v-warning">not updated</span>}
+          <span class="dd-scenes">
+            {display.scenes.map((s) => (
+              <button
+                type="button"
+                key={s.id}
+                class={s.id === scene.scene ? "dd-scene current" : "dd-scene"}
+                aria-pressed={s.id === scene.scene}
+                onClick={() => onScene(s.id)}
+              >
+                {s.name}
+              </button>
+            ))}
+          </span>
+        </nav>
+        <WaitingNotice waiting={display.waiting ?? []} />
+        <main
+          class="grid"
+          style={{
+            gridTemplateColumns: `repeat(${positive(scene.grid.columns)}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${positive(scene.grid.rows)}, minmax(0, 1fr))`,
+          }}
+        >
+          {scene.cards.map((card) => (
+            <section
+              key={card.id}
+              class={`card card-${cssIdent(card.kind)}`}
+              style={{
+                gridColumn: `${positive(card.x + 1)} / span ${positive(card.w)}`,
+                gridRow: `${positive(card.y + 1)} / span ${positive(card.h)}`,
+              }}
             >
-              {s.name}
-            </button>
+              {card.view ? (
+                <ViewNode view={card.view} />
+              ) : (
+                <p class="v-text v-caption">This card is not available.</p>
+              )}
+            </section>
           ))}
-        </span>
-      </nav>
-      <WaitingNotice waiting={display.waiting ?? []} />
-      <main
-        class="grid"
-        style={{
-          gridTemplateColumns: `repeat(${positive(scene.grid.columns)}, minmax(0, 1fr))`,
-          gridTemplateRows: `repeat(${positive(scene.grid.rows)}, minmax(0, 1fr))`,
-        }}
-      >
-        {scene.cards.map((card) => (
-          <section
-            key={card.id}
-            class={`card card-${cssIdent(card.kind)}`}
-            style={{
-              gridColumn: `${positive(card.x + 1)} / span ${positive(card.w)}`,
-              gridRow: `${positive(card.y + 1)} / span ${positive(card.h)}`,
-            }}
-          >
-            {card.view ? (
-              <ViewNode view={card.view} />
-            ) : (
-              <p class="v-text v-caption">This card is not available.</p>
-            )}
-          </section>
-        ))}
-      </main>
-    </div>
+        </main>
+      </div>
+    </Act.Provider>
   );
 }
 

@@ -123,9 +123,21 @@ fn task_of(
     let Ok(Some(b)) = store.binding(binding) else {
         return Value::Null;
     };
-    let data = match crate::capability::provider::read(reg, &b) {
+    task(reg, ints, &b, list, item)
+}
+
+/// Item `item` of list `list`, as binding `b`'s data has it now: `{id, text, done, due,
+/// assignee, list}`, or null when there is no such item.
+pub fn task(
+    reg: &Registry,
+    ints: &crate::integration_host::Integrations,
+    b: &crate::capability::Binding,
+    list: &str,
+    item: &str,
+) -> Value {
+    let data = match crate::capability::provider::read(reg, b) {
         Ok(d) => Some(d),
-        Err(_) => ints.read(&b).and_then(|r| r.data),
+        Err(_) => ints.read(b).and_then(|r| r.data),
     };
     let Some(Data::Tasks(t)) = data else {
         return Value::Null;
