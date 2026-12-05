@@ -2,6 +2,8 @@
 # and since when.
 # Read-only, from the status binding (the default one, or settings.binding). settings: title, group
 # (default "tasks"), max_items.
+# Sorted by state, alphabetically: "failing" comes before "idle", "offline", "running" and the rest,
+# which is what puts failed jobs first. A new state that sorts before "failing" would need a change here.
 [view]
 type = "stack"
 children = [

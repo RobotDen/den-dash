@@ -26,7 +26,7 @@ COOKIE=$(curl -s -D - -o /dev/null -d "code=$CODE" http://127.0.0.1:$PORT/admin 
 TPL=$(curl -s -H "Cookie: dd_admin=$COOKIE" http://127.0.0.1:$PORT/settings/displays | grep -o "name=\"template\" value=\"[^\"]*${TEMPLATE}[^\"]*\"" | head -1 | sed 's/.*value="//;s/"$//')
 echo "template=$TPL"
 [ -n "$TPL" ] || { echo "no $TEMPLATE template on the settings page" >&2; exit 1; }
-curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" -d "name=$NAME&place=$PLACE&template=$TPL" http://127.0.0.1:$PORT/settings/displays/new
+curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" --data-urlencode "name=$NAME" --data-urlencode "place=$PLACE" --data-urlencode "template=$TPL" http://127.0.0.1:$PORT/settings/displays/new
 curl -fsS -H "Cookie: dd_admin=$COOKIE" "http://127.0.0.1:$PORT/api/v0/displays/$DISPLAY_ID" > /dev/null
 TZ="${SHOT_TZ:-Asia/Tokyo}" "$CHROME" --headless=new --no-sandbox --remote-debugging-port=9333 --hide-scrollbars about:blank >"$D.chrome.log" 2>&1 &
 CHR=$!

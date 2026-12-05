@@ -9,7 +9,8 @@ them isn't. Nothing on it acts: its audience can't act, and no card has an actio
 ## The cards
 
 Every card reads a capability any provider can serve ([capabilities](capabilities.md)). So the pack is a plugin
-like any other, with nothing in the core that knows about labs. A Kubernetes cluster, a Proxmox host or a camera
+like any other: nothing in the core knows about labs but the fixture format's list of card kinds and the sample lab's
+bindings. A Kubernetes cluster, a Proxmox host or a camera
 system arrives as one more provider of those capabilities (a [component](capabilities.md#component-integrations),
 an [MQTT feed](mqtt-status.md) or a [push connector](push.md)). A new view of the lab, such as a fleet display
 (D41), is one more card in this pack.
