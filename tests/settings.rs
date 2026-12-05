@@ -687,3 +687,120 @@ async fn the_session_cookie_is_secure_behind_https() {
         .unwrap();
     assert!(!c.contains("Secure"), "{c}");
 }
+
+#[tokio::test]
+async fn the_household_time_zone_is_chosen_in_settings_and_used_by_the_clock() {
+    let (app, st) = sample_app();
+    let admin = sign_in(&app, &st).await;
+    let origin = Some("http://den.example");
+
+    // Until one is chosen: the machine's zone (or UTC), and no way back to "the machine's".
+    let page = send(&app, get("/settings", Some(&admin))).await;
+    assert!(page.body.contains("<h2>Time zone</h2>"), "{}", page.body);
+    assert!(!page.body.contains("Use this machine&#39;s"));
+    assert!(page.body.contains("<option value=\"Pacific/Auckland\">"));
+
+    // Not a zone: refused, with the reason, and nothing stored.
+    for bad in ["Mars/Olympus_Mons", "../../etc/passwd", "UTC+3"] {
+        let r = send(
+            &app,
+            post(
+                "/settings/time-zone",
+                Some(&admin),
+                &format!("time_zone={bad}"),
+                origin,
+            ),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+        assert!(r.body.contains("class=\"error\""), "{bad}: {}", r.body);
+    }
+    assert_eq!(st.store.time_zone().unwrap(), None);
+    // Only the admin, from this site.
+    let r = send(
+        &app,
+        post(
+            "/settings/time-zone",
+            None,
+            "time_zone=Pacific/Auckland",
+            origin,
+        ),
+    )
+    .await;
+    assert_ne!(r.status, StatusCode::SEE_OTHER);
+    let r = send(
+        &app,
+        post(
+            "/settings/time-zone",
+            Some(&admin),
+            "time_zone=Pacific/Auckland",
+            Some("http://elsewhere.example"),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(st.store.time_zone().unwrap(), None);
+
+    // Chosen.
+    let r = send(
+        &app,
+        post(
+            "/settings/time-zone",
+            Some(&admin),
+            "time_zone=Pacific%2FAuckland",
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        st.store.time_zone().unwrap().as_deref(),
+        Some("Pacific/Auckland")
+    );
+    let page = send(&app, get("/settings", Some(&admin))).await;
+    assert!(
+        page.body.contains(
+            "<strong>Pacific/Auckland</strong> <span class=\"muted\">(chosen here)</span>"
+        ),
+        "{}",
+        page.body
+    );
+
+    // The display API tells screens (scene time rules), and the clock card shows that zone's time.
+    let d = send(&app, get("/api/v0/displays/kitchen-panel", Some(&admin))).await;
+    let d: serde_json::Value = serde_json::from_str(&d.body).unwrap();
+    assert_eq!(d["time_zone"], "Pacific/Auckland");
+    let tz = jiff::tz::TimeZone::get("Pacific/Auckland").unwrap();
+    let before = jiff::Timestamp::now().to_zoned(tz.clone());
+    let scene = send(
+        &app,
+        get(
+            "/api/v0/displays/kitchen-panel/scenes/day-board",
+            Some(&admin),
+        ),
+    )
+    .await;
+    let after = jiff::Timestamp::now().to_zoned(tz);
+    let clock = serde_json::from_str::<serde_json::Value>(&scene.body).unwrap()["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "clock")
+        .unwrap()["view"]
+        .to_string();
+    let shown = |t: &jiff::Zoned| t.strftime("%H:%M").to_string();
+    assert!(
+        clock.contains(&shown(&before)) || clock.contains(&shown(&after)),
+        "{clock}"
+    );
+    assert!(!clock.contains("(UTC)"), "{clock}");
+
+    // Back to the machine's.
+    let r = send(
+        &app,
+        post("/settings/time-zone", Some(&admin), "system=1", origin),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(st.store.time_zone().unwrap(), None);
+}

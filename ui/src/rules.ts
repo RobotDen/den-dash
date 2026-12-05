@@ -45,14 +45,45 @@ export function afterTouch(ruled: Ruled | null): Move | null {
   return ruled && ruled.back === "touch" ? { scene: ruled.from, ruled: null } : null;
 }
 
-/** The query a screen asks with: its scene, idle seconds and local time. */
-export function ruleQuery(scene: string, idleMs: number, now: Date): string {
+/** The hour, minute and weekday (0 = Sunday) of `now` in `timeZone`, or in the screen's own
+ * zone when none is given or the browser doesn't know it. */
+export function localTime(
+  now: Date,
+  timeZone?: string,
+): { hour: number; minute: number; weekday: number } {
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        hourCycle: "h23",
+        hour: "numeric",
+        minute: "numeric",
+        weekday: "short",
+      }).formatToParts(now);
+      const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+      const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      const hour = Number(get("hour")) % 24;
+      const minute = Number(get("minute"));
+      const weekday = days.indexOf(get("weekday"));
+      if (Number.isInteger(hour) && Number.isInteger(minute) && weekday >= 0) {
+        return { hour, minute, weekday };
+      }
+    } catch {
+      // An unknown zone: fall back to the screen's own.
+    }
+  }
+  return { hour: now.getHours(), minute: now.getMinutes(), weekday: now.getDay() };
+}
+
+/** The query a screen asks with: its scene, idle seconds and the household's local time. */
+export function ruleQuery(scene: string, idleMs: number, now: Date, timeZone?: string): string {
+  const t = localTime(now, timeZone);
   const q = new URLSearchParams({
     scene,
     idle: String(Math.max(0, Math.floor(idleMs / 1000))),
-    hour: String(now.getHours()),
-    minute: String(now.getMinutes()),
-    weekday: String(now.getDay()),
+    hour: String(t.hour),
+    minute: String(t.minute),
+    weekday: String(t.weekday),
   });
   return q.toString();
 }

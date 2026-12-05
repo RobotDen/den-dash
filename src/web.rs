@@ -534,6 +534,7 @@ fn render_scene(
     scene_id: &str,
     layout: &Layout,
 ) -> Result<String, StoreError> {
+    let zone = crate::zone::household(store)?;
     let mut out = String::new();
     let _ = write!(
         out,
@@ -575,7 +576,7 @@ fn render_scene(
             y = card.y + 1,
             h = card.h,
         );
-        match card_view(store, reg, ints, card, Some(d))? {
+        match card_view(store, reg, ints, card, Some(d), &zone.tz)? {
             Some(view) => draw(&view, &mut out),
             None => out.push_str("<p class=\"v-text v-caption\">This card is not available.</p>"),
         }
@@ -593,6 +594,7 @@ fn card_view(
     ints: &crate::integration_host::Integrations,
     card: &fixture::Card,
     display: Option<&DisplayView>,
+    tz: &jiff::tz::TimeZone,
 ) -> Result<Option<View>, StoreError> {
     let Some(c) = reg.card(&card.kind) else {
         return Ok(None);
@@ -624,7 +626,7 @@ fn card_view(
         }
     };
     let data = pack::card_data(&card.id, &card.settings, extra);
-    Ok(Some(c.template.render(&data)))
+    Ok(Some(c.template.render_in(&data, tz)))
 }
 
 /// A card on a capability gets the data of the binding its settings name (`binding`), or of the
@@ -842,6 +844,8 @@ async fn api_display(
         .store
         .display_rules(&id)?
         .unwrap_or(serde_json::json!([]));
+    // Scene time rules are the household's local time, whatever the screen's own clock says.
+    v["time_zone"] = crate::zone::household(&st.store)?.name.into();
     Ok(Json(v).into_response())
 }
 
@@ -869,11 +873,12 @@ async fn api_scene(
         return Ok(not_found("scene"));
     };
     let reg = st.registry()?;
+    let zone = crate::zone::household(&st.store)?;
     let mut cards = Vec::new();
     for c in &s.layout.cards {
         cards.push(serde_json::json!({
             "id": c.id, "kind": c.kind, "x": c.x, "y": c.y, "w": c.w, "h": c.h,
-            "view": card_view(&st.store, &reg, &st.integrations, c, Some(&d))?,
+            "view": card_view(&st.store, &reg, &st.integrations, c, Some(&d), &zone.tz)?,
         }));
     }
     Ok(Json(serde_json::json!({
@@ -1049,9 +1054,16 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let reg = Registry::builtin_only();
         let ints = crate::integration_host::Integrations::inert();
-        let v = card_view(&store, &reg, &ints, &status(serde_json::json!({})), None)
-            .unwrap()
-            .unwrap();
+        let v = card_view(
+            &store,
+            &reg,
+            &ints,
+            &status(serde_json::json!({})),
+            None,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .unwrap()
+        .unwrap();
         assert!(texts(&v).contains("No status source is connected"));
 
         crate::settings::bind_samples(&store, "test").unwrap();
@@ -1061,6 +1073,7 @@ mod tests {
             &ints,
             &status(serde_json::json!({ "group": "tasks", "title": "Running tasks" })),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1087,6 +1100,7 @@ mod tests {
             &ints,
             &status(serde_json::json!({ "max_items": 3 })),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1129,6 +1143,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
             Some(&panel),
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1144,6 +1159,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
             Some(&panel),
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1162,6 +1178,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
             Some(&adults),
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1184,6 +1201,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1201,6 +1219,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({ "max_items": 2 })),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1236,6 +1255,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({ "binding": "school" })),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1247,6 +1267,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({ "binding": "sample-weather" })),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1273,6 +1294,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
