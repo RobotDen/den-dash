@@ -335,6 +335,9 @@ pub struct Integrations {
     /// The household's time zone ([`crate::zone`]): what a component's empty `time_zone` setting
     /// means.
     zone: Mutex<String>,
+    /// The sample's chores ticked off since this process started, by binding: (list, item). The
+    /// sample serves fixed data; this lets "Done" work on a sample install, until a restart.
+    sample_done: Mutex<HashMap<String, HashSet<(String, String)>>>,
 }
 
 struct Held {
@@ -358,6 +361,7 @@ impl Integrations {
             socket_timing: Default::default(),
             sockets: Mutex::default(),
             zone: Mutex::new("UTC".into()),
+            sample_done: Mutex::default(),
         }
     }
 
@@ -377,7 +381,61 @@ impl Integrations {
             socket_timing: Default::default(),
             sockets: Mutex::default(),
             zone: Mutex::new("UTC".into()),
+            sample_done: Mutex::default(),
         })
+    }
+
+    /// Whether `b` is served by the sample data pack: fixed data, with chores ticked off in memory.
+    pub fn is_sample(b: &Binding) -> bool {
+        b.provider.starts_with("sample-data/")
+    }
+
+    /// Tick off item `item` of list `list` on a sample binding, until this process ends. The item
+    /// must be in the sample's data (`data`, as read).
+    pub fn tick_sample(
+        &self,
+        b: &Binding,
+        data: &Data,
+        list: &str,
+        item: &str,
+    ) -> Result<Value, String> {
+        let Data::Tasks(t) = data else {
+            return Err(format!("{} has no to-do lists", b.provider));
+        };
+        if !t
+            .lists
+            .iter()
+            .any(|l| l.id == list && l.items.iter().any(|i| i.id == item))
+        {
+            return Err("no such item on that list".into());
+        }
+        self.sample_done
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(b.id.clone())
+            .or_default()
+            .insert((list.to_string(), item.to_string()));
+        Ok(json!({ "done": true }))
+    }
+
+    /// A sample binding's data with the chores ticked off since start marked done.
+    pub fn with_sample_ticks(&self, b: &Binding, mut data: Data) -> Data {
+        if let Data::Tasks(t) = &mut data
+            && let Some(done) = self
+                .sample_done
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&b.id)
+        {
+            for l in &mut t.lists {
+                for i in &mut l.items {
+                    if done.contains(&(l.id.clone(), i.id.clone())) {
+                        i.done = true;
+                    }
+                }
+            }
+        }
+        data
     }
 
     /// Resolve connection addresses with `resolver` (tests point names at a local server).

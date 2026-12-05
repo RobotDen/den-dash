@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import type { ActRequest, DisplayInfo, Scene } from "./types";
+import type { ActNote, ActRequest, DisplayInfo, Scene } from "./types";
 import { Act, ViewNode } from "./view";
 
 // A display: its name and scene switcher on one bar, then the scene's grid filling the rest of
@@ -16,7 +16,7 @@ export interface DisplayProps {
   onUnlock?: (pin: string) => Promise<string | null>;
   onLock?: () => void;
   /** A button's tap: resolves to a message to show, or null when it was done. */
-  onAct?: (req: ActRequest) => Promise<string | null>;
+  onAct?: (req: ActRequest) => Promise<ActNote>;
 }
 
 export function Display({ display, scene, stale, onScene, onUnlock, onLock, onAct }: DisplayProps) {

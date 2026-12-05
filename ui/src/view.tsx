@@ -1,6 +1,6 @@
 import { createContext } from "preact";
 import { useContext, useState } from "preact/hooks";
-import type { ActRequest, View } from "./types";
+import type { ActNote, ActRequest, View } from "./types";
 import { FitList } from "./fit";
 import { Chat } from "./chat";
 
@@ -58,7 +58,7 @@ export function ViewNode({ view }: { view: View }) {
 /** How a button asks, and whether it can now: `enabled` is false while the display is locked in
  * safe mode, and in the admin's preview. Null where there is no screen at all. */
 export const Act = createContext<{
-  tap: (req: ActRequest) => Promise<string | null>;
+  tap: (req: ActRequest) => Promise<ActNote>;
   enabled: boolean;
 } | null>(null);
 
@@ -66,7 +66,7 @@ export const Act = createContext<{
 function ActButton({ view }: { view: Extract<View, { type: "button" }> }) {
   const act = useContext(Act);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<ActNote>(null);
   if (!act) return null;
   const tap = async () => {
     if (busy || !act.enabled) return;
@@ -74,7 +74,7 @@ function ActButton({ view }: { view: Extract<View, { type: "button" }> }) {
     try {
       setNote(await act.tap({ intent: view.intent, binding: view.binding, params: view.params ?? {} }));
     } catch {
-      setNote("that didn't work");
+      setNote({ text: "that didn't work", tone: "warning" });
     } finally {
       setBusy(false);
     }
@@ -84,9 +84,19 @@ function ActButton({ view }: { view: Extract<View, { type: "button" }> }) {
       <button type="button" class="v-button" disabled={busy || !act.enabled} onClick={tap}>
         {view.text}
       </button>
-      {note && <span class="v-badge v-warning">{note}</span>}
+      {note && <span class={`v-badge v-${tone(note.tone)}`}>{note.text}</span>}
     </span>
   );
+}
+
+/** What the server's answer to a tap says, to show beside the button (POST .../intents). */
+export function actNote(status: number, body: unknown): ActNote {
+  if (status === 200) return null;
+  if (status === 202) return { text: "waiting for an adult", tone: "accent" };
+  if (status === 401) return { text: "this screen is not paired", tone: "warning" };
+  const b = (body ?? {}) as { reason?: unknown; error?: unknown };
+  const text = typeof b.reason === "string" ? b.reason : typeof b.error === "string" ? b.error : "that didn't work";
+  return { text, tone: "warning" };
 }
 
 function textStyle(s: string): string {

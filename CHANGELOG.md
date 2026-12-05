@@ -43,12 +43,25 @@ checks all three.
 - A night (dim) scene is dark from the server's first page, before the display's script runs. Its muted text and badges
   are now at least 4.5:1 on what they are drawn on.
 - Setting `DEN_DASH_NOW` logs a warning at startup, so a real install can't keep a fixed clock unnoticed.
+- **Done** works on a sample install: the sample's chores are ticked off in memory (until a restart), so the chores card
+  and the coins they propose can be tried without a to-do service. Before, the sample declined the tap.
+- A tap that waits for an adult says so in the accent colour, not as a warning; refusals stay warnings.
+- The docs say that a display's "chores of people who act here" rule applies only to a chore assigned to one of the
+  household's people; any other chore follows the display's grants alone.
 
 ### Changed
 
 - Settings repeats an HTTP status in a binding's "Not working" line only when it is a three-digit number, and a
   service that closes the connection while Den Dash signs in is said plainly ("closed the connection while Den Dash
   was signing in"), with what to do, instead of in general words.
+
+### Security
+
+- A request that sends an agent token is refused on a display's routes and pictures, even with the admin's or a
+  screen's cookie beside it: an agent is never a display's caller, and an unknown or revoked token is refused on every
+  route, as the rest of the API already did. Anything else in `Authorization`, such as a reverse proxy's Basic
+  credentials or its own bearer token, isn't Den Dash's and is now ignored rather than refusing the request. The
+  `Bearer` scheme is matched in any case, on the API and on `/mcp`.
 
 ## [0.1.0-beta.5] - 2026-12-05
 

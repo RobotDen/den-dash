@@ -2,8 +2,8 @@ import { render } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
 import { afterAnswer, afterTouch, ruleQuery, type RuleAnswer, type Ruled } from "./rules";
-import type { ActRequest, DisplayInfo, Scene } from "./types";
-import { chimeKeys, chimesToPlay, playChime } from "./view";
+import type { ActNote, ActRequest, DisplayInfo, Scene } from "./types";
+import { actNote, chimeKeys, chimesToPlay, playChime } from "./view";
 import "./style.css";
 
 // Boots on /d/{display}: reads the display and the scene in the address, draws them, and polls
@@ -173,14 +173,11 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   };
 
   // A button's tap (D13): the server checks it as it checks any request from this screen.
-  const onAct = async (req: ActRequest): Promise<string | null> => {
+  const onAct = async (req: ActRequest): Promise<ActNote> => {
     const r = await post("intents", req);
-    const out = (await r.json().catch(() => ({}))) as { status?: string; reason?: string; error?: string };
+    const out: unknown = await r.json().catch(() => ({}));
     await refresh();
-    if (r.status === 200) return null;
-    if (r.status === 202) return "waiting for an adult";
-    if (r.status === 401) return "this screen is not paired";
-    return out.reason ?? out.error ?? "that didn't work";
+    return actNote(r.status, out);
   };
 
   return (

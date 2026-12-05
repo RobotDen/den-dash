@@ -8,7 +8,10 @@ Everything under `/api/v0/` answers only a caller Den Dash knows:
 - **a paired screen**, with the device cookie it got when it was paired ([pairing](displays.md#pairing-a-screen)).
 
 Anyone else gets `401` and no data, and the same answer whether what they asked for exists or not. A request that
-sends an agent token that is unknown or revoked is refused, whatever else it carries.
+sends an agent token (`Authorization: Bearer dd_agent_...`, the scheme in any case) is the agent's: refused if the token
+is unknown or revoked, and never let in as a display's caller, whatever cookie comes with it, on every route here, the
+display routes and pictures included. Anything else in `Authorization`, such as a reverse proxy's Basic credentials or
+its own bearer token, isn't Den Dash's and is ignored.
 
 | Route | The admin | An agent | A paired screen |
 |---|---|---|---|
