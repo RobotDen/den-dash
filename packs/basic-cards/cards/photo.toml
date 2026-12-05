@@ -1,14 +1,20 @@
 # A picture from the photos the card is bound to (the default photos binding, or settings.binding):
 # the first one the portal can serve, optionally from one album. Pictures only ever come through the
 # portal's /media route. settings: binding (optional); album = an album id (optional); caption =
-# false to hide the caption.
+# false to hide the caption; show = "slideshow" for a picture show, which shows the time and the
+# date, calmly, while there is no picture to show (no photo source, or one without pictures),
+# rather than an empty screen; hour_cycle for that clock.
 [view]
 type = "stack"
 children = [
-  { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No photos are connected." },
+  { type = "text", style = "caption", when = "!source.connected && !has(source.problem) && !(has(settings.show) && settings.show == \"slideshow\")", text = "No photos are connected." },
   { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
   { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
-  { type = "list", when = "source.connected", each = "photos.photos", plain = true, limit = 1, empty = "No pictures yet.", item = { type = "stack", when = "has(item.url) && (!has(settings.album) || (has(item.album) && item.album == settings.album))", children = [
+  { type = "stack", when = "has(settings.show) && settings.show == \"slideshow\" && (!source.connected || !photos.photos.exists(p, has(p.url)))", children = [
+    { type = "text", style = "display", text = "{{ now | time settings.hour_cycle }}" },
+    { type = "text", style = "caption", text = "{{ now | date }}" },
+  ] },
+  { type = "list", when = "source.connected && (!(has(settings.show) && settings.show == \"slideshow\") || photos.photos.exists(p, has(p.url)))", each = "photos.photos", plain = true, limit = 1, empty = "No pictures yet.", item = { type = "stack", when = "has(item.url) && (!has(settings.album) || (has(item.album) && item.album == settings.album))", children = [
     { type = "image", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}" },
     { type = "text", style = "caption", when = "has(item.caption) && (!has(settings.caption) || settings.caption)", text = "{{ item.caption }}" },
   ] } },

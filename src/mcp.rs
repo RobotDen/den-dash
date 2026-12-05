@@ -425,6 +425,9 @@ fn read_capability(
         cap,
         &json!({ "binding": b.id }),
         None,
+        st.now()
+            .to_zoned(crate::zone::household(&st.store)?.tz)
+            .date(),
     )?;
     Ok(data.ok_or_else(|| format!("{} is not shown to you", b.id)))
 }

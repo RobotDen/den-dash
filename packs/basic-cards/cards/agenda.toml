@@ -1,6 +1,7 @@
 # The next events from whichever calendar the card is bound to (the default calendar binding, or
 # the one settings.binding names). A card on a capability asks for "a calendar", never for a vendor.
-# settings: binding = a binding id (optional); max_items = how many events to show at most.
+# settings: binding = a binding id (optional); max_items = how many events to show at most;
+# skip_calendar = a calendar id to leave out (optional), such as the one a dinner card shows.
 # An event that is over is left out, and today's and tomorrow's say so instead of their date
 # (the server works out `ended`, `today` and `tomorrow` in the household's time zone).
 [view]
@@ -10,7 +11,7 @@ children = [
   { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No calendar is connected." },
   { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
   { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
-  { type = "list", when = "source.connected", each = "calendar.events", sort = "item.start", limit = "settings.max_items", empty = "Nothing coming up.", item = { type = "stack", direction = "row", when = "!has(item.ended) || !item.ended", children = [
+  { type = "list", when = "source.connected", each = "calendar.events", sort = "item.start", limit = "settings.max_items", empty = "Nothing coming up.", item = { type = "stack", direction = "row", when = "(!has(item.ended) || !item.ended) && (!has(settings.skip_calendar) || item.calendar != settings.skip_calendar)", children = [
     { type = "badge", tone = "accent", when = "has(item.today) && item.today", text = "Today" },
     { type = "badge", when = "has(item.tomorrow) && item.tomorrow", text = "Tomorrow" },
     { type = "badge", when = "!(has(item.today) && item.today) && !(has(item.tomorrow) && item.tomorrow)", text = "{{ item.start | date \"short\" }}" },

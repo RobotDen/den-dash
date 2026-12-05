@@ -307,14 +307,17 @@ html.dd-app .v-chat-send {
   text-overflow: ellipsis;
 }
 
-/* A dim scene (scene.dim, a night scene): dark and low, whatever the theme's day colours. */
-html.dd-app.dd-dim {
+/* A dim scene (scene.dim, a night scene): dark and low, whatever the theme's day colours. Text,
+ * muted text and badge text are each at least 4.5:1 on what they are drawn on, so the dark board
+ * stays readable at a glance. `html.dd-dim`, not only the app's: the server draws the page first
+ * with the same class. */
+html.dd-dim {
   --dd-background: #000000;
   --dd-surface: #0c0c0d;
-  --dd-text: #8c877d;
-  --dd-muted: #5c5851;
+  --dd-text: #958f85;
+  --dd-muted: #827d74;
   --dd-border: #1b1b1d;
   --dd-accent: #2a3530;
   --dd-on-accent: #a39d92;
-  --dd-warning: #4d3b1f;
+  --dd-warning: #3f301a;
 }

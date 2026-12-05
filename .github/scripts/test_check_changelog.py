@@ -107,6 +107,29 @@ class Released(unittest.TestCase):
         problems = check_changelog.check(self.repo)
         self.assertTrue(any("section is gone" in p for p in problems), problems)
 
+    def test_coverage_names_what_was_checked_and_skipped(self):
+        git(self.repo, "tag", "v9.9.9")  # a tag with no section of its own
+        problems, checked, skipped = check_changelog.review(self.repo)
+        self.assertEqual(problems, [])
+        self.assertEqual(checked, ["v1.0.0", "v1.1.0"])
+        self.assertTrue(any(s.startswith("v9.9.9") for s in skipped), skipped)
+
+    def test_a_changed_correction_says_to_replace_its_line(self):
+        corrected = RELEASED.replace(
+            "- The first release.", "- The first release, corrected."
+        )
+        self.write(corrected)
+        section = check_changelog.sections(corrected)["1.0.0"]
+        (self.repo / ".github").mkdir()
+        (self.repo / ".github/changelog-corrections").write_text(
+            f"1.0.0 {check_changelog.digest(section)}   # why\n"
+        )
+        self.write(corrected.replace("corrected.", "corrected again."))
+        problems = check_changelog.check(self.repo)
+        self.assertIn("replace its line in", problems[0])
+        self.write(RELEASED.replace("- A feature.\n", "- A feature.\n- Later.\n"))
+        self.assertIn("add this line to", check_changelog.check(self.repo)[0])
+
     def test_trailing_blank_lines_dont_count(self):
         self.write(RELEASED + "\n\n")
         self.assertEqual(check_changelog.check(self.repo), [])

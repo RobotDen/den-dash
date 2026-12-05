@@ -335,6 +335,12 @@ fn settings_html(st: &AppState, time_zone_error: Option<&str>) -> Result<String,
     for cap in Capability::ALL {
         let _ = write!(body, "<h3>{}</h3>", esc(cap.label()));
         let mine: Vec<&Binding> = bindings.iter().filter(|b| b.capability == cap).collect();
+        if cap == Capability::Photos && !photos_to_show(&reg, &mine) {
+            body.push_str(
+                "<p>No photo source with pictures is bound, so a picture show shows the time and \
+                 the date instead. Bind one below, such as Immich.</p>",
+            );
+        }
         if mine.is_empty() {
             body.push_str("<p class=\"muted\">Not bound: cards on it show their empty state.</p>");
         } else {
@@ -485,6 +491,25 @@ struct Typed<'a> {
 /// How a component binding is doing, for the settings page: working, not working and why, or not
 /// read yet. Not working is said in plain words with the next step (`plain::binding`), never the
 /// raw error, an address or a secret. Other bindings (sample data, pushed data) say nothing.
+/// Whether the default photos binding can give a picture show something to show: a live source
+/// (a service whose albums aren't known until it answers), or static data with at least one
+/// picture the portal serves. No binding, or the sample's photos without pictures, can't.
+fn photos_to_show(reg: &Registry, photos: &[&Binding]) -> bool {
+    let Some(b) = photos.iter().find(|b| b.is_default) else {
+        return false;
+    };
+    let is_static = reg
+        .integration(&b.provider)
+        .is_some_and(|i| i.entry.source == crate::pack::integration::IntegrationSource::Static);
+    if !is_static {
+        return true;
+    }
+    match crate::capability::provider::read(reg, b) {
+        Ok(crate::capability::model::Data::Photos(p)) => p.photos.iter().any(|p| p.url.is_some()),
+        _ => false,
+    }
+}
+
 fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {
     let component = reg
         .integration(&b.provider)

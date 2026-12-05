@@ -14,6 +14,9 @@ name = "Sample household"
 provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "calendar", "photos", "media_player", "assistant"]
 source = "static"
 data = "data/household.toml"
+# The household's week is written for Saturday 5 December 2026; its dates move so that day is
+# always today.
+dates_from = "2026-12-05"
 
 [[integrations]]
 id = "lab"
@@ -21,3 +24,5 @@ name = "Sample lab"
 provides = ["status", "sensors", "tasks", "photos"]
 source = "static"
 data = "data/lab.toml"
+# The lab's night is written for Friday 4 December 2026; its dates move so that day is today.
+dates_from = "2026-12-04"

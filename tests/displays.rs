@@ -1152,3 +1152,76 @@ async fn an_expired_code_on_a_display_with_a_screen_is_not_reported_as_paired() 
         page.body
     );
 }
+
+#[tokio::test]
+async fn a_day_board_starts_with_dinner_and_groceries_chosen_and_dims_at_night() {
+    let (st, app) = household();
+    // The form offers the default bindings' calendars and lists, with the ones whose names say so
+    // chosen to start with.
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body
+            .contains("<option value=\"dinners\" selected>Dinners</option>"),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body
+            .contains("<option value=\"groceries\" selected>Groceries</option>")
+    );
+
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Kitchen+wall&place=kitchen&template=day-board%2Fday-board&dinner_calendar=dinners&groceries_list=groceries",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let d = st.store.display("kitchen-wall").unwrap().unwrap();
+    let board = d.scenes.iter().find(|s| s.id == "board").unwrap();
+    let card = |id: &str| {
+        board
+            .layout
+            .cards
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .settings
+            .clone()
+    };
+    assert_eq!(card("dinner")["calendar"], "dinners");
+    assert_eq!(card("groceries")["list"], "groceries");
+    // The calendar card leaves the dinners to the dinner card.
+    assert_eq!(card("agenda")["skip_calendar"], "dinners");
+
+    // The night scene is dark from the server's first page, before any script runs.
+    let night = get(
+        &app,
+        "/d/kitchen-wall?scene=night",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert_eq!(night.status, StatusCode::OK);
+    assert!(
+        night.body.contains("<html lang=\"en\" class=\"dd-dim\">"),
+        "{}",
+        night.body
+    );
+    let day = get(&app, "/d/kitchen-wall", Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(day.body.contains("<html lang=\"en\">"), "{}", day.body);
+
+    // The sample's photos have no pictures: Settings says a picture show shows the time instead.
+    let settings = get(&app, "/settings", Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(
+        settings
+            .body
+            .contains("No photo source with pictures is bound"),
+        "{}",
+        settings.body
+    );
+}

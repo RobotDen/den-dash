@@ -192,10 +192,17 @@ fn dinner_binds_to_a_calendar() {
 #[test]
 fn the_cards_know_what_day_it_is() {
     // Friday's lesson is over and left out; today's and tomorrow's events say so.
-    let a = on_saturday("agenda", "calendar", json!({}));
+    let a = on_saturday("agenda", "calendar", json!({ "skip_calendar": "dinners" }));
     assert_eq!(
         a,
         "Sample | Today | Grandpa Teo visits | Tomorrow | 10:00 | Bike repair"
+    );
+    // Without skip_calendar the calendar card shows the dinners too; the day board leaves them to
+    // the dinner card, which says tonight's and tomorrow's.
+    assert!(on_saturday("agenda", "calendar", json!({})).contains("Today | Lasagne"));
+    assert_eq!(
+        on_saturday("dinner", "calendar", json!({ "calendar": "dinners" })),
+        "Dinner | Tonight | Lasagne | Tomorrow | Fish pie"
     );
     // Friday's forecast is gone; two days are today and tomorrow.
     let w = on_saturday("weather", "weather", json!({ "days": 2 }));
@@ -443,4 +450,39 @@ fn a_bound_card_that_cant_get_its_data_says_why_and_never_that_nothing_is_connec
         );
         assert!(!t.contains("See Settings"), "{kind}: {t}");
     }
+}
+
+#[test]
+fn a_picture_show_with_nothing_to_show_shows_the_time() {
+    // The sample's photos have no pictures the portal serves.
+    let data = |photos: Value| json!({ "photos": photos, "source": connected(), "now": "2026-12-05T09:30:00Z" });
+    let show = json!({ "show": "slideshow", "hour_cycle": "24h" });
+    let t = texts(&render("photo", show.clone(), data(sample("photos"))));
+    assert!(
+        t.contains("09:30") && t.contains("Saturday, 5 December 2026"),
+        "{t}"
+    );
+    assert!(!t.contains("No pictures yet"), "{t}");
+    // Nothing bound: the same calm clock, not "No photos are connected".
+    let t = texts(&render(
+        "photo",
+        show.clone(),
+        json!({ "photos": null, "source": { "connected": false }, "now": "2026-12-05T09:30:00Z" }),
+    ));
+    assert!(
+        t.contains("09:30") && !t.contains("No photos are connected"),
+        "{t}"
+    );
+    // With a picture, the picture.
+    let one = json!({ "albums": [], "photos": [{ "id": "p", "width": 1, "height": 1, "url": "/media/sample-photos/p" }] });
+    let t = texts(&render("photo", show, data(one)));
+    assert!(
+        t.contains("[img /media/sample-photos/p]") && !t.contains("09:30"),
+        "{t}"
+    );
+    // The board's photo card (no slideshow) keeps its empty state.
+    assert_eq!(
+        texts(&render("photo", json!({}), data(sample("photos")))),
+        "No pictures yet."
+    );
 }
