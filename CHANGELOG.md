@@ -7,6 +7,26 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.7] - 2026-12-05
+
+A day board readable from across the room, undo for a chore ticked off on the wall, countdowns, a board with nothing
+connected that looks intentional, withdrawn coins on the ledger, a Music Assistant that never waits for good, Immich 3
+albums with their photos again, and the first field results.
+
+**Upgrading from 0.1.0-beta.6.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.7` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.7` image or chart. The database schema is unchanged (version 8).
+
+- **Undo is new:** for 10 seconds after a chore is ticked off on the wall, the screen offers **Undo**, through the
+  new intent `tasks.reopen_item`. Children have it by default. A household that set the child role's grants itself
+  keeps exactly those grants, so add `tasks.reopen_item` on **Settings → Intents** for its screens to offer Undo.
+- **Countdowns need a calendar of their own**, chosen as **Countdown calendar** on **New display**. A display started
+  from the day board template before 0.1.0-beta.7 keeps its scenes, without the countdown card; start a new one from
+  the template to get it.
+- **Immich 3.x albums show their photos again.** An Immich binding with no album named now shows your **favourites**
+  in Immich, not every album; the whole library is an opt-in. Name albums on the binding (**Settings**, Edit), mark
+  favourites in Immich, or set **Without albums** for the whole library.
+
 ### Added
 
 - Undo a chore ticked off on the wall: for 10 seconds the screen offers **Undo**, which reopens the chore through the
