@@ -7,6 +7,12 @@ checks all three.
 
 ## [Unreleased]
 
+### Changed
+
+- The released-changelog check prints how many released sections it compared and names any tag it skipped (no
+  changelog at the tag, or no section for it), so a run that checks less says so. For a version that already has a
+  correction, its message says to replace that line rather than add one.
+
 ### Added
 
 - A `docs` check that every released CHANGELOG section still matches its text at its release tag. A merge can put a new

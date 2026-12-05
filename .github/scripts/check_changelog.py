@@ -62,18 +62,26 @@ def corrections(repo: Path) -> dict[str, str]:
 
 
 def check(repo: Path) -> list[str]:
+    return review(repo)[0]
+
+
+def review(repo: Path) -> tuple[list[str], list[str], list[str]]:
+    """The problems, the tags whose sections were compared, and the tags skipped (with why)."""
     here = sections((repo / "CHANGELOG.md").read_text(encoding="utf-8"))
     accepted = corrections(repo)
     tags = git(repo, "tag", "-l", "v*").stdout.split()
-    problems = []
+    problems, checked, skipped = [], [], []
     for tag in sorted(tags):
         version = tag[1:]
         at_tag = git(repo, "show", f"{tag}:CHANGELOG.md")
         if at_tag.returncode != 0:
+            skipped.append(f"{tag} (no CHANGELOG.md at the tag)")
             continue
         released = sections(at_tag.stdout).get(version)
         if released is None:
-            continue  # the tag's changelog has no section for it
+            skipped.append(f"{tag} (its changelog has no [{version}] section)")
+            continue
+        checked.append(tag)
         now = here.get(version)
         if now is None:
             problems.append(
@@ -96,10 +104,11 @@ def check(repo: Path) -> list[str]:
             + "\n".join(f"    {line}" for line in diff)
             + "\n  If these are new entries, move them to [Unreleased]: a merge can put them in a released"
             + " section without a conflict.\n"
-            + "  If this is a deliberate correction to the released notes, add this line to"
+            + "  If this is a deliberate correction to the released notes, "
+            + ("replace its line in" if version in accepted else "add this line to")
             + f" {CORRECTIONS}:\n    {version} {digest(now)}   # why"
         )
-    return problems
+    return problems, checked, skipped
 
 
 def main(argv: list[str]) -> int:
@@ -107,10 +116,14 @@ def main(argv: list[str]) -> int:
     if not git(repo, "tag", "-l", "v*").stdout.split():
         print("check_changelog: no release tags here (fetch them: git fetch --tags)")
         return 1
-    problems = check(repo)
+    problems, checked, skipped = review(repo)
     for p in problems:
         print(p)
-    print(f"check_changelog: {len(problems)} released section(s) changed")
+    for s in skipped:
+        print(f"check_changelog: skipped {s}")
+    print(
+        f"check_changelog: {len(checked)} released section(s) checked, {len(problems)} changed"
+    )
     return 1 if problems else 0
 
 
