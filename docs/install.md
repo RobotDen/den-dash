@@ -75,6 +75,7 @@ binary and settings. Give the same `--listen` each time: without it the service 
 0.1.0-beta.2 installer and earlier don't restart a running service: after installing one of them again, run
 `sudo systemctl restart den-dash`. Anyone who
 can reach that address then sees the display pages, which have no sign-in yet, so do it only on a network you trust.
+To reach it over HTTPS, put it [behind a reverse proxy](reverse-proxy.md).
 
 For the settings pages, get an admin code with `sudo den-dash-admin code` ([getting an admin
 code](#getting-an-admin-code)). Then connect your services: [Home Assistant, calendars, Immich and Music
