@@ -58,6 +58,9 @@ export interface SceneCard {
   w: number;
   h: number;
   view: View | null;
+  /** Nothing is bound to the card's capability. Only the admin's preview gets such a card, with a
+   * hint; a paired screen leaves it out. */
+  unbound?: boolean;
 }
 
 /** GET /api/v0/displays/{display}/scenes/{scene} */

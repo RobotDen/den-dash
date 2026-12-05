@@ -63,6 +63,11 @@ export function Display({ display, scene, stale, onScene, onUnlock, onLock, onAc
                 gridRow: `${positive(card.y + 1)} / span ${positive(card.h)}`,
               }}
             >
+              {card.unbound && (
+                <p class="dd-unbound">
+                  Only you see this: nothing is connected to this card. Connect it on Settings.
+                </p>
+              )}
               {card.view ? (
                 <ViewNode view={card.view} />
               ) : (

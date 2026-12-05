@@ -150,6 +150,21 @@ describe("display", () => {
     expect(out).toContain('class="card card-missing-kind"');
   });
 
+  it("hints at a card with nothing connected, which only the admin's preview gets", () => {
+    expect(out).not.toContain("dd-unbound");
+    const preview = renderToString(
+      <Display
+        display={{ ...display, acts: false }}
+        scene={{ ...scene, cards: [{ ...scene.cards[0], unbound: true }] }}
+        stale={false}
+        onScene={() => {}}
+      />,
+    );
+    expect(preview).toContain('<p class="dd-unbound">');
+    expect(preview).toContain("Connect it on Settings.");
+    expect(preview).toContain("07:30");
+  });
+
   it("marks a board whose refresh failed", () => {
     const staleOut = renderToString(
       <Display

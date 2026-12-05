@@ -521,6 +521,7 @@ async fn display_page(
         &scene.id,
         &scene.layout,
         st.now(),
+        matches!(access, crate::display_web::Access::Device { .. }),
     )?;
     let mut res =
         ui::with_display_csp(Html(display_doc(&d.name, &body, scene.layout.dim)).into_response());
@@ -559,6 +560,7 @@ async fn theme_css(State(st): State<Arc<AppState>>) -> Result<Response, AppError
     Ok(ui::asset("text/css; charset=utf-8", reg.theme().css()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_scene(
     store: &Store,
     reg: &Registry,
@@ -601,7 +603,8 @@ fn render_scene(
         c = layout.grid.columns,
         r = layout.grid.rows,
     );
-    for card in &layout.cards {
+    for sc in scene_cards(store, reg, ints, d, layout, &zone.tz, now, for_screen)? {
+        let card = &sc.card;
         let _ = write!(
             out,
             "<section class=\"card card-{kind}\" style=\"grid-column: {x} / span {w}; grid-row: {y} / span {h};\">",
@@ -611,8 +614,13 @@ fn render_scene(
             y = card.y + 1,
             h = card.h,
         );
-        match card_view(store, reg, ints, card, Some(d), &zone.tz, now)? {
-            Some(view) => draw(&view, &mut out),
+        if sc.unbound {
+            out.push_str(
+                "<p class=\"v-text v-caption dd-unbound\">Only you see this: nothing is connected to this card. Connect it on Settings.</p>",
+            );
+        }
+        match &sc.view {
+            Some(view) => draw(view, &mut out),
             None => out.push_str("<p class=\"v-text v-caption\">This card is not available.</p>"),
         }
         out.push_str("</section>");
@@ -651,9 +659,10 @@ fn unbound(store: &Store, reg: &Registry, card: &fixture::Card) -> Result<bool, 
 }
 
 /// A scene's cards for a screen (`for_screen`) or the admin's preview. A screen gets no card that
-/// would only say nothing is connected: an unbound board never shows a wall of empty boxes. If that
-/// leaves it nothing but the time, it gets one calm card that says what to do, where the largest
-/// left-out card was.
+/// would only say nothing is connected: an unbound board never shows a wall of empty boxes. On a
+/// fresh install, with nothing bound at all, it gets one calm card that says what to do instead,
+/// where the largest left-out card was.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn scene_cards<'a>(
     store: &Store,
     reg: &Registry,
@@ -678,12 +687,8 @@ pub(crate) fn scene_cards<'a>(
             unbound,
         });
     }
-    let only_time = out.iter().all(|s| {
-        reg.card(&s.card.kind)
-            .is_some_and(|c| matches!(c.entry.data, DataSource::Time))
-    });
     if let Some(at) = left_out.iter().max_by_key(|c| c.w * c.h)
-        && only_time
+        && store.bindings()?.is_empty()
     {
         out.push(ShownCard {
             card: std::borrow::Cow::Owned(fixture::Card {
