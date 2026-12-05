@@ -298,6 +298,10 @@ pub struct Read {
     /// refusal messages, or `HTTP <status>` for an answer of 400 or more. The settings page says
     /// this rather than the component's own words when both are there.
     pub cause: Option<String>,
+    /// A note from a working binding's last answer: something it couldn't do that doesn't stop it
+    /// working (Immich's memories, say). The component's own short words; Settings shows only
+    /// the notes it knows (`plain::note`), never this text.
+    pub note: Option<String>,
 }
 
 struct Live {
@@ -331,6 +335,9 @@ pub struct Integrations {
     /// The household's time zone ([`crate::zone`]): what a component's empty `time_zone` setting
     /// means.
     zone: Mutex<String>,
+    /// The sample's chores ticked off since this process started, by binding: (list, item). The
+    /// sample serves fixed data; this lets "Done" work on a sample install, until a restart.
+    sample_done: Mutex<HashMap<String, HashSet<(String, String)>>>,
 }
 
 struct Held {
@@ -354,6 +361,7 @@ impl Integrations {
             socket_timing: Default::default(),
             sockets: Mutex::default(),
             zone: Mutex::new("UTC".into()),
+            sample_done: Mutex::default(),
         }
     }
 
@@ -373,7 +381,61 @@ impl Integrations {
             socket_timing: Default::default(),
             sockets: Mutex::default(),
             zone: Mutex::new("UTC".into()),
+            sample_done: Mutex::default(),
         })
+    }
+
+    /// Whether `b` is served by the sample data pack: fixed data, with chores ticked off in memory.
+    pub fn is_sample(b: &Binding) -> bool {
+        b.provider.starts_with("sample-data/")
+    }
+
+    /// Tick off item `item` of list `list` on a sample binding, until this process ends. The item
+    /// must be in the sample's data (`data`, as read).
+    pub fn tick_sample(
+        &self,
+        b: &Binding,
+        data: &Data,
+        list: &str,
+        item: &str,
+    ) -> Result<Value, String> {
+        let Data::Tasks(t) = data else {
+            return Err(format!("{} has no to-do lists", b.provider));
+        };
+        if !t
+            .lists
+            .iter()
+            .any(|l| l.id == list && l.items.iter().any(|i| i.id == item))
+        {
+            return Err("no such item on that list".into());
+        }
+        self.sample_done
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(b.id.clone())
+            .or_default()
+            .insert((list.to_string(), item.to_string()));
+        Ok(json!({ "done": true }))
+    }
+
+    /// A sample binding's data with the chores ticked off since start marked done.
+    pub fn with_sample_ticks(&self, b: &Binding, mut data: Data) -> Data {
+        if let Data::Tasks(t) = &mut data
+            && let Some(done) = self
+                .sample_done
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&b.id)
+        {
+            for l in &mut t.lists {
+                for i in &mut l.items {
+                    if done.contains(&(l.id.clone(), i.id.clone())) {
+                        i.done = true;
+                    }
+                }
+            }
+        }
+        data
     }
 
     /// Resolve connection addresses with `resolver` (tests point names at a local server).
@@ -487,6 +549,7 @@ impl Integrations {
                     updated: Some(now_rfc3339()),
                     error: None,
                     cause: None,
+                    note: None,
                 },
             },
         );
@@ -575,6 +638,7 @@ impl Integrations {
                     updated: None,
                     error: None,
                     cause: None,
+                    note: None,
                 },
             });
             if l.fingerprint != fp {
@@ -587,6 +651,7 @@ impl Integrations {
                         updated: None,
                         error: None,
                         cause: None,
+                        note: None,
                     },
                 };
             }
@@ -652,6 +717,7 @@ impl Integrations {
         let mut state = state;
         let (mut data, mut new_state, mut error) = (None, None, None);
         let mut cause: Option<String> = None;
+        let mut note: Option<String> = None;
         // The component may ask for more under a local_url address (paths it only knows once it
         // has read the first answers): a few more rounds, each bounded.
         for round in 1..=1 + MAX_FETCH_ROUNDS {
@@ -681,6 +747,9 @@ impl Integrations {
                 }
             };
             let (d, s, e) = interpret(&text, b.capability);
+            note = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v["note"].as_str().map(|n| n.chars().take(100).collect()));
             if d.is_some() {
                 data = d;
             }
@@ -739,6 +808,7 @@ impl Integrations {
         }
         l.read.error = error.clone();
         l.read.cause = error.as_ref().and(cause);
+        l.read.note = if error.is_none() { note } else { None };
         l.next = Instant::now() + every;
         match error {
             Some(e) => Err(e),

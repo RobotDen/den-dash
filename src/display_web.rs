@@ -193,6 +193,10 @@ pub fn routes() -> Router<Arc<AppState>> {
             post(clear_codes_submit),
         )
         .route("/settings/displays/{id}/pin", post(pin_submit))
+        .route(
+            "/settings/displays/{id}/scenes/{scene}/dim",
+            post(scene_dim_submit),
+        )
         .route("/api/v0/displays/{id}/unlock", post(unlock))
         .route("/api/v0/displays/{id}/lock", post(lock))
         .route("/api/v0/displays/{id}/intents", post(display_intent))
@@ -250,12 +254,17 @@ pub fn paired_display(
     }
 }
 
-/// The admin, a paired screen of `display`, or nobody.
+/// The admin, a paired screen of `display`, or nobody. A request that presents a bearer token is
+/// an agent's, and an agent is never a display's caller, whatever cookie comes with it (the same
+/// rule as [`crate::api_caller::caller`]).
 pub fn access(
     st: &AppState,
     headers: &HeaderMap,
     display: &str,
 ) -> Result<Option<Access>, StoreError> {
+    if crate::api_caller::presents_bearer(headers) {
+        return Ok(None);
+    }
     if session_token(headers).is_some() && crate::settings::signed_in(st, headers)? {
         return Ok(Some(Access::Admin));
     }
@@ -280,6 +289,9 @@ pub fn request_may_see(
     headers: &HeaderMap,
     binding: &crate::capability::Binding,
 ) -> Result<bool, StoreError> {
+    if crate::api_caller::presents_bearer(headers) {
+        return Ok(false);
+    }
     if session_token(headers).is_some() && crate::settings::signed_in(st, headers)? {
         return Ok(true);
     }
@@ -621,7 +633,7 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
             body,
             "<form method=\"post\" action=\"/settings/displays/{id}/pin\"><label>Safe-mode PIN \
              (4 to 12 digits) <input name=\"pin\" inputmode=\"numeric\" autocomplete=\"off\" \
-             pattern=\"[0-9]{{4,12}}\"></label> <button type=\"submit\">{}</button>{}</form></section>",
+             pattern=\"[0-9]{{4,12}}\"></label> <button type=\"submit\">{}</button>{}</form>",
             if has_pin { "Change PIN" } else { "Set PIN" },
             if has_pin {
                 " <button type=\"submit\" name=\"remove\" value=\"1\">Remove PIN</button>"
@@ -629,6 +641,30 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
                 ""
             },
         );
+        // Each scene drawn dark and dim, or as the theme has it: a night scene on a wall in a dark
+        // room (a display started from an older template has its scenes as they were then).
+        body.push_str("<p class=\"muted\">Dark and dim, for a scene shown at night:</p><ul>");
+        for s in &d.scenes {
+            let _ = write!(
+                body,
+                "<li><form method=\"post\" action=\"/settings/displays/{id}/scenes/{sid}/dim\">{name}: {now} \
+                 <button type=\"submit\" name=\"dim\" value=\"{to}\">{label}</button></form></li>",
+                sid = esc(&s.id),
+                name = esc(&s.name),
+                now = if s.layout.dim {
+                    "dark and dim"
+                } else {
+                    "as the theme has it"
+                },
+                to = if s.layout.dim { "off" } else { "on" },
+                label = if s.layout.dim {
+                    "Draw as the theme has it"
+                } else {
+                    "Draw dark and dim"
+                },
+            );
+        }
+        body.push_str("</ul></section>");
     }
     let html = page(&reg, "Displays", &body);
     Ok(if refresh {
@@ -759,8 +795,13 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
 /// leave the dinner calendar out of its calendar cards. A card that already names one keeps it.
 fn apply_choices(d: &mut crate::fixture::Display, dinner: &str, groceries: &str) {
     let ok = |s: &str| !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control);
+    // The dinner calendar shows once: on the dinner card, not on any of the display's calendar
+    // cards (the night scene's "next" too).
+    let has_dinner = d
+        .scenes
+        .iter()
+        .any(|s| s.cards.iter().any(|c| c.kind == "dinner"));
     for scene in &mut d.scenes {
-        let has_dinner = scene.cards.iter().any(|c| c.kind == "dinner");
         for c in &mut scene.cards {
             if !c.settings.is_object() {
                 c.settings = serde_json::json!({});
@@ -950,6 +991,32 @@ async fn unpair_submit(
         return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
     }
     st.store.unpair_display(&id, "admin")?;
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
+#[derive(Deserialize)]
+struct DimForm {
+    dim: String,
+}
+
+/// Draw one of a display's scenes dark and dim, or as the theme has it.
+async fn scene_dim_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, scene)): Path<(String, String)>,
+    Form(f): Form<DimForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let dim = match f.dim.as_str() {
+        "on" => true,
+        "off" => false,
+        _ => return Ok((StatusCode::BAD_REQUEST, "dim is on or off\n").into_response()),
+    };
+    if !st.store.set_scene_dim(&id, &scene, dim, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such scene\n").into_response());
+    }
     Ok(Redirect::to("/settings/displays").into_response())
 }
 

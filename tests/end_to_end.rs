@@ -197,7 +197,10 @@ async fn fake_immich() -> u16 {
     port
 }
 
-/// A fake Music Assistant with one speaker playing.
+const MA_TOKEN: &str = "invented-end-to-end-music-token";
+
+/// A fake Music Assistant with one speaker playing, signing in as 2.7 and later do: nothing is
+/// answered before `auth` with the right token.
 async fn fake_music_assistant() -> u16 {
     let (listener, port) = listener().await;
     tokio::spawn(async move {
@@ -206,13 +209,28 @@ async fn fake_music_assistant() -> u16 {
             tokio::spawn(async move {
                 let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
                 let msg = |v: Value| Message::text(v.to_string());
-                let hello = json!({ "server_id": "invented", "server_version": "2.0.0", "schema_version": 27 });
+                let hello = json!({ "server_id": "invented", "server_version": "2.10.0", "schema_version": 65 });
                 if ws.send(msg(hello)).await.is_err() {
                     return;
                 }
+                let mut signed_in = false;
                 while let Some(Ok(Message::Text(text))) = ws.next().await {
                     let f: Value = serde_json::from_str(&text).unwrap();
                     let id = f["message_id"].clone();
+                    if f["command"] == "auth" || !signed_in {
+                        let ok = f["command"] == "auth" && f["args"]["token"] == MA_TOKEN;
+                        signed_in |= ok;
+                        let answer = if ok {
+                            json!({ "message_id": id, "result": { "authenticated": true } })
+                        } else {
+                            json!({ "message_id": id, "error_code": if f["command"] == "auth" { 23 } else { 20 },
+                                    "details": "invented refusal" })
+                        };
+                        if ws.send(msg(answer)).await.is_err() {
+                            return;
+                        }
+                        continue;
+                    }
                     let result = match f["command"].as_str() {
                         Some("players/all") => json!([{
                             "player_id": "porch", "display_name": "Porch speaker", "state": "playing",
@@ -533,7 +551,10 @@ impl Install {
         self.bind(
             "media_player",
             "music-assistant/server",
-            &[("Music Assistant address", "http://music.example:8095")],
+            &[
+                ("Music Assistant address", "http://music.example:8095"),
+                ("Access token", MA_TOKEN),
+            ],
         )
         .await;
     }

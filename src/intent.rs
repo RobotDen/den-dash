@@ -391,6 +391,17 @@ impl Executor for Providers {
             Some(i) if i.entry.source == crate::pack::IntegrationSource::Component => {
                 self.integrations.act(b, &intent.name, params)
             }
+            // The sample's chores tick off in memory, so "Done" works on a sample install.
+            Some(i)
+                if i.entry.source == crate::pack::IntegrationSource::Static
+                    && crate::integration_host::Integrations::is_sample(b)
+                    && intent.name == "tasks.complete_item" =>
+            {
+                let text = |k: &str| params.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+                let data = crate::capability::provider::read(reg, b)?;
+                self.integrations
+                    .tick_sample(b, &data, text("list"), text("item"))
+            }
             Some(_) => Err(format!("{} takes no actions", b.provider)),
         }
     }

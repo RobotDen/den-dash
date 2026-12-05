@@ -1829,6 +1829,44 @@ impl Store {
 
     // --- scene rules (D34) ----------------------------------------------------------------------
 
+    /// Draw a scene dark and dim, or as the theme has it (D33): a night scene on a wall in a dark
+    /// room. False when there is no such scene.
+    pub fn set_scene_dim(
+        &self,
+        display: &str,
+        scene: &str,
+        dim: bool,
+        actor: &str,
+    ) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT layout FROM scenes WHERE display = ?1 AND id = ?2",
+                params![display, scene],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(raw) = raw else {
+            return Ok(false);
+        };
+        let mut layout: Layout = serde_json::from_str(&raw)?;
+        layout.dim = dim;
+        tx.execute(
+            "UPDATE scenes SET layout = ?1 WHERE display = ?2 AND id = ?3",
+            params![serde_json::to_string(&layout)?, display, scene],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "display.scene_dim_set",
+            &format!("{display}/{scene}"),
+            &serde_json::json!({ "dim": dim }),
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// A display's scene rules, as stored (JSON).
     pub fn display_rules(&self, display: &str) -> Result<Option<serde_json::Value>> {
         let raw: Option<String> = self
@@ -2114,17 +2152,20 @@ mod tests {
 
         let displays = s.displays().unwrap();
         assert_eq!(displays.len(), 2);
-        // The kitchen panel: day board, night, and the family scene of first-party cards.
+        // The kitchen panel: the day board template's three scenes (day board, picture show,
+        // night), the family and chores scenes of first-party cards, and the lists.
         assert_eq!(
             displays.iter().map(|d| d.scenes.len()).collect::<Vec<_>>(),
-            [4, 2]
+            [6, 2]
         );
 
         let panel = s.display("kitchen-panel").unwrap().unwrap();
         assert_eq!(panel.home_scene, "day-board");
         assert!(panel.safe_mode);
         assert_eq!(panel.scenes[0].layout.grid.columns, 12);
-        assert_eq!(panel.scenes[0].layout.cards.len(), 4);
+        assert_eq!(panel.scenes[0].layout.cards.len(), 10);
+        // Its night scene is drawn dark and dim.
+        assert!(panel.scenes.iter().any(|s| s.id == "night" && s.layout.dim));
         assert!(s.display("missing").unwrap().is_none());
 
         let today = s.list("today").unwrap().unwrap();

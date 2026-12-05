@@ -19,6 +19,12 @@ Their picture show uses the photo card from the first-party card pack. Until tha
 is not available. With no pictures to show (no photo source bound, or one without pictures, such as the sample's), the
 picture show shows the time and the date instead of an empty screen, and **Settings** says so under Photos.
 
+**The night scene is dark.** From 21:00 to 06:00 the day board shows a low clock, what's next on the calendar and the
+timers, in a fixed dark palette whatever the theme (a dim scene, `dim = true`): nothing bright, warm muted colours, and
+small text still at least 4.5:1. The page is dark from the server's first draw. A display started from the template
+before 0.1.0-beta.5 has its night scene as it was then: on **Settings → Displays**, under the display, **Draw dark and
+dim** turns any scene dark (and back).
+
 **Dinner and groceries.** A template's dinner card shows a calendar and its groceries card a tasks list, which only
 an install knows. When starting a display, **New display** offers both: the default calendar binding's calendars and
 the default tasks binding's lists, with one whose name says "dinner" or "groceries" (or "meal", "shopping") chosen to
@@ -35,10 +41,12 @@ due date is marked late.
 in a dark room doesn't light it up. The day board's night scene is one.
 
 **Ticking off a chore.** Each open chore has a **Done** button. On a display in safe mode, unlock it with its PIN
-first. A display ticks off only the chores of people whose role may act there, and only if its audience's roles are
-granted `tasks.complete_item` (children are by default; guests aren't). With the [Chore coins](ledger.md) pack, a
-chore done proposes its coins for an adult to approve. The sample household's binding serves data only, so there the
-button says the provider takes no actions; bind a to-do list (Home Assistant, for one) to tick off real chores.
+first. A display ticks off a chore assigned to one of the household's people only if that person's role may act there;
+a chore with no assignee, or one assigned to a name that isn't one of the household's people, follows the display's
+grants alone. Either way the audience's roles must be granted `tasks.complete_item` (children are by default; guests
+aren't). With the [Chore coins](ledger.md) pack, a chore done proposes its coins for an adult to approve. On the sample
+household, **Done** ticks the sample's chores off in memory, so the demo works; they come back when Den Dash restarts.
+Bind a to-do list (Home Assistant, for one) to tick off real chores.
 
 **Chores per person.** The day board's chores card shows every open chore with who does it, by name. For one card per
 person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).

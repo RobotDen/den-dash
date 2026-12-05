@@ -23,13 +23,121 @@ fn listed(state: &Value) -> Value {
     call(json!({ "op": "message", "text": frame.to_string(), "state": state }))
 }
 
+fn sent(out: &Value) -> Vec<Value> {
+    out["send"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|f| serde_json::from_str(f.as_str().unwrap()).unwrap())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn frame(state: &Value, f: Value) -> Value {
+    call(json!({ "op": "message", "text": f.to_string(), "state": state }))
+}
+
+fn list_command() -> Value {
+    json!({ "message_id": "players", "command": "players/all" })
+}
+
+/// The host has already sent the sign-in when the connection opens: nothing is asked before the
+/// server answers it, as Music Assistant 2.7 and later refuse any command before it.
 #[test]
-fn opening_asks_for_every_player() {
+fn opening_waits_for_the_sign_in() {
     let out = call(json!({ "op": "open", "state": null }));
-    let frame: Value = serde_json::from_str(out["send"][0].as_str().unwrap()).unwrap();
-    assert_eq!(
-        frame,
-        json!({ "message_id": "players", "command": "players/all" })
+    assert!(out.get("send").is_none(), "{out}");
+    assert!(
+        out.get("error").is_none() && out.get("stop").is_none(),
+        "{out}"
+    );
+}
+
+#[test]
+fn signed_in_it_asks_for_every_player() {
+    let open = call(json!({ "op": "open", "state": null }));
+    // The server's first frame, then its answer to the sign-in.
+    let info = json!({ "server_id": "invented", "server_version": "2.10.0", "schema_version": 65 });
+    let out = frame(&open["state"], info);
+    assert!(sent(&out).is_empty(), "{out}");
+    let out = frame(
+        &open["state"],
+        json!({ "message_id": "auth", "result": { "authenticated": true, "user": { "username": "invented" } } }),
+    );
+    assert_eq!(sent(&out), [list_command()]);
+    assert!(out.get("stop").is_none());
+}
+
+/// A wrong, expired or deleted token, or none: said in fixed words, and the connection stops, so
+/// the token isn't tried again until the binding changes.
+#[test]
+fn a_refused_token_stops_and_says_so() {
+    for code in [20, 21, 23] {
+        let out = frame(
+            &Value::Null,
+            json!({ "message_id": "auth", "error_code": code, "details": "Invalid or expired token: invented" }),
+        );
+        assert_eq!(out["error"], "Music Assistant refused the token", "{code}");
+        assert_eq!(out["stop"], true, "{code}");
+        assert!(sent(&out).is_empty());
+        assert!(
+            !out.to_string().contains("invented"),
+            "the server's words aren't repeated"
+        );
+    }
+    // A list refused for want of a sign-in says the same.
+    let out = frame(
+        &Value::Null,
+        json!({ "message_id": "players", "error_code": 20, "details": "Authentication required" }),
+    );
+    assert_eq!(out["error"], "Music Assistant refused the token");
+    assert_eq!(out["stop"], true);
+}
+
+/// A server from before the sign-in (API schema under 28): listed at once from its first frame,
+/// and its answer to the unknown auth command doesn't stop anything.
+#[test]
+fn an_older_server_without_a_sign_in_is_listed() {
+    let out = frame(
+        &Value::Null,
+        json!({ "server_id": "invented", "server_version": "2.5.0", "schema_version": 27 }),
+    );
+    assert_eq!(sent(&out), [list_command()]);
+    let out = frame(
+        &Value::Null,
+        json!({ "message_id": "auth", "error_code": 12, "details": "Invalid command: auth" }),
+    );
+    assert!(
+        sent(&out).is_empty(),
+        "listed once, from the first frame: {out}"
+    );
+    assert!(
+        out.get("stop").is_none() && out.get("error").is_none(),
+        "{out}"
+    );
+}
+
+/// The sign-in's answer can arrive with other frames: what it asks to send goes out, and a refusal
+/// stops the batch.
+#[test]
+fn a_batch_carries_the_sign_in_answer() {
+    let info = json!({ "server_id": "invented", "schema_version": 65 });
+    let ok = json!({ "message_id": "auth", "result": { "authenticated": true } });
+    let out = call(json!({ "op": "messages", "state": null,
+        "texts": [info.to_string(), ok.to_string()] }));
+    assert_eq!(sent(&out), [list_command()]);
+    let bad =
+        json!({ "message_id": "auth", "error_code": 23, "details": "Invalid or expired token" });
+    let later = json!({ "event": "player_added", "object_id": "patio",
+        "data": { "player_id": "patio", "display_name": "Patio", "state": "idle" } });
+    let out = call(json!({ "op": "messages", "state": null,
+        "texts": [info.to_string(), bad.to_string(), later.to_string()] }));
+    assert_eq!(out["stop"], true);
+    assert_eq!(out["error"], "Music Assistant refused the token");
+    assert!(
+        out.get("data").is_none(),
+        "nothing after the refusal is taken: {out}"
     );
 }
 
@@ -250,4 +358,12 @@ fn a_refused_command_is_reported() {
     let out = call(json!({ "op": "message", "state": null,
         "text": json!({ "message_id": "act-3", "error_code": 1, "details": "invented" }).to_string() }));
     assert_eq!(out["error"], "the server refused a command");
+}
+
+/// Closed before any player was listed (a refused sign-in): no data, so the card says why rather
+/// than that nothing is playing.
+#[test]
+fn closed_before_any_list_gives_no_data() {
+    let out = call(json!({ "op": "closed", "state": null }));
+    assert!(out.get("data").is_none(), "{out}");
 }

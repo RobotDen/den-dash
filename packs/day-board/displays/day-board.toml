@@ -43,10 +43,13 @@ cards = [
 id = "night"
 name = "Night"
 grid = { columns = 12, rows = 6 }
+# Dark and dim (a fixed dark palette, whatever the theme): a low clock, what's next on the calendar,
+# and the timers, so a timer that finishes at night still chimes.
 dim = true
 cards = [
-  { id = "night-clock", kind = "clock", x = 2, y = 1, w = 8, h = 3, settings = { hour_cycle = "24h", show_date = true } },
-  { id = "night-timers", kind = "timers", x = 4, y = 4, w = 4, h = 2 },
+  { id = "night-clock", kind = "clock", x = 2, y = 0, w = 8, h = 3, settings = { hour_cycle = "24h", show_date = true } },
+  { id = "night-next", kind = "agenda", x = 2, y = 3, w = 4, h = 3, settings = { max_items = 2 } },
+  { id = "night-timers", kind = "timers", x = 6, y = 3, w = 4, h = 3 },
 ]
 
 # Scene rules are data (D34), checked in order. At night, the quiet clock until morning. The hour is

@@ -136,7 +136,7 @@ pub fn task(
     item: &str,
 ) -> Value {
     let data = match crate::capability::provider::read(reg, b) {
-        Ok(d) => Some(d),
+        Ok(d) => Some(ints.with_sample_ticks(b, d)),
         Err(_) => ints.read(b).and_then(|r| r.data),
     };
     let Some(Data::Tasks(t)) = data else {

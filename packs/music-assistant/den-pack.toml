@@ -6,16 +6,17 @@ description = "What each player is playing, with play, pause, next, previous and
 license = "Apache-2.0"
 
 # A component integration (D3) that holds a connection: the portal keeps one WebSocket to the
-# Music Assistant server the admin binds and reconnects when it drops. The component, built from
-# components/music-assistant in this repository, turns the server's messages into media player
-# data and media intents into commands; it never sees the socket.
+# Music Assistant server the admin binds, signs in with the token, and reconnects when it drops.
+# The component, built from components/music-assistant in this repository, turns the server's
+# messages into media player data and media intents into commands; it never sees the socket or
+# the token.
 [[integrations]]
 id = "server"
 name = "Music Assistant"
 provides = ["media_player"]
 source = "component"
 component = "music-assistant.wasm"
-component_sha256 = "272e5fb3e04bfc8c55b7abc63f0674753ad32aae93ce47ba984bbf6d5cac5f41"
+component_sha256 = "73167ffd170a874f6c29d440c37a99a28ce6dd33cde456c4812e2b62e602a740"
 
 # Album art: the component names each player's art as the server gives it (its image proxy). The
 # host serves only art on the bound address under this prefix, at /media/<binding>/<id>, and passes
@@ -28,6 +29,9 @@ media = { setting = "address", path = "/imageproxy" }
 kind = "websocket"
 setting = "address"
 path = "/ws"
+# Music Assistant 2.7 and later (API schema 28 on) answer nothing before this sign-in, with a
+# long-lived access token. An older server, which has none, answers that it doesn't know the command.
+auth = { setting = "token", first_message = '{"message_id":"auth","command":"auth","args":{"token":"{secret}"}}' }
 on_events = [
   { command = "players/all" },
 ]
@@ -48,3 +52,10 @@ label = "Music Assistant address"
 kind = "local_url"
 required = true
 help = "Where Music Assistant answers on your network, like http://192.0.2.20:8095 (its default port is 8095). Den Dash connects to exactly this address and nothing else on your network."
+
+[[integrations.settings]]
+key = "token"
+label = "Access token"
+kind = "secret"
+required = true
+help = "A long-lived access token: in Music Assistant, open Settings, then Profile, and create one under Long-lived access tokens. Music Assistant 2.7 and later need it. Kept secret: Den Dash uses it to sign in and never shows it again."

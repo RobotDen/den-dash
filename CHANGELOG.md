@@ -9,17 +9,25 @@ checks all three.
 
 ## [0.1.0-beta.6] - 2026-12-05
 
-Chores ticked off from the wall, dinner and groceries on the day board, a picture show that's never blank, sample
-data that stays current, and plainer integration errors.
+Chores ticked off from the wall, dinner and groceries on the day board, a dark night scene, a picture show that's never
+blank, sample data that stays current, Music Assistant sign-in, Immich 3.x memories, and plainer integration errors.
 
 **Upgrading from 0.1.0-beta.5.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
 `den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.6` and the same `--listen` (it
 restarts the service), or move to the `0.1.0-beta.6` image or chart. The database schema is unchanged (version 8).
-**Ticking chores off from the wall is new:** a display's to-do card now has a **Done** button. A display in safe mode
-refuses it until unlocked, it shows only where the display's audience may act (`audience.act`, from its template or
-household file), and a screen ticks off only the chores of people whose role may act there. A display with `act = []`,
-like the lab's command center, shows chores without the button; a PIN for safe mode keeps a panel read-only until
-someone unlocks it.
+
+- **Music Assistant needs an Access token** (2.7 and later). In Music Assistant open **Settings**, then **Profile**,
+  create a long-lived access token, and paste it into the Music Assistant binding's new **Access token** field on
+  **Settings** (Edit). Until then the binding says "Music Assistant needs a token". An older server without sign-in
+  still works.
+- **Immich 3.x memories work again.** "On this day" reads on Immich 3.2 and later, and a memories failure no longer
+  fails the binding.
+- **The night scene is dark.** A display made from the day board template before 0.1.0-beta.5 kept its old scenes: on
+  **Settings → Displays**, draw its night scene dark and dim.
+- **Ticking chores off from the wall is new:** a display's to-do card has a **Done** button. A display in safe mode
+  refuses it until unlocked, it shows only where the display's audience may act (`audience.act`, from its template or
+  household file), and a screen ticks off only the chores of people whose role may act there. A display with
+  `act = []`, like the lab's command center, shows chores without the button.
 
 ### Added
 
@@ -41,6 +49,8 @@ someone unlocks it.
   empty screen, and **Settings** says under Photos that no photo source with pictures is bound.
 - A static integration can say which day its data is written for (`dates_from`); its dates then move with today. The
   sample household and the sample lab do, so their calendars, chores, timers and logs never go stale.
+- **Settings → Displays** can draw any of a display's scenes dark and dim, or back as the theme has it: for a night
+  scene on a display started from the day board template before 0.1.0-beta.5, which kept its scenes as they were.
 
 ### Changed
 
@@ -50,12 +60,40 @@ someone unlocks it.
 - Settings repeats an HTTP status in a binding's "Not working" line only when it is a three-digit number, and a
   service that closes the connection while Den Dash signs in is said plainly ("closed the connection while Den Dash
   was signing in"), with what to do, instead of in general words.
+- The day board's night scene shows what's next on the calendar beside the low clock and the timers, all dark and dim.
+- The sample household's kitchen panel is the day board template's 1920x860 board (with its picture show and its dark
+  night scene, and the sample's dinners and groceries chosen), not the older 1280x800 layout. Its family, chores and
+  lists scenes stay.
 
 ### Fixed
 
 - A night (dim) scene is dark from the server's first page, before the display's script runs. Its muted text and badges
   are now at least 4.5:1 on what they are drawn on.
 - Setting `DEN_DASH_NOW` logs a warning at startup, so a real install can't keep a fixed clock unnoticed.
+- Immich 3.2 and later answered "HTTP 400" to Den Dash's memories request, and the whole binding failed. Memories
+  are now asked for with a plain date, as those versions want, and again with a date and time for an Immich that
+  answers 400 to that (older versions). And memories never fail the binding any more: when they can't be read, the
+  albums show as usual, there is no "On this day", and **Settings** says the binding works, with a note.
+- Music Assistant 2.7 and later need a token, and Den Dash now sends one. The Music Assistant binding has an
+  **Access token** field (a long-lived access token from Music Assistant's **Settings**, then **Profile**), kept
+  secret like Home Assistant's: never shown again, never in exports. Den Dash signs in with it before asking for
+  anything. A binding without one, or with one the server turns down, says "Music Assistant needs a token" on
+  Settings and on its cards, with where to create one, instead of "isn't working"; a refused token isn't tried again
+  until the binding is saved. An older server without sign-in still works. Before this, a current Music Assistant
+  answered nothing and every Music Assistant binding said it wasn't working.
+- **Done** works on a sample install: the sample's chores are ticked off in memory (until a restart), so the chores card
+  and the coins they propose can be tried without a to-do service. Before, the sample declined the tap.
+- A tap that waits for an adult says so in the accent colour, not as a warning; refusals stay warnings.
+- The docs say that a display's "chores of people who act here" rule applies only to a chore assigned to one of the
+  household's people; any other chore follows the display's grants alone.
+
+### Security
+
+- A request that sends an agent token is refused on a display's routes and pictures, even with the admin's or a
+  screen's cookie beside it: an agent is never a display's caller, and an unknown or revoked token is refused on every
+  route, as the rest of the API already did. Anything else in `Authorization`, such as a reverse proxy's Basic
+  credentials or its own bearer token, isn't Den Dash's and is now ignored rather than refusing the request. The
+  `Bearer` scheme is matched in any case, on the API and on `/mcp`.
 
 ## [0.1.0-beta.5] - 2026-12-05
 
