@@ -276,6 +276,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         integrations,
     );
     if let Some(at) = args.now {
+        tracing::warn!(
+            "DEN_DASH_NOW is set: the cards are drawn at {at}, not by the real clock. Unset it on a real install."
+        );
         state.fix_clock(at);
     }
     if let Some(path) = &args.setup_code_file {
