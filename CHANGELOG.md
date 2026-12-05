@@ -7,6 +7,15 @@ checks all three.
 
 ## [Unreleased]
 
+### Changed
+
+- The log says when each polling or connected binding starts working, stops and works again, one line each, naming
+  the integration and the binding (never its address or secret): `binding <id> is working` on its first answer with
+  its current settings, so a token just saved shows up as soon as it works; a warning `is not working: <why>` once
+  each time it fails or the reason changes; and `is working again` when it recovers. Found on the 0.1.0-beta.7 field
+  run, where a Music Assistant binding went from waiting to working with nothing logged either way
+  ([integrations](docs/integrations/README.md)).
+
 ## [0.1.0-beta.8] - 2026-12-05
 
 The fixes from the first 0.1.0-beta.7 field run: a screen that recovers by itself after the server restarts or is

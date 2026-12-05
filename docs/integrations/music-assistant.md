@@ -50,8 +50,9 @@ this walkthrough against a fake Music Assistant with invented data.
 
 Look under the binding on **Settings**. When it isn't working, it says what happened and what to do, in the same
 words as below; it never repeats the address. Den Dash's log has the details: each connection attempt that fails
-is logged as `integration socket music-assistant/server: could not connect: …`, and a binding that has shown nothing
-for a minute gets one warning line with its id and the stage it is stuck at.
+is logged as `integration socket music-assistant/server: could not connect: …`, a binding that has shown nothing
+for a minute gets one warning line with its id and the stage it is stuck at, and the binding's first answer is logged
+as `integration music-assistant/server: binding <id> is working`.
 
 - **The form says "write the whole address, starting with http:// (or https://)…"**: an address like
   `192.0.2.20:8095` needs `http://` in front.
