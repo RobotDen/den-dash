@@ -406,8 +406,9 @@ struct Typed<'a> {
     default: bool,
 }
 
-/// How a component binding is doing, for the settings page: working, not working and why (the
-/// host's messages never contain an address or a secret), or not read yet. Other bindings (sample
+/// How a component binding is doing, for the settings page: working, not working and why, or not
+/// read yet. The reason is one of the host's fixed messages (never an address or a secret) or the
+/// component's own message, cut to 200 characters. Other bindings (sample
 /// data, pushed data) say nothing.
 fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {
     let component = reg
@@ -418,7 +419,10 @@ fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {
     }
     match st.integrations.read(b) {
         Some(r) => match (&r.error, &r.data) {
-            (Some(e), _) => format!("<br><span class=\"error\">Not working: {}</span>", esc(e)),
+            (Some(e), _) => format!(
+                "<br><span class=\"error\">Not working: {}</span>",
+                esc(&e.chars().take(200).collect::<String>())
+            ),
             (None, Some(_)) => "<br><span class=\"muted\">Working</span>".into(),
             (None, None) => "<br><span class=\"muted\">Waiting for the first answer</span>".into(),
         },

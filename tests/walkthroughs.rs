@@ -193,7 +193,6 @@ impl Fetch for Feeds {
 
 struct Install {
     _dir: tempfile::TempDir,
-    state: Arc<AppState>,
     router: Router,
     cookie: String,
 }
@@ -313,7 +312,6 @@ impl Install {
         let cookie = r.cookie.unwrap().split(';').next().unwrap().to_string();
         Install {
             _dir: dir,
-            state,
             router: app,
             cookie,
         }
