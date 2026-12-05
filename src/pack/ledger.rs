@@ -28,6 +28,12 @@ use serde::{Deserialize, Serialize};
 pub const ROOTS: &[&str] = &["event", "task"];
 /// The largest amount one posting moves, in whole units.
 pub const MAX_AMOUNT: i64 = 1_000_000;
+
+/// Whether `n` is an amount one posting may move: whole, non-zero, at most [`MAX_AMOUNT`] either
+/// way. A range check, not `abs()`: `i64::MIN.abs()` overflows (and wraps in a release build).
+pub fn amount_ok(n: i64) -> bool {
+    n != 0 && (-MAX_AMOUNT..=MAX_AMOUNT).contains(&n)
+}
 const MAX_UNITS: usize = 16;
 const MAX_RULES: usize = 64;
 
@@ -117,7 +123,7 @@ impl LedgerEntry {
                     r.unit
                 )));
             }
-            if r.amount == 0 || r.amount.abs() > MAX_AMOUNT {
+            if !amount_ok(r.amount) {
                 return Err(at(format!(
                     "amount must be a whole number from 1 to {MAX_AMOUNT}, or -1 to -{MAX_AMOUNT}"
                 )));
@@ -169,6 +175,13 @@ mod tests {
             let err = entry(&bad).unwrap_err();
             assert!(err.contains(needle), "{bad}: {err}");
         }
+        // The ends of i64 too: i64::MIN.abs() would overflow.
+        for amount in [i64::MIN, i64::MAX] {
+            let err = entry(&ok.replace("amount = 5", &format!("amount = {amount}"))).unwrap_err();
+            assert!(err.contains("amount"), "{amount}: {err}");
+        }
+        assert!(amount_ok(MAX_AMOUNT) && amount_ok(-MAX_AMOUNT) && !amount_ok(0));
+        assert!(!amount_ok(i64::MIN) && !amount_ok(MAX_AMOUNT + 1));
         // Negative amounts take away (a fine, say).
         assert!(entry(&ok.replace("amount = 5", "amount = -3")).is_ok());
     }
