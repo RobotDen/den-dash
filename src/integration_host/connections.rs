@@ -207,6 +207,7 @@ impl Socket {
                 updated: None,
                 error: self.failed.clone(),
                 cause: None,
+                note: None,
             };
         };
         let inner = shared.lock();
@@ -244,6 +245,7 @@ impl Socket {
             updated: inner.updated.clone(),
             error,
             cause: None,
+            note: None,
         }
     }
 

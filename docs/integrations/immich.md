@@ -70,5 +70,8 @@ words as below; it never repeats the address or the API key. Den Dash's log has 
   checks.
 - **The form says the address can't be used:** write the whole address, starting with `http://`, then the host and
   the port.
+- **"On this day" isn't available** (under *Working*): Immich didn't give its memories, so only the albums show.
+  Check the API key has the `memory.read` permission in Immich (a key made with all permissions does); the albums
+  keep working either way.
 - The card says there are no pictures: check the album names (they must match Immich's exactly), or leave **Albums**
   empty to show all of them. Videos are never shown.

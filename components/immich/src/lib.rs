@@ -8,9 +8,15 @@
 //! 1. /api/albums (the manifest's poll path): pick the albums (the "albums" setting names them;
 //!    all of them, up to [MAX_ALBUMS], when it's empty) and ask for each album's assets and for
 //!    today's memories ("on this day").
-//! 2. The albums' assets and the memories: the photos. An Immich too old for /api/memories (404)
-//!    is asked for its older memory lane instead, and
+//! 2. The albums' assets and the memories: the photos. Memories are asked for with `for` as a
+//!    plain date, as Immich 3.2 and later require; an Immich that answers 400 to that (older
+//!    versions took a date and time) is asked again with the time, and one too old for
+//!    /api/memories (404) is asked for its older memory lane instead, and
 //! 3. that answer completes the photos.
+//!
+//! Memories never fail the binding: when they can't be read (an error, a refusal, an API key
+//! without the memory permission), the albums' photos still show, there is no "on this day", and
+//! the answer carries the note [`MEMORIES_UNAVAILABLE`] for Settings.
 
 use serde_json::{Map, Value, json};
 
@@ -21,6 +27,8 @@ pub const MAX_PHOTOS: usize = 500;
 const DEFAULT_PHOTOS: usize = 100;
 /// The synthetic album "on this day" photos are listed under.
 pub const ON_THIS_DAY: &str = "on-this-day";
+/// The note an answer carries when the albums were read but the memories couldn't be.
+pub const MEMORIES_UNAVAILABLE: &str = "memories unavailable";
 
 pub fn handle(input: &str) -> String {
     let out = match serde_json::from_str::<Value>(input) {
@@ -113,8 +121,7 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 .iter()
                 .map(|(id, _)| json!({ "setting": "address", "path": format!("/api/albums/{id}?withoutAssets=false") }))
                 .collect();
-            fetch.push(json!({ "setting": "address",
-                "path": format!("/api/memories?for={date}T00%3A00%3A00.000Z&type=on_this_day") }));
+            fetch.push(json!({ "setting": "address", "path": memories_path(date, false) }));
             let names: Map<String, Value> = albums
                 .into_iter()
                 .map(|(id, n)| (id, Value::String(n)))
@@ -128,31 +135,41 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 .unwrap_or_default();
             let mut photos = Photos::new(s);
             // On this day comes first: it is what a picture frame shows today.
-            let memories = if round == 2 {
-                by_path(v, "/api/memories").into_iter().next()
-            } else {
-                by_path(v, "/api/assets/memory-lane").into_iter().next()
-            };
-            if round == 2 && memories.is_some_and(|m| m["status"].as_u64() == Some(404)) {
-                // An older Immich: ask its memory lane, and carry the albums' photos over.
+            let memories = by_path(v, "/api/memories")
+                .into_iter()
+                .next()
+                .or_else(|| by_path(v, "/api/assets/memory-lane").into_iter().next());
+            let status = memories.and_then(|m| m["status"].as_u64());
+            if round == 2 && matches!(status, Some(400 | 404)) {
+                // An Immich before 3.2 (400: `for` wants a date and time) is asked again; one too
+                // old for /api/memories (404) is asked for its memory lane. The albums' photos are
+                // carried over to the next round.
                 let date = today(v).ok_or("now is not an RFC 3339 time")?;
-                let mut carried = Vec::new();
-                for r in by_path(v, "/api/albums/") {
-                    carried.push(r.clone());
-                }
+                let carried: Vec<Value> = by_path(v, "/api/albums/").into_iter().cloned().collect();
+                let path = if status == Some(400) {
+                    memories_path(date, true)
+                } else {
+                    format!(
+                        "/api/assets/memory-lane?day={}&month={}",
+                        date.day(),
+                        date.month()
+                    )
+                };
                 return Ok(json!({
                     "state": { "albums": names, "carried": carried_photos(&carried, &names, s)? },
-                    "fetch": [{ "setting": "address",
-                        "path": format!("/api/assets/memory-lane?day={}&month={}", date.day(), date.month()) }],
+                    "fetch": [{ "setting": "address", "path": path }],
                 }));
             }
-            if let Some(m) = memories {
-                let m = body(m, "reading memories")?;
-                for memory in m.as_array().into_iter().flatten() {
-                    for a in memory["assets"].as_array().into_iter().flatten() {
+            // Quietly: a memories answer that can't be read leaves the albums as they are.
+            let mut note = None;
+            match memories.map(memory_assets) {
+                Some(Some(assets)) => {
+                    for a in &assets {
                         photos.add(a, ON_THIS_DAY);
                     }
                 }
+                Some(None) => note = Some(MEMORIES_UNAVAILABLE),
+                None => {}
             }
             if round == 3 {
                 for p in v["state"]["carried"].as_array().into_iter().flatten() {
@@ -175,12 +192,36 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 albums.push(json!({ "id": ON_THIS_DAY, "name": "On this day" }));
             }
             albums.extend(names.iter().map(|(id, n)| json!({ "id": id, "name": n })));
-            Ok(
-                json!({ "data": { "photos": { "albums": albums, "photos": photos.list } }, "state": { "albums": names } }),
-            )
+            let mut out = json!({ "data": { "photos": { "albums": albums, "photos": photos.list } }, "state": { "albums": names } });
+            if let Some(n) = note {
+                out["note"] = json!(n);
+            }
+            Ok(out)
         }
         _ => Ok(json!({})),
     }
+}
+
+/// Where today's memories are asked for. Immich 3.2 and later take `for` as a plain date
+/// (YYYY-MM-DD) and answer 400 to anything else; before that, it was a date and time.
+fn memories_path(date: jiff::civil::Date, with_time: bool) -> String {
+    if with_time {
+        format!("/api/memories?for={date}T00%3A00%3A00.000Z&type=on_this_day")
+    } else {
+        format!("/api/memories?for={date}&type=on_this_day")
+    }
+}
+
+/// The assets of a memories (or memory lane) answer: a list of memories, each with its assets.
+/// `None` when it can't be read, for whatever reason; the caller carries on without them.
+fn memory_assets(r: &Value) -> Option<Vec<Value>> {
+    let m = body(r, "reading memories").ok()?;
+    Some(
+        m.as_array()?
+            .iter()
+            .flat_map(|memory| memory["assets"].as_array().cloned().unwrap_or_default())
+            .collect(),
+    )
 }
 
 /// The photos of the albums' answers, in the capability's shape.

@@ -36,6 +36,10 @@ checks all three.
 
 ### Fixed
 
+- Immich 3.2 and later answered "HTTP 400" to Den Dash's memories request, and the whole binding failed. Memories
+  are now asked for with a plain date, as those versions want, and again with a date and time for an Immich that
+  answers 400 to that (older versions). And memories never fail the binding any more: when they can't be read, the
+  albums show as usual, there is no "On this day", and **Settings** says the binding works, with a note.
 - A night (dim) scene is dark from the server's first page, before the display's script runs. Its muted text and badges
   are now at least 4.5:1 on what they are drawn on.
 - Setting `DEN_DASH_NOW` logs a warning at startup, so a real install can't keep a fixed clock unnoticed.
