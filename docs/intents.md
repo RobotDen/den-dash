@@ -15,8 +15,9 @@ is written to the event log with the actor. Milestone 2's agent surface (MCP) ex
   /api/v0/intents` is refused, not proposed.
 - The ledger's `ledger.post` (person, unit, amount, memo) is carried out by the core itself, through this same path
   ([ledger](ledger.md)).
-- Every intent that is carried out or fails is logged with its parameters (strings cut to 100 characters), so ledger
-  rules can tell which chore was done.
+- Every intent that is carried out or fails is logged with its id and number parameters (ids cut to 100 characters),
+  so ledger rules can tell which chore was done. Free text (an item's text, a timer's name, a memo) is not logged:
+  the log is append-only and travels in exports.
 
 `GET /api/v0/intents` lists them with their parameters and whether each is sensitive now.
 

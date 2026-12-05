@@ -335,7 +335,7 @@ fn the_balances_card_shows_everyone_and_what_waits() {
             View::Stack { children, .. } => children.iter().for_each(|c| walk(c, out)),
             View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
             View::List { items } => items.iter().for_each(|c| walk(c, out)),
-            View::Image { .. } => {}
+            View::Image { .. } | View::Chime { .. } => {}
         }
     }
     walk(&card.template.render(&data), &mut out);
@@ -455,4 +455,34 @@ async fn the_report_is_for_the_admin_and_the_chores_scene_shows_the_coins() {
         "{json}"
     );
     assert!(json.contains("\"text\":\"4\""), "{json}");
+}
+
+#[test]
+fn the_event_log_keeps_ids_and_numbers_never_free_text() {
+    let (store, reg, _) = household();
+    let out = intent::request(
+        &store,
+        &reg,
+        &Done,
+        Request {
+            actor: &Actor::Person("ada".into()),
+            intent: "tasks.add_item",
+            binding: None,
+            params: params(json!({ "list": "groceries", "text": "A private note" })),
+        },
+    )
+    .unwrap();
+    assert!(matches!(out, Outcome::Executed { .. }), "{out:?}");
+    let logged = store.ledger_events(1000).unwrap();
+    let e = logged
+        .iter()
+        .rev()
+        .find(|e| e.subject == "tasks.add_item")
+        .unwrap();
+    assert_eq!(e.detail["params"], json!({ "list": "groceries" }));
+    assert!(
+        !serde_json::to_string(&logged)
+            .unwrap()
+            .contains("A private note")
+    );
 }

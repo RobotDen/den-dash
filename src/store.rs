@@ -278,6 +278,10 @@ CREATE TABLE ledger_matched (
     at    INTEGER NOT NULL,
     PRIMARY KEY (rule, event)
 );
+-- Rules see only what happens from now on: an install upgraded to this version, or a pack added
+-- later, never sweeps the history already in the log.
+INSERT OR REPLACE INTO meta (key, value)
+    SELECT 'ledger_cursor', CAST(COALESCE(MAX(seq), 0) AS TEXT) FROM events;
 "#;
 
 const MIGRATIONS: [&str; 7] = [

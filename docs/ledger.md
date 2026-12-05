@@ -57,7 +57,7 @@ memo = '"Chore: " + task.text'
   `when` and checked when the pack loads.
 - They read two names:
   - `event`: the logged event, with `seq`, `at`, `actor`, `action`, `subject` and `detail`. The `detail` of a carried-out
-    intent holds its `params` and `binding`.
+    intent holds its `binding` and its id and number `params` (the log keeps no free text).
   - `task`: for a `tasks.*` intent, the task it named as its binding has it now (`id`, `text`, `due`, `assignee`,
     `list`). Null otherwise.
 - `person` must give the id of a person on the install, and `memo` some text (at most 200 characters). If either
@@ -74,6 +74,7 @@ still waits for an adult.
 ## The intent
 
 `ledger.post` takes `person` (an id), `unit` (`pack-id/unit-id`), `amount` (a non-zero whole number) and `memo`. It is
-sensitive by default, and adults hold it through their default grant (`*`). An admin can grant it to an agent
+sensitive by default. Keep it so on any install where a display lets adults act (`audience.act` includes `adult`): a
+display acts with its act roles' grants, so with `ledger.post` everyday, whoever stands at it could post. It is and adults hold it through their default grant (`*`). An admin can grant it to an agent
 (**Settings → Intents**), which then proposes postings and never makes them. `intent::agent_callable` marks it
 as callable by agents, as capability intents are.

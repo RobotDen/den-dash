@@ -451,18 +451,20 @@ fn run(
     } else {
         exec.execute(reg, binding, i, params)
     };
-    // The parameters go in the log too (bounded), so ledger rules (D16) can tell which chore was
-    // done.
-    let logged: serde_json::Map<String, serde_json::Value> = params
+    // The ids and numbers among the parameters go in the log too, so ledger rules (D16) can tell
+    // which chore was done. Free text (an item's text, a timer's name, a memo) does not: the log is
+    // append-only and travels in exports.
+    let logged: serde_json::Map<String, serde_json::Value> = i
+        .params
         .iter()
-        .take(16)
-        .map(|(k, v)| {
-            let v = match v {
+        .filter(|(_, kind)| matches!(kind.as_str(), "id" | "number" | "integer" | "0-100"))
+        .filter_map(|(k, _)| {
+            let v = match params.get(k)? {
                 serde_json::Value::String(s) => serde_json::Value::String(bounded(s)),
-                serde_json::Value::Number(_) | serde_json::Value::Bool(_) => v.clone(),
-                _ => serde_json::Value::Null,
+                n @ serde_json::Value::Number(_) => n.clone(),
+                _ => return None,
             };
-            (bounded(k), v)
+            Some((k.clone(), v))
         })
         .collect();
     let detail = |outcome: &str, extra: serde_json::Value| {

@@ -183,9 +183,6 @@ pub fn scan_with(
                 );
                 continue;
             }
-            if !store.ledger_matched(&p.rule, e.seq)? {
-                continue;
-            }
             let mut params = serde_json::Map::new();
             params.insert("person".into(), json!(p.person));
             params.insert("unit".into(), json!(p.unit));
@@ -194,15 +191,17 @@ pub fn scan_with(
             params.insert("rule".into(), json!(p.rule));
             params.insert("event".into(), json!(e.seq));
             let id = crate::settings::new_token()[..32].to_string();
-            store.add_proposal(
+            if store.propose_posting(
+                &p.rule,
+                e.seq,
                 &id,
                 POST,
-                None,
                 &params,
                 &format!("ledger:{}", p.rule),
                 PROPOSAL_TTL_SECS,
-            )?;
-            proposed += 1;
+            )? {
+                proposed += 1;
+            }
         }
     }
     store.set_ledger_cursor(last)?;

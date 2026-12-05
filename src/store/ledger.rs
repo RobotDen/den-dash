@@ -172,12 +172,49 @@ impl Store {
         Ok(())
     }
 
-    /// Note that `rule` has proposed for `event`. False if it already had, so a rule proposes
-    /// once per event however often the events are read.
-    pub fn ledger_matched(&self, rule: &str, event: i64) -> Result<bool> {
-        Ok(self.conn().execute(
+    /// Propose a posting for `rule` and `event`, unless that rule already has for that event: the
+    /// note that it has and the proposal are one transaction, so a rule proposes once per event,
+    /// however often the events are read. False if it already had.
+    #[allow(clippy::too_many_arguments)]
+    pub fn propose_posting(
+        &self,
+        rule: &str,
+        event: i64,
+        id: &str,
+        intent: &str,
+        params: &serde_json::Map<String, serde_json::Value>,
+        proposed_by: &str,
+        ttl_secs: i64,
+    ) -> Result<bool> {
+        let now = now_unix();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let fresh = tx.execute(
             "INSERT OR IGNORE INTO ledger_matched (rule, event, at) VALUES (?1, ?2, ?3)",
-            params![rule, event, now_unix()],
-        )? == 1)
+            params![rule, event, now],
+        )? == 1;
+        if fresh {
+            tx.execute(
+                "INSERT INTO proposals (id, intent, binding, params, proposed_by, created_at, expires_at, status) \
+                 VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, 'proposed')",
+                params![
+                    id,
+                    intent,
+                    serde_json::Value::Object(params.clone()).to_string(),
+                    proposed_by,
+                    now,
+                    now + ttl_secs
+                ],
+            )?;
+            log_event(
+                &tx,
+                proposed_by,
+                "intent.proposed",
+                intent,
+                &serde_json::json!({ "proposal": id, "binding": null }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(fresh)
     }
 }
