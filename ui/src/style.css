@@ -111,6 +111,22 @@ html.dd-app .card {
   padding: var(--dd-padding);
 }
 
+/* Read from across the kitchen (about 3 m): the time as large as its card allows by height and by
+ * width (a 12-hour time's AM/PM sits beside its digits, smaller: see the clock card), and the next
+ * event, the calendar's first, larger than the rest and free to wrap. CI measures both on the day
+ * board, with a 24-hour and a 12-hour clock (display-shots.mjs, SHOT_GLANCE). */
+html.dd-app .card-clock .v-display {
+  font-size: clamp(1.5rem, min(52cqmin, 25cqw), 16rem);
+}
+html.dd-app .card-agenda .v-list > li:first-child > .v-stack {
+  flex-wrap: wrap;
+}
+html.dd-app .card-agenda .v-list > li:first-child .v-text:not(.v-caption) {
+  font-size: clamp(1.75rem, 11cqmin, 2.75rem);
+  font-weight: 600;
+  white-space: normal;
+}
+
 /* The admin's preview only: a card that nothing is connected to, which a paired screen leaves out. */
 html.dd-app .dd-unbound {
   margin: 0 0 var(--dd-gap);
@@ -370,10 +386,10 @@ html.dd-app .v-chat-send {
 html.dd-dim {
   --dd-background: #000000;
   --dd-surface: #0c0c0d;
-  --dd-text: #958f85;
-  --dd-muted: #827d74;
+  --dd-text: #a8a196;
+  --dd-muted: #8f897f;
   --dd-border: #1b1b1d;
   --dd-accent: #2a3530;
-  --dd-on-accent: #a39d92;
+  --dd-on-accent: #b5afa3;
   --dd-warning: #3f301a;
 }

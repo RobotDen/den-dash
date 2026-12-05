@@ -1215,6 +1215,21 @@ async fn a_day_board_starts_with_dinner_and_groceries_chosen_and_dims_at_night()
     assert_eq!(card("dinner")["calendar"], "dinners");
     assert_eq!(card("groceries")["list"], "groceries");
     assert_eq!(card("countdown")["calendar"], "countdowns");
+    // The template's clock is 24-hour unless the form says otherwise.
+    assert_eq!(card("clock")["hour_cycle"], "24h");
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Hall&place=kitchen&template=day-board%2Fday-board&hour_cycle=12h",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let hall = st.store.display("hall").unwrap().unwrap();
+    for s in &hall.scenes {
+        for c in s.layout.cards.iter().filter(|c| c.kind == "clock") {
+            assert_eq!(c.settings["hour_cycle"], "12h", "{}", s.id);
+        }
+    }
     // The calendar card leaves the dinners to the dinner card.
     assert_eq!(card("agenda")["skip_calendar"], "dinners");
 

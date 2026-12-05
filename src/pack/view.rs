@@ -992,11 +992,13 @@ fn apply(f: &Formatter, v: Value, scope: &Scope) -> Value {
     match f.kind {
         FormatterKind::Time => {
             let Some(t) = when() else { return Value::Null };
-            let twelve = args.first().and_then(|a| a.as_str()) == Some("12h");
-            Value::String(if twelve {
-                t.strftime("%-I:%M %p").to_string()
-            } else {
-                t.strftime("%H:%M").to_string()
+            // "12h": 2:05 PM; "12h-short": 2:05 and "ampm": PM, for a clock that sets the two apart
+            // (its digits large, the PM smaller beside them); anything else: 14:05.
+            Value::String(match args.first().and_then(|a| a.as_str()) {
+                Some("12h") => t.strftime("%-I:%M %p").to_string(),
+                Some("12h-short") => t.strftime("%-I:%M").to_string(),
+                Some("ampm") => t.strftime("%p").to_string(),
+                _ => t.strftime("%H:%M").to_string(),
             })
         }
         FormatterKind::Date => {
@@ -1246,6 +1248,16 @@ text = "{{ settings.d | date \"short\" }}; {{ settings.t | date \"weekday\" }}; 
             texts(tpl.render(&data("12h", false))),
             ["2:05 PM", "12h", "none"]
         );
+        // A clock can set a 12-hour time's digits and its AM/PM apart.
+        let parts = t(r#"
+            [view]
+            type = "stack"
+            children = [
+              { type = "text", text = "{{ now | time \"12h-short\" }}" },
+              { type = "text", text = "{{ now | time \"ampm\" }}" },
+            ]
+        "#);
+        assert_eq!(texts(parts.render(&data("12h", false))), ["2:05", "PM"]);
     }
 
     #[test]
