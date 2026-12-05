@@ -71,10 +71,13 @@ completes or leaves the database as it was. A database from a newer Den Dash is 
 Before upgrading, take an export; it is the way back. Downgrading is not supported: restore the export into the older
 version's data directory instead.
 
-**Upgrade drill.** On every pull request, CI downloads the published `v0.1.0-alpha.1` build (checked against its
-published SHA-256), sets up the sample household with it, upgrades that directory with the new build, and checks that
-nothing it wrote is missing and the schema version is the new one; then exports, wipes and restores the result
-(`.github/scripts/ops_drill.py`).
+**Upgrade drill.** On every pull request, CI runs `.github/scripts/ops_drill.py` from each published build:
+`v0.1.0-alpha.1` (which runs every migration), `v0.1.0-beta.1` and `v0.1.0-beta.2`, each checked against its
+published SHA-256. The old build sets up the sample household. A build that pairs screens is then used through its own
+pages: the admin signs in with a code, pairs a screen, sets a display's PIN and binds a service with a secret. The new
+build upgrades that directory, and the drill checks that nothing it held is missing (the paired screen, PIN and secret
+included) and that the schema version is never lower. Then it exports, wipes and restores the result, which must come
+back the same, without the paired screens, PINs and secrets an export leaves out.
 
 ## Memory on a Raspberry Pi (D25)
 

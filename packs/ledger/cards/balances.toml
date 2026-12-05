@@ -1,0 +1,14 @@
+# Everyone's balances, as on a fridge: each person's total in each unit, and what waits for an
+# adult's approval. From the household's ledger (D16). settings: title (optional).
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ settings.title | default \"Balances\" }}" },
+  { type = "badge", tone = "accent", when = "has(ledger.pending) && ledger.pending > 0", text = "{{ ledger.pending }} waiting for an adult" },
+  { type = "list", each = "ledger.balances", plain = true, empty = "No coins yet.", item = { type = "stack", direction = "row", children = [
+    { type = "text", style = "title", text = "{{ item.name }}" },
+    { type = "text", style = "display", text = "{{ item.balance }}" },
+    { type = "text", style = "caption", text = "{{ item.unit_name }}" },
+    { type = "badge", when = "item.pending > 0", text = "+{{ item.pending }} waiting" },
+  ] } },
+]

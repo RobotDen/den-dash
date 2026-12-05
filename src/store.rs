@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 pub mod household;
+pub mod ledger;
 pub use household::ReplacePlan;
 
 /// The schema version this build writes: the number of migrations in [`MIGRATIONS`].
@@ -250,10 +251,43 @@ ALTER TABLE displays ADD COLUMN rules TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE bindings ADD COLUMN audience TEXT;
 "#;
 
-/// Version 7: tokens for service actors (D17, D18): agents and robots reaching the MCP server.
+/// Version 7: the ledger (D16). Postings are append-only, like the event log: a correction is
+/// another posting. `ledger_matched` remembers which rule has proposed for which event, so each
+/// proposes once; the cursor over the event log is `meta.ledger_cursor`.
+const SCHEMA_V7: &str = r#"
+CREATE TABLE ledger_entries (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    person      TEXT NOT NULL,
+    unit        TEXT NOT NULL,
+    amount      INTEGER NOT NULL CHECK (amount != 0),
+    memo        TEXT NOT NULL DEFAULT '',
+    rule        TEXT,
+    event       INTEGER,
+    proposal    TEXT,
+    approved_by TEXT NOT NULL
+);
+CREATE INDEX ledger_entries_person ON ledger_entries (person, unit);
+CREATE TRIGGER ledger_entries_append_only_update BEFORE UPDATE ON ledger_entries
+    BEGIN SELECT RAISE(ABORT, 'ledger postings are append-only'); END;
+CREATE TRIGGER ledger_entries_append_only_delete BEFORE DELETE ON ledger_entries
+    BEGIN SELECT RAISE(ABORT, 'ledger postings are append-only'); END;
+CREATE TABLE ledger_matched (
+    rule  TEXT NOT NULL,
+    event INTEGER NOT NULL,
+    at    INTEGER NOT NULL,
+    PRIMARY KEY (rule, event)
+);
+-- Rules see only what happens from now on: an install upgraded to this version, or a pack added
+-- later, never sweeps the history already in the log.
+INSERT OR REPLACE INTO meta (key, value)
+    SELECT 'ledger_cursor', CAST(COALESCE(MAX(seq), 0) AS TEXT) FROM events;
+"#;
+
+/// Version 8: tokens for service actors (D17, D18): agents and robots reaching the MCP server.
 /// Each token belongs to a service actor (a person with role `service`) and, when it acts for
 /// someone, to that person too. Stored by the hash of the token; `revoked_at` set ends it.
-const SCHEMA_V7: &str = r#"
+const SCHEMA_V8: &str = r#"
 CREATE TABLE agent_tokens (
     id         TEXT PRIMARY KEY,
     token_hash TEXT NOT NULL UNIQUE,
@@ -265,8 +299,8 @@ CREATE TABLE agent_tokens (
 );
 "#;
 
-const MIGRATIONS: [&str; 7] = [
-    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7,
+const MIGRATIONS: [&str; 8] = [
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -2079,7 +2113,7 @@ mod tests {
         // The kitchen panel: day board, night, and the family scene of first-party cards.
         assert_eq!(
             displays.iter().map(|d| d.scenes.len()).collect::<Vec<_>>(),
-            [3, 2]
+            [4, 2]
         );
 
         let panel = s.display("kitchen-panel").unwrap().unwrap();

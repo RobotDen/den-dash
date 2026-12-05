@@ -112,6 +112,15 @@ cards = [
   { id = "photo", kind = "photo", x = 8, y = 6, w = 4, h = 2 },
 ]
 
+[[displays.scenes]]
+id = "chores"
+name = "Chores"
+grid = { columns = 12, rows = 6 }
+cards = [
+  { id = "chores", kind = "tasks", x = 0, y = 0, w = 7, h = 6, settings = { list = "chores", title = "Chores" } },
+  { id = "coins", kind = "ledger/balances", x = 7, y = 0, w = 5, h = 6, settings = { title = "Coins" } },
+]
+
 # Scene rules are data (D34): in the evening the panel dims to the big clock, and goes back to the
 # day board when the rule stops holding in the morning.
 [[displays.rules]]

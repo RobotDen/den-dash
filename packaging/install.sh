@@ -253,8 +253,16 @@ EOF
 as_root chmod 0755 "$ADMIN"
 
 as_root systemctl daemon-reload
-as_root systemctl enable --now den-dash.service >/dev/null
-say "service den-dash is running, listening on $LISTEN"
+as_root systemctl enable den-dash.service >/dev/null
+# An upgrade or a new --listen over a running service: restart it, so it runs the new binary and
+# unit (enable --now leaves a running service as it is).
+if as_root systemctl is-active --quiet den-dash.service; then
+  as_root systemctl restart den-dash.service
+  say "service den-dash restarted on the new version, listening on $LISTEN"
+else
+  as_root systemctl start den-dash.service
+  say "service den-dash is running, listening on $LISTEN"
+fi
 say "first-run setup code:  sudo $ADMIN setup-code   (open /setup and enter it)"
 say "admin code later:      sudo $ADMIN code         (open /admin and enter it)"
 case "$LISTEN" in

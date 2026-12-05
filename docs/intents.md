@@ -14,6 +14,11 @@ is written to the event log with the actor. Agents and robots reach the same int
   `intents.set_sensitivity`, `plugins.install`, `people.change`, `tokens.issue` and `tokens.revoke`. They are
   listed and flagged, but made only on the settings pages: a request for one through `POST /api/v0/intents` is
   refused, not proposed, and the MCP server doesn't offer them.
+- The ledger's `ledger.post` (person, unit, amount, memo) is carried out by the core itself, through this same path
+  ([ledger](ledger.md)). Agents can propose it through the [MCP server](mcp.md); it is sensitive, so an adult decides.
+- Every intent that is carried out or fails is logged with its id and number parameters (ids cut to 100 characters),
+  so ledger rules can tell which chore was done. Free text (an item's text, a timer's name, a memo) is not logged:
+  the log is append-only and travels in exports.
 
 `GET /api/v0/intents` lists them with their parameters and whether each is sensitive now.
 
@@ -21,7 +26,8 @@ is written to the event log with the actor. Agents and robots reach the same int
 
 These are sensitive by default:
 - deletions (`tasks.remove_item`);
-- people, roles, grants, plugins and settings (every core intent).
+- people, roles, grants, plugins and settings (every core intent);
+- ledger postings and approvals (`ledger.post`).
 
 Locks, doors, garage, alarm, cameras, money and messages to anyone outside the house will be sensitive by default
 when their capabilities arrive. Lights, scenes, media, timers and lists are everyday.

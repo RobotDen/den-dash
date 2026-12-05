@@ -1,0 +1,334 @@
+//! The ledger engine (D16): accounts per person, units from packs, and rule tables that propose
+//! postings when logged events match. A posting lands only when an adult approves it (D44).
+//!
+//! - **Accounts** are a person and a unit: a balance is the sum of that person's postings in it.
+//! - **Units** come from packs (`[[ledger.units]]`): coins, points, minutes, dollars.
+//! - **Rules** come from packs (`[[ledger.rules]]`, see [`crate::pack::ledger`]). [`scan`] reads
+//!   the event log past its cursor and, for each rule whose `when` holds, proposes the intent
+//!   `ledger.post`, once per rule and event. Proposals made this way wait a week, not the 15
+//!   minutes an agent's do, since chores are approved at the end of the day or the week.
+//! - **Approval** is the same as for any sensitive intent: an adult confirms or declines the
+//!   proposal on the settings pages (and, with the agent surface, on a display or their own
+//!   device). Confirmed, [`execute`] records the posting, naming the adult who approved it.
+//! - **Postings** are append-only; a correction is another posting (`ledger.post` with a negative
+//!   amount, also sensitive).
+//! - **Ledger only** at 1.0: nothing here moves money.
+//!
+//! Rules with real logic (interest, tiered payouts) are components: a [`RuleSource`] that turns
+//! an event into postings. The table rules here are one such source.
+
+use crate::capability::Data;
+use crate::expr::{Deadline, Vars};
+use crate::pack::Registry;
+use crate::store::ledger::{Event, NewPosting};
+use crate::store::{Store, StoreError};
+use serde_json::{Value, json};
+
+/// How long a posting a rule proposed waits for an adult.
+pub const PROPOSAL_TTL_SECS: i64 = 7 * 24 * 60 * 60;
+/// How many events one scan reads.
+const BATCH: u32 = 200;
+/// How long one rule's expressions may take on one event.
+const RULE_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
+/// The longest memo, in characters.
+pub const MAX_MEMO: usize = 200;
+/// The intent that records a posting.
+pub const POST: &str = "ledger.post";
+
+/// A proposed posting, before an adult has seen it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposed {
+    pub rule: String,
+    pub person: String,
+    pub unit: String,
+    pub amount: i64,
+    pub memo: String,
+}
+
+/// Something that turns a logged event into proposed postings: the packs' rule tables, or a
+/// component with real logic.
+pub trait RuleSource {
+    /// What this event should post, given the event and what it touched (`task`, for a task
+    /// intent).
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed>;
+}
+
+/// The packs' rule tables.
+pub struct Tables<'a>(pub &'a Registry);
+
+impl RuleSource for Tables<'_> {
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed> {
+        let mut vars = Vars::from_object(&json!({}));
+        vars.set("event", event);
+        vars.set("task", task);
+        let text = |v: cel::Value| match v {
+            cel::Value::String(s) => Some(s.to_string()),
+            _ => None,
+        };
+        let mut out = Vec::new();
+        for (id, unit, r) in self.0.ledger_rules() {
+            let deadline = Deadline::after(RULE_BUDGET);
+            if !r.when.matches(&vars, deadline).unwrap_or(false) {
+                continue;
+            }
+            let Some(person) = r.person.eval(&vars, deadline).ok().and_then(text) else {
+                tracing::info!("ledger rule {id}: its person isn't a person's id; skipped");
+                continue;
+            };
+            let memo = r
+                .memo
+                .eval(&vars, deadline)
+                .ok()
+                .and_then(text)
+                .unwrap_or_default()
+                .chars()
+                .take(MAX_MEMO)
+                .collect();
+            out.push(Proposed {
+                rule: id,
+                person,
+                unit,
+                amount: r.entry.amount,
+                memo,
+            });
+        }
+        out
+    }
+}
+
+/// An event as rules see it: `seq`, `at`, `actor`, `action`, `subject`, `detail`.
+fn event_json(e: &Event) -> Value {
+    serde_json::to_value(e).unwrap_or(Value::Null)
+}
+
+/// For a task intent, the task it named, as the binding's data has it now: `{id, text, done,
+/// due, assignee, list}`. Null otherwise.
+fn task_of(
+    store: &Store,
+    reg: &Registry,
+    ints: &crate::integration_host::Integrations,
+    e: &Event,
+) -> Value {
+    if !e.subject.starts_with("tasks.") {
+        return Value::Null;
+    }
+    let d = &e.detail;
+    let (Some(binding), Some(list), Some(item)) = (
+        d["binding"].as_str(),
+        d["params"]["list"].as_str(),
+        d["params"]["item"].as_str(),
+    ) else {
+        return Value::Null;
+    };
+    let Ok(Some(b)) = store.binding(binding) else {
+        return Value::Null;
+    };
+    let data = match crate::capability::provider::read(reg, &b) {
+        Ok(d) => Some(d),
+        Err(_) => ints.read(&b).and_then(|r| r.data),
+    };
+    let Some(Data::Tasks(t)) = data else {
+        return Value::Null;
+    };
+    t.lists
+        .iter()
+        .filter(|l| l.id == list)
+        .flat_map(|l| l.items.iter().map(move |i| (l, i)))
+        .find(|(_, i)| i.id == item)
+        .map(|(l, i)| {
+            let mut v = serde_json::to_value(i).unwrap_or(Value::Null);
+            v["list"] = json!(l.id);
+            v
+        })
+        .unwrap_or(Value::Null)
+}
+
+/// Read the events past the ledger's cursor and propose what the rules say, each rule once per
+/// event. Returns how many postings were proposed.
+pub fn scan(
+    store: &Store,
+    reg: &Registry,
+    ints: &crate::integration_host::Integrations,
+) -> Result<usize, StoreError> {
+    scan_with(store, reg, ints, &Tables(reg))
+}
+
+/// [`scan`] with any rule source.
+pub fn scan_with(
+    store: &Store,
+    reg: &Registry,
+    ints: &crate::integration_host::Integrations,
+    rules: &dyn RuleSource,
+) -> Result<usize, StoreError> {
+    let events = store.ledger_events(BATCH)?;
+    let Some(last) = events.last().map(|e| e.seq) else {
+        return Ok(0);
+    };
+    let units: Vec<String> = reg.ledger_units().into_iter().map(|(u, _)| u).collect();
+    let mut proposed = 0;
+    for e in &events {
+        // The ledger's own doings (and proposals of postings) never match: a rule can't feed
+        // itself.
+        if e.action.starts_with("ledger.") || e.subject.starts_with("ledger.") {
+            continue;
+        }
+        let task = task_of(store, reg, ints, e);
+        for p in rules.postings(&event_json(e), &task) {
+            if !units.contains(&p.unit) || store.person(&p.person)?.is_none() {
+                tracing::info!(
+                    "ledger rule {}: no person {:?} or unit {:?}; skipped",
+                    p.rule,
+                    p.person,
+                    p.unit
+                );
+                continue;
+            }
+            let mut params = serde_json::Map::new();
+            params.insert("person".into(), json!(p.person));
+            params.insert("unit".into(), json!(p.unit));
+            params.insert("amount".into(), json!(p.amount));
+            params.insert("memo".into(), json!(p.memo));
+            params.insert("rule".into(), json!(p.rule));
+            params.insert("event".into(), json!(e.seq));
+            let id = crate::settings::new_token()[..32].to_string();
+            if store.propose_posting(
+                &p.rule,
+                e.seq,
+                &id,
+                POST,
+                &params,
+                &format!("ledger:{}", p.rule),
+                PROPOSAL_TTL_SECS,
+            )? {
+                proposed += 1;
+            }
+        }
+    }
+    store.set_ledger_cursor(last)?;
+    Ok(proposed)
+}
+
+/// Carry out a ledger intent once it may run (an adult approved it, or it isn't sensitive here).
+/// `who` is the actor it runs as, as the event log names them.
+pub fn execute(
+    store: &Store,
+    reg: &Registry,
+    intent: &str,
+    params: &serde_json::Map<String, Value>,
+    proposal: Option<&str>,
+    who: &str,
+) -> Result<Value, String> {
+    if intent != POST {
+        return Err(format!("{intent} is not a ledger intent"));
+    }
+    let s = |k: &str| params.get(k).and_then(Value::as_str);
+    let person = s("person").ok_or("ledger.post needs person")?;
+    let unit = s("unit").ok_or("ledger.post needs unit")?;
+    let amount = params
+        .get("amount")
+        .and_then(Value::as_i64)
+        .filter(|a| *a != 0 && a.abs() <= crate::pack::ledger::MAX_AMOUNT)
+        .ok_or("ledger.post needs a whole, non-zero amount")?;
+    let memo: String = s("memo").unwrap_or("").chars().take(MAX_MEMO).collect();
+    if !reg.ledger_units().iter().any(|(u, _)| u == unit) {
+        return Err(format!("no ledger unit {unit}"));
+    }
+    if store.person(person).map_err(|e| e.to_string())?.is_none() {
+        return Err(format!("no person {person}"));
+    }
+    let seq = store
+        .post(
+            &NewPosting {
+                person,
+                unit,
+                amount,
+                memo: &memo,
+                rule: s("rule"),
+                event: params.get("event").and_then(Value::as_i64),
+                proposal,
+            },
+            who,
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "posting": seq }))
+}
+
+/// The ledger as a card or a report sees it: units, each person's balances, what waits for
+/// approval, and the latest postings, with people's names.
+pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, StoreError> {
+    let names: std::collections::HashMap<String, String> = store
+        .people()?
+        .into_iter()
+        .map(|p| (p.id, p.name))
+        .collect();
+    let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_string());
+    let units: Vec<(String, String)> = reg.ledger_units();
+    let unit_name = |u: &str| {
+        units
+            .iter()
+            .find(|(id, _)| id == u)
+            .map(|(_, n)| n.clone())
+            .unwrap_or_else(|| u.to_string())
+    };
+    // What waits: rule and agent proposals of postings, by person and unit.
+    let mut pending: std::collections::BTreeMap<(String, String), i64> = Default::default();
+    for p in store.waiting_proposals()? {
+        if p.intent != POST {
+            continue;
+        }
+        if let (Some(person), Some(unit), Some(amount)) = (
+            p.params.get("person").and_then(Value::as_str),
+            p.params.get("unit").and_then(Value::as_str),
+            p.params.get("amount").and_then(Value::as_i64),
+        ) {
+            *pending
+                .entry((person.to_string(), unit.to_string()))
+                .or_default() += amount;
+        }
+    }
+    let mut accounts: std::collections::BTreeMap<(String, String), (i64, i64)> = Default::default();
+    for b in store.balances()? {
+        accounts.entry((b.person, b.unit)).or_default().0 = b.balance;
+    }
+    for (k, v) in &pending {
+        accounts.entry(k.clone()).or_default().1 = *v;
+    }
+    // People in the household's order, then anyone else with an account.
+    let order: Vec<String> = store.people()?.into_iter().map(|p| p.id).collect();
+    let mut rows: Vec<_> = accounts.into_iter().collect();
+    rows.sort_by_key(|((person, unit), _)| {
+        (
+            order.iter().position(|p| p == person).unwrap_or(usize::MAX),
+            unit.clone(),
+        )
+    });
+    let balances: Vec<Value> = rows
+        .into_iter()
+        .map(|((person, unit), (balance, pending))| {
+            json!({
+                "person": person, "name": name(&person),
+                "unit": unit, "unit_name": unit_name(&unit),
+                "balance": balance, "pending": pending,
+            })
+        })
+        .collect();
+    let recent: Vec<Value> = store
+        .postings(recent)?
+        .into_iter()
+        .map(|posting| {
+            let crate::store::ledger::Posting { at: when, .. } = &posting;
+            let when = when.clone();
+            json!({
+                "at": when, "person": posting.person, "name": name(&posting.person),
+                "unit": posting.unit, "unit_name": unit_name(&posting.unit),
+                "amount": posting.amount, "memo": posting.memo,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "units": units.iter().map(|(id, n)| json!({ "id": id, "name": n })).collect::<Vec<_>>(),
+        "balances": balances,
+        "pending": pending.values().filter(|v| **v != 0).count(),
+        "recent": recent,
+    }))
+}

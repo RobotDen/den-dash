@@ -576,3 +576,37 @@ async fn an_agent_acts_only_on_bindings_it_may_see() {
         && s == "lights.turn_off"
         && a.starts_with("person:house-helper")));
 }
+
+#[tokio::test]
+async fn an_agent_may_propose_a_ledger_posting_and_never_make_one() {
+    let (app, st, _) = app();
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["ledger.*".to_string()], "test")
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=x").await;
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let tool = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "ledger_post")
+        .cloned()
+        .expect("ledger.post is offered");
+    assert_eq!(tool["_meta"]["den-dash/sensitive"], true);
+    assert!(tool["inputSchema"]["properties"].get("binding").is_none());
+    assert_eq!(
+        tool["inputSchema"]["properties"]["amount"]["type"],
+        "integer"
+    );
+    let held = call(
+        &app,
+        &token,
+        "ledger_post",
+        json!({ "person": "juniper", "unit": "ledger/coins", "amount": 5, "memo": "Tidied up" }),
+    )
+    .await;
+    assert_eq!(held["structuredContent"]["status"], "proposed", "{held}");
+    assert!(st.store.balances().unwrap().is_empty(), "nothing posted");
+}

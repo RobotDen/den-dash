@@ -21,7 +21,7 @@ format is a draft that the first milestone's core reads directly, and it will ch
 | `[[displays]]` | `id`, `name`, `place`, `purpose`, `home_scene`, `safe_mode`; `profile` (`width`, `height`, `orientation`, `input`: `touch`, `remote`, `none` or `e-paper`); `audience` (`see` and `act`, lists of roles); `scenes` |
 | `[[displays.scenes]]` | `id`, `name`, `grid` (`columns`, `rows`), `cards` |
 | `[[displays.rules]]` | optional scene rules (D34): `when` (a CEL expression over `idle_seconds`, `scene`, `hour`, `minute`, `weekday`), `show` (one of the display's scenes), `back` (`touch`, the default, or `clear`); at most 16 |
-| card | `id`, `kind` (one of the first-party cards: `clock`, `date`, `list`, `status`, `agenda`, `weather`, `tasks`, `groceries`, `dinner`, `timers`, `now-playing`, `photo`), `x`, `y`, `w`, `h` in grid cells, `settings` |
+| card | `id`, `kind` (one of the first-party cards: `clock`, `date`, `list`, `status`, `agenda`, `weather`, `tasks`, `groceries`, `dinner`, `timers`, `now-playing`, `photo`, and the ledger pack's `ledger/balances`), `x`, `y`, `w`, `h` in grid cells, `settings` |
 | `[[lists]]` | `id`, `name`, `items` (`text`, and optionally the `person` or `machine` it concerns) |
 | `[[machines]]` | lab only: `id`, `hostname`, `address`, `role` |
 

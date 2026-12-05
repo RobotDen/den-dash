@@ -9,8 +9,8 @@ use std::collections::HashSet;
 
 pub const FORMAT_V0: &str = "den-dash/fixture@0";
 
-/// The card kinds format v0 knows: the first-party cards in `basic-cards`. Packs bring more in a
-/// later format.
+/// The card kinds format v0 knows: the first-party cards in `basic-cards`, and the ledger pack's
+/// balances (D16). Packs bring more in a later format.
 pub const CARD_KINDS: &[&str] = &[
     "clock",
     "list",
@@ -24,6 +24,8 @@ pub const CARD_KINDS: &[&str] = &[
     "timers",
     "now-playing",
     "photo",
+    // The ledger pack's balances card (D16).
+    "ledger/balances",
 ];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

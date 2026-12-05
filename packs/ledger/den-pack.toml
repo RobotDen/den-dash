@@ -1,0 +1,30 @@
+# A first-party ledger pack (D16): chores earn coins. A rule proposes a posting when a chore is
+# done, and it lands once an adult approves it. Ledger only: nothing here moves money.
+# It uses the same format and the same checks as anyone else's pack (see docs/ledger.md).
+format = "den-dash/pack@0"
+id = "ledger"
+name = "Chore coins"
+version = "0.1.0"
+description = "Chores earn coins: each chore ticked off proposes coins for whoever it was assigned to, for an adult to approve. With a balances card."
+license = "Apache-2.0"
+
+[[cards]]
+id = "balances"
+name = "Balances"
+data = "ledger"
+template = "cards/balances.toml"
+
+[[ledger.units]]
+id = "coins"
+name = "Coins"
+
+# A chore ticked off (tasks.complete_item, as a display's chores card does it) earns its assignee
+# 5 coins, once an adult approves.
+[[ledger.rules]]
+id = "chore-done"
+name = "A chore done"
+when = 'event.action == "intent.executed" && event.subject == "tasks.complete_item" && has(task.assignee)'
+person = "task.assignee"
+unit = "coins"
+amount = 5
+memo = '"Chore: " + task.text'

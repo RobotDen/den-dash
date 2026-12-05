@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
 import { afterAnswer, afterTouch, ruleQuery, type RuleAnswer, type Ruled } from "./rules";
 import type { DisplayInfo, Scene } from "./types";
+import { chimeKeys, chimesToPlay, playChime } from "./view";
 import "./style.css";
 
 // Boots on /d/{display}: reads the display and the scene in the address, draws them, and polls
@@ -38,6 +39,15 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   const [data, setData] = useState(initial);
   const [sceneId, setSceneId] = useState(initial.scene.scene);
   const [stale, setStale] = useState(false);
+  // The chime keys at the last refresh, whichever scene showed them: a chime plays when its key
+  // appears (a timer just finished). Moving to a scene that shows the same done timer is quiet. A
+  // scene without the timers card can't hear timers: templates carry it on every scene.
+  const chimes = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const keys = chimeKeys(data.scene.cards.map((c) => c.view));
+    if (chimesToPlay(chimes.current, keys).length > 0) playChime();
+    chimes.current = new Set(keys);
+  }, [data]);
 
   const refresh = useCallback(async () => {
     try {
