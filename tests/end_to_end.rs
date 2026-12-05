@@ -31,12 +31,15 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::Message;
 use tower::ServiceExt;
 
 const SETUP_CODE: &str = "0123456789abcdef";
 const HOST: &str = "den-dash.example";
+/// How long to wait for a service's first answer. The first poll of an integration waits for its
+/// component to be compiled, which takes seconds on a busy machine or a slow CI runner.
+const FIRST_ANSWER: Duration = Duration::from_secs(120);
 
 // --- fake services -------------------------------------------------------------------------------
 
@@ -730,7 +733,7 @@ fn board_expectations() -> Vec<(&'static str, Vec<String>)> {
     let year = time::OffsetDateTime::now_utc().year().to_string();
     vec![
         ("clock", vec![year]),
-        ("weather", vec!["11".into()]),
+        ("weather", vec!["Harbour Road".into()]),
         ("now-playing", vec!["Sunday Crossword Waltz".into()]),
         (
             "agenda",
@@ -763,11 +766,11 @@ async fn a_fresh_install_binds_four_services_and_a_paired_day_board_shows_them_a
     expected.sort();
     assert_eq!(ids, expected, "the board's cards");
 
-    // The services answer within a few polls (the first poll of a component waits for it to be
-    // compiled, which is slow on a busy machine); then every card shows its data.
+    // The services answer within a few polls (see FIRST_ANSWER); then every card shows its data.
+    let deadline = Instant::now() + FIRST_ANSWER;
     let mut scene = first;
     let mut missing = vec![];
-    for _ in 0..1200 {
+    while Instant::now() < deadline {
         missing = want
             .iter()
             .flat_map(|(card, words)| {
@@ -867,8 +870,9 @@ async fn one_install_runs_a_day_board_and_a_read_only_command_center() {
     house.unlock(&center, "1357").await;
 
     // The day board acts: pausing the timer reaches Home Assistant.
+    let deadline = Instant::now() + FIRST_ANSWER;
     let mut paused = None;
-    for _ in 0..300 {
+    while Instant::now() < deadline {
         let r = house
             .act(&board, "timers.pause", json!({ "timer": "timer.soup" }))
             .await;
@@ -890,7 +894,8 @@ async fn one_install_runs_a_day_board_and_a_read_only_command_center() {
                 && c["target"]["entity_id"] == "timer.soup"
         })
     };
-    for _ in 0..200 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
         if reached(&house.ha_calls.lock().unwrap()) {
             break;
         }
@@ -935,7 +940,8 @@ async fn one_install_runs_a_day_board_and_a_read_only_command_center() {
         proposals_before,
         "the command center proposed nothing"
     );
-    let events = house.state.store.recent_events(500).unwrap();
+    // Every event in the log, not a window of the latest.
+    let events = house.state.store.recent_events(u32::MAX).unwrap();
     let from_center = |action: &str| {
         events
             .iter()
@@ -944,6 +950,8 @@ async fn one_install_runs_a_day_board_and_a_read_only_command_center() {
     };
     assert_eq!(from_center("intent.denied"), intents.len());
     assert_eq!(from_center("intent.executed"), 0);
+    // A provider call that failed would log intent.failed; only Home Assistant records its calls.
+    assert_eq!(from_center("intent.failed"), 0);
 
     // And the day board still works after all that.
     let r = house
