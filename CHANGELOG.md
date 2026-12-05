@@ -10,8 +10,8 @@ checks all three.
 ## [0.1.0-beta.3] - 2026-12-05
 
 The kitchen day board made for a 1920x860 wall panel, the agent surface (an MCP server and tokens for agents and
-robots), the ledger, step-by-step walkthroughs for connecting services, and an installer that restarts the service
-when it upgrades it.
+robots), the ledger, step-by-step walkthroughs for connecting services, an installer that restarts the service when
+it upgrades it, and household changes that clean up after a removed person (their agent tokens are revoked).
 
 **Upgrading from 0.1.0-beta.2.** Take an export first: `sudo den-dash-admin export FILE` on the one-line install,
 `den-dash export` elsewhere ([operations](docs/operations.md)).
