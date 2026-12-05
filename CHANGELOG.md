@@ -7,6 +7,14 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- Two end-to-end tests (tests/end_to_end.rs), driven only through the setup page, the settings pages and a paired
+  screen. In one, a fresh install binds Home Assistant, an iCal feed, Immich and Music Assistant against fake servers,
+  starts a display from the day board template and pairs a screen by its code, and every card on the board shows its
+  data. In the other, one install runs a day board and a lab command center: the day board pauses a timer in Home
+  Assistant, and the command center, even unlocked, has every intent refused, with nothing run or proposed.
+
 ### Changed
 
 - docs/m0-proofs.md: running on a Raspberry Pi (1c) is proved, by the first one-command install on a Raspberry Pi 5
