@@ -399,7 +399,7 @@ async fn setup_submit(
             st.clear_setup_code();
             // A sample install starts with its capabilities bound to the sample data.
             if form.start != "empty" {
-                crate::settings::bind_samples(&st.store, "setup")?;
+                crate::settings::bind_samples_for(&st.store, "setup", &form.start)?;
             }
             tracing::info!("first-run setup complete (start: {})", form.start);
             Ok(Redirect::to("/").into_response())

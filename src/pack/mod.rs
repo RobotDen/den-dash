@@ -436,6 +436,22 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
     ),
     builtin_pack!("immich", ["den-pack.toml"]),
     builtin_pack!("ledger", ["den-pack.toml", "cards/balances.toml"]),
+    builtin_pack!(
+        "lab",
+        [
+            "den-pack.toml",
+            "cards/kubernetes.toml",
+            "cards/proxmox.toml",
+            "cards/gpus.toml",
+            "cards/jobs.toml",
+            "cards/alerts.toml",
+            "cards/sensors.toml",
+            "cards/cameras.toml",
+            "cards/runbook.toml",
+            "cards/experiment-log.toml",
+            "displays/command-center.toml"
+        ]
+    ),
     builtin_pack!("json-feed", ["den-pack.toml"]),
     builtin_pack!("music-assistant", ["den-pack.toml"]),
     builtin_pack!("mqtt-status", ["den-pack.toml"]),

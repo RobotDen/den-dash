@@ -1,0 +1,15 @@
+# Camera tiles (D20): the latest snapshot of each camera, from a photos binding's album (the
+# default binding, or settings.binding). Snapshots only ever come through the portal's /media route.
+# Read-only. settings: album (default "cameras"), max_items.
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ settings.title | default \"Cameras\" }}" },
+  { type = "text", style = "caption", when = "!source.connected", text = "No cameras are connected." },
+  { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
+  { type = "list", when = "source.connected", each = "photos.photos", plain = true, limit = "settings.max_items", empty = "No cameras.", item = { type = "stack", when = "has(item.album) && item.album == (has(settings.album) ? settings.album : \"cameras\")", children = [
+    { type = "image", when = "has(item.url)", src = "{{ item.url }}", alt = "{{ item.caption | default \"A camera\" }}" },
+    { type = "text", style = "caption", text = "{{ item.caption | default item.id }}" },
+    { type = "badge", when = "!has(item.url)", text = "no picture yet" },
+  ] } },
+]

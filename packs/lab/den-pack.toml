@@ -1,0 +1,71 @@
+# The lab pack (D20): a first-party set of read-only cards for a lab's command center (D36), and the
+# command center template itself. Every card reads a capability any provider can serve (status lists,
+# sensors, tasks lists, photos), so the pack is a plugin like any other: a cluster, a Proxmox host or a
+# camera system is one more provider, and a new view of the lab (a fleet display, D41) is one more card.
+# It uses the same format and the same checks as anyone else's pack (see docs/packs.md).
+format = "den-dash/pack@0"
+id = "lab"
+name = "Lab"
+version = "0.1.0"
+description = "A lab's command center: Kubernetes and Proxmox state, GPUs, the job queue, sensor panels, camera tiles, an alert feed, runbooks and an experiment log. Read-only."
+license = "Apache-2.0"
+
+[[cards]]
+id = "kubernetes"
+name = "Kubernetes"
+data = "status"
+template = "cards/kubernetes.toml"
+
+[[cards]]
+id = "proxmox"
+name = "Proxmox"
+data = "status"
+template = "cards/proxmox.toml"
+
+[[cards]]
+id = "gpus"
+name = "GPUs"
+data = "status"
+template = "cards/gpus.toml"
+
+[[cards]]
+id = "jobs"
+name = "Job queue"
+data = "status"
+template = "cards/jobs.toml"
+
+[[cards]]
+id = "alerts"
+name = "Alerts"
+data = "status"
+template = "cards/alerts.toml"
+
+[[cards]]
+id = "sensors"
+name = "Sensors"
+data = "sensors"
+template = "cards/sensors.toml"
+
+[[cards]]
+id = "cameras"
+name = "Cameras"
+data = "photos"
+template = "cards/cameras.toml"
+
+[[cards]]
+id = "runbook"
+name = "Runbook"
+data = "tasks"
+template = "cards/runbook.toml"
+
+[[cards]]
+id = "experiment-log"
+name = "Experiment log"
+data = "tasks"
+template = "cards/experiment-log.toml"
+
+[[displays]]
+id = "command-center"
+name = "Command center"
+description = "A lab's wall screen at 1920x1080: the cluster, Proxmox, the GPUs, the job queue, sensors, cameras and alerts; an incident scene with the alerts, the runbook and the experiment log."
+template = "displays/command-center.toml"
