@@ -126,6 +126,13 @@ pub(crate) async fn media(
     if !crate::display_web::request_may_see(&st, &headers, &b)? {
         return not_found();
     }
+    // The sample household's invented pictures are part of the binary (samples.rs).
+    if let Some(bytes) = crate::samples::sample_picture(&b.provider, &id) {
+        return Ok(picture(art::Art {
+            mime: "image/png",
+            bytes: hyper::body::Bytes::from_static(bytes),
+        }));
+    }
     let reg = st.registry()?;
     let Some(entry) = reg.integration(&b.provider).map(|i| i.entry.clone()) else {
         return not_found();

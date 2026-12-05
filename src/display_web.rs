@@ -692,6 +692,9 @@ struct NewDisplayForm {
     /// The calendar a countdown card counts down to (empty: choose later).
     #[serde(default)]
     countdown_calendar: String,
+    /// The album the photo cards and the picture show show (empty: every album).
+    #[serde(default)]
+    photo_album: String,
     /// The clocks' hour cycle, "24h" or "12h" (empty: as the template has it).
     #[serde(default)]
     hour_cycle: String,
@@ -786,6 +789,22 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
         &calendars,
         &["countdown"],
     ));
+    // The picture show's album: none chosen to start with (every album), as before.
+    out.push_str(
+        &pick(
+            "Picture album",
+            "photo_album",
+            &choices(
+                st,
+                reg,
+                crate::capability::Capability::Photos,
+                "photos",
+                "albums",
+            )?,
+            &[],
+        )
+        .replace(">Choose later<", ">Every album<"),
+    );
     out.push_str(&pick(
         "Groceries list",
         "groceries_list",
@@ -819,6 +838,7 @@ fn apply_choices(
     groceries: &str,
     countdown: &str,
     hour_cycle: &str,
+    album: &str,
 ) {
     let ok = |s: &str| !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control);
     // The dinner calendar shows once: on the dinner card, not on any of the display's calendar
@@ -857,6 +877,9 @@ fn apply_choices(
                 }
                 "countdown" if ok(countdown) && !s.contains_key("calendar") => {
                     s.insert("calendar".into(), countdown.into());
+                }
+                "photo" if ok(album) && !s.contains_key("album") => {
+                    s.insert("album".into(), album.into());
                 }
                 // The household's own way of telling the time, whatever the template has.
                 "clock" if matches!(hour_cycle, "24h" | "12h") => {
@@ -924,6 +947,7 @@ async fn new_display(
         form.groceries_list.trim(),
         form.countdown_calendar.trim(),
         form.hour_cycle.trim(),
+        form.photo_album.trim(),
     );
     match st.store.create_display(&display, "admin") {
         Ok(()) => {}

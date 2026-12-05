@@ -1511,3 +1511,86 @@ async fn the_day_board_counts_down_to_the_events_in_its_countdown_calendar() {
     // The sample's dates move with today (`dates_from`), so its countdowns stay this far ahead;
     // today's and tomorrow's are worked out by `today::annotate` (see its tests).
 }
+
+/// The first picture a scene's cards show, as a paired screen gets it.
+async fn first_picture(app: &Router, display: &str, scene: &str, device: &str) -> Option<String> {
+    let r = get(
+        app,
+        &format!("/api/v0/displays/{display}/scenes/{scene}"),
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let start = r.body.find("\"src\":\"/media/")? + 7;
+    let end = start + r.body[start..].find('"')?;
+    Some(r.body[start..end].to_string())
+}
+
+#[tokio::test]
+async fn the_sample_household_has_pictures_and_a_display_can_show_one_album() {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    // The sample's photos have invented pictures, served at /media as any photo source's are.
+    let src = first_picture(&app, "kitchen-panel", "pictures", &device)
+        .await
+        .expect("the picture show shows a picture");
+    let res = send(
+        &app,
+        Request::get(&src)
+            .header(header::COOKIE, format!("dd_display={device}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{src}");
+    assert_eq!(res.headers.get(header::CONTENT_TYPE).unwrap(), "image/png");
+    // Only to this display's screens and the admin, and only the sample's own photos.
+    let stranger = get(&app, &src, None).await;
+    assert_eq!(stranger.status, StatusCode::NOT_FOUND);
+    let binding = src.split('/').nth(2).unwrap();
+    let none = get(
+        &app,
+        &format!("/media/{binding}/p9"),
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+
+    // New display offers the albums; the one chosen is the photo cards' and the picture show's.
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body
+            .contains("<option value=\"\">Every album</option>"),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body.contains("<option value=\"coast\">Coast</option>"),
+        "{}",
+        page.body
+    );
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Hall&place=kitchen&template=day-board%2Fday-board&photo_album=coast",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let hall = st.store.display("hall").unwrap().unwrap();
+    for s in &hall.scenes {
+        for c in s.layout.cards.iter().filter(|c| c.kind == "photo") {
+            assert_eq!(c.settings["album"], "coast", "{}", s.id);
+        }
+    }
+    let hall_device = pair(&app, "hall").await;
+    let shown = first_picture(&app, "hall", "pictures", &hall_device).await;
+    assert!(
+        shown.as_deref().is_some_and(|s| s.ends_with("/p3")),
+        "{shown:?}"
+    );
+}

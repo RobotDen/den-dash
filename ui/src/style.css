@@ -281,6 +281,13 @@ html.dd-app .v-button:disabled {
   background: transparent;
 }
 
+/* A photo shows whole: where it doesn't fill its card (a portrait on a wide panel, a panorama), a plain
+ * dark backdrop, by day and at night. No blurred copy: a blur over a large picture is heavy for a
+ * small board's GPU. */
+html.dd-app .card-photo .v-image.v-contain {
+  background: #121212;
+}
+
 /* The chat card (D18): the latest turns at the bottom, the box below them. The conversation is the
  * one place a card scrolls, inside itself, so a long reply can be read; the board still doesn't. */
 html.dd-app .v-chat {
