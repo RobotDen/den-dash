@@ -9,6 +9,11 @@ checks all three.
 
 ### Added
 
+- docs/getting-started.md: one page from the install command to your own household on a wall panel (install, setup,
+  sign-in, your household and time zone, the four services, a day board, the kiosk, pairing, safe mode, upgrading,
+  help), each step with what you should now see. The README links it first.
+- A `docs` check on every pull request: every relative link in the README, CONTRIBUTING, the changelog and docs/
+  names a file that exists, and every `#anchor` a heading in it (`.github/scripts/check_links.py`).
 - Two end-to-end tests (tests/end_to_end.rs), driven only through the setup page, the settings pages and a paired
   screen. In one, a fresh install binds Home Assistant, an iCal feed, Immich and Music Assistant against fake servers,
   starts a display from the day board template and pairs a screen by its code, and every card on the board shows its
@@ -24,6 +29,7 @@ checks all three.
 - "Record your result" sections for the checks only a real panel can make: binding the four services
   (docs/integrations/README.md), and the night scene, the chime and the picture show (docs/displays.md).
 - docs/assistant.md: an install started from a sample, not any new install, binds the sample assistant.
+- The README no longer says that nothing can be changed after setup and that there are no releases yet.
 
 ### Security
 
