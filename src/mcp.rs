@@ -351,6 +351,24 @@ fn reader_roles(store: &Store, actor: &Actor) -> Result<Vec<crate::fixture::Role
     Ok(out)
 }
 
+/// Whether this actor may see a binding (D37): every reader role must be in its audience, or the
+/// capability's default audience. The same rule bounds what it may act on.
+fn may_see(
+    st: &AppState,
+    actor: &Actor,
+    b: &crate::capability::Binding,
+) -> Result<bool, StoreError> {
+    let audience = match st.store.binding_audience(&b.id)? {
+        Some(roles) => Some(roles),
+        None => crate::web::default_audience(b.capability),
+    };
+    let roles = reader_roles(&st.store, actor)?;
+    Ok(match audience {
+        None => true,
+        Some(allowed) => roles.iter().all(|r| allowed.contains(r)),
+    })
+}
+
 /// One capability's data for this actor, or why not.
 fn read_capability(
     st: &AppState,
@@ -369,14 +387,7 @@ fn read_capability(
             None => format!("nothing provides {} on this install", cap.id()),
         }));
     };
-    let audience = match st.store.binding_audience(&b.id)? {
-        Some(roles) => Some(roles),
-        None => crate::web::default_audience(cap),
-    };
-    let roles = reader_roles(&st.store, actor)?;
-    if let Some(allowed) = audience
-        && !roles.iter().all(|r| allowed.contains(r))
-    {
+    if !may_see(st, actor, &b)? {
         return Ok(Err(format!("{} is not shown to you", b.id)));
     }
     let data = crate::web::capability_data(
@@ -551,6 +562,30 @@ fn call_tool(
             )));
         }
     };
+    // An agent acts only on what it may see, as a display does (D37): the binding named, or the
+    // capability's default, checked before the request.
+    let target = match binding.as_deref() {
+        Some(id) => st.store.binding(id)?,
+        None => match i.capability {
+            Some(cap) => st.store.default_binding(cap)?,
+            None => None,
+        },
+    };
+    if let Some(b) = target
+        && !may_see(st, actor, &b)?
+    {
+        let reason = format!("{} is not shown to you", b.id);
+        st.store.log(
+            &actor.log_name(),
+            "intent.denied",
+            &i.name,
+            &json!({ "reason": reason }),
+        )?;
+        return Ok(Some(tool_result(
+            json!({ "status": "denied", "intent": i.name, "reason": reason }),
+            true,
+        )));
+    }
     let reg = st.registry()?;
     let outcome = intent::request(
         &st.store,
