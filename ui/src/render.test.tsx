@@ -577,11 +577,51 @@ describe("server watch", () => {
   it("reloads the page for a new version, and tells the board everything else", async () => {
     const reloads: number[] = [];
     const told: WatchEvent[] = [];
-    const to = { reload: () => reloads.push(1), tell: (n: WatchEvent) => told.push(n) };
-    const w = new ServerWatch(scripted([v1a, "down", { version: "0.2.0", start: "b" }]), (e) => act(e, to));
+    const kept: string[] = [];
+    const memo = { has: (v: string) => kept.includes(v), add: (v: string) => void kept.push(v) };
+    const to = { reload: () => reloads.push(1), tell: (n: WatchEvent) => told.push(n), memo };
+    const w = new ServerWatch(scripted([v1a, "down", { version: "0.2.0", start: "b" }]), (e, s) => act(e, s?.version, to));
     for (let k = 0; k < 3; k++) await w.tick();
     expect(reloads).toEqual([1]);
     expect(told).toEqual(["down"]);
+    expect(kept).toEqual(["0.2.0"]);
+  });
+
+  it("reloads at most once per version, so two versions at one address can't loop", async () => {
+    // Each page load is a new watch that first sees one version and then the other, as two servers
+    // of different versions behind one address would answer; the tab's memo outlives the reloads.
+    const kept: string[] = [];
+    const memo = { has: (v: string) => kept.includes(v), add: (v: string) => void kept.push(v) };
+    const reloads: string[] = [];
+    const told: WatchEvent[] = [];
+    for (let load = 0; load < 4; load++) {
+      const [a, b] = load % 2 === 0 ? ["0.1.0", "0.2.0"] : ["0.2.0", "0.1.0"];
+      const w = new ServerWatch(
+        scripted([{ version: a, start: "x" }, { version: b, start: "y" }]),
+        (e, s) => act(e, s?.version, { reload: () => reloads.push(s?.version ?? ""), tell: (n) => told.push(n), memo }),
+      );
+      await w.tick();
+      await w.tick();
+    }
+    // One reload for 0.2.0, one for 0.1.0, then never again: the board just reads everything.
+    expect(reloads).toEqual(["0.2.0", "0.1.0"]);
+    expect(told).toEqual(["restarted", "restarted"]);
+  });
+
+  it("tells an upgrade once, even when the page doesn't reload for it", async () => {
+    // The tab already reloaded for 0.2.0: the board is told "restarted" once, then nothing while
+    // 0.2.0 keeps answering, rather than a re-read every 15 s for good.
+    const kept = ["0.2.0"];
+    const memo = { has: (v: string) => kept.includes(v), add: (v: string) => void kept.push(v) };
+    const reloads: number[] = [];
+    const told: WatchEvent[] = [];
+    const w = new ServerWatch(
+      scripted([v1a, { version: "0.2.0", start: "b" }, { version: "0.2.0", start: "b" }, { version: "0.2.0", start: "b" }]),
+      (e, s) => act(e, s?.version, { reload: () => reloads.push(1), tell: (n) => told.push(n), memo }),
+    );
+    for (let k = 0; k < 4; k++) await w.tick();
+    expect(reloads).toEqual([]);
+    expect(told).toEqual(["restarted"]);
   });
 
   it("backs off to 30 seconds at most", () => {

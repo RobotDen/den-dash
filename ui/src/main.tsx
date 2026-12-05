@@ -246,10 +246,30 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Ask the server for as long as the page is open, and pass on what changed. */
 async function watch(): Promise<void> {
-  const w = new ServerWatch(probeServer, (news) =>
-    act(news, {
+  const key = "den-dash-reloaded-for";
+  const seen = (): string[] => {
+    try {
+      const v: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  const memo = {
+    has: (v: string) => seen().includes(v),
+    add: (v: string) => {
+      try {
+        sessionStorage.setItem(key, JSON.stringify([...seen(), v].slice(-8)));
+      } catch {
+        // No storage: the page may reload for this version again, no worse than before.
+      }
+    },
+  };
+  const w = new ServerWatch(probeServer, (news, seen) =>
+    act(news, seen?.version, {
       reload: () => location.reload(),
       tell: (n) => serverNews.dispatchEvent(new CustomEvent("server", { detail: n })),
+      memo,
     }),
   );
   for (;;) await sleep(await w.tick());
