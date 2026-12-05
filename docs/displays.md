@@ -24,6 +24,8 @@ is not available.
 person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
 
 **A timer that is done chimes** once, on the screen, with a short tone the page makes itself (there is no sound file).
+On a real panel this needs the kiosk to allow sound without a tap ([kiosk](kiosk.md#3-sound)); see
+[record your result](#record-your-result-on-a-real-panel) below.
 Every scene of the day board shows the timers (the picture show as a strip), since a screen only hears the timers of
 the scene it shows. Browsers only play sound after someone has touched the page, unless told otherwise: on a kiosk, start Chromium with
 `--autoplay-policy=no-user-gesture-required`, and give the device a speaker or HDMI audio. Without sound, the timer
@@ -124,3 +126,15 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 - Choosing a scene by hand clears the rule.
 - A rule that can't be evaluated never holds.
 - A display has at most 16 rules.
+
+## Record your result on a real panel
+
+CI draws the day board's scenes at 1920x860 in a headless browser. It can't hear the chime or wait for the evening,
+so check these on a real panel and record them here. Name the screen by model and size, never the house.
+
+| Date | Den Dash | Screen | Night scene from 21:00, back at 06:00 | Chime when a timer is done | Picture show when idle, back on a touch | Notes |
+|---|---|---|---|---|---|---|
+| | | | | | | |
+
+For the night scene, the household's time zone must be set (**Settings → Time zone**), or the machine's must be right.
+For the chime, start a short timer and leave the screen alone.

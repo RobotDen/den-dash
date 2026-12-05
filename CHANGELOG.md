@@ -7,6 +7,16 @@ checks all three.
 
 ## [Unreleased]
 
+### Changed
+
+- docs/m0-proofs.md: running on a Raspberry Pi (1c) is proved, by the first one-command install on a Raspberry Pi 5
+  on 2026-12-04, with what wasn't recorded that day and a table for the next runs.
+- docs/operations.md says how to fill a Pi memory row from `measure-memory.py`'s output, and records CI's Arm proxy
+  numbers. CI keeps them as an `idle-memory-arm64` artifact for 90 days, as well as in the job summary.
+- "Record your result" sections for the checks only a real panel can make: binding the four services
+  (docs/integrations/README.md), and the night scene, the chime and the picture show (docs/displays.md).
+- docs/assistant.md: an install started from a sample, not any new install, binds the sample assistant.
+
 ## [0.1.0-beta.4] - 2026-12-05
 
 The rest of milestone 2: an assistant on the displays (a chat card, with Hermes or any OpenAI-compatible chat server

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Idle memory of the server alone, as a proxy for the Raspberry Pi measurement (docs/operations.md).
 
-Usage: idle_memory.py BINARY [SETTLE_SECONDS]
+Usage: idle_memory.py BINARY [SETTLE_SECONDS] [JSON_OUT]
 
 Starts the binary on a fresh data directory with the sample household, asks for the day board's
 page once, as a kiosk would when it starts, then lets it sit idle and samples its resident memory
-(VmRSS) every 5 seconds. Prints the last and the highest sample, and adds them to the job summary
-when GITHUB_STEP_SUMMARY is set. Linux only (reads /proc).
+(VmRSS) every 5 seconds. Prints the last and the highest sample, adds them to the job summary
+when GITHUB_STEP_SUMMARY is set, and writes them to JSON_OUT when given (CI keeps it as an artifact).
+Linux only (reads /proc).
 
 This is not the Pi number: no browser runs, and a CI runner is not a Pi. It shows what the server
 itself holds, and whether a change moved it.
@@ -14,6 +15,7 @@ itself holds, and whether a change moved it.
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import socket
@@ -35,6 +37,7 @@ def rss_kib(pid: int) -> int:
 def main() -> None:
     binary = sys.argv[1]
     settle = int(sys.argv[2]) if len(sys.argv) > 2 else 120
+    json_out = sys.argv[3] if len(sys.argv) > 3 else None
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -83,6 +86,19 @@ def main() -> None:
         "A proxy, not the Pi number: no browser, not a Pi."
     )
     print(line)
+    if json_out:
+        result = {
+            "format": "den-dash/idle-memory-proxy@1",
+            "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "commit": os.environ.get("GITHUB_SHA"),
+            "machine": platform.machine(),
+            "settle_s": settle,
+            "memory": "RSS",
+            "last_mib": round(last / 1024, 1),
+            "highest_mib": round(high / 1024, 1),
+            "note": "A proxy, not the Pi number: no browser, not a Pi.",
+        }
+        Path(json_out).write_text(json.dumps(result, indent=2) + "\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as f:
