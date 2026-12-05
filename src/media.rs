@@ -170,6 +170,11 @@ pub(crate) async fn media(
     if let Some(a) = st.pictures.get(&key) {
         return Ok(picture(a));
     }
+    // A picture the service didn't give a moment ago isn't asked for again until its wait is over
+    // (the binding's photos leave it out meanwhile, so a card shows the next one).
+    if st.integrations.picture_missed(&b, &id) {
+        return Ok(not_fetched());
+    }
     let Ok(Ok(_turn)) = tokio::time::timeout(FETCH_WAIT, st.pictures.turns.acquire()).await else {
         return Ok((
             StatusCode::SERVICE_UNAVAILABLE,
@@ -197,19 +202,31 @@ pub(crate) async fn media(
         };
     match fetched {
         Ok(a) => {
+            st.integrations.note_picture_ok(&b, &id);
             st.pictures.put(key, &a);
             Ok(picture(a))
         }
         Err(e) => {
-            // The detail goes to the log only; it never names the address or the token.
-            tracing::warn!("binding {}: picture {id}: {}", b.id, short(&e));
-            Ok((
-                StatusCode::BAD_GATEWAY,
-                "the picture could not be fetched\n",
-            )
-                .into_response())
+            // Once per picture in the log, however often a display asks; the detail never names the
+            // address or the token.
+            if st.integrations.note_picture_miss(&b, &id) {
+                tracing::warn!(
+                    "binding {}: picture {id}: {}; showing the next one, and asking again later",
+                    b.id,
+                    short(&e)
+                );
+            }
+            Ok(not_fetched())
         }
     }
+}
+
+fn not_fetched() -> Response {
+    (
+        StatusCode::BAD_GATEWAY,
+        "the picture could not be fetched\n",
+    )
+        .into_response()
 }
 
 fn picture(a: art::Art) -> Response {

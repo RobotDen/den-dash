@@ -255,3 +255,40 @@ async fn a_display_page_boots_the_renderer_under_a_strict_policy() {
     let (_, _, theme) = get_full(&app, "/theme.css").await;
     assert!(theme.contains("--dd-"), "the theme's tokens");
 }
+
+/// A screen tells a restart and an upgrade apart by two headers on /readyz, the one route its watch
+/// asks: the version, and this process's start (random, the same on every ask until a restart). No
+/// other route says either (#75: strangers learn nothing they needn't).
+#[tokio::test]
+async fn readyz_says_its_version_and_since_when_it_runs_and_nothing_else_does() {
+    let app = app();
+    let mut starts = vec![];
+    for _ in 0..2 {
+        let res = app.clone().oneshot(request("/readyz")).await.unwrap();
+        let h = res.headers();
+        assert_eq!(
+            h.get("x-den-dash-version").unwrap().to_str().unwrap(),
+            env!("CARGO_PKG_VERSION")
+        );
+        starts.push(
+            h.get("x-den-dash-start")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_string(),
+        );
+    }
+    assert_eq!(starts[0], starts[1]);
+    assert_eq!(starts[0], web::start_id());
+    assert_eq!(starts[0].len(), 16);
+    assert!(
+        starts[0].bytes().all(|b| b.is_ascii_hexdigit()),
+        "{}",
+        starts[0]
+    );
+    for uri in ["/healthz", "/api/v0/displays", "/no-such-page", "/admin"] {
+        let res = app.clone().oneshot(request(uri)).await.unwrap();
+        assert!(res.headers().get("x-den-dash-version").is_none(), "{uri}");
+        assert!(res.headers().get("x-den-dash-start").is_none(), "{uri}");
+    }
+}

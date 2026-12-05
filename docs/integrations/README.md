@@ -40,10 +40,11 @@ names, people's names, album names or calendar titles.
 | 2026-12-05 | 0.1.0-beta.5 | iCal (provider not recorded) | the same | not recorded | **Settings** said *Working* |
 | 2026-12-05 | 0.1.0-beta.5 | Immich 3.4.2 | the same | none: the binding failed | Immich answered the memories request with HTTP 400 and the whole binding failed. Fixed in 0.1.0-beta.6 (#89): memories are asked for as Immich 3.2 and later expect, and can no longer fail the albums. |
 | 2026-12-05 | 0.1.0-beta.5 | Music Assistant 2.10.15 | the same | none: the binding failed | Music Assistant 2.7 and later need a token, which 0.1.0-beta.5 didn't send. Fixed in 0.1.0-beta.6 (#91): the binding has an **Access token** field. |
-| | 0.1.0-beta.6 | Home Assistant | | | |
-| | 0.1.0-beta.6 | iCal (which provider) | | | |
-| | 0.1.0-beta.6 | Immich | | | to confirm #89 on Immich 3.x |
-| | 0.1.0-beta.6 | Music Assistant | | | to confirm #91 with an access token |
+| 2026-12-05 | 0.1.0-beta.7 | Home Assistant (version not recorded) | the same Pi 5, updated with the one-line installer (it restarted the service), on the day board | calendar and weather (with iCal) | *Working*. Chores and timers stayed empty: no lists or timers yet. |
+| 2026-12-05 | 0.1.0-beta.7 | iCal (provider not recorded) | the same | calendar | *Working* |
+| 2026-12-05 | 0.1.0-beta.7 | Immich 3.4.2 | the same | photo card: a real photo | Fixed in the field (#89, #99): no memories error after the restart, where 0.1.0-beta.5 logged HTTP 400 within a second and every 15 minutes. But the screen kept showing the old error on its picture show until its browser was restarted (it hadn't recovered after about 80 seconds); a fix is in progress. |
+| 2026-12-05 | 0.1.0-beta.7 | Music Assistant 2.10.15 | the same | not yet: no token entered | **Settings** says it needs a token, as designed (#91). Playback data is unverified until a token is entered. |
+| | | Music Assistant | | | to confirm #91 with an access token |
 
 "Bound on" is the screen: for example "a Pi 5 kiosk on the day board at 1920x860". A card that stayed empty, or showed
 an error, is a result too: say which, and what **Settings** said under the binding.

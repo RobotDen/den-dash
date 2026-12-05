@@ -3,12 +3,26 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
 import { afterAnswer, afterTouch, ruleQuery, type RuleAnswer, type Ruled } from "./rules";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
-import { actNote, chimeKeys, chimesToPlay, playChime, undoOffer } from "./view";
+import {
+  actNote,
+  chimeKeys,
+  chimesToPlay,
+  missRefreshDue,
+  pictureMisses,
+  playChime,
+  undoOffer,
+} from "./view";
+import { ServerWatch, act, afterRefresh, backoff, probeServer, type WatchEvent } from "./server";
 import "./style.css";
 
 // Boots on /d/{display}: reads the display and the scene in the address, draws them, and polls
 // for fresh data. Until the first load succeeds (or without this script at all) the server's own
-// HTML, already in #app, stays on screen.
+// HTML, already in #app, stays on screen, and the first load is tried again until it works.
+//
+// The server can restart or be upgraded under a screen nobody is standing at. A watch outside the
+// board (so it keeps going whatever the board does) asks the server now and then: while it's away the
+// board says "reconnecting"; when it's back, or restarted, everything is read again; when its version
+// changed, the page reloads, so the new screen script runs too.
 
 const REFRESH_MS = 30_000;
 /** How often the screen asks which scene rules hold (D34). */
@@ -35,10 +49,14 @@ async function load(displayId: string, sceneId: string | null): Promise<Loaded> 
   return { display, scene };
 }
 
+/** The watch's news, for the board: "down", "back" or "restarted" ("upgraded" reloads the page). */
+const serverNews = new EventTarget();
+
 function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
-  const [data, setData] = useState(initial);
+  const [board, setBoard] = useState({ data: initial, stale: false });
+  const { data, stale } = board;
   const [sceneId, setSceneId] = useState(initial.scene.scene);
-  const [stale, setStale] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   // The chime keys at the last refresh, whichever scene showed them: a chime plays when its key
   // appears (a timer just finished). Moving to a scene that shows the same done timer is quiet. A
   // scene without the timers card can't hear timers: templates carry it on every scene.
@@ -55,14 +73,44 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
 
   const refresh = useCallback(async () => {
     try {
-      setData(await load(displayId, sceneId));
-      setStale(false);
+      const fresh = await load(displayId, sceneId);
+      setBoard((b) => afterRefresh(b, { ok: true, data: fresh }));
     } catch (e) {
       // Keep what is on screen, marked, so nobody trusts an old board.
       console.warn("den-dash: refresh failed", e);
-      setStale(true);
+      setBoard((b) => afterRefresh(b, { ok: false }));
     }
   }, [displayId, sceneId]);
+
+  // The server went away: say so calmly. Back, or restarted: read everything again now, rather
+  // than at the next refresh, so no card keeps an error from before.
+  useEffect(() => {
+    const onNews = (e: Event) => {
+      const news = (e as CustomEvent<WatchEvent>).detail;
+      if (news === "down") {
+        setReconnecting(true);
+      } else {
+        setReconnecting(false);
+        refresh();
+      }
+    };
+    serverNews.addEventListener("server", onNews);
+    return () => serverNews.removeEventListener("server", onNews);
+  }, [refresh]);
+
+  // A picture couldn't be loaded: read the scene again now (the server leaves that picture out for
+  // a while), so the next one shows rather than a gap until the next refresh.
+  const lastMissRefresh = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const onMiss = () => {
+      const now = Date.now();
+      if (!missRefreshDue(lastMissRefresh.current, now)) return;
+      lastMissRefresh.current = now;
+      refresh();
+    };
+    pictureMisses.addEventListener("missed", onMiss);
+    return () => pictureMisses.removeEventListener("missed", onMiss);
+  }, [refresh]);
 
   useEffect(() => {
     if (sceneId !== data.scene.scene) refresh();
@@ -203,6 +251,7 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       display={data.display}
       scene={data.scene}
       stale={stale}
+      reconnecting={reconnecting}
       onScene={onScene}
       onUnlock={onUnlock}
       onLock={onLock}
@@ -215,13 +264,56 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
 
 const root = document.getElementById("app");
 const match = /^\/d\/([^/]+)\/?$/.exec(location.pathname);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Ask the server for as long as the page is open, and pass on what changed. */
+async function watch(): Promise<void> {
+  const key = "den-dash-reloaded-for";
+  const seen = (): string[] => {
+    try {
+      const v: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  const memo = {
+    has: (v: string) => seen().includes(v),
+    add: (v: string) => {
+      try {
+        sessionStorage.setItem(key, JSON.stringify([...seen(), v].slice(-8)));
+      } catch {
+        // No storage: the page may reload for this version again, no worse than before.
+      }
+    },
+  };
+  const w = new ServerWatch(probeServer, (news, seen) =>
+    act(news, seen?.version, {
+      reload: () => location.reload(),
+      tell: (n) => serverNews.dispatchEvent(new CustomEvent("server", { detail: n })),
+      memo,
+    }),
+  );
+  for (;;) await sleep(await w.tick());
+}
+
 if (root && match) {
   const displayId = decodeURIComponent(match[1]);
-  load(displayId, new URLSearchParams(location.search).get("scene"))
-    .then((initial) => {
-      root.textContent = "";
-      document.documentElement.classList.add("dd-app");
-      render(<App displayId={displayId} initial={initial} />, root);
-    })
-    .catch((e) => console.warn("den-dash: staying on the server page", e));
+  const sceneId = new URLSearchParams(location.search).get("scene");
+  watch();
+  (async () => {
+    // Until the first load works, the server's page stays; then the board takes over.
+    for (let failures = 1; ; failures++) {
+      try {
+        const initial = await load(displayId, sceneId);
+        root.textContent = "";
+        document.documentElement.classList.add("dd-app");
+        render(<App displayId={displayId} initial={initial} />, root);
+        return;
+      } catch (e) {
+        console.warn("den-dash: staying on the server page for now", e);
+        await sleep(backoff(failures));
+      }
+    }
+  })();
 }

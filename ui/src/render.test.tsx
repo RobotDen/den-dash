@@ -3,9 +3,21 @@ import { renderToString } from "preact-render-to-string";
 import { Display, WaitingNotice, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer, View } from "./types";
-import { ViewNode, actNote, chimeKeys, chimesToPlay, mediaPath, undoOffer } from "./view";
+import {
+  MISS_REFRESH_MS,
+  MISS_RETRY_MS,
+  ViewNode,
+  actNote,
+  chimeKeys,
+  chimesToPlay,
+  mediaPath,
+  missRefreshDue,
+  retryDue,
+  undoOffer,
+} from "./view";
 import { EventSplitter, MAX_HISTORY, historyFor } from "./chat";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
+import { ServerWatch, UP_MS, act, afterRefresh, backoff, type Seen, type WatchEvent } from "./server";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
 
@@ -530,5 +542,160 @@ describe("waiting notice", () => {
     expect(out).toContain("Confirm or decline in Settings");
     expect(out).not.toContain("<button");
     expect(out).not.toContain("<b>Bot</b>");
+  });
+});
+
+describe("server watch", () => {
+  // A probe that answers from a script: a Seen, or "down" for a failed ask.
+  const scripted = (answers: (Seen | "down")[]) => {
+    let i = 0;
+    return async () => {
+      const a = answers[Math.min(i++, answers.length - 1)];
+      if (a === "down") throw new Error("connection refused");
+      return a;
+    };
+  };
+  const run = async (answers: (Seen | "down")[]) => {
+    const events: WatchEvent[] = [];
+    const w = new ServerWatch(scripted(answers), (e) => events.push(e));
+    const waits: number[] = [];
+    for (let k = 0; k < answers.length; k++) waits.push(await w.tick());
+    return { events, waits };
+  };
+  const v1a: Seen = { version: "0.1.0", start: "a" };
+
+  it("says reconnecting while the server is away, backing off, and back when it answers", async () => {
+    const { events, waits } = await run([v1a, "down", "down", "down", v1a]);
+    expect(events).toEqual(["down", "back"]);
+    expect(waits).toEqual([UP_MS, 2000, 4000, 8000, UP_MS]);
+  });
+
+  it("tells a restart (a new start, the same version) so the board reads everything again", async () => {
+    const { events } = await run([v1a, "down", { version: "0.1.0", start: "b" }, { version: "0.1.0", start: "b" }]);
+    expect(events).toEqual(["down", "restarted"]);
+  });
+
+  it("tells an upgrade (a new version) so the page reloads with the new script", async () => {
+    const { events } = await run([v1a, "down", { version: "0.2.0", start: "b" }]);
+    expect(events).toEqual(["down", "upgraded"]);
+  });
+
+  it("starts quietly, and waits out a server that was away from the first ask", async () => {
+    expect((await run([v1a, v1a])).events).toEqual([]);
+    expect((await run(["down", v1a])).events).toEqual(["down", "back"]);
+  });
+
+  it("reloads the page for a new version, and tells the board everything else", async () => {
+    const reloads: number[] = [];
+    const told: WatchEvent[] = [];
+    const kept: string[] = [];
+    const memo = { has: (v: string) => kept.includes(v), add: (v: string) => void kept.push(v) };
+    const to = { reload: () => reloads.push(1), tell: (n: WatchEvent) => told.push(n), memo };
+    const w = new ServerWatch(scripted([v1a, "down", { version: "0.2.0", start: "b" }]), (e, s) => act(e, s?.version, to));
+    for (let k = 0; k < 3; k++) await w.tick();
+    expect(reloads).toEqual([1]);
+    expect(told).toEqual(["down"]);
+    expect(kept).toEqual(["0.2.0"]);
+  });
+
+  it("reloads at most once per version, so two versions at one address can't loop", async () => {
+    // Each page load is a new watch that first sees one version and then the other, as two servers
+    // of different versions behind one address would answer; the tab's memo outlives the reloads.
+    const kept: string[] = [];
+    const memo = { has: (v: string) => kept.includes(v), add: (v: string) => void kept.push(v) };
+    const reloads: string[] = [];
+    const told: WatchEvent[] = [];
+    for (let load = 0; load < 4; load++) {
+      const [a, b] = load % 2 === 0 ? ["0.1.0", "0.2.0"] : ["0.2.0", "0.1.0"];
+      const w = new ServerWatch(
+        scripted([{ version: a, start: "x" }, { version: b, start: "y" }]),
+        (e, s) => act(e, s?.version, { reload: () => reloads.push(s?.version ?? ""), tell: (n) => told.push(n), memo }),
+      );
+      await w.tick();
+      await w.tick();
+    }
+    // One reload for 0.2.0, one for 0.1.0, then never again: the board just reads everything.
+    expect(reloads).toEqual(["0.2.0", "0.1.0"]);
+    expect(told).toEqual(["restarted", "restarted"]);
+  });
+
+  it("tells an upgrade once, even when the page doesn't reload for it", async () => {
+    // The tab already reloaded for 0.2.0: the board is told "restarted" once, then nothing while
+    // 0.2.0 keeps answering, rather than a re-read every 15 s for good.
+    const kept = ["0.2.0"];
+    const memo = { has: (v: string) => kept.includes(v), add: (v: string) => void kept.push(v) };
+    const reloads: number[] = [];
+    const told: WatchEvent[] = [];
+    const w = new ServerWatch(
+      scripted([v1a, { version: "0.2.0", start: "b" }, { version: "0.2.0", start: "b" }, { version: "0.2.0", start: "b" }]),
+      (e, s) => act(e, s?.version, { reload: () => reloads.push(1), tell: (n) => told.push(n), memo }),
+    );
+    for (let k = 0; k < 4; k++) await w.tick();
+    expect(reloads).toEqual([]);
+    expect(told).toEqual(["restarted"]);
+  });
+
+  it("backs off to 30 seconds at most", () => {
+    expect([1, 2, 3, 4, 5, 9].map(backoff)).toEqual([2000, 4000, 8000, 16000, 30000, 30000]);
+  });
+});
+
+describe("a refresh after the server comes back", () => {
+  const failing: Scene = {
+    ...scene,
+    cards: [{ id: "show", kind: "photo", x: 0, y: 0, w: 4, h: 2, view: { type: "text", text: "Immich answered with an error (HTTP 400).", style: "caption" } }],
+  };
+  const good: Scene = {
+    ...scene,
+    cards: [{ id: "show", kind: "photo", x: 0, y: 0, w: 4, h: 2, view: { type: "text", text: "Lanterns by the pond", style: "body" } }],
+  };
+  const draw = (s: Scene, stale: boolean) =>
+    renderToString(<Display display={display} scene={s} stale={stale} onScene={() => {}} />);
+
+  it("keeps the board, marked, while the data route fails, and clears a card's error on the next good data", () => {
+    let b = { data: failing, stale: false };
+    b = afterRefresh(b, { ok: false });
+    expect(b.stale).toBe(true);
+    expect(draw(b.data, b.stale)).toContain("HTTP 400");
+    expect(draw(b.data, b.stale)).toContain("not updated");
+    b = afterRefresh(b, { ok: true, data: good });
+    expect(b.stale).toBe(false);
+    const out = draw(b.data, b.stale);
+    expect(out).not.toContain("HTTP 400");
+    expect(out).not.toContain("not updated");
+    expect(out).toContain("Lanterns by the pond");
+  });
+
+  it("says reconnecting, calmly, while the server is away", () => {
+    const out = renderToString(
+      <Display display={display} scene={failing} stale={true} reconnecting={true} onScene={() => {}} />,
+    );
+    expect(out).toContain("reconnecting");
+    expect(out).not.toContain("not updated");
+  });
+});
+
+describe("a picture that can't be loaded", () => {
+  it("is drawn as a plain picture from the media route until it fails", () => {
+    const out = renderToString(
+      <ViewNode view={{ type: "image", src: "/media/family-photos/p-1", alt: "A photo", fit: "cover" }} />,
+    );
+    expect(out).toContain('src="/media/family-photos/p-1"');
+    expect(out).toContain("v-image v-cover");
+  });
+
+  it("makes the screen read its scene again, at most once every few seconds", () => {
+    expect(missRefreshDue(undefined, 1_000)).toBe(true);
+    expect(missRefreshDue(1_000, 1_000 + MISS_REFRESH_MS - 1)).toBe(false);
+    expect(missRefreshDue(1_000, 1_000 + MISS_REFRESH_MS)).toBe(true);
+  });
+});
+
+describe("a picture that failed to load", () => {
+  it("is tried again after a while, so a passing failure doesn't hide it for good", () => {
+    expect(retryDue(undefined, 5_000)).toBe(true);
+    expect(retryDue(5_000, 5_000 + MISS_RETRY_MS - 1)).toBe(false);
+    expect(retryDue(5_000, 5_000 + MISS_RETRY_MS)).toBe(true);
+    expect(MISS_RETRY_MS).toBeGreaterThan(5_000);
   });
 });
