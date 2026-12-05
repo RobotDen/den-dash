@@ -521,6 +521,7 @@ async fn display_page(
         &scene.id,
         &scene.layout,
         st.now(),
+        matches!(access, crate::display_web::Access::Device { .. }),
     )?;
     let mut res =
         ui::with_display_csp(Html(display_doc(&d.name, &body, scene.layout.dim)).into_response());
@@ -559,6 +560,7 @@ async fn theme_css(State(st): State<Arc<AppState>>) -> Result<Response, AppError
     Ok(ui::asset("text/css; charset=utf-8", reg.theme().css()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_scene(
     store: &Store,
     reg: &Registry,
@@ -567,6 +569,7 @@ fn render_scene(
     scene_id: &str,
     layout: &Layout,
     now: jiff::Timestamp,
+    for_screen: bool,
 ) -> Result<String, StoreError> {
     let zone = crate::zone::household(store)?;
     let mut out = String::new();
@@ -600,7 +603,8 @@ fn render_scene(
         c = layout.grid.columns,
         r = layout.grid.rows,
     );
-    for card in &layout.cards {
+    for sc in scene_cards(store, reg, ints, d, layout, &zone.tz, now, for_screen)? {
+        let card = &sc.card;
         let _ = write!(
             out,
             "<section class=\"card card-{kind}\" style=\"grid-column: {x} / span {w}; grid-row: {y} / span {h};\">",
@@ -610,14 +614,156 @@ fn render_scene(
             y = card.y + 1,
             h = card.h,
         );
-        match card_view(store, reg, ints, card, Some(d), &zone.tz, now)? {
-            Some(view) => draw(&view, &mut out),
+        if sc.unbound {
+            out.push_str(
+                "<p class=\"v-text v-caption dd-unbound\">Only you see this: nothing is connected to this card. Connect it on Settings.</p>",
+            );
+        }
+        match &sc.view {
+            Some(view) => draw(view, &mut out),
             None => out.push_str("<p class=\"v-text v-caption\">This card is not available.</p>"),
         }
         out.push_str("</section>");
     }
     out.push_str("</main>");
     Ok(out)
+}
+
+/// One card of a scene as a screen or the admin's preview gets it.
+pub(crate) struct ShownCard<'a> {
+    pub card: std::borrow::Cow<'a, fixture::Card>,
+    pub view: Option<View>,
+    /// A capability card with nothing bound: a screen leaves it out; the admin's preview shows it
+    /// with a hint.
+    pub unbound: bool,
+}
+
+/// Whether a card asks for a capability that nothing is bound to (no binding named by its settings
+/// and no default one), and would only say "No ... is connected". A picture show isn't: with nothing
+/// to show it shows the time.
+fn unbound(store: &Store, reg: &Registry, card: &fixture::Card) -> Result<bool, StoreError> {
+    let Some(c) = reg.card(&card.kind) else {
+        return Ok(false);
+    };
+    let DataSource::Capability(cap) = c.entry.data else {
+        return Ok(false);
+    };
+    if card.settings.get("show").and_then(|v| v.as_str()) == Some("slideshow") {
+        return Ok(false);
+    }
+    let bound = match card.settings.get("binding").and_then(|v| v.as_str()) {
+        Some(id) => store.binding(id)?.is_some_and(|b| b.capability == cap),
+        None => store.default_binding(cap)?.is_some(),
+    };
+    Ok(!bound)
+}
+
+/// A scene's cards for a screen (`for_screen`) or the admin's preview. A screen gets no card that
+/// would only say nothing is connected: an unbound board never shows a wall of empty boxes. On a
+/// fresh install, with nothing bound at all, it gets one calm card that says what to do instead, in
+/// the largest space the left-out cards leave.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scene_cards<'a>(
+    store: &Store,
+    reg: &Registry,
+    ints: &crate::integration_host::Integrations,
+    d: &DisplayView,
+    layout: &'a Layout,
+    tz: &jiff::tz::TimeZone,
+    now: jiff::Timestamp,
+    for_screen: bool,
+) -> Result<Vec<ShownCard<'a>>, StoreError> {
+    let mut out = Vec::new();
+    let mut left_out: Vec<&fixture::Card> = Vec::new();
+    for c in &layout.cards {
+        let unbound = unbound(store, reg, c)?;
+        if unbound && for_screen {
+            left_out.push(c);
+            continue;
+        }
+        out.push(ShownCard {
+            card: std::borrow::Cow::Borrowed(c),
+            view: card_view(store, reg, ints, c, Some(d), tz, now)?,
+            unbound,
+        });
+    }
+    if let Some(at) = left_out.iter().max_by_key(|c| c.w * c.h)
+        && store.bindings()?.is_empty()
+    {
+        let kept: Vec<&fixture::Card> = out.iter().map(|s| s.card.as_ref()).collect();
+        let (x, y, w, h) =
+            largest_free(&layout.grid, &kept, &left_out).unwrap_or((at.x, at.y, at.w, at.h));
+        out.push(ShownCard {
+            card: std::borrow::Cow::Owned(fixture::Card {
+                id: "set-up".into(),
+                kind: "set-up".into(),
+                x,
+                y,
+                w,
+                h,
+                settings: serde_json::json!({}),
+            }),
+            view: Some(set_up_view()),
+            unbound: false,
+        });
+    }
+    Ok(out)
+}
+
+/// The largest rectangle of the grid made of cells that one of `within` covered and none of
+/// `cards` covers, as (x, y, w, h): the first in reading order among the largest. `None` when
+/// there is no such cell.
+fn largest_free(
+    grid: &fixture::Grid,
+    cards: &[&fixture::Card],
+    within: &[&fixture::Card],
+) -> Option<(u32, u32, u32, u32)> {
+    let (cols, rows) = (grid.columns.min(64), grid.rows.min(64));
+    let on = |c: &fixture::Card, cx: u32, cy: u32| {
+        cx >= c.x && cx < c.x + c.w && cy >= c.y && cy < c.y + c.h
+    };
+    let taken = |cx: u32, cy: u32| {
+        cards.iter().any(|c| on(c, cx, cy)) || !within.iter().any(|c| on(c, cx, cy))
+    };
+    // From each top-left cell, grow down a row at a time; each row can only narrow the widest
+    // free width, so a rectangle is never checked twice (cubic in the grid's side, not quartic).
+    let mut best: Option<(u32, u32, u32, u32)> = None;
+    for y in 0..rows {
+        for x in 0..cols {
+            let mut width = cols - x;
+            for h in 1..=rows - y {
+                let row = y + h - 1;
+                width = (0..width).find(|&w| taken(x + w, row)).unwrap_or(width);
+                if width == 0 {
+                    break;
+                }
+                if best.is_none_or(|(_, _, bw, bh)| width * h > bw * bh) {
+                    best = Some((x, y, width, h));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// The calm card an unbound board shows in place of its empty ones.
+fn set_up_view() -> View {
+    use crate::pack::view::{Direction, TextStyle};
+    let text = |style: TextStyle, text: &str| View::Text {
+        style,
+        text: text.into(),
+    };
+    View::Stack {
+        direction: Direction::Column,
+        children: vec![
+            text(TextStyle::Title, "Nearly ready"),
+            text(TextStyle::Body, "Nothing is connected to this display yet."),
+            text(
+                TextStyle::Caption,
+                "An adult can connect a calendar, the weather and more on Settings, from a phone or a computer.",
+            ),
+        ],
+    }
 }
 
 /// Render a card's view tree: find its template in the packs, hand it the data its source names,
@@ -1059,9 +1205,9 @@ async fn api_scene(
         )
             .into_response()
     };
-    if crate::display_web::access(&st, &headers, &display)?.is_none() {
+    let Some(access) = crate::display_web::access(&st, &headers, &display)? else {
         return Ok(crate::display_web::not_paired());
-    }
+    };
     let Some(d) = st.store.display(&display)? else {
         return Ok(not_found("display"));
     };
@@ -1070,13 +1216,27 @@ async fn api_scene(
     };
     let reg = st.registry()?;
     let zone = crate::zone::household(&st.store)?;
-    let now = st.now();
+    let for_screen = matches!(access, crate::display_web::Access::Device { .. });
     let mut cards = Vec::new();
-    for c in &s.layout.cards {
-        cards.push(serde_json::json!({
+    for sc in scene_cards(
+        &st.store,
+        &reg,
+        &st.integrations,
+        &d,
+        &s.layout,
+        &zone.tz,
+        st.now(),
+        for_screen,
+    )? {
+        let c = &sc.card;
+        let mut card = serde_json::json!({
             "id": c.id, "kind": c.kind, "x": c.x, "y": c.y, "w": c.w, "h": c.h,
-            "view": card_view(&st.store, &reg, &st.integrations, c, Some(&d), &zone.tz, now)?,
-        }));
+            "view": sc.view,
+        });
+        if sc.unbound {
+            card["unbound"] = true.into();
+        }
+        cards.push(card);
     }
     Ok(Json(serde_json::json!({
         "display": d.id,
@@ -1219,6 +1379,41 @@ fn display_doc(title: &str, body: &str, dim: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_set_up_card_takes_the_largest_free_space() {
+        let card = |x, y, w, h| fixture::Card {
+            id: "c".into(),
+            kind: "k".into(),
+            x,
+            y,
+            w,
+            h,
+            settings: serde_json::json!({}),
+        };
+        let grid = fixture::Grid {
+            columns: 4,
+            rows: 3,
+        };
+        let all = card(0, 0, 4, 3);
+        // A clock top left and one card in the middle: the free 2x2 below the clock wins.
+        let (a, b) = (card(0, 0, 1, 1), card(2, 1, 1, 1));
+        assert_eq!(
+            super::largest_free(&grid, &[&a, &b], &[&all]),
+            Some((0, 1, 2, 2))
+        );
+        // Nothing kept: the whole grid.
+        assert_eq!(super::largest_free(&grid, &[], &[&all]), Some((0, 0, 4, 3)));
+        // Everything taken: none.
+        assert_eq!(super::largest_free(&grid, &[&all], &[&all]), None);
+        // Only where left-out cards were: a night board's clock over two cards gives their row,
+        // not the empty margins beside them.
+        let (clock, left, right) = (card(1, 0, 2, 1), card(1, 1, 1, 2), card(2, 1, 1, 2));
+        assert_eq!(
+            super::largest_free(&grid, &[&clock], &[&left, &right]),
+            Some((1, 1, 2, 2))
+        );
+    }
+
     use super::*;
     use crate::capability::Binding;
 

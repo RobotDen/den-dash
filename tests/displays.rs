@@ -91,6 +91,17 @@ async fn screen_json(app: &Router, uri: &str, device: &str, body: serde_json::Va
     .await
 }
 
+/// The sample household with nothing bound: a fresh install before anyone connects a service.
+fn unbound_household() -> (Arc<AppState>, Router) {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let st = AppState::new(store, None);
+    (st.clone(), web::router(st))
+}
+
 /// Open a display on a new screen, have the admin enter its code, and return the device token.
 async fn pair(app: &Router, display: &str) -> String {
     let first = get(app, &format!("/d/{display}"), None).await;
@@ -1320,6 +1331,121 @@ async fn the_admin_draws_a_scene_dark_and_dim_and_back() {
         "{}",
         r.status
     );
+}
+
+/// The kinds of a scene's cards, as the screen or the admin's preview gets them.
+fn kinds(body: &str) -> Vec<String> {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap();
+    v["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["kind"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_unbound_board_shows_one_set_up_card_and_the_admin_sees_what_is_missing() {
+    let (_st, app) = unbound_household();
+    let device = pair(&app, "kitchen-panel").await;
+    let screen = Some(format!("dd_display={device}"));
+    let admin = Some(format!("dd_admin={ADMIN}"));
+    let scene = "/api/v0/displays/kitchen-panel/scenes/day-board";
+
+    // A screen: the time and what needs no binding, and one calm card in place of the empty ones.
+    let r = get(&app, scene, screen.as_deref()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let on_screen = kinds(&r.body);
+    assert!(on_screen.contains(&"clock".to_string()), "{on_screen:?}");
+    assert_eq!(
+        on_screen.iter().filter(|k| *k == "set-up").count(),
+        1,
+        "{on_screen:?}"
+    );
+    for gone in [
+        "weather",
+        "agenda",
+        "dinner",
+        "groceries",
+        "timers",
+        "now-playing",
+    ] {
+        assert!(
+            !on_screen.contains(&gone.to_string()),
+            "{gone} on {on_screen:?}"
+        );
+    }
+    assert!(r.body.contains("Nearly ready"), "{}", r.body);
+    assert!(!r.body.contains("is connected."), "{}", r.body);
+    assert!(!r.body.contains("unbound"), "{}", r.body);
+
+    // The admin's preview: every card, the unbound ones marked, and no set-up card.
+    let a = get(&app, scene, admin.as_deref()).await;
+    let v: serde_json::Value = serde_json::from_str(&a.body).unwrap();
+    let cards = v["cards"].as_array().unwrap();
+    assert!(!kinds(&a.body).contains(&"set-up".to_string()));
+    let weather = cards.iter().find(|c| c["kind"] == "weather").unwrap();
+    assert_eq!(weather["unbound"], true);
+    let clock = cards.iter().find(|c| c["kind"] == "clock").unwrap();
+    assert!(clock.get("unbound").is_none());
+    // A picture show isn't unbound: with nothing to show it shows the time.
+    let photo = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/scenes/pictures",
+        screen.as_deref(),
+    )
+    .await;
+    assert!(
+        kinds(&photo.body).contains(&"photo".to_string()),
+        "{}",
+        photo.body
+    );
+
+    // The server-drawn page says the same: no empty boxes for a screen, the hint for the admin.
+    let page = get(&app, "/d/kitchen-panel?scene=day-board", screen.as_deref()).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Nearly ready"), "{}", page.body);
+    assert!(!page.body.contains("is connected."), "{}", page.body);
+    assert!(!page.body.contains("Only you see this"));
+    let preview = get(&app, "/d/kitchen-panel?scene=day-board", admin.as_deref()).await;
+    assert!(
+        preview.body.contains("Only you see this"),
+        "{}",
+        preview.body
+    );
+    assert!(!preview.body.contains("Nearly ready"));
+}
+
+#[tokio::test]
+async fn a_bound_board_gets_no_set_up_card() {
+    let (_st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    for scene in ["day-board", "night", "family", "chores", "pictures"] {
+        let r = get(
+            &app,
+            &format!("/api/v0/displays/kitchen-panel/scenes/{scene}"),
+            Some(&format!("dd_display={device}")),
+        )
+        .await;
+        assert!(
+            !kinds(&r.body).contains(&"set-up".to_string()),
+            "{scene}: {}",
+            r.body
+        );
+    }
+    let r = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/scenes/day-board",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    for shown in ["clock", "weather", "agenda"] {
+        assert!(
+            kinds(&r.body).contains(&shown.to_string()),
+            "{shown}: {}",
+            r.body
+        );
+    }
 }
 
 /// Every text in a scene card's view, joined.

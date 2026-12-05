@@ -2,7 +2,9 @@
 # Screenshots of a display template's scenes from a sample: a display made from the template through
 # the settings page, then each scene, with an overflow report. By default the day board at 1920x860
 # from the sample household; the SHOT_* variables name another (as CI does for the lab's command
-# center). The cards are drawn at a fixed moment (DEN_DASH_NOW, a Saturday morning of the sample
+# center). SHOT_UNBOUND=1 removes every binding once the display is made, for the board of an install
+# with nothing connected yet; SHOT_SCREEN=1 pairs a screen and draws as it, not as the admin's
+# preview (which shows the cards a screen leaves out). The cards are drawn at a fixed moment (DEN_DASH_NOW, a Saturday morning of the sample
 # household's week unless set), so the pictures show the same day whenever they are taken.
 # usage: display-shots.sh BINARY OUTDIR   (CHROME names a Chrome or Chromium binary)
 set -e
@@ -34,6 +36,22 @@ echo "template=$TPL"
 [ -n "$TPL" ] || { echo "no $TEMPLATE template on the settings page" >&2; exit 1; }
 curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" --data-urlencode "name=$NAME" --data-urlencode "place=$PLACE" --data-urlencode "template=$TPL" "${FORM[@]}" http://127.0.0.1:$PORT/settings/displays/new
 curl -fsS -H "Cookie: dd_admin=$COOKIE" "http://127.0.0.1:$PORT/api/v0/displays/$DISPLAY_ID" > /dev/null
+if [ -n "$SHOT_UNBOUND" ]; then
+  for id in $(curl -fsS -H "Cookie: dd_admin=$COOKIE" http://127.0.0.1:$PORT/settings | grep -o 'action="/settings/bindings/[^/"]*/delete"' | sed 's|.*/bindings/||;s|/delete"$||'); do
+    curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" -X POST "http://127.0.0.1:$PORT/settings/bindings/$id/delete"
+  done
+  ! curl -fsS -H "Cookie: dd_admin=$COOKIE" http://127.0.0.1:$PORT/settings | grep -q '/settings/bindings/[^/"]*/delete' || { echo "bindings left after SHOT_UNBOUND" >&2; exit 1; }
+fi
+# The cookie the pictures are drawn with: the admin's, or a paired screen's (SHOT_SCREEN).
+AS=dd_admin
+AS_VALUE=$COOKIE
+if [ -n "$SHOT_SCREEN" ]; then
+  PAIRING=$(curl -s -D - -o /dev/null "http://127.0.0.1:$PORT/d/$DISPLAY_ID" | sed -n 's/^[Ss]et-[Cc]ookie: dd_pairing=\([^;]*\).*/\1/p' | tr -d '\r')
+  curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" --data-urlencode "code=${PAIRING#*.}" "http://127.0.0.1:$PORT/settings/displays/$DISPLAY_ID/pair"
+  AS=dd_display
+  AS_VALUE=$(curl -s -D - -o /dev/null -H "Cookie: dd_pairing=$PAIRING" "http://127.0.0.1:$PORT/d/$DISPLAY_ID" | sed -n 's/^[Ss]et-[Cc]ookie: dd_display=\([^;]*\).*/\1/p' | tr -d '\r')
+  [ -n "$AS_VALUE" ] || { echo "the screen didn't pair" >&2; exit 1; }
+fi
 TZ="${SHOT_TZ:-Asia/Tokyo}" "$CHROME" --headless=new --no-sandbox --remote-debugging-port=9333 --hide-scrollbars about:blank >"$D.chrome.log" 2>&1 &
 CHR=$!
 # A cold runner can take well over ten seconds to start Chrome: wait up to a minute, and say why if it never listens.
@@ -49,4 +67,4 @@ if [ -z "$up" ]; then
   exit 1
 fi
 # shellcheck disable=SC2086 # the scenes are words
-node .github/scripts/display-shots.mjs http://127.0.0.1:$PORT "$COOKIE" "$DISPLAY_ID" "$OUT" $SCENES
+SHOT_COOKIE=$AS node .github/scripts/display-shots.mjs http://127.0.0.1:$PORT "$AS_VALUE" "$DISPLAY_ID" "$OUT" $SCENES

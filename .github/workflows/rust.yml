@@ -229,6 +229,21 @@ jobs:
           name: day-board-1920x860
           path: ${{ runner.temp }}/shots/*.png
           if-no-files-found: error
+      # The same board before anything is connected, as a paired screen draws it: no empty cards,
+      # one calm card that says what to do.
+      - name: The day board with nothing connected, on a screen
+        run: bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/empty-shots"
+        env:
+          CHROME: google-chrome
+          SHOT_UNBOUND: "1"
+          SHOT_SCREEN: "1"
+          SHOT_SCENES: board night
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: empty-board-1920x860
+          path: ${{ runner.temp }}/empty-shots/*.png
+          if-no-files-found: error
       # The same check for the lab's command center (the lab pack's template, D20/D36) at 1920x1080,
       # from the sample lab. In this job so the required check keeps its name.
       - name: The lab's command center at 1920x1080

@@ -111,6 +111,14 @@ html.dd-app .card {
   padding: var(--dd-padding);
 }
 
+/* The admin's preview only: a card that nothing is connected to, which a paired screen leaves out. */
+html.dd-app .dd-unbound {
+  margin: 0 0 var(--dd-gap);
+  color: var(--dd-muted);
+  font-size: 0.85rem;
+  font-style: italic;
+}
+
 /* Type that scales with the card it sits in, within readable bounds. */
 html.dd-app .v-text {
   margin: 0;

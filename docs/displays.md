@@ -11,7 +11,7 @@ template ships in a pack, like a theme or a card. Two are built in:
 
 | Template | What it is |
 |---|---|
-| Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, what's for dinner, the groceries, the chores with who does each, everyone's coins, the timers, now playing and a picture. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers, drawn dark and dim. |
+| Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, what's counted down to, what's for dinner, the groceries, the chores with who does each, everyone's coins, the timers, now playing and a picture. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers, drawn dark and dim. |
 | Picture frame | Pictures all day. From 22:00 to 07:00 it shows a big clock. |
 | Command center | For a lab's 1920x1080 wall screen, read-only: Kubernetes, Proxmox, the GPUs, the job queue, sensors, cameras and alerts; an incident scene with the runbook and the experiment log. From the [lab pack](lab.md). |
 
@@ -31,6 +31,13 @@ the default tasks binding's lists, with one whose name says "dinner" or "groceri
 start with. The calendar card then leaves the dinner calendar out, so dinners show once. Choose later, and the card
 says to choose one.
 
+**Countdowns.** The day board's countdown card says "14 days until the winter holidays" for each event in one
+calendar: make a calendar for them in your calendar app ("Countdowns", say), put birthdays, trips and holidays there,
+and choose it as **Countdown calendar** on **New display** (one whose name says "countdown" is chosen to start with).
+The day before and on the day, it says **Tomorrow** and **Today**. The calendar card leaves that calendar out. A
+calendar binding reads a number of days ahead (iCal: 30 unless its **days** setting says up to 366), so set it as far
+as you count down. The sample household counts down to the winter holidays and a birthday.
+
 ![The day board at 1920x860, from the sample household](images/day-board-1920x860.png)
 
 **What day it is.** The cards work out the day in the household's time zone (**Settings → Time zone**): the calendar
@@ -39,6 +46,13 @@ due date is marked late.
 
 **Night scenes are dim.** A scene with `dim = true` is drawn in a fixed dark palette, whatever the theme, so a screen
 in a dark room doesn't light it up. The day board's night scene is one.
+
+**Before anything is connected.** A card whose service nothing is bound to (no binding of its own and no default
+binding) stays off a paired screen, so a new board never shows a row of "No … is connected" boxes. On an install with
+nothing bound at all, the screen shows one card instead, in the largest space the missing cards left: **Nearly ready**,
+and that an adult connects things on **Settings**. The admin's preview still shows every card, each one with nothing
+connected marked "Only you see this", so you can see what to bind. A picture show is never left out: with nothing to
+show, it shows the time.
 
 **Ticking off a chore.** Each open chore has a **Done** button. On a display in safe mode, unlock it with its PIN
 first. A display ticks off a chore assigned to one of the household's people only if that person's role may act there;

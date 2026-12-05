@@ -14,6 +14,11 @@ checks all three.
   it proposed while they still wait for an adult. A new intent, `tasks.reopen_item`, reopens a done item (Home
   Assistant: `todo.update_item` with status needs_action; children may by default). A display may only undo its own
   tick, and only within the window; after that it is an adult's job.
+- Countdowns on the day board: a countdown card says "14 days until the winter holidays" for each event in a calendar
+  the admin picks (**Countdown calendar** on **New display**, one named "countdown" to start with), and **Tomorrow** and
+  **Today** near the day. The calendar card leaves that calendar out (`skip_calendars`). The sample household counts
+  down to the winter holidays and a birthday ([displays](docs/displays.md)). The server gives each calendar event
+  ahead its `days_until`, in the household's time zone.
 
 ### Changed
 
@@ -24,6 +29,10 @@ checks all three.
   Home Assistant and iCal working, and the Immich 3.x and Music Assistant failures that 0.1.0-beta.6 fixes
   (docs/integrations/README.md, docs/m0-proofs.md). Rows wait for the 0.1.0-beta.6 confirmation and the night scene
   and chime check on a real panel.
+- A display with nothing connected looks intentional. A paired screen leaves out each card whose service nothing is
+  bound to, instead of a row of "No … is connected" boxes, and on an install with nothing bound at all it shows one
+  calm **Nearly ready** card that says an adult connects things on **Settings**. The admin's preview still shows every
+  card, with the unconnected ones marked "Only you see this" ([displays](docs/displays.md)).
 
 ### Fixed
 
