@@ -293,3 +293,166 @@ fn replacing_is_refused_whole_when_a_display_would_lose_its_place_or_no_adult_is
     // A file that isn't valid is refused before anything is read from the store.
     assert!(read_file("format = \"den-dash/fixture@0\"").is_err());
 }
+
+#[test]
+fn a_removed_person_s_waiting_proposals_expire() {
+    let s = sample();
+    let params = serde_json::Map::new();
+    s.add_proposal(
+        "p-ada",
+        "lights.activate_scene",
+        None,
+        &params,
+        "person:ada",
+        900,
+    )
+    .unwrap();
+    s.add_proposal(
+        "p-rowan",
+        "lights.activate_scene",
+        None,
+        &params,
+        "person:rowan",
+        900,
+    )
+    .unwrap();
+    assert_eq!(s.waiting_proposals().unwrap().len(), 2);
+    s.remove_person("ada", "admin").unwrap();
+    let waiting: Vec<String> = s
+        .waiting_proposals()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(waiting, ["p-rowan"]);
+    // Expired, not decided: nobody can confirm it now.
+    assert!(
+        s.claim_proposal("p-ada", true, "person:rowan")
+            .unwrap()
+            .is_none()
+    );
+
+    // Replacing the household does the same for everyone it removes.
+    s.add_proposal(
+        "p-pip",
+        "lights.activate_scene",
+        None,
+        &params,
+        "person:pip",
+        900,
+    )
+    .unwrap();
+    s.replace_household(&read_file(OWN).unwrap(), "admin-cli")
+        .unwrap();
+    assert!(s.waiting_proposals().unwrap().is_empty());
+}
+
+#[test]
+fn renaming_a_place_and_removing_a_list_are_logged_once_each() {
+    let s = sample();
+    s.rename_place("kitchen", "Galley", "admin").unwrap();
+    assert!(s.rename_place("nowhere", "X", "admin").is_err());
+    s.remove_list("today", "admin").unwrap();
+    assert!(s.remove_list("today", "admin").is_err());
+    assert_eq!(events(&s, "places.changed"), ["kitchen"]);
+    assert_eq!(events(&s, "lists.removed"), ["today"]);
+}
+
+#[test]
+fn removing_a_person_revokes_their_tokens_and_ends_their_agents_proposals() {
+    let s = sample();
+    let token = |id: &str, for_person: Option<&str>| {
+        s.add_agent_token(
+            id,
+            &format!("dd_agent_{id}"),
+            "house-helper",
+            for_person,
+            "test",
+            "admin",
+        )
+        .unwrap();
+    };
+    token("t-own", None);
+    token("t-juniper", Some("juniper"));
+    token("t-pip", Some("pip"));
+    let live = |s: &Store| -> Vec<String> {
+        s.agent_tokens()
+            .unwrap()
+            .into_iter()
+            .filter(|t| t.revoked_at.is_none())
+            .map(|t| t.id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    };
+    let params = serde_json::Map::new();
+    for (id, by) in [
+        ("p-own", "person:house-helper (token t-own)"),
+        (
+            "p-juniper",
+            "person:house-helper (token t-juniper, for person:juniper)",
+        ),
+        ("p-pip", "person:house-helper (token t-pip, for person:pip)"),
+        // Not Juniper's: an id that only starts or ends the same way.
+        ("p-other", "person:juniper-two"),
+        (
+            "p-other-for",
+            "person:house-helper (token t-x, for person:xjuniper)",
+        ),
+    ] {
+        s.add_proposal(id, "lights.activate_scene", None, &params, by, 900)
+            .unwrap();
+    }
+    let waiting = |s: &Store| -> Vec<String> {
+        s.waiting_proposals()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    };
+
+    // A person an agent acts for: that token goes, and what it proposed for them.
+    s.remove_person("juniper", "admin").unwrap();
+    assert_eq!(live(&s), ["t-own", "t-pip"]);
+    assert_eq!(waiting(&s), ["p-other", "p-other-for", "p-own", "p-pip"]);
+
+    // The agent itself: every token of its own, and everything it proposed, for anyone.
+    s.remove_person("house-helper", "admin").unwrap();
+    assert!(live(&s).is_empty());
+    assert_eq!(waiting(&s), ["p-other"]);
+    assert_eq!(
+        events(&s, "tokens.revoked"),
+        ["t-juniper", "t-own", "t-pip"]
+    );
+
+    // Someone added again under the same id doesn't bring a token back.
+    let again = s
+        .add_person(
+            "House helper",
+            Role::Service,
+            Some(ServiceKind::Agent),
+            "admin",
+        )
+        .unwrap();
+    assert_eq!(again, "house-helper");
+    let t = s.agent_token("dd_agent_t-own").unwrap().unwrap();
+    assert!(t.revoked_at.is_some());
+
+    // Replacing the household does the same for everyone it removes.
+    let s = sample();
+    s.add_agent_token(
+        "t-r",
+        "dd_agent_t-r",
+        "house-helper",
+        Some("rowan"),
+        "test",
+        "admin",
+    )
+    .unwrap();
+    s.replace_household(&read_file(OWN).unwrap(), "admin-cli")
+        .unwrap();
+    assert!(live(&s).is_empty());
+    assert_eq!(events(&s, "tokens.revoked"), ["t-r"]);
+}

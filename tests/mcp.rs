@@ -520,7 +520,7 @@ async fn the_endpoint_refuses_other_origins_streams_and_batches() {
     .await;
     let v: Value = serde_json::from_str(&r.body).unwrap();
     assert_eq!(v["error"]["code"], -32600);
-    // A token whose service actor has been removed from the household stops working.
+    // Removing the token's service actor from the household revokes the token: refused at the door.
     st.store.remove_person("house-helper", "test").unwrap();
     let r = rpc(
         &app,
@@ -529,8 +529,9 @@ async fn the_endpoint_refuses_other_origins_streams_and_batches() {
         json!({ "name": "lights_turn_on", "arguments": { "light": "kitchen" } }),
     )
     .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.body);
     let v: Value = serde_json::from_str(&r.body).unwrap();
-    assert_eq!(v["result"]["structuredContent"]["status"], "denied", "{v}");
+    assert_eq!(v["error"], "token revoked", "{v}");
 }
 
 #[tokio::test]
