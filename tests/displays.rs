@@ -495,6 +495,92 @@ async fn a_display_acts_only_as_its_audience_may() {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
 
+/// The sample household with the kitchen panel for children and guests alone: they see it and act
+/// there, and no adult is in its audience.
+fn children_and_guests() -> (Arc<AppState>, Router) {
+    let mut f = fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap();
+    let panel = f
+        .displays
+        .iter_mut()
+        .find(|d| d.id == "kitchen-panel")
+        .unwrap();
+    panel.audience.see = vec![Role::Child, Role::Guest];
+    panel.audience.act = vec![Role::Child, Role::Guest];
+    let store = Store::open_in_memory().unwrap();
+    store.install_fixture(&f, "test").unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let st = AppState::new(store, None);
+    (st.clone(), web::router(st))
+}
+
+#[tokio::test]
+async fn a_childrens_display_only_proposes_a_sensitive_intent_and_nothing_runs() {
+    let (st, app) = children_and_guests();
+    let device = pair(&app, "kitchen-panel").await;
+    admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // Children and guests may cancel timers (their grants), and the admin has made cancelling one
+    // sensitive: the display may ask, but only an adult can let it happen (D44).
+    let r = admin_form(
+        &app,
+        "/settings/intents/sensitivity",
+        "intent=timers.cancel&value=sensitive",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let ran = |st: &AppState| {
+        st.store
+            .recent_events(200)
+            .unwrap()
+            .iter()
+            .filter(|e| e.action == "intent.executed" || e.action == "intent.failed")
+            .count()
+    };
+    let before = ran(&st);
+
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        serde_json::json!({ "intent": "timers.cancel", "params": { "timer": "pasta" } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["status"], "proposed", "{}", r.body);
+
+    // It waits for an adult, as the display's, and nothing was carried out.
+    let waiting = st.store.waiting_proposals().unwrap();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0].intent, "timers.cancel");
+    assert_eq!(waiting[0].proposed_by, "display:kitchen-panel");
+    assert_eq!(waiting[0].params["timer"], "pasta");
+    assert_eq!(ran(&st), before, "nothing may run before an adult confirms");
+
+    // A sensitive intent the display's audience isn't granted is refused outright: not even
+    // proposed.
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        serde_json::json!({ "intent": "tasks.remove_item", "params": { "list": "chores", "item": "x" } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(r.body.contains("not granted"), "{}", r.body);
+    assert_eq!(st.store.waiting_proposals().unwrap().len(), 1);
+    assert_eq!(ran(&st), before);
+}
+
 #[tokio::test]
 async fn data_outside_a_displays_audience_is_never_sent() {
     let (st, app) = household();
