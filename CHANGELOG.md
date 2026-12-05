@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- A `docs` check that every released CHANGELOG section still matches its text at its release tag. A merge can put a new
+  entry inside a released section without a conflict (it happened to 0.1.0-beta.4); this fails and names the lines to
+  move to [Unreleased]. A deliberate correction to released notes is recorded in `.github/changelog-corrections`,
+  pinned by the corrected text's SHA-256; 0.1.0-beta.2's installer note is the first.
+
 ## [0.1.0-beta.5] - 2026-12-05
 
 The JSON API now needs a caller, the day board knows what day it is and dims at night, integration errors say what to
