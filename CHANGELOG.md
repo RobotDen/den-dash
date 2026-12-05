@@ -17,6 +17,9 @@ checks all three.
 
 ### Changed
 
+- Coins an undo on the wall withdrew no longer just vanish: for a day, the Balances card says "N withdrawn (undone
+  on the display)" beside the person, and `/ledger` lists each one (who, how much, the memo, which display, when) under
+  **Withdrawn**. An adult's decline isn't shown as withdrawn.
 - The first field results are recorded: 0.1.0-beta.5 on a Raspberry Pi 5 (Raspberry Pi OS trixie, 16 KiB pages), with
   Home Assistant and iCal working, and the Immich 3.x and Music Assistant failures that 0.1.0-beta.6 fixes
   (docs/integrations/README.md, docs/m0-proofs.md). Rows wait for the 0.1.0-beta.6 confirmation and the night scene

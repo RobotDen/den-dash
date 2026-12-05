@@ -267,6 +267,9 @@ pub fn execute(
 
 /// The ledger as a card or a report sees it: units, each person's balances, what waits for
 /// approval, and the latest postings, with people's names.
+/// How long the report shows a posting an undo withdrew: a day.
+pub const WITHDRAWN_SHOWN_SECS: i64 = 24 * 60 * 60;
+
 pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, StoreError> {
     let names: std::collections::HashMap<String, String> = store
         .people()?
@@ -302,12 +305,30 @@ pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, Store
             }
         }
     }
-    let mut accounts: std::collections::BTreeMap<(String, String), (i64, i64)> = Default::default();
+    // Withdrawn: what an undo on the wall took back while it still waited, in the last day. Said,
+    // so coins a child saw waiting don't just vanish.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let withdrawn_since = now - WITHDRAWN_SHOWN_SECS;
+    let withdrawn_list = store.withdrawn_postings(withdrawn_since, recent.max(1))?;
+    let mut withdrawn: std::collections::BTreeMap<(String, String), i64> = Default::default();
+    for w in store.withdrawn_postings(withdrawn_since, 1000)? {
+        if crate::pack::ledger::amount_ok(w.amount) {
+            let e = withdrawn.entry((w.person, w.unit)).or_default();
+            *e = e.saturating_add(w.amount);
+        }
+    }
+    let mut accounts: std::collections::BTreeMap<(String, String), (i64, i64, i64)> =
+        Default::default();
     for b in store.balances()? {
         accounts.entry((b.person, b.unit)).or_default().0 = b.balance;
     }
     for (k, v) in &pending {
         accounts.entry(k.clone()).or_default().1 = *v;
+    }
+    for (k, v) in &withdrawn {
+        accounts.entry(k.clone()).or_default().2 = *v;
     }
     // People in the household's order, then anyone else with an account.
     let order: Vec<String> = store.people()?.into_iter().map(|p| p.id).collect();
@@ -320,11 +341,11 @@ pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, Store
     });
     let balances: Vec<Value> = rows
         .into_iter()
-        .map(|((person, unit), (balance, pending))| {
+        .map(|((person, unit), (balance, pending, withdrawn))| {
             json!({
                 "person": person, "name": name(&person),
                 "unit": unit, "unit_name": unit_name(&unit),
-                "balance": balance, "pending": pending,
+                "balance": balance, "pending": pending, "withdrawn": withdrawn,
             })
         })
         .collect();
@@ -341,10 +362,29 @@ pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, Store
             })
         })
         .collect();
+    let withdrawn_list: Vec<Value> = withdrawn_list
+        .into_iter()
+        .map(|w| {
+            let crate::store::ledger::Withdrawn {
+                person,
+                unit,
+                amount,
+                memo,
+                display,
+                at: when,
+            } = w;
+            json!({
+                "at": when, "name": name(&person), "person": person,
+                "unit_name": unit_name(&unit), "unit": unit,
+                "amount": amount, "memo": memo, "display": display,
+            })
+        })
+        .collect();
     Ok(json!({
         "units": units.iter().map(|(id, n)| json!({ "id": id, "name": n })).collect::<Vec<_>>(),
         "balances": balances,
         "pending": pending.values().filter(|v| **v != 0).count(),
         "recent": recent,
+        "withdrawn": withdrawn_list,
     }))
 }

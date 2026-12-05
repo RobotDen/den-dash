@@ -180,6 +180,50 @@ impl Store {
         Ok(())
     }
 
+    /// Postings a display withdrew since `since` (unix seconds), newest first, at most `limit`:
+    /// proposals an undo on the wall declined while they still waited for an adult
+    /// ([`Store::undo_completion`]). A display never decides a proposal any other way, so a
+    /// `ledger.post` declined by `display:<id>` is exactly that.
+    pub fn withdrawn_postings(&self, since: i64, limit: u32) -> Result<Vec<Withdrawn>> {
+        let conn = self.conn();
+        let mut q = conn.prepare(
+            "SELECT params, decided_by, strftime('%Y-%m-%dT%H:%M:%SZ', decided_at, 'unixepoch') \
+             FROM proposals WHERE intent = 'ledger.post' AND status = 'declined' \
+             AND decided_by LIKE 'display:%' AND decided_at >= ?1 \
+             ORDER BY decided_at DESC, rowid DESC LIMIT ?2",
+        )?;
+        let rows = q.query_map(params![since, limit], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (params, by, at) = row?;
+            let Ok(p) = serde_json::from_str::<serde_json::Value>(&params) else {
+                continue;
+            };
+            let (Some(person), Some(unit), Some(amount)) = (
+                p["person"].as_str(),
+                p["unit"].as_str(),
+                p["amount"].as_i64(),
+            ) else {
+                continue;
+            };
+            out.push(Withdrawn {
+                person: person.to_string(),
+                unit: unit.to_string(),
+                amount,
+                memo: p["memo"].as_str().unwrap_or_default().to_string(),
+                display: by.strip_prefix("display:").unwrap_or(&by).to_string(),
+                at,
+            });
+        }
+        Ok(out)
+    }
+
     /// The event of a completion of `item` on `list` (binding `binding`) that `actor` made in the
     /// last `within_secs` seconds and that isn't undone yet: what a display may undo itself.
     pub fn recent_completion(
@@ -298,6 +342,19 @@ impl Store {
         tx.commit()?;
         Ok(fresh)
     }
+}
+
+/// A posting a display withdrew (see [`Store::withdrawn_postings`]).
+#[derive(Debug, Clone, Serialize)]
+pub struct Withdrawn {
+    pub person: String,
+    pub unit: String,
+    pub amount: i64,
+    pub memo: String,
+    /// The display it was undone on.
+    pub display: String,
+    /// When, as RFC 3339.
+    pub at: String,
 }
 
 /// Whether completion `event` was undone (an `intent.undone` naming it).

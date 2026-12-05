@@ -115,6 +115,27 @@ async fn ledger_page(
         body.push_str("</ul>");
     }
 
+    let withdrawn = r["withdrawn"].as_array().cloned().unwrap_or_default();
+    if !withdrawn.is_empty() {
+        body.push_str(
+            "<h2>Withdrawn</h2><p class=\"muted\">Coins proposed for a chore that was then undone on the \
+             display, in the last day. They never waited for an adult again.</p><ul>",
+        );
+        for w in &withdrawn {
+            let _ = write!(
+                body,
+                "<li>{} {} {}: {}, withdrawn (undone on the display {}) <span class=\"muted\">{}</span></li>",
+                esc(&s(w, "name")),
+                signed(n(w, "amount")),
+                esc(&s(w, "unit_name")),
+                esc(&s(w, "memo")),
+                esc(&s(w, "display")),
+                esc(&s(w, "at")),
+            );
+        }
+        body.push_str("</ul>");
+    }
+
     body.push_str("<h2>Rules</h2><p class=\"muted\">From packs. A rule proposes a posting when a logged event matches; an adult approves it before it lands.</p>");
     let rs = rules(&reg);
     let rs = rs.as_array().cloned().unwrap_or_default();
