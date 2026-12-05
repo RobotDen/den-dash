@@ -1951,7 +1951,7 @@ mod tests {
         // The kitchen panel: day board, night, and the family scene of first-party cards.
         assert_eq!(
             displays.iter().map(|d| d.scenes.len()).collect::<Vec<_>>(),
-            [3, 2]
+            [4, 2]
         );
 
         let panel = s.display("kitchen-panel").unwrap().unwrap();

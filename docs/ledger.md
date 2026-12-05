@@ -1,0 +1,79 @@
+# The ledger (D16)
+
+Den Dash keeps a household ledger: accounts per person, units such as coins, points or minutes, and rules that propose
+postings when something happens, for an adult to approve. At 1.0 it is a ledger only: nothing here moves money.
+
+The built-in **Chore coins** pack (`packs/ledger`) shows it working on the sample household. A chore ticked off earns
+its assignee 5 coins, once an adult approves, and the **Balances** card shows everyone's coins.
+
+## How it works
+
+1. **Something happens.** Every intent that is carried out is written to the event log with its parameters. A child
+   ticking off a chore on a display, for example, logs `tasks.complete_item` with the list and the item.
+2. **A rule matches.** Den Dash reads the event log every few seconds and checks each new event against the rules
+   that packs bring. When a rule's `when` holds, it **proposes** the intent `ledger.post`: who, how much of which
+   unit, and a memo. Each rule proposes at most once per event.
+3. **An adult decides.** `ledger.post` is sensitive (D44: ledger postings and approvals), so a proposal waits for an
+   adult. Proposals from rules wait a week; an agent's or a person's wait 15 minutes, like any intent.
+   - An adult confirms or declines on **Settings → Intents**. Displays and an adult's own device will offer the same
+     once the agent surface lands.
+   - A child, a guest, a display or an agent can't confirm.
+4. **It lands.** A confirmed posting is recorded with the adult who approved it.
+   - Postings are append-only: nothing changes or removes one. A correction is another posting with a negative
+     amount, which is sensitive too.
+
+**Accounts** are a person and a unit: a balance is the sum of that person's postings in it. An export carries the
+ledger, with every posting and every proposal.
+
+## Seeing it
+
+- **The Balances card** (`ledger/balances`, data `ledger`) shows each person's total in each unit, and what waits
+  for an adult. The sample household's kitchen panel has a **Chores** scene with the chores beside the coins.
+  Whoever can see the card sees everyone's balances, as on a fridge door. Put it on displays whose audience that
+  suits.
+- **The report**, `/ledger`, is for the signed-in admin. It has the balances, what waits (with a link to approve), the
+  latest postings and the rules in use. `/api/v0/ledger` is the same as JSON.
+
+## A pack's ledger rules
+
+A pack declares units and rules in its `den-pack.toml`:
+
+```toml
+[[ledger.units]]
+id = "coins"
+name = "Coins"
+
+[[ledger.rules]]
+id = "chore-done"
+name = "A chore done"
+when = 'event.action == "intent.executed" && event.subject == "tasks.complete_item" && has(task.assignee)'
+person = "task.assignee"
+unit = "coins"
+amount = 5
+memo = '"Chore: " + task.text'
+```
+
+- `when`, `person` and `memo` are [CEL](templates.md#conditions-when) (D43), held to the same cost limit as a card's
+  `when` and checked when the pack loads.
+- They read two names:
+  - `event`: the logged event, with `seq`, `at`, `actor`, `action`, `subject` and `detail`. The `detail` of a carried-out
+    intent holds its `params` and `binding`.
+  - `task`: for a `tasks.*` intent, the task it named as its binding has it now (`id`, `text`, `due`, `assignee`,
+    `list`). Null otherwise.
+- `person` must give the id of a person on the install, and `memo` some text (at most 200 characters). If either
+  doesn't, the rule proposes nothing for that event.
+- `amount` is a whole number from 1 to 1,000,000, or negative to take away (a fine). A unit with cents counts cents.
+- `unit` names a unit the same pack declares. Units and rules are known as `pack-id/unit-id` and `pack-id/rule-id`
+  (`ledger/coins`, `ledger/chore-done`).
+- The ledger's own events (`ledger.*`) never match, so a rule can't feed itself.
+
+**Rules with real logic**, such as interest or tiered payouts, don't belong in a table. They are components: a rule
+source that turns an event into proposed postings through the same door (`ledger::RuleSource`). What it proposes
+still waits for an adult.
+
+## The intent
+
+`ledger.post` takes `person` (an id), `unit` (`pack-id/unit-id`), `amount` (a non-zero whole number) and `memo`. It is
+sensitive by default, and adults hold it through their default grant (`*`). An admin can grant it to an agent
+(**Settings → Intents**), which then proposes postings and never makes them. The agent surface lists it with every
+other intent.

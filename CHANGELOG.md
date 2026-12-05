@@ -9,6 +9,11 @@ checks all three.
 
 ### Added
 
+- The ledger (D16, docs/ledger.md): accounts per person, units from packs (coins, points, minutes), and rule tables that
+  propose postings when logged events match, held for an adult's approval like any sensitive intent. Postings are
+  append-only, and an export carries them. The built-in Chore coins pack earns a chore's assignee 5 coins when it is
+  ticked off, with a Balances card (on the sample kitchen panel's new Chores scene) and a report at `/ledger`.
+  `ledger.post` is a sensitive intent in the registry the agent surface reads. Schema version 7.
 - The household has a time zone (**Settings → Time zone**, an IANA name like `Europe/Lisbon`). Until one is chosen it
   is the machine's (`TZ`, `/etc/localtime`, `/etc/timezone`), else UTC, and Settings says which. Clocks, dates, the
   date-showing cards and scene time rules use it, and iCal and Immich bindings whose own time zone is empty do too.
@@ -47,6 +52,7 @@ checks all three.
 
 ### Changed
 
+- Intents that are carried out or fail are logged with their parameters (cut to 100 characters), for ledger rules.
 - The clock card no longer says "(UTC)": it shows the household's local time.
 - The first-run setup code no longer goes to the journal on the one-line install (members of `adm` and
   `systemd-journal` can read it): it is kept in a file only root and the service can read, removed after setup, and

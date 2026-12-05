@@ -435,6 +435,7 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
         ["den-pack.toml", "displays/picture-frame.toml"]
     ),
     builtin_pack!("immich", ["den-pack.toml"]),
+    builtin_pack!("ledger", ["den-pack.toml", "cards/balances.toml"]),
     builtin_pack!("json-feed", ["den-pack.toml"]),
     builtin_pack!("music-assistant", ["den-pack.toml"]),
     builtin_pack!("mqtt-status", ["den-pack.toml"]),
@@ -700,8 +701,10 @@ mod tests {
         assert_eq!(r.theme_id(), DEFAULT_THEME);
         assert!(r.theme().css().contains("--dd-background:"));
         for kind in crate::fixture::CARD_KINDS {
-            assert!(r.card(kind).is_some(), "basic-cards provides {kind}");
-            assert!(r.card(&format!("basic-cards/{kind}")).is_some());
+            assert!(r.card(kind).is_some(), "a built-in pack provides {kind}");
+            if !kind.contains('/') {
+                assert!(r.card(&format!("basic-cards/{kind}")).is_some());
+            }
         }
         // The first-party cards (milestone 1 step 9), and nothing that isn't there.
         for kind in [

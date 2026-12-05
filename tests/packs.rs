@@ -616,6 +616,7 @@ async fn a_display_switches_to_an_installed_theme_without_a_restart() {
             "ical",
             "immich",
             "json-feed",
+            "ledger",
             "mqtt-status",
             "music-assistant",
             "night",
