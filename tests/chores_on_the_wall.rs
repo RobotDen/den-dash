@@ -1,0 +1,302 @@
+//! Ticking a chore off from the wall (D13): the chores card's "Done" button, through the router as
+//! a paired screen uses it. Safe mode keeps a display read-only until its PIN (D37), a display acts
+//! only as its audience may, and only for the people its audience lets act there; a chore done
+//! proposes its coins for an adult to approve, as any other way of ticking it off does.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use den_dash::capability::Binding;
+use den_dash::fixture::{self, Role};
+use den_dash::intent::{Executor, Intent};
+use den_dash::pack::Registry;
+use den_dash::samples;
+use den_dash::store::Store;
+use den_dash::web::{self, AppState};
+use http_body_util::BodyExt;
+use serde_json::{Map, Value, json};
+use std::sync::{Arc, Mutex};
+use tower::ServiceExt;
+
+const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// What was carried out: the intent, the binding and the params.
+type Done = Vec<(String, Option<String>, Map<String, Value>)>;
+
+/// Carries out every intent, and remembers what it was asked.
+#[derive(Default, Clone)]
+struct Recorder(Arc<Mutex<Done>>);
+
+impl Executor for Recorder {
+    fn execute(
+        &self,
+        _: &Registry,
+        b: Option<&Binding>,
+        i: &Intent,
+        params: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .push((i.name.clone(), b.map(|b| b.id.clone()), params.clone()));
+        Ok(json!({ "ok": true }))
+    }
+}
+
+struct Res {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: String,
+}
+
+impl Res {
+    fn cookie(&self, name: &str) -> Option<String> {
+        self.headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(|c| {
+                let (kv, _) = c.split_once(';').unwrap_or((c, ""));
+                let (k, v) = kv.split_once('=')?;
+                (k == name).then(|| v.to_string())
+            })
+    }
+}
+
+/// The sample household, with the kitchen panel's audience changed by `panel`.
+fn household(panel: impl FnOnce(&mut fixture::Audience)) -> (Arc<AppState>, Router, Recorder) {
+    let mut f = fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap();
+    panel(
+        &mut f
+            .displays
+            .iter_mut()
+            .find(|d| d.id == "kitchen-panel")
+            .unwrap()
+            .audience,
+    );
+    let store = Store::open_in_memory().unwrap();
+    store.install_fixture(&f, "test").unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let rec = Recorder::default();
+    let st = AppState::with_executor(store, None, None, Box::new(rec.clone()));
+    (st.clone(), web::router(st), rec)
+}
+
+async fn send(app: &Router, req: Request<Body>) -> Res {
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    Res {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    }
+}
+
+async fn get(app: &Router, uri: &str, cookie: Option<&str>) -> Res {
+    let mut r = Request::get(uri);
+    if let Some(c) = cookie {
+        r = r.header(header::COOKIE, c);
+    }
+    send(app, r.body(Body::empty()).unwrap()).await
+}
+
+async fn admin_form(app: &Router, uri: &str, form: &str) -> Res {
+    send(
+        app,
+        Request::post(uri)
+            .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form.to_string()))
+            .unwrap(),
+    )
+    .await
+}
+
+async fn screen_json(app: &Router, uri: &str, device: &str, body: Value) -> Res {
+    send(
+        app,
+        Request::post(uri)
+            .header(header::COOKIE, format!("dd_display={device}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+    .await
+}
+
+/// Pair a new screen with the kitchen panel; returns its device token.
+async fn pair(app: &Router) -> String {
+    let first = get(app, "/d/kitchen-panel", None).await;
+    let pairing = first.cookie("dd_pairing").expect("a pairing cookie");
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    let ok = admin_form(
+        app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+    let claimed = get(
+        app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_pairing={pairing}")),
+    )
+    .await;
+    claimed.cookie("dd_display").expect("a device token")
+}
+
+/// Set the panel's PIN and unlock this screen with it.
+async fn unlock(app: &Router, device: &str) {
+    admin_form(app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    let r = screen_json(
+        app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        device,
+        json!({ "pin": "2468" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// The buttons on the panel's chores scene, as this screen gets it.
+async fn buttons(app: &Router, device: &str) -> Vec<Value> {
+    let r = get(
+        app,
+        "/api/v0/displays/kitchen-panel/scenes/chores",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    fn walk(v: &Value, out: &mut Vec<Value>) {
+        match v {
+            Value::Object(o) if o.get("type") == Some(&json!("button")) => out.push(v.clone()),
+            Value::Object(o) => o.values().for_each(|c| walk(c, out)),
+            Value::Array(a) => a.iter().for_each(|c| walk(c, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(&serde_json::from_str::<Value>(&r.body).unwrap(), &mut out);
+    out
+}
+
+/// What the "Done" button on Juniper's chore asks for.
+fn tick_feed_the_cat(buttons: &[Value]) -> Value {
+    let b = buttons
+        .iter()
+        .find(|b| b["params"]["item"] == "c1")
+        .unwrap_or_else(|| panic!("a Done button on Feed the cat: {buttons:?}"));
+    json!({ "intent": b["intent"], "binding": b["binding"], "params": b["params"] })
+}
+
+#[tokio::test]
+async fn a_family_display_ticks_a_chore_off_once_unlocked_and_the_coins_wait_for_an_adult() {
+    // The sample's kitchen panel: adults, children and guests see it; adults and children act.
+    let (st, app, rec) = household(|_| {});
+    let device = pair(&app).await;
+
+    // The screen acts as the display; the admin's browser only previews it.
+    let info = |cookie: String| {
+        let app = app.clone();
+        async move {
+            let r = get(&app, "/api/v0/displays/kitchen-panel", Some(&cookie)).await;
+            serde_json::from_str::<Value>(&r.body).unwrap()["acts"].clone()
+        }
+    };
+    assert_eq!(info(format!("dd_display={device}")).await, json!(true));
+    assert_eq!(info(format!("dd_admin={ADMIN}")).await, json!(false));
+
+    // Each open chore has its button, naming the chore, its list and the binding it is on.
+    let bs = buttons(&app, &device).await;
+    assert_eq!(bs.len(), 2, "{bs:?}");
+    let tick = tick_feed_the_cat(&bs);
+    assert_eq!(tick["intent"], "tasks.complete_item");
+    assert_eq!(tick["params"], json!({ "list": "chores", "item": "c1" }));
+    assert!(tick["binding"].is_string(), "{tick}");
+
+    // In safe mode, locked: refused, and nothing is carried out.
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let r = screen_json(&app, uri, &device, tick.clone()).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("safe mode"), "{}", r.body);
+    assert!(rec.0.lock().unwrap().is_empty());
+
+    // Unlocked with the PIN: done, on the chores binding, with the chore's list and id.
+    unlock(&app, &device).await;
+    let r = screen_json(&app, uri, &device, tick.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let done = rec.0.lock().unwrap().clone();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].0, "tasks.complete_item");
+    assert_eq!(Some(json!(done[0].1)), Some(tick["binding"].clone()));
+    assert_eq!(done[0].2["item"], "c1");
+
+    // The ledger's chore rule proposes Juniper's coins, for an adult to approve.
+    let reg = st.registry().unwrap();
+    assert_eq!(
+        den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap(),
+        1
+    );
+    let waiting: Vec<_> = st
+        .store
+        .waiting_proposals()
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.intent == "ledger.post")
+        .collect();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].params["person"], "juniper");
+    assert_eq!(waiting[0].params["unit"], "ledger/coins");
+}
+
+#[tokio::test]
+async fn a_display_whose_audience_may_not_tick_chores_shows_no_button_and_is_refused() {
+    // Children and guests see the panel; only guests act there, and guests aren't granted
+    // tasks.complete_item by default.
+    let (_, app, rec) = household(|a| {
+        a.see = vec![Role::Child, Role::Guest];
+        a.act = vec![Role::Guest];
+    });
+    let device = pair(&app).await;
+    unlock(&app, &device).await;
+    assert!(buttons(&app, &device).await.is_empty());
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        json!({ "intent": "tasks.complete_item", "params": { "list": "chores", "item": "c1" } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("not granted"), "{}", r.body);
+    assert!(rec.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_guest_display_cant_tick_a_childs_chore_even_when_guests_may() {
+    let (st, app, rec) = household(|a| {
+        a.see = vec![Role::Guest];
+        a.act = vec![Role::Guest];
+    });
+    // An admin lets guests tick chores off: the button shows, but a child's chore still isn't
+    // this display's to tick, since no child acts here.
+    st.store
+        .set_grants("role:guest", &["tasks.complete_item".to_string()], "test")
+        .unwrap();
+    let device = pair(&app).await;
+    unlock(&app, &device).await;
+    let tick = tick_feed_the_cat(&buttons(&app, &device).await);
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        tick,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("doesn't act on this display"), "{}", r.body);
+    assert!(rec.0.lock().unwrap().is_empty());
+}

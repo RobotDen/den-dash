@@ -19,6 +19,8 @@ pub const MAX_DEPTH: usize = 12;
 pub const MAX_NODES: usize = 1000;
 /// How long one rendered string may be, in characters.
 pub const MAX_TEXT: usize = 2000;
+/// How many parameters a button may carry.
+pub const MAX_PARAMS: usize = 8;
 /// How many items `each` may repeat at most, whatever the limit says.
 pub const MAX_EACH: usize = 200;
 /// How long all of one card's `when` conditions may take together.
@@ -109,6 +111,21 @@ enum RawNode {
         name: String,
         /// The assistant binding's id (`{{ source.binding }}`).
         binding: String,
+    },
+    /// A button that asks for an intent when tapped (D13), as the display: `intent` is an intent's
+    /// name, written as it is (no bindings), and only a capability's intent (a device or a list,
+    /// never a setting). `params` are that intent's parameters, each text with bindings; `binding`
+    /// names the binding it acts on (`{{ source.binding }}`). The server leaves the button out on
+    /// a display that may not ask for the intent, and checks every tap as it checks any request.
+    Button {
+        #[serde(default)]
+        when: Option<String>,
+        text: String,
+        intent: String,
+        #[serde(default)]
+        binding: Option<String>,
+        #[serde(default)]
+        params: std::collections::BTreeMap<String, String>,
     },
     List {
         #[serde(default)]
@@ -205,6 +222,14 @@ pub enum View {
         name: String,
         binding: String,
     },
+    /// Ask for `intent` with `params` on `binding` when tapped.
+    Button {
+        text: String,
+        intent: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        binding: Option<String>,
+        params: serde_json::Map<String, Value>,
+    },
     List {
         items: Vec<View>,
     },
@@ -249,6 +274,13 @@ enum Node {
         when: Option<Cond>,
         name: Interp,
         binding: Interp,
+    },
+    Button {
+        when: Option<Cond>,
+        text: Interp,
+        intent: String,
+        binding: Option<Interp>,
+        params: Vec<(String, Interp)>,
     },
     List {
         when: Option<Cond>,
@@ -408,6 +440,42 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             name: parse_interp(name, in_each)?,
             binding: parse_interp(binding, in_each)?,
         },
+        RawNode::Button {
+            when,
+            text,
+            intent,
+            binding,
+            params,
+        } => {
+            let i = crate::intent::find(intent)
+                .filter(|i| i.capability.is_some())
+                .ok_or_else(|| {
+                    format!(
+                        "button intent \"{intent}\": not a capability's intent (a device or a list)"
+                    )
+                })?;
+            if params.len() > MAX_PARAMS {
+                return Err(format!("a button has at most {MAX_PARAMS} params"));
+            }
+            for k in params.keys() {
+                if !i.params.iter().any(|(p, _)| p == k) {
+                    return Err(format!("button intent \"{intent}\" takes no parameter {k}"));
+                }
+            }
+            Node::Button {
+                when: cond(when)?,
+                text: parse_interp(text, in_each)?,
+                intent: intent.clone(),
+                binding: binding
+                    .as_deref()
+                    .map(|b| parse_interp(b, in_each))
+                    .transpose()?,
+                params: params
+                    .iter()
+                    .map(|(k, p)| Ok((k.clone(), parse_interp(p, in_each)?)))
+                    .collect::<Result<_, String>>()?,
+            }
+        }
         RawNode::Image {
             when,
             src,
@@ -735,6 +803,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         | Node::Image { when, .. }
         | Node::Chime { when, .. }
         | Node::Chat { when, .. }
+        | Node::Button { when, .. }
         | Node::List { when, .. } => when,
     };
     if !holds(when, scope) {
@@ -773,6 +842,24 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         Node::Chat { name, binding, .. } => View::Chat {
             name: interp(name, scope),
             binding: interp(binding, scope),
+        },
+        Node::Button {
+            text,
+            intent,
+            binding,
+            params,
+            ..
+        } => View::Button {
+            text: interp(text, scope),
+            intent: intent.clone(),
+            binding: binding
+                .as_ref()
+                .map(|b| interp(b, scope))
+                .filter(|b| !b.is_empty()),
+            params: params
+                .iter()
+                .map(|(k, p)| (k.clone(), Value::String(interp(p, scope))))
+                .collect(),
         },
         Node::Image { src, alt, fit, .. } => View::Image {
             src: interp(src, scope),
@@ -1159,6 +1246,55 @@ text = "{{ settings.d | date \"short\" }}; {{ settings.t | date \"weekday\" }}; 
             texts(tpl.render(&data("12h", false))),
             ["2:05 PM", "12h", "none"]
         );
+    }
+
+    #[test]
+    fn a_button_names_a_capabilitys_intent_and_its_params() {
+        let tpl = t(r#"
+            [view]
+            type = "button"
+            text = "Done"
+            intent = "tasks.complete_item"
+            binding = "{{ source.binding }}"
+            params = { list = "{{ settings.list }}", item = "{{ settings.item }}" }
+        "#);
+        let v = tpl.render(&json!({
+            "source": { "binding": "chores" },
+            "settings": { "list": "chores", "item": "c1" },
+        }));
+        assert_eq!(
+            serde_json::to_value(&v).unwrap(),
+            json!({ "type": "button", "text": "Done", "intent": "tasks.complete_item",
+                    "binding": "chores", "params": { "list": "chores", "item": "c1" } })
+        );
+        // No binding in the data: the button names none, and the default binding is used.
+        match tpl.render(&json!({ "settings": { "list": "l", "item": "i" } })) {
+            View::Button { binding, .. } => assert_eq!(binding, None),
+            other => panic!("{other:?}"),
+        }
+
+        let button = |intent: &str, params: &str| {
+            format!(
+                "[view]\ntype = \"button\"\ntext = \"x\"\nintent = \"{intent}\"\nparams = {{ {params} }}\n"
+            )
+        };
+        // Only a capability's intent: never a setting, a grant or an unknown name.
+        for intent in [
+            "settings.bind",
+            "grants.change",
+            "ledger.post",
+            "tasks.nope",
+            "{{ settings.i }}",
+        ] {
+            let e = err(&button(intent, ""));
+            assert!(e.contains("not a capability's intent"), "{intent}: {e}");
+        }
+        // Only the intent's own parameters.
+        let e = err(&button(
+            "tasks.complete_item",
+            "list = \"a\", owner = \"b\"",
+        ));
+        assert!(e.contains("takes no parameter owner"), "{e}");
     }
 
     #[test]

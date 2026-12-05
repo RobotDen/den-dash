@@ -1169,12 +1169,28 @@ async fn display_intent(
             None => None,
         },
     };
-    if let Some(b) = target
-        && !crate::web::audience_may_see(&st.store, &d, &b)?
+    if let Some(b) = &target
+        && !crate::web::audience_may_see(&st.store, &d, b)?
     {
         return deny("that is not shown on this display");
     }
     let reg = st.registry()?;
+    // A display acts only for the people its audience lets act there (D37): a chore assigned to
+    // someone whose role may not act on this display is not this display's to tick off.
+    if body.intent == "tasks.complete_item"
+        && crate::intent::allowed(&st.store, &actor, &body.intent)?
+        && let Some(b) = &target
+        && let (Some(list), Some(item)) = (
+            body.params.get("list").and_then(|v| v.as_str()),
+            body.params.get("item").and_then(|v| v.as_str()),
+        )
+        && let Some(assignee) =
+            crate::ledger::task(&reg, &st.integrations, b, list, item)["assignee"].as_str()
+        && let Some(p) = st.store.person(assignee)?
+        && !d.audience.act.iter().any(|r| r.as_str() == p.role)
+    {
+        return deny("that chore is for someone who doesn't act on this display");
+    }
     let o = intent::request(
         &st.store,
         &reg,

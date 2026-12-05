@@ -66,6 +66,7 @@ fn texts(v: &View) -> String {
             View::Image { src, .. } => out.push(format!("[img {src}]")),
             View::Chime { key } => out.push(format!("[chime {key}]")),
             View::Chat { name, binding } => out.push(format!("[chat {name} via {binding}]")),
+            View::Button { text, .. } => out.push(format!("[{text}]")),
             View::List { items } => items.iter().for_each(|c| walk(c, out)),
         }
     }
@@ -216,7 +217,7 @@ fn the_cards_know_what_day_it_is() {
     );
     assert_eq!(
         c,
-        "Chores | Feed the cat | Juniper | late: Thu 3 Dec | Water the plants | Pip"
+        "Chores | Feed the cat | Juniper | late: Thu 3 Dec | [Done] | Water the plants | Pip | [Done]"
     );
 }
 

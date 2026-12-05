@@ -7,8 +7,9 @@
 //!   `today` (it is on today: it starts today, or started earlier and is still on) and
 //!   `tomorrow` (it starts tomorrow);
 //! - forecast days: `past` (a day before today), `today` and `tomorrow`;
-//! - tasks: `overdue` (not done, and due before today, or before now for a due time) and
-//!   `assignee_name` (the person's name, when the assignee is one of the household's people).
+//! - tasks: `overdue` (not done, and due before today, or before now for a due time),
+//!   `assignee_name` (the person's name, when the assignee is one of the household's people) and
+//!   `list` (the id of the list it is on, for a button that ticks it off).
 //!
 //! A value that doesn't parse gets no field, and templates read every one of them through
 //! `has(...)`, so a card still renders as before without them.
@@ -50,8 +51,13 @@ pub fn annotate(
         }
         Capability::Tasks => {
             for list in items(d, "lists") {
+                let id = list.get("id").cloned();
                 for t in items(list, "items") {
                     task(t, now, today, names);
+                    // Which list it is on, for a button that ticks it off.
+                    if let Some(id) = &id {
+                        set(t, "list", id.clone());
+                    }
                 }
             }
         }

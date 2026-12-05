@@ -1,4 +1,6 @@
-import type { View } from "./types";
+import { createContext } from "preact";
+import { useContext, useState } from "preact/hooks";
+import type { ActRequest, View } from "./types";
 import { FitList } from "./fit";
 import { Chat } from "./chat";
 
@@ -24,6 +26,8 @@ export function ViewNode({ view }: { view: View }) {
       return null;
     case "chat":
       return <Chat name={view.name} binding={view.binding} />;
+    case "button":
+      return <ActButton view={view} />;
     case "image":
       // Only the portal's own media route, whatever the server sent (the page's policy allows
       // nothing else either).
@@ -49,6 +53,40 @@ export function ViewNode({ view }: { view: View }) {
       // rather than fail the whole card.
       return null;
   }
+}
+
+/** How a button asks, and whether it can now: `enabled` is false while the display is locked in
+ * safe mode, and in the admin's preview. Null where there is no screen at all. */
+export const Act = createContext<{
+  tap: (req: ActRequest) => Promise<string | null>;
+  enabled: boolean;
+} | null>(null);
+
+/** A button (D13): asks for its intent, once at a time, and says why when it was refused. */
+function ActButton({ view }: { view: Extract<View, { type: "button" }> }) {
+  const act = useContext(Act);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  if (!act) return null;
+  const tap = async () => {
+    if (busy || !act.enabled) return;
+    setBusy(true);
+    try {
+      setNote(await act.tap({ intent: view.intent, binding: view.binding, params: view.params ?? {} }));
+    } catch {
+      setNote("that didn't work");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span class="v-act">
+      <button type="button" class="v-button" disabled={busy || !act.enabled} onClick={tap}>
+        {view.text}
+      </button>
+      {note && <span class="v-badge v-warning">{note}</span>}
+    </span>
+  );
 }
 
 function textStyle(s: string): string {
