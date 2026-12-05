@@ -645,7 +645,8 @@ async fn scene_rules_are_data_and_the_server_says_which_hold() {
     };
     // The sample's rule: from 21:00 to 06:00 the panel shows its night scene, until it clears.
     let v = ask("scene=day-board&idle=0&hour=22&minute=5&weekday=3").await;
-    assert_eq!(v["holds"], serde_json::json!([true]));
+    // The night rule holds; the idle rule (five minutes untouched) doesn't.
+    assert_eq!(v["holds"], serde_json::json!([true, false]));
     assert_eq!(v["show"]["scene"], "night");
     assert_eq!(v["show"]["back"], "clear");
     // Already there: nothing to move to, but the rule still holds.
@@ -653,7 +654,7 @@ async fn scene_rules_are_data_and_the_server_says_which_hold() {
     assert!(v["show"].is_null() && v["holds"][0] == true);
     // In the morning it no longer holds: the screen goes back by itself.
     let v = ask("scene=night&idle=0&hour=7&minute=0&weekday=3").await;
-    assert_eq!(v["holds"], serde_json::json!([false]));
+    assert_eq!(v["holds"], serde_json::json!([false, false]));
     // Out-of-range times are refused; an unpaired screen gets nothing.
     let r = get(
         &app,
@@ -1223,5 +1224,93 @@ async fn a_day_board_starts_with_dinner_and_groceries_chosen_and_dims_at_night()
             .contains("No photo source with pictures is bound"),
         "{}",
         settings.body
+    );
+}
+
+#[tokio::test]
+async fn the_admin_draws_a_scene_dark_and_dim_and_back() {
+    let (st, app) = household();
+    let dim = |st: &AppState, scene: &str| {
+        st.store
+            .display("kitchen-panel")
+            .unwrap()
+            .unwrap()
+            .scenes
+            .iter()
+            .find(|s| s.id == scene)
+            .unwrap()
+            .layout
+            .dim
+    };
+    assert!(dim(&st, "night") && !dim(&st, "family"));
+    // A display started before scenes could be dim gets it on Settings → Displays.
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body
+            .contains("action=\"/settings/displays/kitchen-panel/scenes/family/dim\""),
+        "{}",
+        page.body
+    );
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/scenes/family/dim",
+        "dim=on",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert!(dim(&st, "family"));
+    let family = get(
+        &app,
+        "/d/kitchen-panel?scene=family",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(family.body.contains("<html lang=\"en\" class=\"dd-dim\">"));
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/scenes/family/dim",
+        "dim=off",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(!dim(&st, "family"));
+    // Only the admin, only a real scene, only on or off.
+    assert_eq!(
+        admin_form(
+            &app,
+            "/settings/displays/kitchen-panel/scenes/nowhere/dim",
+            "dim=on"
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        admin_form(
+            &app,
+            "/settings/displays/kitchen-panel/scenes/family/dim",
+            "dim=maybe"
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    let r = send(
+        &app,
+        Request::post("/settings/displays/kitchen-panel/scenes/family/dim")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("dim=on"))
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        !r.status.is_success() && !dim(&st, "family"),
+        "{}",
+        r.status
     );
 }

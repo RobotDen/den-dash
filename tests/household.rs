@@ -286,7 +286,7 @@ async fn a_card_whose_list_was_removed_says_so() {
     let (app, st) = sample_app();
     let cookie = sign_in(&app, &st).await;
     let c = Some(cookie.as_str());
-    let scene = "/api/v0/displays/kitchen-panel/scenes/day-board";
+    let scene = "/api/v0/displays/kitchen-panel/scenes/lists";
     let before = send(&app, get(scene, c)).await;
     assert_eq!(before.status, StatusCode::OK);
     assert!(!before.body.contains("This list was removed."));
