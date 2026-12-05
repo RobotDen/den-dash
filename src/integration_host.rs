@@ -245,22 +245,33 @@ fn refused(e: &Refused) -> String {
 /// name files on this machine), goes to the journal only.
 pub(crate) fn start_failure(provider: &str, e: &str) -> String {
     tracing::warn!("integration {provider}: could not start: {e}");
+    let [hash, not_allowed, not_installed, not_running, refused] = START_REASONS;
     let reason = if e.contains("pinned hash") {
-        "its code doesn't match the copy this release was built with"
+        hash
     } else if e.contains("only built-in packs") {
-        "its pack isn't allowed to run code"
+        not_allowed
     } else if e.contains("pack is not installed") {
-        "its pack isn't installed"
+        not_installed
     } else if e.contains("integrations are not running") {
-        "integrations aren't running on this server"
+        not_running
     } else {
-        "this machine refused to run its code"
+        refused
     };
     format!("{START_FAILED} {reason}")
 }
 
 /// How every message from [`start_failure`] begins.
 pub const START_FAILED: &str = "could not start:";
+
+/// Every reason [`start_failure`] gives, and the only ones repeated to people: a component's own
+/// error could begin with [`START_FAILED`] too, and is never repeated.
+pub const START_REASONS: [&str; 5] = [
+    "its code doesn't match the copy this release was built with",
+    "its pack isn't allowed to run code",
+    "its pack isn't installed",
+    "integrations aren't running on this server",
+    "this machine refused to run its code",
+];
 
 /// The first thing that went wrong on the wire among a round's answers: the host's own fixed
 /// refusal message, or `HTTP <status>` for an answer of 400 or more. Never a body or an address.
