@@ -608,6 +608,22 @@ describe("server watch", () => {
     expect(told).toEqual(["restarted", "restarted"]);
   });
 
+  it("tells an upgrade once, even when the page doesn't reload for it", async () => {
+    // The tab already reloaded for 0.2.0: the board is told "restarted" once, then nothing while
+    // 0.2.0 keeps answering, rather than a re-read every 15 s for good.
+    const kept = ["0.2.0"];
+    const memo = { has: (v: string) => kept.includes(v), add: (v: string) => void kept.push(v) };
+    const reloads: number[] = [];
+    const told: WatchEvent[] = [];
+    const w = new ServerWatch(
+      scripted([v1a, { version: "0.2.0", start: "b" }, { version: "0.2.0", start: "b" }, { version: "0.2.0", start: "b" }]),
+      (e, s) => act(e, s?.version, { reload: () => reloads.push(1), tell: (n) => told.push(n), memo }),
+    );
+    for (let k = 0; k < 4; k++) await w.tick();
+    expect(reloads).toEqual([]);
+    expect(told).toEqual(["restarted"]);
+  });
+
   it("backs off to 30 seconds at most", () => {
     expect([1, 2, 3, 4, 5, 9].map(backoff)).toEqual([2000, 4000, 8000, 16000, 30000, 30000]);
   });

@@ -58,6 +58,9 @@ export class ServerWatch {
     }
     const change = compare(this.first, seen);
     if (change === "upgraded") {
+      // From here on this is the version to compare with: if the page doesn't reload (it already did
+      // for this version), the next ask is "same", not "upgraded" again every 15 s.
+      this.first = seen;
       this.emit("upgraded", seen);
     } else if (change === "restarted") {
       this.first = { ...this.first, start: seen.start };
