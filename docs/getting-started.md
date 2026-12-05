@@ -9,14 +9,15 @@ a browser for the settings pages. The wall panel can be the same Pi with a scree
 
 ## 1. Install
 
-On the machine that will run Den Dash:
+On the machine that will run Den Dash, with the newest version from the
+[releases page](https://github.com/RobotDen/den-dash/releases) in place of `vX.Y.Z` (for example `v0.1.0-beta.4`):
 
 ```sh
-curl -fsSL https://github.com/RobotDen/den-dash/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/RobotDen/den-dash/releases/download/vX.Y.Z/install.sh | sh -s -- --version vX.Y.Z
 ```
 
-While there are only pre-releases, name the version, as [the install guide](install.md) shows at the top. The
-installer downloads the binary for this machine, checks it against the release's checksums, installs it as
+Every release so far is a pre-release, which GitHub's `releases/latest` links don't find; once there is a full
+release, [the install guide](install.md)'s shorter `releases/latest` command works too. The installer downloads the binary for this machine, checks it against the release's checksums, installs it as
 `/usr/local/bin/den-dash`, and starts a `den-dash` systemd service that answers on this machine only
 (`127.0.0.1:8080`). It also installs `den-dash-admin`, which gives you the setup and admin codes as root, so they never
 appear in the system log. The container image and the Helm chart are in [the install guide](install.md) too.
@@ -90,7 +91,7 @@ you get a preview with your data.
 
 On a Raspberry Pi with Raspberry Pi OS (desktop) and its screen, [the kiosk guide](kiosk.md) starts Chromium full
 screen on the display from the moment the Pi starts, with sound allowed (for the timer chime) and Wi-Fi power save
-off. Its setup script does it in one step; try `--dry-run` first:
+off. Its setup script does it in one step. Run it as the desktop user, not root, and try `--dry-run` first:
 
 ```sh
 curl -fsSLO https://github.com/RobotDen/den-dash/releases/download/vX.Y.Z/kiosk-setup.sh
@@ -99,7 +100,9 @@ sh kiosk-setup.sh --display <display> --ssid <ssid>
 ```
 
 Add `--url http://192.0.2.10:8080` if Den Dash runs on another machine, installed with `--listen 0.0.0.0:8080` so
-other screens can reach it.
+other screens can reach it. Anyone who can reach that address then also reaches the display pages' pairing screen and
+the people, places, displays and packs lists under `/api/v0/`, names and roles included, so do that only on a network
+you trust.
 
 **You should now see**, after a restart, the panel full screen with **Pair this screen** and a code like
 `JN3ST-F454P`.
@@ -118,7 +121,7 @@ A display in [safe mode](displays.md#safe-mode) is read-only until someone unloc
 **Settings → Displays**; an unlock lasts 5 minutes. Sensitive changes are never confirmed on a display: they wait for
 an adult on **Settings → Intents**. A display whose audience is adults alone says under its bar what an agent or robot
 has proposed, never the details, with "Confirm or decline in Settings". An agent acts only with a token you issue on
-**Settings → Agents and robots** ([agents](mcp.md)), and the assistant shows only on a display you add a chat card to
+**Settings → Intents → Agents and robots** ([agents](mcp.md)), and the assistant shows only on a display you add a chat card to
 ([the assistant](assistant.md)).
 
 ## 10. Upgrading

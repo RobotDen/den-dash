@@ -5,6 +5,10 @@ heading in it (GitHub's anchor rules). Links to other sites are not fetched.
 Usage: check_links.py [FILE_OR_DIR ...]   (default: README.md, CONTRIBUTING.md, CHANGELOG.md and docs/)
 
 Prints each broken link as file:line and exits 1 if there are any. Standard library only.
+
+Not covered, since the docs don't use them: reference-style links ([text][ref] with a [ref]: line), setext
+headings (underlined with === or ---), _emphasis_ inside a heading (GitHub drops the underscores from the anchor;
+this keeps them), and a ``` line inside a ~~~ fence.
 """
 
 from __future__ import annotations
