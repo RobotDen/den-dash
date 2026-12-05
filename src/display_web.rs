@@ -250,12 +250,17 @@ pub fn paired_display(
     }
 }
 
-/// The admin, a paired screen of `display`, or nobody.
+/// The admin, a paired screen of `display`, or nobody. A request that presents a bearer token is
+/// an agent's, and an agent is never a display's caller, whatever cookie comes with it (the same
+/// rule as [`crate::api_caller::caller`]).
 pub fn access(
     st: &AppState,
     headers: &HeaderMap,
     display: &str,
 ) -> Result<Option<Access>, StoreError> {
+    if crate::api_caller::presents_bearer(headers) {
+        return Ok(None);
+    }
     if session_token(headers).is_some() && crate::settings::signed_in(st, headers)? {
         return Ok(Some(Access::Admin));
     }
@@ -280,6 +285,9 @@ pub fn request_may_see(
     headers: &HeaderMap,
     binding: &crate::capability::Binding,
 ) -> Result<bool, StoreError> {
+    if crate::api_caller::presents_bearer(headers) {
+        return Ok(false);
+    }
     if session_token(headers).is_some() && crate::settings::signed_in(st, headers)? {
         return Ok(true);
     }

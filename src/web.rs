@@ -60,11 +60,14 @@ impl AppState {
         setup_code: Option<String>,
         packs_dir: Option<PathBuf>,
     ) -> Arc<Self> {
-        Self::with_executor(
+        // One host for the executor and the cards, so a sample chore ticked off shows as done.
+        let integrations = Arc::new(crate::integration_host::Integrations::inert());
+        Self::with_integrations(
             store,
             setup_code,
             packs_dir,
-            Box::new(crate::intent::Providers::default()),
+            Box::new(crate::intent::Providers::new(integrations.clone())),
+            integrations,
         )
     }
 
@@ -745,7 +748,7 @@ pub(crate) fn capability_data(
         Some(b) if is_live(reg, b) => live_data(reg, ints, b),
         Some(b) => match provider::read(reg, b) {
             Ok(d) => {
-                let mut v = serde_json::to_value(d).unwrap_or_default();
+                let mut v = serde_json::to_value(ints.with_sample_ticks(b, d)).unwrap_or_default();
                 // An invented sample's dates move with today, so it never goes stale.
                 if let Some(from) = reg
                     .integration(&b.provider)

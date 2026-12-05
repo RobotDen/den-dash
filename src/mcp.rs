@@ -68,12 +68,7 @@ pub(crate) fn authenticate(
     st: &AppState,
     headers: &HeaderMap,
 ) -> Result<Result<Actor, Response>, StoreError> {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
-        .filter(|t| t.starts_with(TOKEN_PREFIX));
+    let token = crate::api_caller::agent_token(headers);
     let Some(token) = token else {
         return Ok(Err(refuse(
             StatusCode::UNAUTHORIZED,

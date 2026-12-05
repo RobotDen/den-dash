@@ -6,8 +6,10 @@
 //! - **a paired screen** (the `dd_display` device cookie), held to its display's audience (D37).
 //!
 //! Anyone else gets 401 with no data, and the same answer whether or not what they asked for
-//! exists. A request that presents a bearer token that is unknown or revoked is refused, even if
-//! it also carries a cookie.
+//! exists. A request that presents a bearer token is an agent's: refused if the token is unknown or
+//! revoked, even with a cookie beside it, on every route that answers callers (the display routes
+//! and pictures too, through [`presents_bearer`]). Other `Authorization` schemes, such as a
+//! reverse proxy's Basic credentials, aren't Den Dash's and are ignored.
 
 use crate::fixture::Role;
 use crate::intent::Actor;
@@ -26,9 +28,28 @@ pub enum Caller {
     Display(DisplayView),
 }
 
+/// The agent token a request presents, if any: `Authorization: Bearer dd_agent_...`, the scheme in
+/// any case. That is an agent's way in and nobody else's, and a cookie beside it never counts.
+/// Anything else in `Authorization` (a reverse proxy's Basic credentials, or its own bearer token)
+/// isn't Den Dash's and is ignored.
+pub fn agent_token(headers: &HeaderMap) -> Option<&str> {
+    headers.get_all(header::AUTHORIZATION).iter().find_map(|v| {
+        let v = v.to_str().ok()?;
+        let (scheme, rest) = v.split_once(' ')?;
+        let token = rest.trim();
+        (scheme.eq_ignore_ascii_case("bearer") && token.starts_with(crate::mcp::TOKEN_PREFIX))
+            .then_some(token)
+    })
+}
+
+/// Whether the request presents an agent token (see [`agent_token`]).
+pub fn presents_bearer(headers: &HeaderMap) -> bool {
+    agent_token(headers).is_some()
+}
+
 /// Who is asking, or `None` for nobody Den Dash knows.
 pub fn caller(st: &AppState, headers: &HeaderMap) -> Result<Option<Caller>, StoreError> {
-    if headers.contains_key(header::AUTHORIZATION) {
+    if presents_bearer(headers) {
         return Ok(crate::mcp::authenticate(st, headers)?
             .ok()
             .map(Caller::Agent));
