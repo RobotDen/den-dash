@@ -26,6 +26,28 @@ fn render(kind: &str, settings: Value, extra: Value) -> View {
         .render(&pack::card_data(kind, &settings, extra))
 }
 
+/// The card as the server draws it on the sample household's Saturday morning: with what day it
+/// is worked out (den_dash::today), and the household's names for its people.
+fn on_saturday(kind: &str, cap: &str, settings: Value) -> String {
+    let mut data = json!({ cap: sample(cap), "source": connected() });
+    let names = [("juniper", "Juniper"), ("pip", "Pip")]
+        .map(|(i, n)| (i.to_string(), n.to_string()))
+        .into();
+    let capability = den_dash::capability::Capability::ALL
+        .iter()
+        .copied()
+        .find(|c| c.id() == cap)
+        .unwrap();
+    den_dash::today::annotate(
+        capability,
+        &mut data,
+        &jiff::tz::TimeZone::UTC,
+        "2026-12-05T09:30:00Z".parse().unwrap(),
+        &names,
+    );
+    texts(&render(kind, settings, data))
+}
+
 fn on(kind: &str, cap: &str, settings: Value) -> View {
     render(
         kind,
@@ -164,6 +186,30 @@ fn dinner_binds_to_a_calendar() {
     assert_eq!(
         unbound("dinner", "calendar", json!({ "calendar": "family" })),
         "Dinner | No dinner calendar is connected."
+    );
+}
+
+#[test]
+fn the_cards_know_what_day_it_is() {
+    // Friday's lesson is over and left out; today's and tomorrow's events say so.
+    let a = on_saturday("agenda", "calendar", json!({}));
+    assert_eq!(
+        a,
+        "Sample | Today | Grandpa Teo visits | Tomorrow | 10:00 | Bike repair"
+    );
+    // Friday's forecast is gone; two days are today and tomorrow.
+    let w = on_saturday("weather", "weather", json!({ "days": 2 }));
+    assert!(w.contains("Today | 8° / 2° | Tomorrow | 6° / -1°"), "{w}");
+    assert!(!w.contains("Fri 4 Dec"), "{w}");
+    // Chores by name, and the one due on Thursday is late.
+    let c = on_saturday(
+        "tasks",
+        "tasks",
+        json!({ "list": "chores", "title": "Chores" }),
+    );
+    assert_eq!(
+        c,
+        "Chores | Feed the cat | Juniper | late: Thu 3 Dec | Water the plants | Pip"
     );
 }
 

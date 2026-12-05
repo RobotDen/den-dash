@@ -234,6 +234,10 @@ pub struct Scene {
     pub grid: Grid,
     #[serde(default)]
     pub cards: Vec<Card>,
+    /// Drawn dark and dim, whatever the theme: for a scene that shows at night, so a screen in a
+    /// dark room doesn't light it up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dim: bool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]

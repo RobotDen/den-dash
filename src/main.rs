@@ -32,6 +32,11 @@ struct Args {
     #[arg(long, env = "DEN_DASH_FIXTURE")]
     fixture: Option<String>,
 
+    /// Draw the cards as if it were this moment (RFC 3339, e.g. 2026-12-05T09:30:00Z): for
+    /// screenshots and demos of a sample, whose dates are fixed. The real clock when unset.
+    #[arg(long, env = "DEN_DASH_NOW", hide = true)]
+    now: Option<jiff::Timestamp>,
+
     /// Write the first-run setup code to this file (created private to this user) instead of
     /// printing it, and remove the file once setup is done. For a service whose output goes to a
     /// log others may read, such as the system journal. The one-line installer sets it.
@@ -270,6 +275,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(den_dash::intent::Providers::new(integrations.clone())),
         integrations,
     );
+    if let Some(at) = args.now {
+        state.fix_clock(at);
+    }
     if let Some(path) = &args.setup_code_file {
         if waiting {
             state.keep_setup_code_in(path.clone());

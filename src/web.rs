@@ -42,6 +42,9 @@ pub struct AppState {
     pub(crate) limits: crate::display_web::Limiter,
     /// Pictures served at /media: kept for a while, and fetched a few at a time.
     pub pictures: crate::media::Pictures,
+    /// A fixed moment the cards are drawn at (`DEN_DASH_NOW`, for screenshots and demos of a
+    /// sample); the real clock when unset.
+    clock: Mutex<Option<jiff::Timestamp>>,
 }
 
 impl AppState {
@@ -98,7 +101,21 @@ impl AppState {
             limits: Default::default(),
             setup_code_file: Mutex::new(None),
             pictures: Default::default(),
+            clock: Mutex::new(None),
         })
+    }
+
+    /// Draw the cards as if it were `at`, whatever the real clock says.
+    pub fn fix_clock(&self, at: jiff::Timestamp) {
+        *self.clock.lock().unwrap_or_else(|p| p.into_inner()) = Some(at);
+    }
+
+    /// The moment the cards are drawn at.
+    pub fn now(&self) -> jiff::Timestamp {
+        self.clock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(jiff::Timestamp::now)
     }
 
     /// The packs in use, reloaded when `den-dash pack` or `den-dash theme` has changed them.
@@ -499,6 +516,7 @@ async fn display_page(
         &d,
         &scene.id,
         &scene.layout,
+        st.now(),
     )?;
     let mut res = ui::with_display_csp(Html(display_doc(&d.name, &body)).into_response());
     if let crate::display_web::Access::Device { token, .. } = &access
@@ -543,6 +561,7 @@ fn render_scene(
     d: &DisplayView,
     scene_id: &str,
     layout: &Layout,
+    now: jiff::Timestamp,
 ) -> Result<String, StoreError> {
     let zone = crate::zone::household(store)?;
     let mut out = String::new();
@@ -586,7 +605,7 @@ fn render_scene(
             y = card.y + 1,
             h = card.h,
         );
-        match card_view(store, reg, ints, card, Some(d), &zone.tz)? {
+        match card_view(store, reg, ints, card, Some(d), &zone.tz, now)? {
             Some(view) => draw(&view, &mut out),
             None => out.push_str("<p class=\"v-text v-caption\">This card is not available.</p>"),
         }
@@ -605,15 +624,14 @@ fn card_view(
     card: &fixture::Card,
     display: Option<&DisplayView>,
     tz: &jiff::tz::TimeZone,
+    now: jiff::Timestamp,
 ) -> Result<Option<View>, StoreError> {
     let Some(c) = reg.card(&card.kind) else {
         return Ok(None);
     };
     let extra = match c.entry.data {
         DataSource::Time => serde_json::json!({
-            "now": time::OffsetDateTime::now_utc()
-                .format(&time::format_description::well_known::Rfc3339)
-                .unwrap_or_default(),
+            "now": now.to_string(),
         }),
         // The household's balances (D16): whoever sees the card sees everyone's, as on a fridge.
         DataSource::Ledger => {
@@ -633,7 +651,19 @@ fn card_view(
         }
         DataSource::Capability(cap) => {
             match capability_data(store, reg, ints, cap, &card.settings, display)? {
-                Some(d) => d,
+                // What day it is, worked out here once: ended events, today, overdue (crate::today).
+                Some(mut d) => {
+                    let names = match cap {
+                        Capability::Tasks => store
+                            .people()?
+                            .into_iter()
+                            .map(|p| (p.id, p.name))
+                            .collect(),
+                        _ => Default::default(),
+                    };
+                    crate::today::annotate(cap, &mut d, tz, now, &names);
+                    d
+                }
                 // Outside the display's audience: nothing of it is read or sent (D37).
                 None => return Ok(Some(not_shown_here())),
             }
@@ -897,11 +927,12 @@ async fn api_scene(
     };
     let reg = st.registry()?;
     let zone = crate::zone::household(&st.store)?;
+    let now = st.now();
     let mut cards = Vec::new();
     for c in &s.layout.cards {
         cards.push(serde_json::json!({
             "id": c.id, "kind": c.kind, "x": c.x, "y": c.y, "w": c.w, "h": c.h,
-            "view": card_view(&st.store, &reg, &st.integrations, c, Some(&d), &zone.tz)?,
+            "view": card_view(&st.store, &reg, &st.integrations, c, Some(&d), &zone.tz, now)?,
         }));
     }
     Ok(Json(serde_json::json!({
@@ -909,6 +940,7 @@ async fn api_scene(
         "scene": s.id,
         "name": s.name,
         "grid": s.layout.grid,
+        "dim": s.layout.dim,
         "theme": { "id": reg.theme_id(), "tokens": reg.theme().resolved() },
         "cards": cards,
     }))
@@ -1084,6 +1116,7 @@ mod tests {
             &status(serde_json::json!({})),
             None,
             &jiff::tz::TimeZone::UTC,
+            test_now(),
         )
         .unwrap()
         .unwrap();
@@ -1097,6 +1130,7 @@ mod tests {
             &status(serde_json::json!({ "group": "tasks", "title": "Running tasks" })),
             None,
             &jiff::tz::TimeZone::UTC,
+            test_now(),
         )
         .unwrap()
         .unwrap();
@@ -1124,6 +1158,7 @@ mod tests {
             &status(serde_json::json!({ "max_items": 3 })),
             None,
             &jiff::tz::TimeZone::UTC,
+            test_now(),
         )
         .unwrap()
         .unwrap();
@@ -1167,6 +1202,7 @@ mod tests {
             &agenda(serde_json::json!({})),
             Some(&panel),
             &jiff::tz::TimeZone::UTC,
+            test_now(),
         )
         .unwrap()
         .unwrap();
@@ -1183,6 +1219,7 @@ mod tests {
             &agenda(serde_json::json!({})),
             Some(&panel),
             &jiff::tz::TimeZone::UTC,
+            test_now(),
         )
         .unwrap()
         .unwrap();
@@ -1202,6 +1239,7 @@ mod tests {
             &agenda(serde_json::json!({})),
             Some(&adults),
             &jiff::tz::TimeZone::UTC,
+            test_now(),
         )
         .unwrap()
         .unwrap();
@@ -1210,6 +1248,11 @@ mod tests {
 
     fn texts(v: &View) -> String {
         serde_json::to_string(v).unwrap()
+    }
+
+    /// The sample household's Friday, before the swimming lesson.
+    fn test_now() -> jiff::Timestamp {
+        "2026-12-04T12:00:00Z".parse().unwrap()
     }
 
     #[test]
@@ -1225,6 +1268,7 @@ mod tests {
             &agenda(serde_json::json!({})),
             None,
             &jiff::tz::TimeZone::UTC,
+            test_now(),
         )
         .unwrap()
         .unwrap();
@@ -1243,6 +1287,7 @@ mod tests {
             &agenda(serde_json::json!({ "max_items": 2 })),
             None,
             &jiff::tz::TimeZone::UTC,
+            test_now(),
         )
         .unwrap()
         .unwrap();
@@ -1279,6 +1324,7 @@ mod tests {
             &agenda(serde_json::json!({ "binding": "school" })),
             None,
             &jiff::tz::TimeZone::UTC,
+            test_now(),
         )
         .unwrap()
         .unwrap();
@@ -1291,6 +1337,7 @@ mod tests {
             &agenda(serde_json::json!({ "binding": "sample-weather" })),
             None,
             &jiff::tz::TimeZone::UTC,
+            test_now(),
         )
         .unwrap()
         .unwrap();
@@ -1318,6 +1365,7 @@ mod tests {
             &agenda(serde_json::json!({})),
             None,
             &jiff::tz::TimeZone::UTC,
+            test_now(),
         )
         .unwrap()
         .unwrap();

@@ -1,0 +1,240 @@
+//! What day it is, for the cards. Providers send times with whatever offset they like (`Z`,
+//! `+01:00`) and all-day dates without one, so a template can't tell "already over" or "today"
+//! by comparing strings. Before a card on a capability is rendered, its data gets a few derived
+//! fields, worked out in the household's time zone at the server's clock:
+//!
+//! - calendar events: `ended` (its end has passed; an all-day event's end date is exclusive),
+//!   `today` (it is on today: it starts today, or started earlier and is still on) and
+//!   `tomorrow` (it starts tomorrow);
+//! - forecast days: `past` (a day before today), `today` and `tomorrow`;
+//! - tasks: `overdue` (not done, and due before today, or before now for a due time) and
+//!   `assignee_name` (the person's name, when the assignee is one of the household's people).
+//!
+//! A value that doesn't parse gets no field, and templates read every one of them through
+//! `has(...)`, so a card still renders as before without them.
+
+use crate::capability::Capability;
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use serde_json::Value;
+use std::collections::HashMap;
+
+/// Add the derived fields to a capability card's data (`{ "<capability id>": ..., "source": ... }`).
+/// `names` maps person ids to names, for task assignees.
+pub fn annotate(
+    cap: Capability,
+    data: &mut Value,
+    tz: &TimeZone,
+    now: Timestamp,
+    names: &HashMap<String, String>,
+) {
+    let today = now.to_zoned(tz.clone()).date();
+    let Some(d) = data.get_mut(cap.id()) else {
+        return;
+    };
+    match cap {
+        Capability::Calendar => {
+            for e in items(d, "events") {
+                event(e, tz, now, today);
+            }
+        }
+        Capability::Weather => {
+            for f in items(d, "forecast") {
+                if let Some(day) = parse(f.get("day")).map(|w| w.date(tz)) {
+                    set(f, "past", day < today);
+                    set(f, "today", day == today);
+                    set(f, "tomorrow", Some(day) == today.tomorrow().ok());
+                }
+            }
+        }
+        Capability::Tasks => {
+            for list in items(d, "lists") {
+                for t in items(list, "items") {
+                    task(t, now, today, names);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn event(e: &mut Value, tz: &TimeZone, now: Timestamp, today: Date) {
+    let ended = match parse(e.get("end")) {
+        Some(When::At(t)) => Some(t <= now),
+        // An all-day event ends at the start of its end date.
+        Some(When::On(d)) => Some(d <= today),
+        None => None,
+    };
+    if let Some(ended) = ended {
+        set(e, "ended", ended);
+    }
+    if let Some(start) = parse(e.get("start")).map(|w| w.date(tz)) {
+        set(e, "today", start <= today && ended != Some(true));
+        set(e, "tomorrow", Some(start) == today.tomorrow().ok());
+    }
+}
+
+fn task(t: &mut Value, now: Timestamp, today: Date, names: &HashMap<String, String>) {
+    let done = t.get("done").and_then(Value::as_bool).unwrap_or(false);
+    let overdue = match parse(t.get("due")) {
+        Some(When::At(at)) => Some(at < now),
+        Some(When::On(d)) => Some(d < today),
+        None => None,
+    };
+    if let Some(overdue) = overdue {
+        set(t, "overdue", overdue && !done);
+    }
+    let name = t
+        .get("assignee")
+        .and_then(Value::as_str)
+        .and_then(|id| names.get(id))
+        .cloned();
+    if let Some(name) = name {
+        set(t, "assignee_name", name);
+    }
+}
+
+/// A moment (any offset), or a plain date (YYYY-MM-DD).
+enum When {
+    At(Timestamp),
+    On(Date),
+}
+
+impl When {
+    /// Its day in the household's zone.
+    fn date(&self, tz: &TimeZone) -> Date {
+        match self {
+            When::At(t) => t.to_zoned(tz.clone()).date(),
+            When::On(d) => *d,
+        }
+    }
+}
+
+fn parse(v: Option<&Value>) -> Option<When> {
+    let s = v?.as_str()?;
+    if let Ok(t) = s.parse::<Timestamp>() {
+        return Some(When::At(t));
+    }
+    (s.len() == 10)
+        .then(|| s.parse::<Date>().ok())
+        .flatten()
+        .map(When::On)
+}
+
+fn items<'a>(d: &'a mut Value, key: &str) -> impl Iterator<Item = &'a mut Value> {
+    d.get_mut(key)
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+}
+
+fn set(v: &mut Value, key: &str, to: impl Into<Value>) {
+    if let Some(o) = v.as_object_mut() {
+        o.insert(key.into(), to.into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn at(s: &str) -> Timestamp {
+        s.parse().unwrap()
+    }
+
+    fn calendar(now: &str, tz: &str) -> Value {
+        let mut d = json!({ "calendar": { "events": [
+            { "id": "a", "start": "2026-12-04T16:00:00Z", "end": "2026-12-04T17:00:00Z" },
+            { "id": "b", "start": "2026-12-05", "end": "2026-12-06", "all_day": true },
+            { "id": "c", "start": "2026-12-06T10:00:00+01:00", "end": "2026-12-06T11:00:00+01:00" },
+            { "id": "d", "start": "2026-12-03", "end": "2026-12-08", "all_day": true },
+            { "id": "e", "start": "soon", "end": "later" },
+        ] }, "source": {} });
+        annotate(
+            Capability::Calendar,
+            &mut d,
+            &crate::zone::lookup(tz).unwrap(),
+            at(now),
+            &HashMap::new(),
+        );
+        d
+    }
+
+    #[test]
+    fn events_know_whether_they_are_over_today_or_tomorrow() {
+        let d = calendar("2026-12-05T09:30:00Z", "Etc/UTC");
+        let e = &d["calendar"]["events"];
+        // Yesterday's lesson is over.
+        assert_eq!(e[0]["ended"], json!(true));
+        assert_eq!(e[0]["today"], json!(false));
+        // An all-day event is on all of its day, and over from the next.
+        assert_eq!(e[1]["ended"], json!(false));
+        assert_eq!(e[1]["today"], json!(true));
+        // Tomorrow, whatever the offset it was sent with.
+        assert_eq!(e[2]["tomorrow"], json!(true));
+        assert_eq!(e[2]["today"], json!(false));
+        // A trip that started two days ago is still on today.
+        assert_eq!(e[3]["today"], json!(true));
+        // What doesn't parse gets nothing.
+        assert!(e[4].get("ended").is_none() && e[4].get("today").is_none());
+
+        // The next day, the all-day event is over.
+        let d = calendar("2026-12-06T00:30:00Z", "Etc/UTC");
+        assert_eq!(d["calendar"]["events"][1]["ended"], json!(true));
+        assert_eq!(d["calendar"]["events"][2]["today"], json!(true));
+    }
+
+    #[test]
+    fn today_is_the_households_day() {
+        // 23:30 UTC on the 5th is already the 6th in Tokyo: the bike repair is today there.
+        let d = calendar("2026-12-05T23:30:00Z", "Asia/Tokyo");
+        let e = &d["calendar"]["events"];
+        assert_eq!(e[2]["today"], json!(true));
+        assert_eq!(e[1]["ended"], json!(true));
+    }
+
+    #[test]
+    fn forecast_days_and_tasks() {
+        let mut w = json!({ "weather": { "forecast": [
+            { "day": "2026-12-04" }, { "day": "2026-12-05" }, { "day": "2026-12-06" },
+        ] } });
+        let now = at("2026-12-05T09:30:00Z");
+        annotate(
+            Capability::Weather,
+            &mut w,
+            &TimeZone::UTC,
+            now,
+            &HashMap::new(),
+        );
+        let f = &w["weather"]["forecast"];
+        assert_eq!(
+            (
+                &f[0]["past"],
+                &f[1]["today"],
+                &f[2]["tomorrow"],
+                &f[1]["past"]
+            ),
+            (&json!(true), &json!(true), &json!(true), &json!(false))
+        );
+
+        let mut t = json!({ "tasks": { "lists": [{ "id": "chores", "items": [
+            { "id": "1", "text": "Feed the cat", "assignee": "juniper", "due": "2026-12-03" },
+            { "id": "2", "text": "Bins", "due": "2026-12-05" },
+            { "id": "3", "text": "Call", "due": "2026-12-05T09:00:00Z", "assignee": "someone" },
+            { "id": "4", "text": "Done", "due": "2026-12-01", "done": true },
+        ] }] } });
+        let names = HashMap::from([("juniper".to_string(), "Juniper".to_string())]);
+        annotate(Capability::Tasks, &mut t, &TimeZone::UTC, now, &names);
+        let i = &t["tasks"]["lists"][0]["items"];
+        assert_eq!(i[0]["overdue"], json!(true));
+        assert_eq!(i[0]["assignee_name"], json!("Juniper"));
+        // Due today is not late yet; a due time that has passed is.
+        assert_eq!(i[1]["overdue"], json!(false));
+        assert_eq!(i[2]["overdue"], json!(true));
+        // Someone who isn't one of the household's people keeps their label as it is.
+        assert!(i[2].get("assignee_name").is_none());
+        assert_eq!(i[3]["overdue"], json!(false));
+    }
+}

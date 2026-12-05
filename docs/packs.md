@@ -207,6 +207,7 @@ id = "board"
 name = "Day board"
 grid = { columns = 12, rows = 6 }
 cards = [{ id = "clock", kind = "clock", x = 0, y = 0, w = 4, h = 3 }]
+# dim = true                    # optional: a dark, dim palette whatever the theme (a night scene)
 
 [[rules]]                       # optional scene rules (see displays.md)
 when = "idle_seconds >= 300"

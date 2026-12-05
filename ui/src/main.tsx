@@ -48,6 +48,10 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     if (chimesToPlay(chimes.current, keys).length > 0) playChime();
     chimes.current = new Set(keys);
   }, [data]);
+  // A night scene darkens the whole page, the margins around the board too.
+  useEffect(() => {
+    document.documentElement.classList.toggle("dd-dim", data.scene.dim === true);
+  }, [data.scene.dim]);
 
   const refresh = useCallback(async () => {
     try {

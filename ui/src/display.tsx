@@ -19,7 +19,7 @@ export interface DisplayProps {
 
 export function Display({ display, scene, stale, onScene, onUnlock, onLock }: DisplayProps) {
   return (
-    <div class="dd-display">
+    <div class={scene.dim ? "dd-display dd-dim" : "dd-display"}>
       <nav class="dd-bar">
         <strong class="dd-name">{display.name}</strong>
         {display.safe_mode && (

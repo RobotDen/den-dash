@@ -9,6 +9,13 @@ checks all three.
 
 ### Added
 
+- The day board knows what day it is. The calendar card leaves out events that are over and marks today's and
+  tomorrow's instead of their date; the weather card starts its forecast at today; a chore past its due date is marked
+  late. The server works this out in the household's time zone (src/today.rs), since providers send times with any
+  offset. `DEN_DASH_NOW` draws the cards at a fixed moment, for screenshots and demos of a sample.
+- A scene can be `dim = true`: drawn in a fixed dark palette whatever the theme. The day board's night scene is, so the
+  kitchen screen no longer lights the room from 21:00 to 06:00.
+
 - Two end-to-end tests (tests/end_to_end.rs), driven only through the setup page, the settings pages and a paired
   screen. In one, a fresh install binds Home Assistant, an iCal feed, Immich and Music Assistant against fake servers,
   starts a display from the day board template and pairs a screen by its code, and every card on the board shows its
@@ -17,6 +24,8 @@ checks all three.
 
 ### Changed
 
+- The day board's chores show who does each by name, not by id, and the board has the household's coins
+  (`ledger/balances`) under the calendar.
 - docs/m0-proofs.md: running on a Raspberry Pi (1c) is proved, by the first one-command install on a Raspberry Pi 5
   on 2026-12-04, with what wasn't recorded that day and a table for the next runs.
 - docs/operations.md says how to fill a Pi memory row from `measure-memory.py`'s output, and records CI's Arm proxy
