@@ -1,5 +1,6 @@
 //! Den Dash core: one binary serving every display in a home or a home lab.
 
+pub mod agents_web;
 pub mod art;
 pub mod capability;
 pub mod component;
@@ -13,6 +14,9 @@ pub mod integration_mqtt;
 pub mod integration_socket;
 pub mod intent;
 pub mod intent_web;
+pub mod ledger;
+pub mod ledger_web;
+pub mod mcp;
 pub mod media;
 pub mod ops;
 pub mod pack;
@@ -22,3 +26,4 @@ pub mod settings;
 pub mod store;
 pub mod ui;
 pub mod web;
+pub mod zone;

@@ -3,7 +3,7 @@ import { renderToString } from "preact-render-to-string";
 import { Display, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
 import type { DisplayInfo, Scene, View } from "./types";
-import { ViewNode, mediaPath } from "./view";
+import { ViewNode, chimeKeys, chimesToPlay, mediaPath } from "./view";
 import { afterAnswer, afterTouch, ruleQuery } from "./rules";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
@@ -220,6 +220,23 @@ describe("scene rules", () => {
     expect(q.get("minute")).toBe("5");
     expect(q.get("weekday")).toBe("5");
   });
+
+  it("uses the household's time zone, across a daylight-saving change", () => {
+    const at = (iso: string) =>
+      new URLSearchParams(ruleQuery("board", 0, new Date(iso), "Pacific/Auckland"));
+    // The night clocks go forward there (Sunday 27 September 2026): 01:30 (UTC+12), then 03:30 (UTC+13).
+    const before = at("2026-09-26T13:30:00Z");
+    expect([before.get("hour"), before.get("minute"), before.get("weekday")]).toEqual(["1", "30", "0"]);
+    const after = at("2026-09-26T14:30:00Z");
+    expect([after.get("hour"), after.get("minute"), after.get("weekday")]).toEqual(["3", "30", "0"]);
+    // Midnight is hour 0, not 24.
+    expect(at("2026-12-04T11:00:00Z").get("hour")).toBe("0");
+  });
+
+  it("falls back to the screen's own time for a zone the browser doesn't know", () => {
+    const now = new Date(2026, 11, 4, 22, 5);
+    expect(ruleQuery("board", 0, now, "Nowhere/Special")).toBe(ruleQuery("board", 0, now));
+  });
 });
 
 describe("safe mode", () => {
@@ -309,5 +326,38 @@ describe("image", () => {
     }
     expect(mediaPath("/media/music/kitchen-speaker")).toBe(true);
     expect(mediaPath("/media/immich-1/a_B-9?size=thumbnail")).toBe(true);
+  });
+});
+
+describe("chime", () => {
+  const timers = (keys: string[]): View => ({
+    type: "list",
+    items: keys.map((key) => ({ type: "stack", direction: "row", children: [{ type: "chime", key }] })),
+  });
+
+  it("draws nothing, and its keys are found in the views", () => {
+    expect(html({ type: "chime", key: "timer:pasta" })).toBe("");
+    expect(chimeKeys([timers(["timer:pasta", "timer:bread"]), null])).toEqual(["timer:pasta", "timer:bread"]);
+  });
+
+  it("plays when a key appears between refreshes, never on the first load", () => {
+    // First load: a timer already done (or one a provider reports as done while idle) is quiet.
+    expect(chimesToPlay(null, ["timer:pasta"])).toEqual([]);
+    // The same again: quiet.
+    expect(chimesToPlay(new Set(["timer:pasta"]), ["timer:pasta"])).toEqual([]);
+    // Another timer finishes: it plays.
+    expect(chimesToPlay(new Set(["timer:pasta"]), ["timer:pasta", "timer:bread"])).toEqual(["timer:bread"]);
+  });
+
+  it("plays again on the next cycle of the same timer", () => {
+    // Done, then started again (no chime key while it runs), then done again: plays twice.
+    let before: Set<string> | null = new Set<string>();
+    const cycle = [["timer:pasta"], [], ["timer:pasta"]];
+    const played = cycle.map((keys) => {
+      const p = chimesToPlay(before, keys);
+      before = new Set(keys);
+      return p;
+    });
+    expect(played).toEqual([["timer:pasta"], [], ["timer:pasta"]]);
   });
 });

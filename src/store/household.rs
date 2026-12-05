@@ -108,15 +108,53 @@ fn unname_in_lists(conn: &Connection, person: &str) -> Result<()> {
 }
 
 /// End a person's proposals still waiting for an adult (D44): they expire now, as if their time
-/// had run out, so nobody confirms a change asked for by someone no longer in the household.
-/// Returns how many.
+/// had run out, so nobody confirms a change asked for by someone no longer in the household. That
+/// covers their own, an agent token of theirs (`person:<id> (token …)`) and a token acting for
+/// them (`… for person:<id>)`). Returns how many.
 fn expire_proposals_by(conn: &Connection, person: &str) -> Result<usize> {
     let now = super::now_unix();
+    let own = format!("person:{person}");
+    // Compared as plain text, not LIKE: an id may hold `_`, which LIKE would take as a wildcard.
+    let by_token = format!("{own} (");
+    let for_them = format!(", for {own})");
     Ok(conn.execute(
-        "UPDATE proposals SET expires_at = ?2 \
-         WHERE proposed_by = ?1 AND status = 'proposed' AND expires_at > ?2",
-        params![format!("person:{person}"), now],
+        "UPDATE proposals SET expires_at = ?4 \
+         WHERE status = 'proposed' AND expires_at > ?4 \
+           AND (proposed_by = ?1 \
+                OR substr(proposed_by, 1, length(?2)) = ?2 \
+                OR (length(proposed_by) >= length(?3) AND substr(proposed_by, -length(?3)) = ?3))",
+        params![own, by_token, for_them, now],
     )?)
+}
+
+/// Revoke every live agent token that belongs to a person or acts for them (D17, D18), each one
+/// logged. A token is checked against its person when used, but ids come from names and a
+/// household file keeps its own, so someone added later under the same id would bring it back.
+/// Returns how many.
+fn revoke_tokens_of(conn: &Connection, person: &str, actor: &str) -> Result<usize> {
+    let ids: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM agent_tokens \
+             WHERE (person = ?1 OR for_person = ?1) AND revoked_at IS NULL ORDER BY id",
+        )?;
+        let rows = stmt.query_map([person], |r| r.get(0))?;
+        rows.collect::<std::result::Result<_, _>>()?
+    };
+    let now = super::now_unix();
+    for id in &ids {
+        conn.execute(
+            "UPDATE agent_tokens SET revoked_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )?;
+        log_event(
+            conn,
+            actor,
+            "tokens.revoked",
+            id,
+            &serde_json::json!({ "because": "people.removed", "person": person }),
+        )?;
+    }
+    Ok(ids.len())
 }
 
 /// A role and, for a service actor, its kind, checked together.
@@ -348,13 +386,18 @@ impl Store {
         )?;
         unname_in_lists(&tx, id)?;
         let expired = expire_proposals_by(&tx, id)?;
+        let revoked = revoke_tokens_of(&tx, id, actor)?;
         tx.execute("DELETE FROM people WHERE id = ?1", [id])?;
         log_event(
             &tx,
             actor,
             "people.removed",
             id,
-            &serde_json::json!({ "role": role, "proposals_expired": expired }),
+            &serde_json::json!({
+                "role": role,
+                "proposals_expired": expired,
+                "tokens_revoked": revoked,
+            }),
         )?;
         tx.commit()?;
         Ok(())
@@ -527,6 +570,7 @@ impl Store {
                 [format!("person:{id}")],
             )?;
             expire_proposals_by(&tx, id)?;
+            revoke_tokens_of(&tx, id, actor)?;
         }
         tx.execute("DELETE FROM people", [])?;
         for person in &f.people {

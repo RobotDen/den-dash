@@ -12,35 +12,150 @@ checks all three.
 - `den-dash-admin household-replace FILE [--dry-run]` on the one-line install. It reads the household file as root,
   so the file can stay private to its owner, and runs the replace as the service's own user. CI runs it on a real
   systemd install with a file only root can read.
+- The agent surface (docs/mcp.md): an MCP server at `/mcp` (streamable HTTP, JSON answers) through which agents and
+  robots, as service actors, reach the same intents as a finger on a card, with the same grants, sensitivity rule and
+  event log. `discover` returns the agent, the person it acts for, its place and the state it may see in one call;
+  `read` reads one capability; each granted intent is a tool that names its related tools. A sensitive intent is only
+  proposed, and waits for an adult on **Settings → Intents**; the core's own changes are not offered at all.
+  - Tokens for service actors: issued and revoked on **Settings → Agents and robots** (the core intents
+    `tokens.issue` and `tokens.revoke`), shown once, stored hashed. A token can act for a person, and may then do only
+    what both may do. Exports leave tokens out.
+- The ledger (D16, docs/ledger.md): accounts per person, units from packs (coins, points, minutes), and rule tables that
+  propose postings when logged events match, held for an adult's approval like any sensitive intent. Postings are
+  append-only, and an export carries them. The built-in Chore coins pack earns a chore's assignee 5 coins when it is
+  ticked off, with a Balances card (on the sample kitchen panel's new Chores scene) and a report at `/ledger`.
+  `ledger.post` is a sensitive intent in the named-intent registry. Schema version 7.
+- The upgrade drill runs from every published build: 0.1.0-alpha.1, 0.1.0-beta.1 and 0.1.0-beta.2. From a build that
+  pairs screens, it first uses the install through its own pages (pairs a screen, sets a PIN, binds a service with a
+  secret) and checks that those survive the upgrade and are left out of an export.
+- The day board template is made for a 1920x860 wall panel and fills it with nothing to scroll: the time and date,
+  the weather, the calendar, the chores with who does each, the timers, now playing and a picture; idle, the picture
+  show; from 21:00 to 06:00, a quiet clock with the timers. CI draws each scene at 1920x860 from the sample household,
+  fails if anything scrolls or is cut off, and keeps the screenshots.
+- A `chime` card widget: timers that are done show so, and a screen with sound chimes when one becomes done.
+- The to-do card says who does each item, and can show one person's items (`assignee`).
+- Walkthroughs for connecting Home Assistant, an iCal calendar, Immich and Music Assistant on the settings pages, from
+  a new install to the cards showing the service's data (`docs/integrations/`), linked from the landing page's next
+  steps and the install guide. A test follows each one through the real settings forms against a fake service with
+  invented data and takes its screenshot, so the steps and the forms can't drift apart.
+- The settings page says how each service binding is doing: *Working*, *Waiting for the first answer*, or *Not
+  working* with the reason (such as Home Assistant refusing the access token), which was only on the cards before.
 
+### Fixed
+
+- Removing a person, on **Settings → Household** or by a household replace, now also ends what they left behind:
+  their proposals still waiting for an adult expire (also those made by an agent token of theirs or acting for them),
+  and every agent token that belongs to them or acts for them is revoked. Before, a token stayed in the store, and
+  adding someone again under the same id brought it back to life.
+- Renaming a place and removing a list are logged once each, and either happens whole or not at all.
+- Installing again over a running service restarts it, so an upgrade or a new `--listen` takes effect at once. Before,
+  the service kept running the replaced binary and the old settings until it was restarted (the 0.1.0-beta.2 upgrade
+  notes assumed it had been stopped first). CI installs over the running service and checks the new binary runs.
+- Immich can be bound on the settings page at an `http://` address on the house network. Its address was held to
+  the rule for internet feeds (https, public) and refused.
+- A bind form the settings page refuses keeps what was typed (secrets excepted), instead of coming back empty.
+- An address without `http://` is refused with what to write instead ("write the whole address, starting with
+  http://…") rather than "not a usable URL", and a `webcal://` calendar address is refused with "write https:// in
+  place of webcal://".
+
+### Changed
+
+- Intents that are carried out or fail are logged with their id and number parameters (no free text), for ledger rules.
+
+## [0.1.0-beta.2] - 2026-12-04
+
+Fixes for installing on a Raspberry Pi and living with the result: a time zone for the household, a household you can
+edit after setup, a kiosk recipe, an admin path that keeps codes out of the journal, clearer pairing, and wasmtime
+36.0.24 for nine sandbox advisories.
+
+**Upgrading from 0.1.0-beta.1.**
+
+- **One-line install:** for a backup, stop the service and copy its data directory
+  (`sudo systemctl stop den-dash && sudo cp -a /var/lib/private/den-dash /root/den-dash-beta1`); 0.1.0-beta.1 has
+  no `den-dash-admin` to export with, and running `den-dash` as root on the service's data could leave files the
+  service can't write. Then run the installer again with `--version v0.1.0-beta.2`, and with the same `--listen` you used
+  if any (without it the service goes back to `127.0.0.1:8080`). It starts the stopped service again on the new
+  version (0.1.0-beta.2's installer doesn't restart a running one: if you skipped the backup and the service was
+  running, run `sudo systemctl restart den-dash` afterwards), keeps the data and adds `den-dash-admin`
+  (`/usr/local/sbin`): get admin codes and exports with `sudo den-dash-admin code` and
+  `sudo den-dash-admin export FILE` from now on.
+- **Container image:** export first (`docker exec den-dash /usr/local/bin/den-dash export --to /data/den-dash-beta1.db`,
+  which lands in the volume), then run the `0.1.0-beta.2` image on the same volume.
+- **Helm chart:** export the same way with `kubectl exec`, then upgrade to the `0.1.0-beta.2` chart; the volume keeps the
+  data.
+
+The database is brought up to date in place when the new version starts. Clocks and dates now follow the household's
+time zone, which is the machine's until you choose one under **Settings → Time zone**: set it if the machine runs on
+UTC.
+
+### Added
+
+- The household has a time zone (**Settings → Time zone**, an IANA name like `Europe/Lisbon`). Until one is chosen it
+  is the machine's (`TZ`, `/etc/localtime`, `/etc/timezone`), else UTC, and Settings says which. Clocks, dates, the
+  date-showing cards and scene time rules use it, and iCal and Immich bindings whose own time zone is empty do too.
+  It is kept with the install's data, so an export carries it.
+- `packaging/measure-memory.py`: measures Den Dash's and the kiosk browser's idle memory on a Raspberry Pi by the
+  method in docs/operations.md (10 minutes' settle, three readings a minute apart, the worst kept), as PSS, with the
+  browser's processes summed. It prints one line and writes a JSON file, and names nothing about the device but its
+  model. The method now measures PSS rather than RSS.
+- A Raspberry Pi kiosk recipe (docs/kiosk.md) and `kiosk-setup.sh`. It's POSIX `sh`, run with
+  `sh kiosk-setup.sh --display <display> [--ssid <ssid>] [--dry-run]`, and is also a release asset. It starts
+  Chromium full screen on one display at desktop start, with a persistent profile of its own so the screen stays
+  paired, scale 1, and sound allowed. It can also turn Wi-Fi power save off for a connection. It prints every
+  change, and a second run changes nothing. The recipe also covers resolution, screen blanking, the sound output,
+  and reaching Settings over an SSH tunnel. CI checks the script as `sh` and runs it under dash and bash.
 - The landing page says what to do next on a new install: get an admin code, sign in and pair the screen, connect
   Home Assistant and other services. It goes once the admin has signed in and a screen is paired or a service is
   connected.
 - `den-dash-admin` on the one-line install: a root-only script that runs the admin commands as the service's own
   user (`code`, `setup-code`, `export FILE`, `restore FILE`), so the database keeps its owner and nothing goes to the
   journal. `den-dash export --to -` and `den-dash restore -` stream through standard output and input. CI runs each
-  of them against a real systemd install.
+  of them against a real systemd install. Its export writes through the same new file it creates, never through one
+  put there by someone else; a failed restore leaves the data directory as it was, and says where anything it wrote
+  went. The installer checks `--prefix` (written into the script) before it downloads or writes anything.
 - The household can change after setup (docs/household.md):
   - **Settings → Household** adds, renames and removes people (with their role), places and lists, and edits list
     items. At least one adult always remains. A place with a display in it stays. A removed person's own grants go
-    with them, and their proposals still waiting for an adult expire. Each change is logged.
+    with them. Each change is logged.
   - **`den-dash admin household replace FILE`** (`--dry-run` first; `-` reads standard input) starts over from a
     household file of your own. It replaces people, places, lists and machines, and keeps displays, pairings and
     bindings. It refuses, with nothing changed, if a display would lose its place.
   - A list card whose list was removed says so instead of showing an empty list.
   - `--fixture` given to an install that's already set up logs that it is ignored and what to run instead.
+- Pairing feedback on **Settings → Displays**: after a code is entered the page says it is accepted and waiting for
+  the screen, checks again every few seconds, and says when the screen has paired. Waiting codes show how long ago
+  they were shown.
 
 ### Changed
 
+- The clock card no longer says "(UTC)": it shows the household's local time.
 - The first-run setup code no longer goes to the journal on the one-line install (members of `adm` and
   `systemd-journal` can read it): it is kept in a file only root and the service can read, removed after setup, and
   the log says to run `sudo den-dash-admin setup-code`. Any install can do the same with `--setup-code-file`.
 - The installer's last lines say how to get the setup and admin codes, that the service answers on the device only,
   how to reach it over an SSH tunnel, and what `--listen 0.0.0.0:8080` opens up.
-
+- Pairing codes last 5 minutes (was 10); an entered code gives the screen 2 minutes to pick it up. A browser that
+  signs in as the admin, or the admin opening a display, drops the code that browser was shown, so none is left
+  waiting for a screen that never comes.
 - The installer says how it runs: it is POSIX `sh`, run by the `sh` in the documented one-liner, so the login shell
   (bash, zsh, fish, ...) doesn't matter. CI runs it under dash and bash, piped as documented and from a zsh prompt,
   and `--help` now works when it is piped.
+
+### Security
+
+- wasmtime 36.0.24 (from 36.0.23), with its Cranelift and WASI crates, for nine advisories published on 2026-12-04:
+  - critical: RUSTSEC-2026-0637 (Cranelift jump offsets could overflow at the far ends of their ranges) and
+    RUSTSEC-2026-0634 (Cranelift spill-slot offsets wrap in very large function frames);
+  - high: RUSTSEC-2026-0639 (`memory.copy` and `memory.fill` lacked Spectre guards) and RUSTSEC-2026-0638 (Cranelift's
+    loop-invariant code motion can make execution time grow faster than the fuel it uses);
+  - medium: RUSTSEC-2026-0633 (memory corruption when a component instantiates a module it does not export) and
+    RUSTSEC-2026-0646 (a component instantiating itself with resources can panic the runtime);
+  - low: RUSTSEC-2026-0642 (a stale stack limit on re-entry from another thread), RUSTSEC-2026-0640 (invalid roots from
+    struct and array downcasts) and RUSTSEC-2026-0648 (lists of zero-sized types use no hostcall fuel, so a guest can
+    stall the host).
+
+  Den Dash runs installed components in wasmtime, so these touch the sandbox that keeps a component from the rest of the
+  install. Upgrade to the next pre-release when it is out; until then, install only components you trust.
 
 ## [0.1.0-beta.1] - 2026-12-04
 

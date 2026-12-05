@@ -6,6 +6,7 @@ export type View =
   | { type: "text"; text: string; style: "display" | "title" | "body" | "caption" }
   | { type: "badge"; text: string; tone: "neutral" | "accent" | "warning" }
   | { type: "image"; src: string; alt: string; fit: "cover" | "contain" }
+  | { type: "chime"; key: string }
   | { type: "list"; items: View[] };
 
 /** GET /api/v0/displays/{display} */
@@ -18,6 +19,8 @@ export interface DisplayInfo {
   locked: boolean;
   /** Scene rules (D34): the server evaluates them; the screen moves itself. */
   rules: { when: string; show: string; back: "touch" | "clear" }[];
+  /** The household's time zone (an IANA name): scene time rules use its local time. */
+  time_zone?: string;
   profile: { width: number; height: number; orientation: "landscape" | "portrait"; input: string };
   scenes: { id: string; name: string }[];
 }

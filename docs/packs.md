@@ -26,7 +26,7 @@ tokens = "theme/tokens.toml"
 [[cards]]                    # optional, repeatable: a card
 id = "greeting"
 name = "Greeting"
-data = "time"                # what Den Dash hands the template: "time", "list" or a capability
+data = "time"                # what Den Dash hands the template: "time", "list", "ledger" or a capability
 template = "cards/greeting.toml"
 
 [[integrations]]             # optional, repeatable: an integration (see docs/capabilities.md)
@@ -35,9 +35,13 @@ name = "Sample household"
 provides = ["weather", "calendar"]
 source = "static"            # data from a file in the pack; "component" and "connector" come later
 data = "data/household.toml"
+
+[[ledger.units]]             # optional: ledger units and rules (see docs/ledger.md)
+id = "coins"
+name = "Coins"
 ```
 
-- A pack provides a theme, cards, integrations, or a mix.
+- A pack provides a theme, cards, integrations, display templates, ledger units and rules, or a mix.
 - File paths are relative and made of plain names, and they end in `.toml`.
 - Unknown fields are refused. So is a `[permissions]` table, because packs have no permissions to ask for.
 - Format `den-dash/pack@0` is a draft. It will change while the project is in milestone 0.
@@ -91,7 +95,7 @@ draw it itself.
 type = "stack"
 children = [
   { type = "text", style = "display", text = "{{ now | time settings.hour_cycle }}" },
-  { type = "text", style = "caption", when = "settings.show_date", text = "{{ now | date }} (UTC)" },
+  { type = "text", style = "caption", when = "settings.show_date", text = "{{ now | date }}" },
 ]
 ```
 
@@ -116,7 +120,7 @@ Charts and buttons with actions (D13) arrive with the integrations that need the
 A layout names a card by its kind. A bare name (`clock`, `weather`, …) means that card from `basic-cards`, and
 `pack-id/card-id` means a card from another pack. An installed pack's cards are loaded, checked and rendered, but
 **placing one on a display waits for the layout editor (D12)**, which arrives with sign-in and write access. Until
-then, layouts come from fixtures, and fixture format v0 names only the `basic-cards` kinds.
+then, layouts come from fixtures, and fixture format v0 names only the `basic-cards` kinds and `ledger/balances`.
 
 ### The first-party cards
 
@@ -154,8 +158,9 @@ A path starts with one of these names:
 |---|---|
 | `card` | `card.id` |
 | `settings` | the card's settings from its layout |
-| `now` | for `data = "time"`: the time now, in UTC (RFC 3339) |
+| `now` | for `data = "time"`: the time now (RFC 3339); `time` and `date` show it in the household's time zone |
 | `list` | for `data = "list"`: the list named by `settings.list`, with `name` and `items` |
+| `ledger` | for `data = "ledger"`: the household's ledger ([ledger](ledger.md)). `balances` (each with `person`, `name`, `unit`, `unit_name`, `balance` and `pending`), `pending` (how many postings wait for an adult), `recent` and `units` |
 | a capability's id (`calendar`, `weather`, …) | for `data = "<capability>"`: the data of the card's binding, in that capability's shape, or null when nothing is bound ([capabilities](capabilities.md)) |
 | `source` | for a capability card: `connected`, and the binding's `label`, `binding` id and `provider` |
 | `item` | inside a `list` widget's `item` only: the current entry |

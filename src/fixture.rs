@@ -9,8 +9,8 @@ use std::collections::HashSet;
 
 pub const FORMAT_V0: &str = "den-dash/fixture@0";
 
-/// The card kinds format v0 knows: the first-party cards in `basic-cards`. Packs bring more in a
-/// later format.
+/// The card kinds format v0 knows: the first-party cards in `basic-cards`, and the ledger pack's
+/// balances (D16). Packs bring more in a later format.
 pub const CARD_KINDS: &[&str] = &[
     "clock",
     "list",
@@ -24,6 +24,8 @@ pub const CARD_KINDS: &[&str] = &[
     "timers",
     "now-playing",
     "photo",
+    // The ledger pack's balances card (D16).
+    "ledger/balances",
 ];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -150,7 +152,7 @@ pub enum Back {
 }
 
 /// What a scene rule may read: seconds since the screen was last touched, the scene showing, and
-/// the screen's local time (hour 0 to 23, minute, weekday 0 = Sunday to 6).
+/// the household's local time (hour 0 to 23, minute, weekday 0 = Sunday to 6).
 pub const RULE_VARIABLES: &[&str] = &["idle_seconds", "scene", "hour", "minute", "weekday"];
 /// The most rules one display may have.
 pub const MAX_RULES: usize = 16;

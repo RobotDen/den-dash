@@ -34,8 +34,8 @@ An argument is one of:
 
 | Formatter | Does |
 |---|---|
-| `time` | a time as `14:05`, or with the argument `"12h"`, as `2:05 PM` |
-| `date` | a time or a plain date (`2026-12-03`) as `Thursday, 3 December 2026`; with `"short"` as `Thu 3 Dec`, with `"weekday"` as `Thursday` |
+| `time` | a time as `14:05`, or with the argument `"12h"`, as `2:05 PM`, in the household's time zone |
+| `date` | a time (its day in the household's time zone) or a plain date (`2026-12-03`, shown as it is) as `Thursday, 3 December 2026`; with `"short"` as `Thu 3 Dec`, with `"weekday"` as `Thursday` |
 | `duration` | a number of seconds as `4:05`, or `1:02:05` from an hour up |
 | `number` | a number, optionally with a number of decimal places |
 | `plural "one" "many"` | the first word for 1, the second otherwise |

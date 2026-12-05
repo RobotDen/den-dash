@@ -56,7 +56,22 @@ const CORE: &[(&str, &[(&str, &str)])] = &[
     ("intents.set_sensitivity", &[("intent", "text")]),
     ("plugins.install", &[("url", "text"), ("commit", "text")]),
     ("people.change", &[("person", "id")]),
+    ("tokens.issue", &[("person", "id")]),
+    ("tokens.revoke", &[("token", "id")]),
 ];
+
+/// Intents the core carries out itself (no provider, no binding): the ledger's (D16). Sensitive
+/// by default (D44: ledger postings and approvals), so a posting is proposed and lands when an
+/// adult confirms it. A negative amount takes away.
+const CORE_RUN: &[(&str, &[(&str, &str)])] = &[(
+    crate::ledger::POST,
+    &[
+        ("person", "id"),
+        ("unit", "id"),
+        ("amount", "integer"),
+        ("memo", "text"),
+    ],
+)];
 
 /// Every intent: the capabilities' actions, then the core's.
 pub fn all() -> Vec<Intent> {
@@ -64,7 +79,7 @@ pub fn all() -> Vec<Intent> {
         .iter()
         .flat_map(|c| c.actions().iter().map(move |a| from_action(*c, a)))
         .collect();
-    out.extend(CORE.iter().map(|(name, params)| {
+    out.extend(CORE.iter().chain(CORE_RUN).map(|(name, params)| {
         Intent {
             name: name.to_string(),
             capability: None,
@@ -91,6 +106,18 @@ fn from_action(c: Capability, a: &Action) -> Intent {
     }
 }
 
+/// Whether the core carries out this intent itself (the ledger's).
+fn core_runs(name: &str) -> bool {
+    CORE_RUN.iter().any(|(n, _)| *n == name)
+}
+
+/// Whether anyone but an admin on the settings pages may request this intent: a capability's
+/// action, or one the core carries out itself (the ledger's). The settings-page core changes are
+/// not. The agent surface lists these.
+pub fn agent_callable(i: &Intent) -> bool {
+    i.capability.is_some() || core_runs(&i.name)
+}
+
 pub fn find(name: &str) -> Option<Intent> {
     all().into_iter().find(|i| i.name == name)
 }
@@ -112,6 +139,14 @@ pub enum Actor {
     /// A paired display, by id (D32). It acts with the grants of the roles its audience lets act
     /// there, never confirms a sensitive intent, and acts at all only when not locked (D37).
     Display(String),
+    /// A service actor (an agent or a robot, D17) holding token `token`, through the MCP server
+    /// (D18). With `for_person`, it acts for that person and may do only what both may do. It never
+    /// confirms a sensitive intent.
+    Service {
+        person: String,
+        token: String,
+        for_person: Option<String>,
+    },
 }
 
 impl Actor {
@@ -121,6 +156,16 @@ impl Actor {
             Actor::Person(id) => format!("person:{id}"),
             Actor::Admin => "admin".into(),
             Actor::Display(id) => format!("display:{id}"),
+            Actor::Service {
+                person,
+                token,
+                for_person: None,
+            } => format!("person:{person} (token {token})"),
+            Actor::Service {
+                person,
+                token,
+                for_person: Some(f),
+            } => format!("person:{person} (token {token}, for person:{f})"),
         }
     }
 }
@@ -174,6 +219,11 @@ fn role(store: &Store, actor: &Actor) -> Result<Option<String>, StoreError> {
         Actor::Admin => Some("adult".into()),
         Actor::Person(id) => store.person(id)?.map(|p| p.role),
         Actor::Display(_) => None,
+        // Only while it is still a service actor on this install: a token outlives nothing.
+        Actor::Service { person, .. } => store
+            .person(person)?
+            .map(|p| p.role)
+            .filter(|r| r == "service"),
     })
 }
 
@@ -204,6 +254,20 @@ pub fn allowed(store: &Store, actor: &Actor, intent: &str) -> Result<bool, Store
         }
         return Ok(patterns.iter().any(|p| pattern_matches(p, intent)));
     }
+    if let Actor::Service {
+        person, for_person, ..
+    } = actor
+    {
+        // The service actor's own grants, and when it acts for someone, theirs as well.
+        if role(store, actor)?.is_none() || !allowed(store, &Actor::Person(person.clone()), intent)?
+        {
+            return Ok(false);
+        }
+        return match for_person {
+            None => Ok(true),
+            Some(f) => allowed(store, &Actor::Person(f.clone()), intent),
+        };
+    }
     let Some(role) = role(store, actor)? else {
         return Ok(false);
     };
@@ -212,6 +276,19 @@ pub fn allowed(store: &Store, actor: &Actor, intent: &str) -> Result<bool, Store
         patterns.extend(store.grants(&format!("person:{id}"))?);
     }
     Ok(patterns.iter().any(|p| pattern_matches(p, intent)))
+}
+
+/// The proposals waiting for an adult that a display with audience `see` may show: all of them
+/// when only adults stand in front of it, else none (a proposal can name anyone's intent). Only a
+/// notice: confirming stays on the settings pages.
+pub fn waiting_for_audience(
+    store: &Store,
+    see: &[crate::fixture::Role],
+) -> Result<Vec<crate::store::Proposal>, StoreError> {
+    if see.is_empty() || see.iter().any(|r| *r != crate::fixture::Role::Adult) {
+        return Ok(Vec::new());
+    }
+    store.waiting_proposals()
 }
 
 /// Only an adult can confirm a sensitive intent: an adult person, or the admin.
@@ -320,6 +397,9 @@ fn check_params(
             }),
             "number" => v.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0),
             "0-100" => v.as_u64().is_some_and(|n| n <= 100),
+            "integer" => v
+                .as_i64()
+                .is_some_and(|n| n != 0 && n.abs() <= crate::pack::ledger::MAX_AMOUNT),
             _ => false,
         };
         if !ok {
@@ -351,8 +431,8 @@ pub fn request(
     };
     // The core's own changes are made on the settings pages, by an adult on their own device;
     // nothing carries them out through this path yet, so they are refused here rather than
-    // proposed and then failing.
-    if i.capability.is_none() {
+    // proposed and then failing. The ledger's intents are carried out by the core itself.
+    if !agent_callable(&i) {
         return deny(format!("{} is made on the settings pages", i.name));
     }
     if !allowed(store, r.actor, &i.name)? {
@@ -418,12 +498,33 @@ fn run(
     params: &serde_json::Map<String, serde_json::Value>,
     proposal: Option<&str>,
 ) -> Result<Outcome, StoreError> {
-    let result = exec.execute(reg, binding, i, params);
+    let result = if core_runs(&i.name) {
+        crate::ledger::execute(store, reg, &i.name, params, proposal, who)
+    } else {
+        exec.execute(reg, binding, i, params)
+    };
+    // The ids and numbers among the parameters go in the log too, so ledger rules (D16) can tell
+    // which chore was done. Free text (an item's text, a timer's name, a memo) does not: the log is
+    // append-only and travels in exports.
+    let logged: serde_json::Map<String, serde_json::Value> = i
+        .params
+        .iter()
+        .filter(|(_, kind)| matches!(kind.as_str(), "id" | "number" | "integer" | "0-100"))
+        .filter_map(|(k, _)| {
+            let v = match params.get(k)? {
+                serde_json::Value::String(s) => serde_json::Value::String(bounded(s)),
+                n @ serde_json::Value::Number(_) => n.clone(),
+                _ => return None,
+            };
+            Some((k.clone(), v))
+        })
+        .collect();
     let detail = |outcome: &str, extra: serde_json::Value| {
         serde_json::json!({
             "outcome": outcome,
             "binding": binding.map(|b| b.id.as_str()),
             "proposal": proposal,
+            "params": logged,
             "detail": extra,
         })
     };
@@ -533,6 +634,15 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "names are unique");
+    }
+
+    #[test]
+    fn agents_may_call_capability_intents_and_the_ledger_s_not_settings_changes() {
+        assert!(agent_callable(&find("lights.turn_on").unwrap()));
+        assert!(agent_callable(&find("ledger.post").unwrap()));
+        assert!(find("ledger.post").unwrap().default_sensitive);
+        assert!(!agent_callable(&find("settings.bind").unwrap()));
+        assert!(!agent_callable(&find("grants.change").unwrap()));
     }
 
     #[test]

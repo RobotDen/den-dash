@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 pub mod household;
+pub mod ledger;
 pub use household::ReplacePlan;
 
 /// The schema version this build writes: the number of migrations in [`MIGRATIONS`].
@@ -250,8 +251,56 @@ ALTER TABLE displays ADD COLUMN rules TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE bindings ADD COLUMN audience TEXT;
 "#;
 
-const MIGRATIONS: [&str; 6] = [
-    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
+/// Version 7: the ledger (D16). Postings are append-only, like the event log: a correction is
+/// another posting. `ledger_matched` remembers which rule has proposed for which event, so each
+/// proposes once; the cursor over the event log is `meta.ledger_cursor`.
+const SCHEMA_V7: &str = r#"
+CREATE TABLE ledger_entries (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    person      TEXT NOT NULL,
+    unit        TEXT NOT NULL,
+    amount      INTEGER NOT NULL CHECK (amount != 0),
+    memo        TEXT NOT NULL DEFAULT '',
+    rule        TEXT,
+    event       INTEGER,
+    proposal    TEXT,
+    approved_by TEXT NOT NULL
+);
+CREATE INDEX ledger_entries_person ON ledger_entries (person, unit);
+CREATE TRIGGER ledger_entries_append_only_update BEFORE UPDATE ON ledger_entries
+    BEGIN SELECT RAISE(ABORT, 'ledger postings are append-only'); END;
+CREATE TRIGGER ledger_entries_append_only_delete BEFORE DELETE ON ledger_entries
+    BEGIN SELECT RAISE(ABORT, 'ledger postings are append-only'); END;
+CREATE TABLE ledger_matched (
+    rule  TEXT NOT NULL,
+    event INTEGER NOT NULL,
+    at    INTEGER NOT NULL,
+    PRIMARY KEY (rule, event)
+);
+-- Rules see only what happens from now on: an install upgraded to this version, or a pack added
+-- later, never sweeps the history already in the log.
+INSERT OR REPLACE INTO meta (key, value)
+    SELECT 'ledger_cursor', CAST(COALESCE(MAX(seq), 0) AS TEXT) FROM events;
+"#;
+
+/// Version 8: tokens for service actors (D17, D18): agents and robots reaching the MCP server.
+/// Each token belongs to a service actor (a person with role `service`) and, when it acts for
+/// someone, to that person too. Stored by the hash of the token; `revoked_at` set ends it.
+const SCHEMA_V8: &str = r#"
+CREATE TABLE agent_tokens (
+    id         TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    person     TEXT NOT NULL,
+    for_person TEXT,
+    label      TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    revoked_at INTEGER
+);
+"#;
+
+const MIGRATIONS: [&str; 8] = [
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -541,6 +590,40 @@ impl Store {
             .optional()?)
     }
 
+    /// The household's time zone as the admin chose it (an IANA name), if they have; see
+    /// [`crate::zone::household`] for the zone in use.
+    pub fn time_zone(&self) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT value FROM meta WHERE key = 'time_zone'", [], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Choose the household's time zone (already checked by the caller), or go back to the
+    /// machine's with `None`.
+    pub fn set_time_zone(&self, name: Option<&str>, actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        match name {
+            Some(n) => tx.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('time_zone', ?1)",
+                [n],
+            )?,
+            None => tx.execute("DELETE FROM meta WHERE key = 'time_zone'", [])?,
+        };
+        log_event(
+            &tx,
+            actor,
+            "household.time_zone_set",
+            "household",
+            &serde_json::json!({ "time_zone": name }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn people(&self) -> Result<Vec<PersonRow>> {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT id, name, role, kind FROM people ORDER BY rowid")?;
@@ -762,6 +845,33 @@ impl Store {
         rows.collect::<std::result::Result<Vec<_>, _>>()?
             .into_iter()
             .collect()
+    }
+
+    /// One proposal, whatever its state. A proposal still marked `proposed` past its expiry comes
+    /// back as `expired`.
+    pub fn proposal(&self, id: &str) -> Result<Option<Proposal>> {
+        let found = self
+            .conn()
+            .query_row(
+                "SELECT id, intent, binding, params, proposed_by, expires_at, status FROM proposals \
+                 WHERE id = ?1",
+                [id],
+                proposal_row,
+            )
+            .optional()?;
+        let Some(p) = found.transpose()? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            if p.status == "proposed" && p.expires_at <= now_unix() {
+                Proposal {
+                    status: "expired".into(),
+                    ..p
+                }
+            } else {
+                p
+            },
+        ))
     }
 
     pub fn places(&self) -> Result<Vec<PlaceRow>> {
@@ -1190,6 +1300,98 @@ impl Store {
         Ok(())
     }
 
+    // --- service-actor tokens (D17, D18) ----------------------------------------------------------
+
+    /// Issue a token for service actor `person`, acting for `for_person` when given. Only the hash
+    /// of `token` is kept. Both must be people on this install, `person` a service actor.
+    pub fn add_agent_token(
+        &self,
+        id: &str,
+        token: &str,
+        person: &str,
+        for_person: Option<&str>,
+        label: &str,
+        actor: &str,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let role = |p: &str| -> Result<Option<String>> {
+            Ok(tx
+                .query_row("SELECT role FROM people WHERE id = ?1", [p], |r| r.get(0))
+                .optional()?)
+        };
+        if role(person)?.as_deref() != Some("service") {
+            return Err(StoreError::Invalid(format!(
+                "{person} is not a service actor on this install"
+            )));
+        }
+        if let Some(f) = for_person {
+            match role(f)?.as_deref() {
+                None => return Err(StoreError::Invalid(format!("no person {f}"))),
+                Some("service") => {
+                    return Err(StoreError::Invalid(format!(
+                        "{f} is a service actor; a token acts for a person"
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
+        tx.execute(
+            "INSERT INTO agent_tokens (id, token_hash, person, for_person, label, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, sha256_hex(token), person, for_person, label, now_unix()],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "tokens.issued",
+            id,
+            &serde_json::json!({ "person": person, "for": for_person, "label": label }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The token presented, if it was ever issued. A revoked one comes back with `revoked_at` set,
+    /// so a caller can refuse it and still tell it apart from a token never issued.
+    pub fn agent_token(&self, token: &str) -> Result<Option<AgentToken>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, person, for_person, label, created_at, revoked_at FROM agent_tokens \
+                 WHERE token_hash = ?1",
+                [sha256_hex(token)],
+                agent_token_row,
+            )
+            .optional()?)
+    }
+
+    /// Every token issued, newest first.
+    pub fn agent_tokens(&self) -> Result<Vec<AgentToken>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, person, for_person, label, created_at, revoked_at FROM agent_tokens \
+             ORDER BY created_at DESC, rowid DESC",
+        )?;
+        let rows = stmt.query_map([], agent_token_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Revoke a token: true if it was live. It stops working at once.
+    pub fn revoke_agent_token(&self, id: &str, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let done = tx.execute(
+            "UPDATE agent_tokens SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL",
+            params![id, now_unix()],
+        )? == 1;
+        if done {
+            log_event(&tx, actor, "tokens.revoked", id, &serde_json::json!({}))?;
+        }
+        tx.commit()?;
+        Ok(done)
+    }
+
     /// Add a display (from a template, D36). It must be valid for this install: a known place,
     /// lists that exist, and an id not taken.
     pub fn create_display(&self, d: &fixture::Display, actor: &str) -> Result<()> {
@@ -1330,9 +1532,11 @@ impl Store {
         let Some(hash) = found else {
             return Ok(false);
         };
+        // The screen picks an accepted code up on its next check (every few seconds); it has
+        // [`CLAIM_SECS`] from now to do so, however old the code was.
         tx.execute(
-            "UPDATE display_pairings SET approved_at = ?1 WHERE code_hash = ?2",
-            params![now_unix(), hash],
+            "UPDATE display_pairings SET approved_at = ?1, expires_at = ?2 WHERE code_hash = ?3",
+            params![now_unix(), now_unix() + CLAIM_SECS, hash],
         )?;
         log_event(
             &tx,
@@ -1429,6 +1633,51 @@ impl Store {
             params![display, now_unix()],
             |r| r.get(0),
         )?)
+    }
+
+    /// The pairing codes `display` has now (not expired), oldest first: when each was shown, and
+    /// whether the admin has accepted it (then the screen has yet to pick it up).
+    pub fn pairing_codes(&self, display: &str) -> Result<Vec<PairingCode>> {
+        let conn = self.conn();
+        let mut q = conn.prepare(
+            "SELECT created_at, approved_at IS NOT NULL FROM display_pairings \
+             WHERE display = ?1 AND expires_at > ?2 ORDER BY created_at",
+        )?;
+        let now = now_unix();
+        let rows = q
+            .query_map(params![display, now], |r| {
+                Ok(PairingCode {
+                    age_secs: (now - r.get::<_, i64>(0)?).max(0),
+                    accepted: r.get(1)?,
+                })
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Drop the pairing code a browser holds (by its pairing token), whatever display it is for
+    /// and whether or not it was accepted: for when that browser turns out to be the admin's.
+    pub fn drop_pairing_request(&self, request: &str, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let display: Option<String> = tx
+            .query_row(
+                "DELETE FROM display_pairings WHERE request_hash = ?1 RETURNING display",
+                [sha256_hex(request)],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(d) = &display {
+            log_event(
+                &tx,
+                actor,
+                "display.pairing_dropped",
+                d,
+                &serde_json::json!({ "reason": "the admin's own browser" }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(display.is_some())
     }
 
     /// Drop every pairing code `display` has waiting, so new screens can ask for one again.
@@ -1648,6 +1897,30 @@ fn binding_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Binding>> {
     })())
 }
 
+/// A token a service actor presents (the token itself is never stored).
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentToken {
+    pub id: String,
+    /// The service actor it belongs to.
+    pub person: String,
+    /// The person it acts for, if any: it may then do only what both may do.
+    pub for_person: Option<String>,
+    pub label: String,
+    pub created_at: i64,
+    pub revoked_at: Option<i64>,
+}
+
+fn agent_token_row(r: &rusqlite::Row) -> rusqlite::Result<AgentToken> {
+    Ok(AgentToken {
+        id: r.get(0)?,
+        person: r.get(1)?,
+        for_person: r.get(2)?,
+        label: r.get(3)?,
+        created_at: r.get(4)?,
+        revoked_at: r.get(5)?,
+    })
+}
+
 /// A proposal for a sensitive intent.
 #[derive(Debug, Clone, Serialize)]
 pub struct Proposal {
@@ -1751,6 +2024,18 @@ impl FirstSteps {
     }
 }
 
+/// How long a screen has to pick up a code once the admin has accepted it.
+pub const CLAIM_SECS: i64 = 2 * 60;
+
+/// A pairing code waiting on a display ([`Store::pairing_codes`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairingCode {
+    /// Seconds since the screen showed it.
+    pub age_secs: i64,
+    /// The admin entered it; the screen hasn't picked it up yet.
+    pub accepted: bool,
+}
+
 fn now_unix() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
@@ -1828,7 +2113,7 @@ mod tests {
         // The kitchen panel: day board, night, and the family scene of first-party cards.
         assert_eq!(
             displays.iter().map(|d| d.scenes.len()).collect::<Vec<_>>(),
-            [3, 2]
+            [4, 2]
         );
 
         let panel = s.display("kitchen-panel").unwrap().unwrap();
@@ -2215,5 +2500,62 @@ mod tests {
         // The sample data the setup page binds is not a service.
         crate::settings::bind_samples(&s, "test").unwrap();
         assert_eq!(s.first_steps().unwrap().bound, 0);
+    }
+
+    #[test]
+    fn pairing_codes_say_their_age_and_an_accepted_one_gets_time_to_be_picked_up() {
+        let s = Store::open_in_memory().unwrap();
+        s.install_fixture(
+            &crate::fixture::parse(crate::samples::SAMPLE_HOUSEHOLD).unwrap(),
+            "test",
+        )
+        .unwrap();
+        assert!(
+            s.add_pairing("kitchen-panel", "CODE1", "req-1", 300)
+                .unwrap()
+        );
+        assert!(
+            s.add_pairing("kitchen-panel", "CODE2", "req-2", 300)
+                .unwrap()
+        );
+        s.conn()
+            .execute(
+                "UPDATE display_pairings SET created_at = created_at - 250, expires_at = expires_at - 250 \
+                 WHERE request_hash = ?1",
+                [sha256_hex("req-1")],
+            )
+            .unwrap();
+        let codes = s.pairing_codes("kitchen-panel").unwrap();
+        assert_eq!(codes.len(), 2);
+        assert!(codes[0].age_secs >= 250 && !codes[0].accepted);
+        // Accepted with 50 s left: it now has CLAIM_SECS for the screen to pick it up.
+        assert!(
+            s.approve_pairing("kitchen-panel", "CODE1", "admin")
+                .unwrap()
+        );
+        let left: i64 = s
+            .conn()
+            .query_row(
+                "SELECT expires_at - ?1 FROM display_pairings WHERE request_hash = ?2",
+                params![now_unix(), sha256_hex("req-1")],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(left > CLAIM_SECS - 5, "{left}");
+        assert!(s.pairing_codes("kitchen-panel").unwrap()[0].accepted);
+
+        // Dropping a browser's code takes only that one, and says why in the log.
+        assert!(s.drop_pairing_request("req-2", "admin").unwrap());
+        assert!(!s.drop_pairing_request("req-2", "admin").unwrap());
+        assert_eq!(s.pairing_codes("kitchen-panel").unwrap().len(), 1);
+        let n: i64 = s
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE action = 'display.pairing_dropped'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
     }
 }

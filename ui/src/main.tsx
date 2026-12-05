@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
 import { afterAnswer, afterTouch, ruleQuery, type RuleAnswer, type Ruled } from "./rules";
 import type { DisplayInfo, Scene } from "./types";
+import { chimeKeys, chimesToPlay, playChime } from "./view";
 import "./style.css";
 
 // Boots on /d/{display}: reads the display and the scene in the address, draws them, and polls
@@ -38,6 +39,15 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   const [data, setData] = useState(initial);
   const [sceneId, setSceneId] = useState(initial.scene.scene);
   const [stale, setStale] = useState(false);
+  // The chime keys at the last refresh, whichever scene showed them: a chime plays when its key
+  // appears (a timer just finished). Moving to a scene that shows the same done timer is quiet. A
+  // scene without the timers card can't hear timers: templates carry it on every scene.
+  const chimes = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const keys = chimeKeys(data.scene.cards.map((c) => c.view));
+    if (chimesToPlay(chimes.current, keys).length > 0) playChime();
+    chimes.current = new Set(keys);
+  }, [data]);
 
   const refresh = useCallback(async () => {
     try {
@@ -76,6 +86,10 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   const current = useRef(sceneId);
   current.current = sceneId;
   const hasRules = data.display.rules.length > 0;
+  // Read when the rules are asked, so a zone changed in Settings applies at the next refresh
+  // without restarting the timer.
+  const timeZone = useRef(data.display.time_zone);
+  timeZone.current = data.display.time_zone;
 
   useEffect(() => {
     const onTouch = (e: Event) => {
@@ -99,7 +113,12 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     }
     const ask = async () => {
       try {
-        const q = ruleQuery(current.current, Date.now() - lastTouch.current, new Date());
+        const q = ruleQuery(
+          current.current,
+          Date.now() - lastTouch.current,
+          new Date(),
+          timeZone.current,
+        );
         const a = await getJson<RuleAnswer>(
           `/api/v0/displays/${encodeURIComponent(displayId)}/rules?${q}`,
         );

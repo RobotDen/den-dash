@@ -208,6 +208,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::display_web::routes())
         .merge(crate::household_web::routes())
         .merge(crate::intent_web::routes())
+        .merge(crate::ledger_web::routes())
+        .merge(crate::mcp::routes())
+        .merge(crate::agents_web::routes())
         .merge(crate::push::routes())
         .with_state(state)
 }
@@ -286,6 +289,10 @@ async fn index(
 pub const ADMIN_CODE_DOC: &str =
     "https://github.com/RobotDen/den-dash/blob/main/docs/install.md#getting-an-admin-code";
 
+/// The walkthroughs for connecting Home Assistant, calendars, Immich and Music Assistant.
+pub const INTEGRATIONS_DOC: &str =
+    "https://github.com/RobotDen/den-dash/blob/main/docs/integrations/README.md";
+
 /// What to do next on a new install, until [`crate::store::FirstSteps::done`]: get an admin code,
 /// sign in and pair a screen, connect a service. A step already done is marked so; the one to
 /// do now has the large button.
@@ -308,9 +315,11 @@ fn next_steps(steps: crate::store::FirstSteps, signed_in: bool) -> String {
         ),
         (
             steps.bound > 0,
-            "<span><strong>Connect Home Assistant</strong> and your other services.</span>\
-             <a class=\"step-action\" href=\"/settings\">Settings</a>"
-                .to_string(),
+            format!(
+                "<span><strong>Connect Home Assistant</strong> and your other services \
+                 (<a href=\"{INTEGRATIONS_DOC}\">step by step</a>).</span>\
+                 <a class=\"step-action\" href=\"/settings\">Settings</a>"
+            ),
         ),
     ];
     let now = list.iter().position(|(done, _)| !done);
@@ -496,6 +505,14 @@ async fn display_page(
     {
         res.headers_mut().append(header::SET_COOKIE, v);
     }
+    // The admin's browser may still hold a code it was shown before signing in: drop it.
+    if matches!(access, crate::display_web::Access::Admin) {
+        for c in crate::display_web::drop_admin_pairing(&st, &headers)? {
+            if let Ok(v) = c.parse() {
+                res.headers_mut().append(header::SET_COOKIE, v);
+            }
+        }
+    }
     Ok(res)
 }
 
@@ -526,6 +543,7 @@ fn render_scene(
     scene_id: &str,
     layout: &Layout,
 ) -> Result<String, StoreError> {
+    let zone = crate::zone::household(store)?;
     let mut out = String::new();
     let _ = write!(
         out,
@@ -567,7 +585,7 @@ fn render_scene(
             y = card.y + 1,
             h = card.h,
         );
-        match card_view(store, reg, ints, card, Some(d))? {
+        match card_view(store, reg, ints, card, Some(d), &zone.tz)? {
             Some(view) => draw(&view, &mut out),
             None => out.push_str("<p class=\"v-text v-caption\">This card is not available.</p>"),
         }
@@ -585,6 +603,7 @@ fn card_view(
     ints: &crate::integration_host::Integrations,
     card: &fixture::Card,
     display: Option<&DisplayView>,
+    tz: &jiff::tz::TimeZone,
 ) -> Result<Option<View>, StoreError> {
     let Some(c) = reg.card(&card.kind) else {
         return Ok(None);
@@ -595,6 +614,10 @@ fn card_view(
                 .format(&time::format_description::well_known::Rfc3339)
                 .unwrap_or_default(),
         }),
+        // The household's balances (D16): whoever sees the card sees everyone's, as on a fridge.
+        DataSource::Ledger => {
+            serde_json::json!({ "ledger": crate::ledger::report(store, reg, 5)? })
+        }
         DataSource::List => {
             let id = card.settings.get("list").and_then(|v| v.as_str());
             let list = match id {
@@ -616,14 +639,14 @@ fn card_view(
         }
     };
     let data = pack::card_data(&card.id, &card.settings, extra);
-    Ok(Some(c.template.render(&data)))
+    Ok(Some(c.template.render_in(&data, tz)))
 }
 
 /// A card on a capability gets the data of the binding its settings name (`binding`), or of the
 /// capability's default binding, under the capability's id; `source` says where it came from. With
 /// no binding, or a provider that can't answer, the data is null and the card shows its empty
 /// state.
-fn capability_data(
+pub(crate) fn capability_data(
     store: &Store,
     reg: &Registry,
     ints: &crate::integration_host::Integrations,
@@ -772,6 +795,8 @@ fn draw(v: &View, out: &mut String) {
             };
             let _ = write!(out, "<span class=\"v-badge v-{tone}\">{}</span>", esc(text));
         }
+        // Sound is the browser renderer's; the server-drawn page has none.
+        View::Chime { .. } => {}
         View::Image { src, alt, fit } => {
             // The renderer only makes these from /media paths; checked again here all the same.
             if crate::capability::model::is_media_path(src) {
@@ -834,6 +859,8 @@ async fn api_display(
         .store
         .display_rules(&id)?
         .unwrap_or(serde_json::json!([]));
+    // Scene time rules are the household's local time, whatever the screen's own clock says.
+    v["time_zone"] = crate::zone::household(&st.store)?.name.into();
     Ok(Json(v).into_response())
 }
 
@@ -861,11 +888,12 @@ async fn api_scene(
         return Ok(not_found("scene"));
     };
     let reg = st.registry()?;
+    let zone = crate::zone::household(&st.store)?;
     let mut cards = Vec::new();
     for c in &s.layout.cards {
         cards.push(serde_json::json!({
             "id": c.id, "kind": c.kind, "x": c.x, "y": c.y, "w": c.w, "h": c.h,
-            "view": card_view(&st.store, &reg, &st.integrations, c, Some(&d))?,
+            "view": card_view(&st.store, &reg, &st.integrations, c, Some(&d), &zone.tz)?,
         }));
     }
     Ok(Json(serde_json::json!({
@@ -1041,9 +1069,16 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let reg = Registry::builtin_only();
         let ints = crate::integration_host::Integrations::inert();
-        let v = card_view(&store, &reg, &ints, &status(serde_json::json!({})), None)
-            .unwrap()
-            .unwrap();
+        let v = card_view(
+            &store,
+            &reg,
+            &ints,
+            &status(serde_json::json!({})),
+            None,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .unwrap()
+        .unwrap();
         assert!(texts(&v).contains("No status source is connected"));
 
         crate::settings::bind_samples(&store, "test").unwrap();
@@ -1053,6 +1088,7 @@ mod tests {
             &ints,
             &status(serde_json::json!({ "group": "tasks", "title": "Running tasks" })),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1079,6 +1115,7 @@ mod tests {
             &ints,
             &status(serde_json::json!({ "max_items": 3 })),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1121,6 +1158,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
             Some(&panel),
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1136,6 +1174,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
             Some(&panel),
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1154,6 +1193,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
             Some(&adults),
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1176,6 +1216,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1193,6 +1234,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({ "max_items": 2 })),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1228,6 +1270,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({ "binding": "school" })),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1239,6 +1282,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({ "binding": "sample-weather" })),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();
@@ -1265,6 +1309,7 @@ mod tests {
             &crate::integration_host::Integrations::inert(),
             &agenda(serde_json::json!({})),
             None,
+            &jiff::tz::TimeZone::UTC,
         )
         .unwrap()
         .unwrap();

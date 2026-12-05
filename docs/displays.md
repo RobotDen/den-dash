@@ -11,11 +11,22 @@ template ships in a pack, like a theme or a card. Two are built in:
 
 | Template | What it is |
 |---|---|
-| Day board | The time, the calendar and a picture. After five idle minutes it shows a full-screen picture show, until someone touches it. |
+| Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, the chores with who does each, the timers, now playing and a picture. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers. |
 | Picture frame | Pictures all day. From 22:00 to 07:00 it shows a big clock. |
 
 Their picture show uses the photo card from the first-party card pack. Until that pack is installed, the card says it
-is not available. Writing a template of your own is covered in [packs](packs.md#display-templates).
+is not available.
+
+![The day board at 1920x860, from the sample household](images/day-board-1920x860.png)
+
+**Chores per person.** The day board's chores card shows every open chore with who does it. For one card per
+person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
+
+**A timer that is done chimes** once, on the screen, with a short tone the page makes itself (there is no sound file).
+Every scene of the day board shows the timers (the picture show as a strip), since a screen only hears the timers of
+the scene it shows. Browsers only play sound after someone has touched the page, unless told otherwise: on a kiosk, start Chromium with
+`--autoplay-policy=no-user-gesture-required`, and give the device a speaker or HDMI audio. Without sound, the timer
+still shows "done". Writing a template of your own is covered in [packs](packs.md#display-templates).
 
 ## Pairing a screen
 
@@ -23,12 +34,21 @@ A display shows only to the screens paired with it, and to the signed-in admin (
 
 1. On the screen, open the display's address, for example `http://192.0.2.10:8080/d/kitchen-panel`. It shows
    **Pair this screen** and a code like `JN3ST-F454P`.
-2. On a device signed in to Den Dash, open **Settings → Displays**, find the display, and enter the code.
+2. On a device signed in to Den Dash, open **Settings → Displays**, find the display, and enter the code. The page
+   says **Code accepted: waiting for the screen to pick it up**, checks again every few seconds, and says when the
+   screen is paired.
 3. Within a few seconds the screen shows the display. It stays paired, in a cookie, as long as it is used at least
    once a year.
 
 **Security notes:**
-- A code works once, for 10 minutes. Codes are stored hashed and compared in constant time.
+- A code works once, for 5 minutes; once the admin has entered it, the screen has 2 minutes to pick it up. Codes are
+  stored hashed and compared in constant time. The Displays page lists the codes waiting and how long ago each was
+  shown.
+- A browser that signs in as the admin drops the code it was shown, if it opened a display first, and so does the
+  admin opening a display with a browser that still holds one. A code is never left waiting for a screen that is
+  really the admin's own browser.
+- So a screen is paired from another device (a phone, a laptop) signed in as the admin. On a machine that is both
+  the screen and the admin's only device, sign in from a second browser profile.
 - Only a signed-in admin can enter a code. Ten wrong codes in 10 minutes for a display pause its pairing for a
   minute; the pause never grows.
 - A display keeps at most five codes waiting. Past that, a new screen is asked to wait until one is used or
@@ -91,7 +111,8 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 **What `when` can read:**
 - `idle_seconds`: seconds since the screen was last touched;
 - `scene`: the scene showing;
-- the screen's local time: `hour` (0 to 23), `minute`, and `weekday` (0 is Sunday).
+- the household's local time (**Settings → Time zone**), whatever the screen's own clock is set to: `hour` (0 to 23),
+  `minute`, and `weekday` (0 is Sunday).
 
 **How the rules run:**
 - Every ten seconds the screen reports these values; the server evaluates the rules, within a time limit, and says

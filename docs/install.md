@@ -9,14 +9,14 @@ code](#getting-an-admin-code)). Every way
 below keeps Den Dash on the machine (or cluster) it runs on until you choose otherwise; open it to your network only
 if you trust everyone on it.
 
-> **Pre-releases.** The releases so far are pre-releases; the newest is `v0.1.0-beta.1`. GitHub never counts a pre-release
+> **Pre-releases.** The releases so far are pre-releases; the newest is `v0.1.0-beta.2`. GitHub never counts a pre-release
 > as the "latest" release, so the `releases/latest/...` links below, the installer's default version and the image's
 > `latest` tag don't find it yet. Name the version instead:
 >
 > ```sh
-> curl -fsSL https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.1/install.sh | sh -s -- --version v0.1.0-beta.1
-> docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr.io/robotden/den-dash:0.1.0-beta.1
-> helm install den-dash https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.1/den-dash-0.1.0-beta.1.tgz
+> curl -fsSL https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.2/install.sh | sh -s -- --version v0.1.0-beta.2
+> docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr.io/robotden/den-dash:0.1.0-beta.2
+> helm install den-dash https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.2/den-dash-0.1.0-beta.2.tgz
 > ```
 >
 > The same pattern works for any version: `releases/download/vX.Y.Z/` for files, `--version vX.Y.Z` for the
@@ -50,7 +50,7 @@ sh install.sh
 |---|---|---|
 | `--version vX.Y.Z` | `DEN_DASH_VERSION` | the latest release |
 | `--listen ADDR` | `DEN_DASH_LISTEN` | `127.0.0.1:8080` (this machine only); `0.0.0.0:8080` serves other screens |
-| `--prefix DIR` | `DEN_DASH_PREFIX` | `/usr/local` |
+| `--prefix DIR` | `DEN_DASH_PREFIX` | `/usr/local`; with the service, only letters, digits and `/ _ . -` |
 | `--no-service` | `DEN_DASH_NO_SERVICE=1` | install the binary only |
 | `--base-url URL` | `DEN_DASH_BASE_URL` | the GitHub release; for a mirror |
 
@@ -69,11 +69,18 @@ Then open `http://127.0.0.1:8080/setup` (or the address you chose) and enter it.
 ssh -L 8080:127.0.0.1:8080 <user>@<device>     # then open http://127.0.0.1:8080 on that computer
 ```
 
-To serve the screens around the home, install again with `--listen 0.0.0.0:8080` (it keeps the data). Anyone who
+To serve the screens around the home, install again with `--listen 0.0.0.0:8080` (it keeps the data).
+Installing again, to upgrade or to change `--listen`, restarts a running service (or starts a stopped one) on the new
+binary and settings. Give the same `--listen` each time: without it the service goes back to `127.0.0.1:8080`. The
+0.1.0-beta.2 installer and earlier don't restart a running service: after installing one of them again, run
+`sudo systemctl restart den-dash`. Anyone who
 can reach that address then sees the display pages, which have no sign-in yet, so do it only on a network you trust.
 
 For the settings pages, get an admin code with `sudo den-dash-admin code` ([getting an admin
-code](#getting-an-admin-code)).
+code](#getting-an-admin-code)). Then connect your services: [Home Assistant, calendars, Immich and Music
+Assistant, step by step](integrations/README.md).
+
+To make a Pi with a screen show a display full screen from start-up, see [kiosk.md](kiosk.md).
 
 To remove it: `sudo systemctl disable --now den-dash`, then delete `/etc/systemd/system/den-dash.service`,
 `/usr/local/bin/den-dash`, `/usr/local/sbin/den-dash-admin` and, if you no longer want the data,
@@ -86,7 +93,7 @@ docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr
 docker logs den-dash | grep 'setup code'
 ```
 
-`<version>` is a release version without the `v`, such as `0.1.0-beta.1`; `latest` names the newest full release once
+`<version>` is a release version without the `v`, such as `0.1.0-beta.2`; `latest` names the newest full release once
 there is one.
 
 The image holds only the static binary on a distroless base. It runs as user 65532, keeps its database in `/data/den-dash` (mount a volume at `/data`),
@@ -145,7 +152,7 @@ den-dash --data-dir <its data directory> admin code
 ```
 
 Until the install is set up (the admin has signed in, and a screen is paired or a service connected), the landing page
-lists these next steps.
+lists these next steps. Its last step, connecting services, links to [the walkthroughs](integrations/README.md).
 
 **Why the setup code isn't in the journal.** Members of the `adm` and `systemd-journal` groups can read the system
 journal without `sudo`. A setup code there would let any of them set up the install as its admin, so on the one-line

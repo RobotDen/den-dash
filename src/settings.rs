@@ -41,6 +41,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/admin", get(admin_page).post(admin_enter))
         .route("/admin/sign-out", post(admin_sign_out))
         .route("/settings", get(settings_page))
+        .route("/settings/time-zone", post(time_zone_submit))
         .route("/settings/bind", get(bind_form).post(bind_save))
         .route("/settings/bindings/{id}/default", post(binding_default))
         .route("/settings/bindings/{id}/delete", post(binding_delete))
@@ -187,7 +188,7 @@ async fn admin_enter(
     let token = new_token();
     st.store.add_admin_session(&token, SESSION_TTL_SECS)?;
     tracing::info!("admin signed in");
-    Ok((
+    let mut res = (
         StatusCode::SEE_OTHER,
         [
             (header::LOCATION, "/settings".to_string()),
@@ -197,7 +198,15 @@ async fn admin_enter(
             ),
         ],
     )
-        .into_response())
+        .into_response();
+    // A code this browser was shown on a display before signing in would wait for a screen that
+    // never comes: this browser is the admin's. Drop it.
+    for c in crate::display_web::drop_admin_pairing(&st, &headers)? {
+        if let Ok(v) = c.parse() {
+            res.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
+    Ok(res)
 }
 
 async fn admin_sign_out(
@@ -239,12 +248,87 @@ async fn settings_page(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     guard!(st, headers, false);
+    Ok(Html(settings_html(&st, None)?).into_response())
+}
+
+/// The household's time zone: the one in use, where it came from, and a form to change it.
+fn time_zone_section(st: &AppState, error: Option<&str>) -> Result<String, StoreError> {
+    let zone = crate::zone::household(&st.store)?;
+    let source = match zone.source {
+        crate::zone::Source::Setting => "chosen here".to_string(),
+        crate::zone::Source::System => "this machine's".to_string(),
+        crate::zone::Source::Fallback => {
+            "Den Dash couldn't tell this machine's time zone, so it uses UTC until you choose one"
+                .to_string()
+        }
+    };
+    let mut out = format!(
+        "<h2>Time zone</h2><p>Clocks, dates and scene times use <strong>{}</strong> <span class=\"muted\">({})</span>.</p>",
+        esc(&zone.name),
+        esc(&source)
+    );
+    if let Some(e) = error {
+        let _ = write!(out, "<p class=\"error\">{}</p>", esc(e));
+    }
+    out.push_str(
+        "<form method=\"post\" action=\"/settings/time-zone\"><label>Time zone \
+         <input name=\"time_zone\" list=\"time-zones\" autocomplete=\"off\" placeholder=\"Europe/Lisbon\" maxlength=\"64\"></label> \
+         <button type=\"submit\">Use it</button>",
+    );
+    if zone.source == crate::zone::Source::Setting {
+        out.push_str(
+            " <button type=\"submit\" name=\"system\" value=\"1\">Use this machine's</button>",
+        );
+    }
+    out.push_str("<datalist id=\"time-zones\">");
+    for n in crate::zone::names() {
+        let _ = write!(out, "<option value=\"{}\">", esc(&n));
+    }
+    out.push_str("</datalist></form>");
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct TimeZoneForm {
+    #[serde(default)]
+    time_zone: String,
+    #[serde(default)]
+    system: Option<String>,
+}
+
+/// Choose the household's time zone, or go back to the machine's.
+async fn time_zone_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<TimeZoneForm>,
+) -> Result<Response, AppError> {
+    guard!(st, headers, true);
+    if form.system.is_some() {
+        st.store.set_time_zone(None, ACTOR)?;
+        return Ok(Redirect::to("/settings").into_response());
+    }
+    let name = form.time_zone.trim();
+    match crate::zone::lookup(name) {
+        Ok(_) => {
+            st.store.set_time_zone(Some(name), ACTOR)?;
+            Ok(Redirect::to("/settings").into_response())
+        }
+        Err(e) => {
+            Ok((StatusCode::BAD_REQUEST, Html(settings_html(&st, Some(&e))?)).into_response())
+        }
+    }
+}
+
+fn settings_html(st: &AppState, time_zone_error: Option<&str>) -> Result<String, StoreError> {
     let reg = st.registry()?;
     let bindings = st.store.bindings()?;
     let mut body = String::from(
         "<h1>Settings</h1><p><a href=\"/settings/displays\">Displays: pair screens, PINs, new displays from templates</a></p><p><a href=\"/settings/household\">Household: people, places and lists</a></p><p><a href=\"/settings/intents\">Intents: proposals, grants and sensitivity</a></p>\
-         <form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>\
-         <h2>Capabilities</h2><p class=\"muted\">A card asks for a capability, such as a calendar. \
+         <form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>",
+    );
+    body.push_str(&time_zone_section(st, time_zone_error)?);
+    body.push_str(
+        "<h2>Capabilities</h2><p class=\"muted\">A card asks for a capability, such as a calendar. \
          Bind each capability to a provider here; a card uses the default binding unless its \
          settings name another.</p>",
     );
@@ -288,6 +372,7 @@ async fn settings_page(
                         )
                     },
                 );
+                body.push_str(&binding_status(st, &reg, b));
                 if !b.is_default {
                     let _ = write!(
                         body,
@@ -324,7 +409,7 @@ async fn settings_page(
             body.push_str("</select></label> <button>Next</button></form>");
         }
     }
-    Ok(Html(page(&reg, "Settings", &body)).into_response())
+    Ok(page(&reg, "Settings", &body))
 }
 
 #[derive(Deserialize)]
@@ -371,7 +456,7 @@ async fn bind_form(
     Ok(Html(page(
         &reg,
         "Bind",
-        &bind_form_html(cap, &provider, i, existing.as_ref(), None),
+        &bind_form_html(cap, &provider, i, existing.as_ref(), None, None),
     ))
     .into_response())
 }
@@ -388,11 +473,45 @@ fn not_found(reg: &Registry, msg: &str) -> Response {
         .into_response()
 }
 
+/// What the admin typed into a bind form that was refused, shown again so nothing but the secrets
+/// has to be typed twice.
+struct Typed<'a> {
+    id: &'a str,
+    label: &'a str,
+    settings: &'a BTreeMap<String, String>,
+    default: bool,
+}
+
+/// How a component binding is doing, for the settings page: working, not working and why, or not
+/// read yet. The reason is one of the host's fixed messages (never an address or a secret) or the
+/// component's own message, cut to 200 characters. Other bindings (sample
+/// data, pushed data) say nothing.
+fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {
+    let component = reg
+        .integration(&b.provider)
+        .is_some_and(|i| i.entry.source == crate::pack::IntegrationSource::Component);
+    if !component {
+        return String::new();
+    }
+    match st.integrations.read(b) {
+        Some(r) => match (&r.error, &r.data) {
+            (Some(e), _) => format!(
+                "<br><span class=\"error\">Not working: {}</span>",
+                esc(&e.chars().take(200).collect::<String>())
+            ),
+            (None, Some(_)) => "<br><span class=\"muted\">Working</span>".into(),
+            (None, None) => "<br><span class=\"muted\">Waiting for the first answer</span>".into(),
+        },
+        None => "<br><span class=\"muted\">Waiting for the first answer</span>".into(),
+    }
+}
+
 fn bind_form_html(
     cap: Capability,
     provider: &str,
     i: &Integration,
     existing: Option<&Binding>,
+    typed: Option<&Typed<'_>>,
     error: Option<&str>,
 ) -> String {
     let mut body = format!("<h1>{} from {}</h1>", esc(cap.label()), esc(&i.entry.name));
@@ -401,6 +520,7 @@ fn bind_form_html(
     }
     let id = existing
         .map(|b| b.id.clone())
+        .or_else(|| typed.map(|t| t.id.to_string()))
         .unwrap_or_else(|| format!("{}-{}", cap.id().replace('_', "-"), i.entry.id));
     let _ = write!(
         body,
@@ -415,7 +535,10 @@ fn bind_form_html(
         editing = if existing.is_some() { "1" } else { "" },
         id = esc(&id),
         ro = if existing.is_some() { "readonly" } else { "" },
-        label = esc(existing.map(|b| b.label.as_str()).unwrap_or(&i.entry.name)),
+        label = esc(typed
+            .map(|t| t.label)
+            .or(existing.map(|b| b.label.as_str()))
+            .unwrap_or(&i.entry.name)),
     );
     for f in &i.entry.settings {
         let current = existing
@@ -430,6 +553,11 @@ fn bind_form_html(
         // Secret here, or saved as a secret before: never sent back to the browser.
         let secret = f.kind == SettingKind::Secret
             || existing.is_some_and(|b| b.secret_keys.contains(&f.key));
+        // What was typed into a refused form comes back, secrets excepted.
+        let current = match typed.and_then(|t| t.settings.get(&f.key)) {
+            Some(v) if !secret => v.clone(),
+            _ => current,
+        };
         let _ = write!(
             body,
             "<p><label>{}{} ",
@@ -485,7 +613,10 @@ fn bind_form_html(
         }
         body.push_str("</p>");
     }
-    let checked = existing.is_none_or(|b| b.is_default);
+    let checked = match typed {
+        Some(t) => t.default,
+        None => existing.is_none_or(|b| b.is_default),
+    };
     let _ = write!(
         body,
         "<p><label><input type=\"checkbox\" name=\"default\" value=\"1\" {}> The default for {}</label></p>\
@@ -585,7 +716,19 @@ async fn bind_save(
                 Html(page(
                     &reg,
                     "Bind",
-                    &bind_form_html(cap, &provider, i, existing.as_ref(), Some(&e)),
+                    &bind_form_html(
+                        cap,
+                        &provider,
+                        i,
+                        existing.as_ref().filter(|_| editing),
+                        Some(&Typed {
+                            id: &id,
+                            label: &label,
+                            settings: &settings,
+                            default: get("default") == "1",
+                        }),
+                        Some(&e),
+                    ),
                 )),
             )
                 .into_response());

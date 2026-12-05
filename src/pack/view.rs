@@ -28,6 +28,8 @@ pub const CONDITION_BUDGET: std::time::Duration = std::time::Duration::from_mill
 pub const ROOTS: &[&str] = &[
     "now",
     "list",
+    // A card on the ledger (D16): balances and recent postings.
+    "ledger",
     "settings",
     "card",
     "item",
@@ -88,6 +90,14 @@ enum RawNode {
         alt: String,
         #[serde(default)]
         fit: Fit,
+    },
+    /// A short tone the screen plays when `key` appears between two refreshes (a timer just
+    /// became done): not on the first load, and again after the key went away and came back. It
+    /// shows nothing; screens without sound ignore it.
+    Chime {
+        #[serde(default)]
+        when: Option<String>,
+        key: String,
     },
     List {
         #[serde(default)]
@@ -175,6 +185,10 @@ pub enum View {
         alt: String,
         fit: Fit,
     },
+    /// Play a short tone once for `key`.
+    Chime {
+        key: String,
+    },
     List {
         items: Vec<View>,
     },
@@ -210,6 +224,10 @@ enum Node {
         src: Interp,
         alt: Interp,
         fit: Fit,
+    },
+    Chime {
+        when: Option<Cond>,
+        key: Interp,
     },
     List {
         when: Option<Cond>,
@@ -300,9 +318,14 @@ impl Template {
         Ok(Self { root })
     }
 
-    /// Render against a card's data. Missing values render as empty text, never as an error; a
-    /// card that would exceed the size limits is cut short.
+    /// Render against a card's data, with times in UTC. Missing values render as empty text,
+    /// never as an error; a card that would exceed the size limits is cut short.
     pub fn render(&self, data: &Value) -> View {
+        self.render_in(data, &jiff::tz::TimeZone::UTC)
+    }
+
+    /// Render with times and dates in `tz`, the household's time zone ([`crate::zone`]).
+    pub fn render_in(&self, data: &Value, tz: &jiff::tz::TimeZone) -> View {
         let mut budget = MAX_NODES;
         let vars = crate::expr::Vars::from_object(data);
         let scope = Scope {
@@ -310,6 +333,7 @@ impl Template {
             item: None,
             vars: &vars,
             deadline: crate::expr::Deadline::after(CONDITION_BUDGET),
+            tz,
         };
         render(&self.root, &scope, &mut budget).unwrap_or(View::Stack {
             direction: Direction::Column,
@@ -349,6 +373,10 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             when: cond(when)?,
             text: parse_interp(text, in_each)?,
             tone: *tone,
+        },
+        RawNode::Chime { when, key } => Node::Chime {
+            when: cond(when)?,
+            key: parse_interp(key, in_each)?,
         },
         RawNode::Image {
             when,
@@ -627,6 +655,8 @@ struct Scope<'a> {
     /// The card's data as CEL variables, converted once per render.
     vars: &'a crate::expr::Vars,
     deadline: crate::expr::Deadline,
+    /// The zone times and dates are shown in.
+    tz: &'a jiff::tz::TimeZone,
 }
 
 impl<'a> Scope<'a> {
@@ -673,6 +703,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         | Node::Text { when, .. }
         | Node::Badge { when, .. }
         | Node::Image { when, .. }
+        | Node::Chime { when, .. }
         | Node::List { when, .. } => when,
     };
     if !holds(when, scope) {
@@ -705,6 +736,9 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
             text: interp(text, scope),
             tone: *tone,
         },
+        Node::Chime { key, .. } => View::Chime {
+            key: interp(key, scope),
+        },
         Node::Image { src, alt, fit, .. } => View::Image {
             src: interp(src, scope),
             alt: interp(alt, scope),
@@ -730,6 +764,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                         item: Some(v),
                         vars: scope.vars,
                         deadline: scope.deadline,
+                        tz: scope.tz,
                     };
                     s.get(key).clone()
                 };
@@ -755,6 +790,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                         item: Some(v),
                         vars: scope.vars,
                         deadline: scope.deadline,
+                        tz: scope.tz,
                     };
                     render(item, &s, budget)
                 })
@@ -824,44 +860,40 @@ fn arg(a: &Arg, scope: &Scope) -> Value {
 }
 
 fn apply(f: &Formatter, v: Value, scope: &Scope) -> Value {
-    use time::format_description::well_known::Rfc3339;
     let args: Vec<Value> = f.args.iter().map(|a| arg(a, scope)).collect();
+    // A moment (RFC 3339), in the household's zone.
     let when = || {
         v.as_str()
-            .and_then(|s| time::OffsetDateTime::parse(s, &Rfc3339).ok())
+            .and_then(|s| s.parse::<jiff::Timestamp>().ok())
+            .map(|t| t.to_zoned(scope.tz.clone()))
     };
     match f.kind {
         FormatterKind::Time => {
             let Some(t) = when() else { return Value::Null };
             let twelve = args.first().and_then(|a| a.as_str()) == Some("12h");
-            let s = if twelve {
-                t.format(time::macros::format_description!(
-                    "[hour repr:12 padding:none]:[minute] [period]"
-                ))
+            Value::String(if twelve {
+                t.strftime("%-I:%M %p").to_string()
             } else {
-                t.format(time::macros::format_description!("[hour]:[minute]"))
-            };
-            s.map(Value::String).unwrap_or(Value::Null)
+                t.strftime("%H:%M").to_string()
+            })
         }
         FormatterKind::Date => {
-            // A time (RFC 3339) or a plain date (YYYY-MM-DD, as all-day events and forecasts use).
+            // A moment (its day in the household's zone), or a plain date (YYYY-MM-DD, as all-day
+            // events and forecasts use), which is already a day and is shown as it is.
             let day = when().map(|t| t.date()).or_else(|| {
-                v.as_str().and_then(|s| {
-                    time::Date::parse(s, time::macros::format_description!("[year]-[month]-[day]"))
-                        .ok()
-                })
+                v.as_str()
+                    .filter(|s| s.len() == 10)
+                    .and_then(|s| s.parse::<jiff::civil::Date>().ok())
             });
             let Some(d) = day else { return Value::Null };
-            let s = match args.first().and_then(|a| a.as_str()) {
-                Some("short") => d.format(time::macros::format_description!(
-                    "[weekday repr:short] [day padding:none] [month repr:short]"
-                )),
-                Some("weekday") => d.format(time::macros::format_description!("[weekday]")),
-                _ => d.format(time::macros::format_description!(
-                    "[weekday], [day padding:none] [month repr:long] [year]"
-                )),
-            };
-            s.map(Value::String).unwrap_or(Value::Null)
+            Value::String(
+                match args.first().and_then(|a| a.as_str()) {
+                    Some("short") => d.strftime("%a %-d %b"),
+                    Some("weekday") => d.strftime("%A"),
+                    _ => d.strftime("%A, %-d %B %Y"),
+                }
+                .to_string(),
+            )
         }
         FormatterKind::Duration => {
             // Seconds as M:SS, or H:MM:SS from an hour up.
@@ -978,6 +1010,41 @@ fit = "contain"
         assert_eq!(
             serde_json::to_value(ok).unwrap(),
             json!({ "type": "image", "src": "/media/photos/p1", "alt": "A photo", "fit": "contain" })
+        );
+    }
+
+    #[test]
+    fn times_and_dates_are_in_the_household_s_zone_across_a_daylight_saving_change() {
+        let tpl = t(r#"
+[view]
+type = "text"
+text = "{{ settings.a | time }} {{ settings.a | date \"short\" }}; {{ settings.b | time }} {{ settings.b | time \"12h\" }}; {{ settings.c | date }}; {{ settings.d | date \"short\" }}"
+"#);
+        let data = json!({ "settings": {
+            // The night the clocks go forward in Auckland: 01:30 at UTC+12, then 03:30 at UTC+13.
+            "a": "2026-09-26T13:30:00Z",
+            "b": "2026-09-26T14:30:00Z",
+            // Late evening in UTC is already the next day there.
+            "c": "2026-12-04T23:30:00Z",
+            // A plain date is a day, not a moment: shown as it is.
+            "d": "2026-12-05",
+        } });
+        let tz = jiff::tz::TimeZone::get("Pacific/Auckland").unwrap();
+        assert_eq!(
+            tpl.render_in(&data, &tz),
+            View::Text {
+                text: "01:30 Sun 27 Sep; 03:30 3:30 AM; Saturday, 5 December 2026; Sat 5 Dec"
+                    .into(),
+                style: TextStyle::Body
+            }
+        );
+        // The same moments in UTC.
+        assert_eq!(
+            tpl.render(&data),
+            View::Text {
+                text: "13:30 Sat 26 Sep; 14:30 2:30 PM; Friday, 4 December 2026; Sat 5 Dec".into(),
+                style: TextStyle::Body
+            }
         );
     }
 
