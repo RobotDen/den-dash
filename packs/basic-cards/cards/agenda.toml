@@ -8,7 +8,8 @@
 type = "stack"
 children = [
   { type = "text", style = "title", text = "{{ source.label | default \"Calendar\" }}" },
-  { type = "text", style = "caption", when = "!source.connected", text = "No calendar is connected." },
+  { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No calendar is connected." },
+  { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
   { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
   { type = "list", when = "source.connected", each = "calendar.events", sort = "item.start", limit = "settings.max_items", empty = "Nothing coming up.", item = { type = "stack", direction = "row", when = "(!has(item.ended) || !item.ended) && (!has(settings.skip_calendar) || item.calendar != settings.skip_calendar)", children = [
     { type = "badge", tone = "accent", when = "has(item.today) && item.today", text = "Today" },

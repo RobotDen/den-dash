@@ -396,3 +396,51 @@ fn chat_names_the_assistant_and_its_binding() {
         "Assistant | No assistant is connected."
     );
 }
+
+/// Every card on a capability, from every built-in pack: (kind, capability id).
+fn capability_cards() -> Vec<(String, String)> {
+    let reg = Registry::builtin_only();
+    let mut out = Vec::new();
+    for p in reg.packs() {
+        for (id, c) in &p.cards {
+            if let pack::DataSource::Capability(cap) = c.entry.data {
+                out.push((format!("{}/{id}", p.manifest.id), cap.id().to_string()));
+            }
+        }
+    }
+    assert!(out.len() >= 19, "{out:?}");
+    out
+}
+
+#[test]
+fn a_bound_card_that_cant_get_its_data_says_why_and_never_that_nothing_is_connected() {
+    for (kind, cap) in capability_cards() {
+        // What the server hands a card whose binding can't start, or fails, with nothing to show.
+        let problem =
+            "Could not start this integration: this machine refused to run its code. See Settings.";
+        let source = json!({ "connected": false, "binding": "b", "label": "Bound", "provider": "x/y",
+                             "error": "unavailable", "problem": problem });
+        let t = texts(&render(
+            &kind,
+            json!({}),
+            json!({ cap.as_str(): null, "source": source }),
+        ));
+        assert!(t.contains(problem), "{kind}: {t}");
+        assert!(
+            !t.contains("connected."),
+            "{kind} says nothing is connected: {t}"
+        );
+
+        // Nothing bound: still "not connected", and no problem.
+        let t = texts(&render(
+            &kind,
+            json!({}),
+            json!({ cap.as_str(): null, "source": { "connected": false } }),
+        ));
+        assert!(
+            t.contains(" connected."),
+            "{kind}: an unbound card no longer says it isn't connected: {t}"
+        );
+        assert!(!t.contains("See Settings"), "{kind}: {t}");
+    }
+}
