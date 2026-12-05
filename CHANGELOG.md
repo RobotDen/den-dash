@@ -34,6 +34,12 @@ checks all three.
   are now at least 4.5:1 on what they are drawn on.
 - Setting `DEN_DASH_NOW` logs a warning at startup, so a real install can't keep a fixed clock unnoticed.
 
+### Changed
+
+- Settings repeats an HTTP status in a binding's "Not working" line only when it is a three-digit number, and a
+  service that closes the connection while Den Dash signs in is said plainly ("closed the connection while Den Dash
+  was signing in"), with what to do, instead of in general words.
+
 ### Security
 
 - A request that sends a bearer token is refused on a display's routes and pictures, even with the admin's or a

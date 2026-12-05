@@ -241,7 +241,13 @@ fn explain(name: &str, service: Service, key: &str) -> Option<Plain> {
             "Copy the calendar's iCal address again from its sharing settings and paste it into this binding (Edit).",
         ));
     }
-    if let Some(status) = key.split("http ").nth(1).and_then(|s| s.get(..3)) {
+    // Only a three-digit status is repeated: nothing else from the input is.
+    if let Some(status) = key
+        .split("http ")
+        .nth(1)
+        .and_then(|s| s.get(..3))
+        .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+    {
         return Some(plain(
             format!("{name} answered with an error (HTTP {status})."),
             format!(
@@ -282,6 +288,15 @@ fn explain(name: &str, service: Service, key: &str) -> Option<Plain> {
             format!(
                 "Open the address in a browser on the machine Den Dash runs on. If it doesn't load there, check {name} \
                  is on and on the same network; a firewall can block it too."
+            ),
+        ));
+    }
+    if has("closed while signing in") {
+        return Some(plain(
+            format!("{name} closed the connection while Den Dash was signing in."),
+            format!(
+                "Check the token or key in this binding is still valid in {name} (Edit, then paste a new one). If \
+                 it is, {name} may be restarting: wait a minute."
             ),
         ));
     }
@@ -456,6 +471,13 @@ mod tests {
                 None,
                 "can't reach",
             ),
+            (
+                "Home Assistant",
+                HA,
+                "the connection closed while signing in",
+                None,
+                "while Den Dash was signing in",
+            ),
         ];
         for (name, provider, error, cause, want) in cases {
             let p = binding(name, provider, error, *cause);
@@ -502,6 +524,18 @@ mod tests {
         );
         assert!(
             w.starts_with("Calendar address 2: the calendar isn't"),
+            "{w}"
+        );
+    }
+
+    #[test]
+    fn only_a_status_number_is_repeated() {
+        let w = what("Immich", IMMICH, "HTTP 503", None);
+        assert!(w.contains("(HTTP 503)"), "{w}");
+        // "http " followed by anything but a status: general words, nothing repeated.
+        let w = what("Immich", IMMICH, "see http abc/secret-ish", None);
+        assert!(
+            !w.contains("abc") && w.contains("Immich isn't working"),
             "{w}"
         );
     }
