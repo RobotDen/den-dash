@@ -48,7 +48,7 @@ KEPT = {
 UPGRADE_ONLY = {
     "display_devices": "SELECT token_hash, display FROM display_devices",
     "pins": "SELECT id, pin FROM displays WHERE pin IS NOT NULL",
-    "secrets": "SELECT id, settings FROM bindings WHERE settings LIKE '%token%'",
+    "secrets": "SELECT id, settings FROM bindings WHERE settings LIKE '%invented-drill-token%'",
 }
 
 # The pairing tables arrived with schema 6 (v0.1.0-beta.1).
@@ -315,11 +315,13 @@ def main() -> None:
         # The upgrade: the new build serves the old directory.
         serve_once(new, data)
         new_version, upgraded = snapshot(db)
-        # A baseline at the newest schema (no migration since) upgrades to the same version; a
-        # lower one would mean the new build can't read the old data.
-        if new_version < old_version:
+        # Upgraded to the new build's own schema, whatever the baseline: what a fresh directory gets.
+        fresh = Path(tmp) / "fresh"
+        serve_once(new, fresh, "--fixture", "sample-household")
+        current, _ = snapshot(fresh / "den-dash.db")
+        if new_version != current or new_version < old_version:
             raise SystemExit(
-                f"schema after the upgrade is {new_version} (old {old_version})"
+                f"schema after the upgrade is {new_version} (old {old_version}, current {current})"
             )
         for table, rows in old_rows.items():
             if upgraded.get(table) != rows:
