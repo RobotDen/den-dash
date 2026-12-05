@@ -47,6 +47,8 @@ checks all three.
   their proposals still waiting for an adult expire (also those made by an agent token of theirs or acting for them),
   and every agent token that belongs to them or acts for them is revoked. Before, a token stayed in the store, and
   adding someone again under the same id brought it back to life.
+- A ledger posting still waiting for an adult expires when the person it is for is removed, and changing someone's
+  role to or from service actor revokes the agent tokens that no longer fit (theirs, or the ones acting for them).
 - Renaming a place and removing a list are logged once each, and either happens whole or not at all.
 - Installing again over a running service restarts it, so an upgrade or a new `--listen` takes effect at once. Before,
   the service kept running the replaced binary and the old settings until it was restarted (the 0.1.0-beta.2 upgrade

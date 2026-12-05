@@ -110,7 +110,8 @@ fn unname_in_lists(conn: &Connection, person: &str) -> Result<()> {
 /// End a person's proposals still waiting for an adult (D44): they expire now, as if their time
 /// had run out, so nobody confirms a change asked for by someone no longer in the household. That
 /// covers their own, an agent token of theirs (`person:<id> (token …)`) and a token acting for
-/// them (`… for person:<id>)`). Returns how many.
+/// them (`… for person:<id>)`), and a ledger posting proposed for them (`ledger.post` with their id as
+/// `person`), whoever proposed it. Returns how many.
 fn expire_proposals_by(conn: &Connection, person: &str) -> Result<usize> {
     let now = super::now_unix();
     let own = format!("person:{person}");
@@ -122,21 +123,45 @@ fn expire_proposals_by(conn: &Connection, person: &str) -> Result<usize> {
          WHERE status = 'proposed' AND expires_at > ?4 \
            AND (proposed_by = ?1 \
                 OR substr(proposed_by, 1, length(?2)) = ?2 \
-                OR (length(proposed_by) >= length(?3) AND substr(proposed_by, -length(?3)) = ?3))",
-        params![own, by_token, for_them, now],
+                OR (length(proposed_by) >= length(?3) AND substr(proposed_by, -length(?3)) = ?3) \
+                OR (intent = 'ledger.post' AND json_valid(params) \
+                    AND json_extract(params, '$.person') = ?5))",
+        params![own, by_token, for_them, now, person],
     )?)
 }
 
-/// Revoke every live agent token that belongs to a person or acts for them (D17, D18), each one
-/// logged. A token is checked against its person when used, but ids come from names and a
-/// household file keeps its own, so someone added later under the same id would bring it back.
-/// Returns how many.
-fn revoke_tokens_of(conn: &Connection, person: &str, actor: &str) -> Result<usize> {
+/// Which of a person's agent tokens to revoke.
+#[derive(Clone, Copy)]
+enum Tokens {
+    /// Every token that belongs to them or acts for them: they are removed.
+    All,
+    /// The tokens that belong to them: they are no longer a service actor.
+    Theirs,
+    /// The tokens that act for them: they became a service actor, and a token acts only for a
+    /// person who isn't one.
+    ForThem,
+}
+
+/// Revoke a person's live agent tokens (D17, D18), each one logged. A token is checked against its
+/// person when used, but ids come from names and a household file keeps its own, so someone added
+/// later under the same id would bring it back, and a role changed back would too. Returns how
+/// many.
+fn revoke_tokens_of(
+    conn: &Connection,
+    person: &str,
+    which: Tokens,
+    because: &str,
+    actor: &str,
+) -> Result<usize> {
+    let whose = match which {
+        Tokens::All => "(person = ?1 OR for_person = ?1)",
+        Tokens::Theirs => "person = ?1",
+        Tokens::ForThem => "for_person = ?1",
+    };
     let ids: Vec<String> = {
-        let mut stmt = conn.prepare(
-            "SELECT id FROM agent_tokens \
-             WHERE (person = ?1 OR for_person = ?1) AND revoked_at IS NULL ORDER BY id",
-        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id FROM agent_tokens WHERE {whose} AND revoked_at IS NULL ORDER BY id"
+        ))?;
         let rows = stmt.query_map([person], |r| r.get(0))?;
         rows.collect::<std::result::Result<_, _>>()?
     };
@@ -151,10 +176,29 @@ fn revoke_tokens_of(conn: &Connection, person: &str, actor: &str) -> Result<usiz
             actor,
             "tokens.revoked",
             id,
-            &serde_json::json!({ "because": "people.removed", "person": person }),
+            &serde_json::json!({ "because": because, "person": person }),
         )?;
     }
     Ok(ids.len())
+}
+
+/// When a person's role changes to or from `service`, revoke the tokens that no longer fit: theirs
+/// when they stop being a service actor, the ones acting for them when they become one. Returns
+/// how many.
+fn tokens_for_role_change(
+    conn: &Connection,
+    person: &str,
+    old: &str,
+    new: Role,
+    actor: &str,
+) -> Result<usize> {
+    let was = old == Role::Service.as_str();
+    let is = new == Role::Service;
+    match (was, is) {
+        (true, false) => revoke_tokens_of(conn, person, Tokens::Theirs, "people.changed", actor),
+        (false, true) => revoke_tokens_of(conn, person, Tokens::ForThem, "people.changed", actor),
+        _ => Ok(0),
+    }
 }
 
 /// A role and, for a service actor, its kind, checked together.
@@ -353,12 +397,13 @@ impl Store {
             "UPDATE people SET name = ?2, role = ?3, kind = ?4 WHERE id = ?1",
             params![id, name, role.as_str(), kind.map(|k| k.as_str())],
         )?;
+        let revoked = tokens_for_role_change(&tx, id, &old, role, actor)?;
         log_event(
             &tx,
             actor,
             "people.changed",
             id,
-            &serde_json::json!({ "role": role.as_str(), "was": old }),
+            &serde_json::json!({ "role": role.as_str(), "was": old, "tokens_revoked": revoked }),
         )?;
         tx.commit()?;
         Ok(())
@@ -386,7 +431,7 @@ impl Store {
         )?;
         unname_in_lists(&tx, id)?;
         let expired = expire_proposals_by(&tx, id)?;
-        let revoked = revoke_tokens_of(&tx, id, actor)?;
+        let revoked = revoke_tokens_of(&tx, id, Tokens::All, "people.removed", actor)?;
         tx.execute("DELETE FROM people WHERE id = ?1", [id])?;
         log_event(
             &tx,
@@ -570,7 +615,18 @@ impl Store {
                 [format!("person:{id}")],
             )?;
             expire_proposals_by(&tx, id)?;
-            revoke_tokens_of(&tx, id, actor)?;
+            revoke_tokens_of(&tx, id, Tokens::All, "people.removed", actor)?;
+        }
+        // People kept whose role changes to or from service lose the tokens that no longer fit.
+        for person in &f.people {
+            let old: Option<String> = tx
+                .query_row("SELECT role FROM people WHERE id = ?1", [&person.id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if let Some(old) = old {
+                tokens_for_role_change(&tx, &person.id, &old, person.role, actor)?;
+            }
         }
         tx.execute("DELETE FROM people", [])?;
         for person in &f.people {
