@@ -14,6 +14,16 @@ checks all three.
   restarts, a screen can keep an old picture show error until its browser is restarted (docs/integrations/README.md,
   docs/displays.md).
 
+### Fixed
+
+- A screen recovers by itself after the server restarts or is upgraded. Found on a Raspberry Pi 5 kiosk updated to
+  0.1.0-beta.7: the picture show kept an old Immich error until the kiosk's browser was restarted. A display page now
+  asks the server now and then. While it's away, the board says "reconnecting" and asks again sooner, backing off
+  from 2 to 30 seconds. When it's back or restarted, the page reads everything again, so no card keeps an old error.
+  When its version changed, the page reloads, so the new screen script runs too. A first load that fails is tried
+  again rather than leaving the page as the server first drew it. Every response now carries `x-den-dash-version`
+  and `x-den-dash-start` ([kiosk](docs/kiosk.md)).
+
 ## [0.1.0-beta.7] - 2026-12-05
 
 A day board readable from across the room, undo for a chore ticked off on the wall, countdowns, a board with nothing
