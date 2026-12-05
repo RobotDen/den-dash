@@ -75,6 +75,8 @@ still waits for an adult.
 
 `ledger.post` takes `person` (an id), `unit` (`pack-id/unit-id`), `amount` (a non-zero whole number) and `memo`. It is
 sensitive by default. Keep it so on any install where a display lets adults act (`audience.act` includes `adult`): a
-display acts with its act roles' grants, so with `ledger.post` everyday, whoever stands at it could post. It is and adults hold it through their default grant (`*`). An admin can grant it to an agent
-(**Settings → Intents**), which then proposes postings and never makes them. `intent::agent_callable` marks it
-as callable by agents, as capability intents are.
+display acts with its act roles' grants, so with `ledger.post` everyday, whoever stands at it could post.
+
+Adults hold it through their default grant (`*`). An admin can grant it to an agent (**Settings → Intents**), which
+then proposes postings and never makes them. `intent::agent_callable` marks it as callable by agents, as capability
+intents are.
