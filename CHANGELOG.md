@@ -24,6 +24,9 @@ checks all three.
   step covers its port and the add-on's Network settings. Each connection's log lines now name the integration
   (`integration socket <provider>: could not connect: …`, and `connected`), and sending the sign-in has the same
   time limit as dialling and the handshake ([Music Assistant](docs/integrations/music-assistant.md)).
+- A picture Immich doesn't give when a screen asks (not found, an error, an empty answer) no longer leaves a broken
+  image: the screen hides it and moves to the next picture straight away, the portal leaves it out for a while and
+  doesn't ask for it again until then (5 minutes, doubling up to an hour), and the log says so once per picture.
 - A screen recovers by itself after the server restarts or is upgraded. Found on a Raspberry Pi 5 kiosk updated to
   0.1.0-beta.7: the picture show kept an old Immich error until the kiosk's browser was restarted. A display page now
   asks the server now and then. While it's away, the board says "reconnecting" and asks again sooner, backing off

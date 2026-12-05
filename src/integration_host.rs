@@ -385,7 +385,26 @@ pub struct Integrations {
     /// The sample's chores ticked off since this process started, by binding: (list, item). The
     /// sample serves fixed data; this lets "Done" work on a sample install, until a restart.
     sample_done: Mutex<HashMap<String, HashSet<(String, String)>>>,
+    /// Pictures the service didn't give when a display asked (`crate::media`), by binding,
+    /// settings and picture: left out of the binding's photos while they back off, so a card shows
+    /// the next one, and asked for again only once that's over.
+    missed: Mutex<HashMap<String, PictureMiss>>,
 }
+
+/// A picture that couldn't be fetched: how many times in a row, and until when it's left alone.
+#[derive(Debug, Clone, Copy)]
+struct PictureMiss {
+    strikes: u32,
+    until: Instant,
+}
+
+/// How long a picture that couldn't be fetched is left alone the first time; each miss after
+/// doubles it, up to [`PICTURE_MISS_MAX`].
+pub const PICTURE_MISS_FIRST: Duration = Duration::from_secs(5 * 60);
+/// The longest a missed picture is left alone.
+pub const PICTURE_MISS_MAX: Duration = Duration::from_secs(60 * 60);
+/// The most missed pictures remembered; past that, the ones whose wait is over first are dropped.
+const MAX_PICTURE_MISSES: usize = 1000;
 
 struct Held {
     socket: Arc<connections::Socket>,
@@ -412,6 +431,7 @@ impl Integrations {
             last_round: Mutex::default(),
             zone: Mutex::new("UTC".into()),
             sample_done: Mutex::default(),
+            missed: Mutex::default(),
         }
     }
 
@@ -435,6 +455,7 @@ impl Integrations {
             last_round: Mutex::default(),
             zone: Mutex::new("UTC".into()),
             sample_done: Mutex::default(),
+            missed: Mutex::default(),
         })
     }
 
@@ -604,9 +625,69 @@ impl Integrations {
         if let Some(h) = self.sockets().get(&socket_key(b)) {
             return Some(h.socket.read(b.capability, &b.id));
         }
-        let live = self.live();
-        let l = live.get(&b.id)?;
-        (l.fingerprint == fingerprint(b)).then(|| l.read.clone())
+        let mut read = {
+            let live = self.live();
+            let l = live.get(&b.id)?;
+            (l.fingerprint == fingerprint(b)).then(|| l.read.clone())?
+        };
+        // A picture the service didn't give is left out while it backs off: a card shows the next.
+        if let Some(Data::Photos(p)) = read.data.as_mut() {
+            for photo in &mut p.photos {
+                if photo.url.is_some() && self.picture_missed(b, &photo.id) {
+                    photo.url = None;
+                }
+            }
+        }
+        Some(read)
+    }
+
+    fn misses(&self) -> std::sync::MutexGuard<'_, HashMap<String, PictureMiss>> {
+        self.missed.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn miss_key(b: &Binding, id: &str) -> String {
+        format!("{}\n{:x}\n{id}", b.id, fingerprint(b))
+    }
+
+    /// Whether a picture of this binding is backing off after the service didn't give it.
+    pub fn picture_missed(&self, b: &Binding, id: &str) -> bool {
+        self.misses()
+            .get(&Self::miss_key(b, id))
+            .is_some_and(|m| m.until > Instant::now())
+    }
+
+    /// The service didn't give a picture: leave it alone for a while, longer each time it misses
+    /// again. True for its first miss, the one worth a line in the log.
+    pub fn note_picture_miss(&self, b: &Binding, id: &str) -> bool {
+        let now = Instant::now();
+        let mut m = self.misses();
+        if m.len() >= MAX_PICTURE_MISSES {
+            m.retain(|_, x| x.until > now);
+            if m.len() >= MAX_PICTURE_MISSES {
+                let oldest = m
+                    .iter()
+                    .min_by_key(|(_, x)| x.until)
+                    .map(|(k, _)| k.clone());
+                if let Some(k) = oldest {
+                    m.remove(&k);
+                }
+            }
+        }
+        let e = m.entry(Self::miss_key(b, id)).or_insert(PictureMiss {
+            strikes: 0,
+            until: now,
+        });
+        e.strikes = e.strikes.saturating_add(1);
+        let wait = PICTURE_MISS_FIRST
+            .saturating_mul(1u32 << (e.strikes - 1).min(4))
+            .min(PICTURE_MISS_MAX);
+        e.until = now + wait;
+        e.strikes == 1
+    }
+
+    /// The service gave a picture: it's no longer missed.
+    pub fn note_picture_ok(&self, b: &Binding, id: &str) {
+        self.misses().remove(&Self::miss_key(b, id));
     }
 
     /// `read`, or [`STILL_WAITING`] when it has had nothing to show for too long.
