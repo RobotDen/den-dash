@@ -65,6 +65,49 @@ pub fn annotate(
     }
 }
 
+/// Move every date (YYYY-MM-DD) and moment (RFC 3339) in `v` by `days` whole days: the data of a
+/// static integration with `dates_from`, so an invented sample stays current. A moment keeps its
+/// offset and time of day; any other string, and every other value, is left as it is.
+pub fn shift_dates(v: &mut Value, days: i64) {
+    if days == 0 {
+        return;
+    }
+    match v {
+        Value::String(s) => {
+            if let Some(moved) = shifted(s, days) {
+                *s = moved;
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| shift_dates(x, days)),
+        Value::Object(o) => o.values_mut().for_each(|x| shift_dates(x, days)),
+        _ => {}
+    }
+}
+
+fn shifted(s: &str, days: i64) -> Option<String> {
+    let span = jiff::Span::new().try_days(days).ok()?;
+    if s.len() == 10 {
+        let d = s.parse::<Date>().ok()?;
+        return d.checked_add(span).ok().map(|d| d.to_string());
+    }
+    // A moment: its wall-clock part moves, and its offset (`Z`, `+01:00`) stays as written.
+    s.parse::<Timestamp>().ok()?;
+    let t = s.find('T')?;
+    let off = t + s[t..].find(['Z', 'z', '+', '-'])?;
+    let wall = s[..off].parse::<jiff::civil::DateTime>().ok()?;
+    let moved = wall.checked_add(span).ok()?;
+    Some(format!("{moved}{}", &s[off..]))
+}
+
+/// How many days to move a static integration's dates (`dates_from`) so that day is `today`.
+pub fn days_since(from: &str, today: Date) -> i64 {
+    from.parse::<Date>()
+        .ok()
+        .and_then(|f| f.until((jiff::Unit::Day, today)).ok())
+        .map(|s| i64::from(s.get_days()))
+        .unwrap_or(0)
+}
+
 fn event(e: &mut Value, tz: &TimeZone, now: Timestamp, today: Date) {
     let ended = match parse(e.get("end")) {
         Some(When::At(t)) => Some(t <= now),
@@ -145,6 +188,40 @@ fn set(v: &mut Value, key: &str, to: impl Into<Value>) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_samples_dates_move_by_whole_days_and_keep_their_offsets() {
+        let mut v = json!({
+            "day": "2026-12-04",
+            "start": "2026-12-04T16:00:00Z",
+            "local": "2026-12-06T10:00:00+01:00",
+            "fraction": "2026-12-03T18:12:00.500Z",
+            "id": "e1",
+            "text": "2026-12-04 is a date in a sentence",
+            "n": 5,
+            "list": ["2026-12-31"],
+        });
+        shift_dates(&mut v, 3);
+        assert_eq!(v["day"], "2026-12-07");
+        assert_eq!(v["start"], "2026-12-07T16:00:00Z");
+        assert_eq!(v["local"], "2026-12-09T10:00:00+01:00");
+        assert_eq!(v["fraction"], "2026-12-06T18:12:00.5Z");
+        assert_eq!(v["id"], "e1");
+        assert_eq!(v["text"], "2026-12-04 is a date in a sentence");
+        assert_eq!(v["n"], 5);
+        assert_eq!(v["list"][0], "2027-01-03");
+        shift_dates(&mut v, -3);
+        assert_eq!(v["day"], "2026-12-04");
+        assert_eq!(v["local"], "2026-12-06T10:00:00+01:00");
+    }
+
+    #[test]
+    fn days_since_counts_from_the_samples_day_to_today() {
+        let today: Date = "2026-12-10".parse().unwrap();
+        assert_eq!(days_since("2026-12-05", today), 5);
+        assert_eq!(days_since("2026-12-12", today), -2);
+        assert_eq!(days_since("not a date", today), 0);
+    }
 
     fn at(s: &str) -> Timestamp {
         s.parse().unwrap()

@@ -11,12 +11,19 @@ template ships in a pack, like a theme or a card. Two are built in:
 
 | Template | What it is |
 |---|---|
-| Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, the chores with who does each, everyone's coins, the timers, now playing and a picture. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers, drawn dark and dim. |
+| Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, what's for dinner, the groceries, the chores with who does each, everyone's coins, the timers, now playing and a picture. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers, drawn dark and dim. |
 | Picture frame | Pictures all day. From 22:00 to 07:00 it shows a big clock. |
 | Command center | For a lab's 1920x1080 wall screen, read-only: Kubernetes, Proxmox, the GPUs, the job queue, sensors, cameras and alerts; an incident scene with the runbook and the experiment log. From the [lab pack](lab.md). |
 
 Their picture show uses the photo card from the first-party card pack. Until that pack is installed, the card says it
-is not available.
+is not available. With no pictures to show (no photo source bound, or one without pictures, such as the sample's), the
+picture show shows the time and the date instead of an empty screen, and **Settings** says so under Photos.
+
+**Dinner and groceries.** A template's dinner card shows a calendar and its groceries card a tasks list, which only
+an install knows. When starting a display, **New display** offers both: the default calendar binding's calendars and
+the default tasks binding's lists, with one whose name says "dinner" or "groceries" (or "meal", "shopping") chosen to
+start with. The calendar card then leaves the dinner calendar out, so dinners show once. Choose later, and the card
+says to choose one.
 
 ![The day board at 1920x860, from the sample household](images/day-board-1920x860.png)
 

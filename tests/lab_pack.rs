@@ -15,14 +15,22 @@ use tower::ServiceExt;
 const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 /// The sample lab as setup leaves it: the fixture, and its capabilities bound to the sample data.
+/// The sample's dates move so that the day they are written for is today: the cards are drawn on
+/// that day here (the lab's `dates_from`), so the dates below are as the data writes them.
 fn lab() -> Router {
+    lab_on("2026-12-04T12:00:00Z")
+}
+
+fn lab_on(now: &str) -> Router {
     let store = Store::open_in_memory().unwrap();
     store
         .install_fixture(&fixture::parse(samples::SAMPLE_LAB).unwrap(), "test")
         .unwrap();
     den_dash::settings::bind_samples_for(&store, "test", "sample-lab").unwrap();
     store.add_admin_session(ADMIN, 3600).unwrap();
-    web::router(web::AppState::new(store, None))
+    let st = web::AppState::new(store, None);
+    st.fix_clock(now.parse().unwrap());
+    web::router(st)
 }
 
 async fn send(app: &Router, req: Request<Body>) -> (StatusCode, String) {
@@ -211,4 +219,14 @@ async fn the_template_makes_a_command_center() {
     assert!(texts(&o, "gpus").contains("atlas GPU 0 | 94%"));
     let i = scene(&app, "rack-wall", "incident").await;
     assert!(texts(&i, "runbook").contains("Disk filling"));
+}
+
+#[tokio::test]
+async fn the_samples_dates_move_with_today() {
+    // Six days after the day the sample is written for, its log is six days on too.
+    let app = lab_on("2026-12-10T12:00:00Z");
+    let i = scene(&app, "shelf-screen", "incident").await;
+    let e = texts(&i, "experiment-log");
+    assert!(e.contains("Thu 10 Dec | 01:00 Warmed up"), "{e}");
+    assert!(!e.contains("4 Dec"), "{e}");
 }
