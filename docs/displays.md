@@ -11,7 +11,7 @@ template ships in a pack, like a theme or a card. Two are built in:
 
 | Template | What it is |
 |---|---|
-| Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, the chores with who does each, the timers, now playing and a picture. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers. |
+| Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, the chores with who does each, everyone's coins, the timers, now playing and a picture. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers, drawn dark and dim. |
 | Picture frame | Pictures all day. From 22:00 to 07:00 it shows a big clock. |
 | Command center | For a lab's 1920x1080 wall screen, read-only: Kubernetes, Proxmox, the GPUs, the job queue, sensors, cameras and alerts; an incident scene with the runbook and the experiment log. From the [lab pack](lab.md). |
 
@@ -20,7 +20,14 @@ is not available.
 
 ![The day board at 1920x860, from the sample household](images/day-board-1920x860.png)
 
-**Chores per person.** The day board's chores card shows every open chore with who does it. For one card per
+**What day it is.** The cards work out the day in the household's time zone (**Settings → Time zone**): the calendar
+leaves out events that are over and marks today's and tomorrow's, the forecast starts at today, and a chore past its
+due date is marked late.
+
+**Night scenes are dim.** A scene with `dim = true` is drawn in a fixed dark palette, whatever the theme, so a screen
+in a dark room doesn't light it up. The day board's night scene is one.
+
+**Chores per person.** The day board's chores card shows every open chore with who does it, by name. For one card per
 person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
 
 **A timer that is done chimes** once, on the screen, with a short tone the page makes itself (there is no sound file).

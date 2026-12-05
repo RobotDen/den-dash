@@ -81,7 +81,7 @@ kept like passwords: never shown again, and left out of exports.
 ## 6. Start a day board
 
 On **Settings → Displays**, under **New display**, give it a name and a place and choose **Day board**: a layout for
-a 1920x860 wall panel with the time, the weather, the calendar, chores, timers, what's playing and a picture
+a 1920x860 wall panel with the time, the weather, the calendar, chores, coins, timers, what's playing and a picture
 ([displays](displays.md#starting-a-display)). Note its id, shown in its address `/d/<display>`.
 
 **You should now see** the new display on **Settings → Displays**. Open its address in your browser: as the admin

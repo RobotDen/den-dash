@@ -4,6 +4,8 @@
  *   - one screen, nothing scrolls, at any geometry (R8): the board is exactly the viewport,
  *     cards clip, and type scales with each card (container query units);
  *   - touch-first: targets at least 48px, no hover styles, no tap highlight or long-press menus.
+ * The one exception to the tokens is a dim scene (a night scene): it has a fixed dark palette,
+ * whatever the theme, so a screen in a dark room stays dark.
  */
 
 html.dd-app,
@@ -303,4 +305,16 @@ html.dd-app .v-chat-send {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A dim scene (scene.dim, a night scene): dark and low, whatever the theme's day colours. */
+html.dd-app.dd-dim {
+  --dd-background: #000000;
+  --dd-surface: #0c0c0d;
+  --dd-text: #8c877d;
+  --dd-muted: #5c5851;
+  --dd-border: #1b1b1d;
+  --dd-accent: #2a3530;
+  --dd-on-accent: #a39d92;
+  --dd-warning: #4d3b1f;
 }

@@ -46,5 +46,7 @@ export interface Scene {
   scene: string;
   name: string;
   grid: { columns: number; rows: number };
+  /** Drawn dark and dim (a night scene), whatever the theme. */
+  dim?: boolean;
   cards: SceneCard[];
 }

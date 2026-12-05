@@ -1,6 +1,7 @@
 # The weather where the household is: now, and the days ahead. From whichever weather binding the
 # card is bound to (the default weather binding, or the one settings.binding names).
-# settings: binding (optional); days = how many forecast days to show (3 if unset).
+# settings: binding (optional); days = how many forecast days to show (3 if unset). Days that
+# are over are left out; today and tomorrow are named.
 [view]
 type = "stack"
 children = [
@@ -24,8 +25,10 @@ children = [
       { type = "text", style = "caption", when = "has(weather.current.humidity)", text = "{{ weather.current.humidity }}% humidity" },
     ] },
   ] },
-  { type = "list", when = "source.connected", each = "weather.forecast", limit = "settings.days", empty = "No forecast yet.", item = { type = "stack", direction = "row", children = [
-    { type = "text", text = "{{ item.day | date \"short\" }}" },
+  { type = "list", when = "source.connected", each = "weather.forecast", limit = "settings.days", empty = "No forecast yet.", item = { type = "stack", direction = "row", when = "!has(item.past) || !item.past", children = [
+    { type = "text", when = "has(item.today) && item.today", text = "Today" },
+    { type = "text", when = "has(item.tomorrow) && item.tomorrow", text = "Tomorrow" },
+    { type = "text", when = "!(has(item.today) && item.today) && !(has(item.tomorrow) && item.tomorrow)", text = "{{ item.day | date \"short\" }}" },
     { type = "text", text = "{{ item.high | number 0 }}° / {{ item.low | number 0 }}°" },
     { type = "badge", when = "has(item.precipitation_chance) && item.precipitation_chance >= 30", text = "{{ item.precipitation_chance }}% rain" },
   ] } },

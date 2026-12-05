@@ -26,6 +26,7 @@ pub mod push;
 pub mod samples;
 pub mod settings;
 pub mod store;
+pub mod today;
 pub mod ui;
 pub mod web;
 pub mod zone;

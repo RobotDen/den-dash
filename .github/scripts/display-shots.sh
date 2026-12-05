@@ -2,7 +2,8 @@
 # Screenshots of a display template's scenes from a sample: a display made from the template through
 # the settings page, then each scene, with an overflow report. By default the day board at 1920x860
 # from the sample household; the SHOT_* variables name another (as CI does for the lab's command
-# center).
+# center). The cards are drawn at a fixed moment (DEN_DASH_NOW, a Saturday morning of the sample
+# household's week unless set), so the pictures show the same day whenever they are taken.
 # usage: display-shots.sh BINARY OUTDIR   (CHROME names a Chrome or Chromium binary)
 set -e
 B=$1
@@ -17,7 +18,7 @@ NAME=${SHOT_NAME:-Kitchen wall}
 PLACE=${SHOT_PLACE:-kitchen}
 DISPLAY_ID=${SHOT_DISPLAY:-kitchen-wall}
 SCENES=${SHOT_SCENES:-board night pictures}
-DEN_DASH_LOG=warn $B --data-dir "$D" --listen 127.0.0.1:$PORT --fixture "$FIXTURE" > "$D.log" 2>&1 &
+DEN_DASH_NOW=${DEN_DASH_NOW:-2026-12-05T09:30:00Z} DEN_DASH_LOG=warn $B --data-dir "$D" --listen 127.0.0.1:$PORT --fixture "$FIXTURE" > "$D.log" 2>&1 &
 SRV=$!
 trap 'kill $SRV $CHR 2>/dev/null || true' EXIT
 for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:$PORT/readyz >/dev/null 2>&1 && break; sleep 0.2; done

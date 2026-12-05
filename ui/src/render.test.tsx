@@ -162,6 +162,19 @@ describe("display", () => {
     expect(staleOut).toContain("not updated");
   });
 
+  it("draws a dim scene dark, and a day scene as the theme has it", () => {
+    expect(out).toContain('class="dd-display"');
+    const night = renderToString(
+      <Display
+        display={display}
+        scene={{ ...scene, scene: "night", name: "Night", dim: true }}
+        stale={false}
+        onScene={() => {}}
+      />,
+    );
+    expect(night).toContain('class="dd-display dd-dim"');
+  });
+
   it("keeps grid numbers and class names sane whatever the server sends", () => {
     expect(positive(0)).toBe(1);
     expect(positive(Number.NaN)).toBe(1);

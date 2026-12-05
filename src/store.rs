@@ -413,6 +413,9 @@ pub struct SceneView {
 pub struct Layout {
     pub grid: fixture::Grid,
     pub cards: Vec<fixture::Card>,
+    /// Drawn dark and dim: a night scene (see fixture::Scene).
+    #[serde(default)]
+    pub dim: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1978,6 +1981,7 @@ fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
         let layout = Layout {
             grid: s.grid,
             cards: s.cards.clone(),
+            dim: s.dim,
         };
         tx.execute(
             "INSERT INTO scenes (display, id, name, position, layout) VALUES (?1, ?2, ?3, ?4, ?5)",

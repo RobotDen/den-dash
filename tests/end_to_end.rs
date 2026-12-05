@@ -743,6 +743,7 @@ fn board_expectations() -> Vec<(&'static str, Vec<String>)> {
             "chores",
             vec!["Feed the cat".into(), "Water the plants".into()],
         ),
+        ("coins", vec!["Coins".into()]),
         ("timers", vec!["Soup".into()]),
         ("photo", vec!["Lanterns by the pond".into()]),
     ]
@@ -794,6 +795,9 @@ async fn a_fresh_install_binds_four_services_and_a_paired_day_board_shows_them_a
     // No card is held back from this display's audience.
     let all = scene.to_string();
     assert!(!all.contains("Not shown on this display"), "{all}");
+    // The night scene is drawn dark and dim; the board as the theme has it.
+    assert_eq!(scene["dim"], json!(false));
+    assert_eq!(house.scene(&screen, "night").await["dim"], json!(true));
 
     // The photo comes from Den Dash itself, and the screen can load it.
     let src = all

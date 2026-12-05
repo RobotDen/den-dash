@@ -1,8 +1,9 @@
 # A day board for a wall touch panel of 1920x860 (it fills the screen at scale 1, with nothing to
 # scroll). Built from the first-party card pack: the time and date, the weather, the calendar, the
-# chores with who does each, the timers (a timer that is done chimes on a screen with sound), now
-# playing and a photo. Idle, it turns to the picture show; at night, to a quiet clock.
-purpose = "The family's day: the time, the weather, the calendar, who does which chore, the timers and pictures."
+# chores with who does each and the coins they have earned, the timers (a timer that is done chimes on
+# a screen with sound), now playing and a photo. Idle, it turns to the picture show; at night, to a
+# quiet clock, drawn dark and dim.
+purpose = "The family's day: the time, the weather, the calendar, who does which chore and their coins, the timers and pictures."
 home_scene = "board"
 safe_mode = true
 profile = { width = 1920, height = 860, orientation = "landscape", input = "touch" }
@@ -16,7 +17,8 @@ cards = [
   { id = "clock", kind = "clock", x = 0, y = 0, w = 3, h = 2, settings = { hour_cycle = "24h", show_date = true } },
   { id = "weather", kind = "weather", x = 0, y = 2, w = 3, h = 2, settings = { days = 2 } },
   { id = "now-playing", kind = "now-playing", x = 0, y = 4, w = 3, h = 2 },
-  { id = "agenda", kind = "agenda", x = 3, y = 0, w = 5, h = 6, settings = { max_items = 8 } },
+  { id = "agenda", kind = "agenda", x = 3, y = 0, w = 5, h = 4, settings = { max_items = 6 } },
+  { id = "coins", kind = "ledger/balances", x = 3, y = 4, w = 5, h = 2, settings = { title = "Coins" } },
   { id = "chores", kind = "tasks", x = 8, y = 0, w = 4, h = 2, settings = { title = "Chores", list = "chores", max_items = 6 } },
   { id = "timers", kind = "timers", x = 8, y = 2, w = 4, h = 2 },
   { id = "photo", kind = "photo", x = 8, y = 4, w = 4, h = 2 },
@@ -36,6 +38,7 @@ cards = [
 id = "night"
 name = "Night"
 grid = { columns = 12, rows = 6 }
+dim = true
 cards = [
   { id = "night-clock", kind = "clock", x = 2, y = 1, w = 8, h = 3, settings = { hour_cycle = "24h", show_date = true } },
   { id = "night-timers", kind = "timers", x = 4, y = 4, w = 4, h = 2 },
