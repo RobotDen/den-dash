@@ -374,3 +374,59 @@ fn an_existing_cache_open_to_others_is_made_private_and_links_are_refused() {
         "a cache opened to others is refused"
     );
 }
+
+/// A cached component loads from a directory on a noexec mount, as a systemd unit's StateDirectory
+/// can be: the host reads the artifact into memory, and never maps the file itself executable.
+/// It needs such a mount, so it is left out of the default run. CI mounts a tmpfs with noexec and
+/// names it in DEN_DASH_NOEXEC_DIR; locally:
+///   sudo mount -t tmpfs -o noexec,nosuid,nodev,mode=1777,size=64m tmpfs /mnt/nx
+///   DEN_DASH_NOEXEC_DIR=/mnt/nx cargo test --test component -- --ignored noexec
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a noexec mount named by DEN_DASH_NOEXEC_DIR (CI provides one)"]
+fn a_cached_component_loads_from_a_noexec_directory() {
+    let root = std::env::var_os("DEN_DASH_NOEXEC_DIR")
+        .expect("DEN_DASH_NOEXEC_DIR names a directory on a noexec mount");
+    // A fresh owner-only directory inside the mount: the host trusts only a private cache.
+    let tmp = tempfile::Builder::new()
+        .prefix("den-dash-noexec-")
+        .tempdir_in(&root)
+        .unwrap();
+
+    // The mount really is noexec: a program copied there can't run.
+    let program = tmp.path().join("true");
+    std::fs::copy("/bin/true", &program).unwrap();
+    let ran = std::process::Command::new(&program).status();
+    assert_eq!(
+        ran.map_err(|e| e.kind()).err(),
+        Some(std::io::ErrorKind::PermissionDenied),
+        "{} must be on a noexec mount",
+        root.to_string_lossy()
+    );
+
+    let h = host(tmp.path(), Limits::default());
+    let installed = h.install(&guest(1, ECHO)).unwrap();
+    let artifact = tmp
+        .path()
+        .join("components")
+        .join(format!("{}.cwasm", installed.key));
+
+    // Mapping the artifact's file executable is what fails there (the error seen under systemd).
+    // Safety: as in Host::load: this host's own compile process made it, just now, in this
+    // owner-only directory, and Wasmtime checks it was compiled by this version and configuration.
+    let mapped = unsafe { wasmtime::component::Component::deserialize_file(h.engine(), &artifact) };
+    let e = format!(
+        "{:#}",
+        mapped
+            .err()
+            .expect("a file mapping on a noexec mount can't execute")
+    );
+    assert!(e.contains("executable"), "{e}");
+
+    // The host's loader reads it into memory, and the component runs.
+    let c = h.load(&installed.key).unwrap();
+    assert_eq!(
+        h.render(&c, r#"{"hello":"den"}"#).unwrap(),
+        r#"{"hello":"den"}"#
+    );
+}

@@ -313,6 +313,63 @@ jobs:
           exe=$(sudo readlink "/proc/$after/exe")
           [ "$exe" = /usr/local/bin/den-dash ] || { echo "the service runs $exe" >&2; exit 1; }
 
+  # A component integration on the one-line install, under the systemd unit exactly as the installer
+  # writes it, on amd64 and arm64: bound on the settings page to a fake feed on the runner, and its
+  # data must reach a display's card. Also prints which of the unit's directives, if any, stops an
+  # executable mapping of a file in the service's StateDirectory (.github/scripts/systemd-components.sh).
+  # Three times per architecture: on the runner's own systemd (Ubuntu 24.04); in Debian trixie's, a
+  # container with systemd as its init; and on the runner's systemd with a noexec state directory,
+  # which is what systemd gives a DynamicUser service where the kernel and filesystem support
+  # id-mapped mounts (systemd 257 on a Raspberry Pi OS install): the case that must keep passing.
+  components-systemd:
+    name: components on the systemd install (${{ matrix.arch }}, ${{ matrix.system }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        system: [ubuntu-24.04, debian-trixie, noexec-state]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: den-dash-${{ matrix.target }}
+          path: rel
+      - name: On the runner's systemd
+        if: matrix.system == 'ubuntu-24.04'
+        run: bash .github/scripts/systemd-components.sh rel
+      # The runner's systemd again, with /var/lib/private made a noexec mount first: the state
+      # directory systemd gives the service as an id-mapped noexec bind mount where it can, where a
+      # component's compiled file can't be mapped executable.
+      - name: On the runner's systemd, with a noexec state directory
+        if: matrix.system == 'noexec-state'
+        run: NOEXEC_STATE=1 bash .github/scripts/systemd-components.sh rel
+      - name: In Debian trixie's systemd
+        if: matrix.system == 'debian-trixie'
+        run: |
+          printf '%s\n' 'FROM debian:trixie' \
+            'RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv sudo python3 curl util-linux procps ca-certificates >/dev/null' \
+            'CMD ["/lib/systemd/systemd"]' | docker build -q -t trixie-systemd -
+          docker run -d --name trixie --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            --tmpfs /run --tmpfs /run/lock -v "$PWD:/src" trixie-systemd
+          for _ in $(seq 1 60); do
+            state=$(docker exec trixie systemctl is-system-running 2>/dev/null || true)
+            case $state in running|degraded) break ;; esac
+            sleep 1
+          done
+          docker exec -w /src trixie bash .github/scripts/systemd-components.sh rel
+
   kiosk-setup:
     # The Pi kiosk script (docs/kiosk.md): POSIX sh, documented as `sh kiosk-setup.sh`. Checked as sh, and
     # run under dash and bash with stand-ins for Chromium and nmcli: a dry run writes nothing, a run writes

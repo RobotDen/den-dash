@@ -72,6 +72,15 @@ Displays and the settings pages work as before.
 
 ### Fixed
 
+- Component integrations (iCal, Immich, Home Assistant, Music Assistant, the JSON feed) load on the one-line install
+  again where systemd gives the service its state directory as an id-mapped `noexec` bind mount, as systemd 257 does
+  where the kernel and filesystem support id-mapped mounts (a Raspberry Pi OS install, for one). Den Dash mapped each
+  compiled component's cache file and made part of it executable, which such a mount refuses, so every binding failed
+  with "unable to make memory executable: Permission denied" and its cards said nothing was connected. It now reads
+  the file and lets the WebAssembly runtime make its own copy executable, in memory no mount governs. Components are
+  still compiled once, at install, and only Den Dash's own cache is loaded. CI installs on a real systemd (Ubuntu's
+  and Debian trixie's, amd64 and arm64, and with a noexec state directory) and checks that a component's data
+  reaches a card; a test loads a cached component from a noexec mount.
 - A binding whose integration can't start (its code can't be loaded on this machine) no longer looks unbound. Its cards
   say "Could not start this integration", with a short plain reason and "See Settings", and **Settings** says the same
   next to the binding, with what to do; the full error goes to the journal only, never a path or a secret. Every

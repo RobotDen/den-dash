@@ -36,6 +36,13 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets
       - run: cargo test --locked
+      # A cached component loads from a noexec mount, as a systemd unit's state directory can be: a
+      # tmpfs mounted noexec, named for the ignored test that needs one (tests/component.rs).
+      - name: A cached component loads from a noexec directory
+        run: |
+          sudo mkdir -p /mnt/nx
+          sudo mount -t tmpfs -o noexec,nosuid,nodev,mode=1777,size=64m tmpfs /mnt/nx
+          DEN_DASH_NOEXEC_DIR=/mnt/nx cargo test --locked --test component -- --ignored noexec
 
   # The same tests natively on 64-bit Arm, the processor of a Raspberry Pi 4 or 5: the component
   # host's compiler backend and time limits, and everything else, on the target architecture.
@@ -53,6 +60,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: uname -m
       - run: cargo test --locked -- --nocapture
+      # A cached component loads from a noexec mount, as a systemd unit's state directory can be: a
+      # tmpfs mounted noexec, named for the ignored test that needs one (tests/component.rs).
+      - name: A cached component loads from a noexec directory
+        run: |
+          sudo mkdir -p /mnt/nx
+          sudo mount -t tmpfs -o noexec,nosuid,nodev,mode=1777,size=64m tmpfs /mnt/nx
+          DEN_DASH_NOEXEC_DIR=/mnt/nx cargo test --locked --test component -- --ignored noexec
 
   msrv:
     name: MSRV (1.89)
