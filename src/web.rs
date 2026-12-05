@@ -734,7 +734,7 @@ pub(crate) fn capability_data(
     }
     let (data, source) = match &binding {
         None => (serde_json::Value::Null, provider::source_json(None, None)),
-        Some(b) if is_live(reg, b) => live_data(ints, b),
+        Some(b) if is_live(reg, b) => live_data(reg, ints, b),
         Some(b) => match provider::read(reg, b) {
             Ok(d) => (
                 serde_json::to_value(d).unwrap_or_default(),
@@ -742,10 +742,9 @@ pub(crate) fn capability_data(
             ),
             Err(e) => {
                 tracing::warn!("binding {}: {e}", b.id);
-                (
-                    serde_json::Value::Null,
-                    provider::source_json(Some(b), Some(&e)),
-                )
+                let mut source = provider::source_json(Some(b), Some(&e));
+                source["problem"] = serde_json::json!(problem(reg, b, Some(&e), None));
+                (serde_json::Value::Null, source)
             }
         },
     };
@@ -804,6 +803,7 @@ fn is_live(reg: &Registry, b: &crate::capability::Binding) -> bool {
 /// while the page waits. `source.updated` says when it was fetched; `source.stale` is true when
 /// the last poll failed and the card shows older data. Before the first poll, there is no data.
 fn live_data(
+    reg: &Registry,
     ints: &crate::integration_host::Integrations,
     b: &crate::capability::Binding,
 ) -> (serde_json::Value, serde_json::Value) {
@@ -822,11 +822,43 @@ fn live_data(
         source["updated"] = serde_json::json!(r.updated);
         source["stale"] = serde_json::json!(data.is_some() && r.error.is_some());
     }
+    // Bound, but nothing to show: say why, so the card never claims nothing is connected.
+    if data.is_none() {
+        let (error, cause) = read
+            .as_ref()
+            .map(|r| (r.error.as_deref(), r.cause.as_deref()))
+            .unwrap_or_default();
+        source["problem"] = serde_json::json!(problem(reg, b, error, cause));
+    }
     (
         data.map(|d| serde_json::to_value(d).unwrap_or_default())
             .unwrap_or(serde_json::Value::Null),
         source,
     )
+}
+
+/// What a bound card shows when its binding has nothing to give it: waiting for the first answer,
+/// or why not, in `plain` words (never an address or a secret: display pages are public), with
+/// Settings as the place for the next step.
+fn problem(
+    reg: &Registry,
+    b: &crate::capability::Binding,
+    error: Option<&str>,
+    cause: Option<&str>,
+) -> String {
+    let Some(e) = error else {
+        return "Waiting for the first answer.".into();
+    };
+    let name = reg
+        .integration(&b.provider)
+        .map(|i| i.entry.name.clone())
+        .unwrap_or_else(|| b.provider.clone());
+    let p = crate::plain::binding(&name, &b.provider, e, cause);
+    if e.starts_with(crate::integration_host::START_FAILED) {
+        format!("{} See Settings.", p.what)
+    } else {
+        format!("Not working: {} See Settings.", p.what)
+    }
 }
 
 /// Draw a view tree as HTML. Every string is escaped; the class names come from this module only.
@@ -1468,7 +1500,13 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert!(texts(&v).contains("No calendar is connected"));
+        // Bound, but to an integration that isn't there: said so, never "not connected".
+        let t = texts(&v);
+        assert!(!t.contains("No calendar is connected"), "{t}");
+        assert!(
+            t.contains("Not working: The integration this binding uses isn't installed any more. See Settings."),
+            "{t}"
+        );
     }
 
     #[test]

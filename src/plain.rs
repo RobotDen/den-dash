@@ -114,6 +114,32 @@ fn explain(name: &str, service: Service, key: &str) -> Option<Plain> {
     let has = |s: &str| key.contains(s);
     let ical = service == Service::Ical;
 
+    // The binding names a provider no installed pack has (removed since).
+    if has("provider ") && has(" is not installed") {
+        return Some(plain(
+            "The integration this binding uses isn't installed any more.",
+            "Remove this binding on Settings and bind the capability again, or install its pack again.",
+        ));
+    }
+    // Its code couldn't be loaded at all (integration_host::start_failure): nothing was tried.
+    // Only one of the host's own reasons is repeated; anything else that begins the same way (a
+    // component's error, say) gets a fixed sentence.
+    if let Some(reason) = key.strip_prefix(crate::integration_host::START_FAILED) {
+        let reason = reason.trim();
+        let what = match crate::integration_host::START_REASONS
+            .iter()
+            .find(|r| **r == reason)
+        {
+            Some(r) => format!("Could not start this integration: {r}."),
+            None => "Could not start this integration.".to_string(),
+        };
+        return Some(plain(
+            what,
+            "Restart Den Dash (on the one-line install: sudo systemctl restart den-dash), and update it to \
+             the latest release if that doesn't help. The journal has the details: journalctl -u den-dash.",
+        ));
+    }
+
     // A name that doesn't resolve.
     if has("could not be found") || has("could not resolve") {
         return Some(if ical {
@@ -437,6 +463,33 @@ mod tests {
             assert!(!p.next.is_empty(), "{error}: no next step");
             assert!(!p.what.contains("feed 1"), "{error}: {p:?}");
         }
+    }
+
+    #[test]
+    fn an_integration_that_could_not_start_says_so() {
+        let p = binding(
+            "iCal feeds",
+            ICAL,
+            "could not start: this machine refused to run its code",
+            None,
+        );
+        assert_eq!(
+            p.what,
+            "Could not start this integration: this machine refused to run its code."
+        );
+        assert!(p.next.contains("journalctl -u den-dash"), "{p:?}");
+        // Every reason the host gives is said; anything else that starts the same way is not.
+        for r in crate::integration_host::START_REASONS {
+            let w = what("Immich", IMMICH, &format!("could not start: {r}"), None);
+            assert_eq!(w, format!("Could not start this integration: {r}."));
+        }
+        let w = what(
+            "Immich",
+            IMMICH,
+            "could not start: open /home/someone/secret.key failed",
+            None,
+        );
+        assert_eq!(w, "Could not start this integration.");
     }
 
     #[test]
