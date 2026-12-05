@@ -1,7 +1,8 @@
 // Screenshots of a display through Chrome's DevTools protocol, with a report of what overflows:
 // the page's scroll size, cards whose content doesn't fit, and touch targets under 48 px. Any of
 // them fails the run.
-// usage: node display-shots.mjs <base-url> <admin-cookie> <display> <outdir> <scene>...
+// usage: node display-shots.mjs <base-url> <cookie> <display> <outdir> <scene>...
+// (the cookie is the admin's, or SHOT_COOKIE names another, such as dd_display for a paired screen)
 // (SHOT_WIDTH and SHOT_HEIGHT give the screen size; 1920x860 if unset)
 // Node 22 or newer (its built-in WebSocket); no packages.
 const [base, cookie, display, outdir, ...scenes] = process.argv.slice(2);
@@ -17,7 +18,7 @@ const { result: { sessionId } } = await send("Target.attachToTarget", { targetId
 const s = (m, p) => send(m, p, sessionId);
 await s("Network.enable");
 const u = new URL(base);
-await s("Network.setCookie", { name: "dd_admin", value: cookie, domain: u.hostname, path: "/" });
+await s("Network.setCookie", { name: process.env.SHOT_COOKIE || "dd_admin", value: cookie, domain: u.hostname, path: "/" });
 // The screen's size: SHOT_WIDTH x SHOT_HEIGHT, 1920x860 (the day board's panel) if unset.
 const width = Number(process.env.SHOT_WIDTH || 1920), height = Number(process.env.SHOT_HEIGHT || 860);
 await s("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });

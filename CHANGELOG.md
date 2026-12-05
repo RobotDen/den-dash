@@ -24,6 +24,10 @@ checks all three.
   Home Assistant and iCal working, and the Immich 3.x and Music Assistant failures that 0.1.0-beta.6 fixes
   (docs/integrations/README.md, docs/m0-proofs.md). Rows wait for the 0.1.0-beta.6 confirmation and the night scene
   and chime check on a real panel.
+- A display with nothing connected looks intentional. A paired screen leaves out each card whose service nothing is
+  bound to, instead of a row of "No … is connected" boxes, and on an install with nothing bound at all it shows one
+  calm **Nearly ready** card that says an adult connects things on **Settings**. The admin's preview still shows every
+  card, with the unconnected ones marked "Only you see this" ([displays](docs/displays.md)).
 
 ### Fixed
 
