@@ -253,6 +253,21 @@ jobs:
           sudo systemctl start den-dash
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
           curl -fsS http://127.0.0.1:8080/readyz
+      - name: Installing again over the running service restarts it on the new binary
+        run: |
+          systemctl is-active den-dash
+          before=$(systemctl show -p MainPID --value den-dash)
+          sudo sh packaging/install.sh --base-url "file://$PWD/rel" | tee again.txt
+          grep -q 'restarted on the new version' again.txt
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:8080/readyz
+          after=$(systemctl show -p MainPID --value den-dash)
+          if [ -z "$after" ] || [ "$after" = 0 ] || [ "$after" = "$before" ]; then
+            echo "the service was not restarted ($before -> $after)" >&2; exit 1
+          fi
+          # The running process is the file just installed, not the replaced one ("... (deleted)").
+          exe=$(sudo readlink "/proc/$after/exe")
+          [ "$exe" = /usr/local/bin/den-dash ] || { echo "the service runs $exe" >&2; exit 1; }
 
   kiosk-setup:
     # The Pi kiosk script (docs/kiosk.md): POSIX sh, documented as `sh kiosk-setup.sh`. Checked as sh, and
