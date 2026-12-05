@@ -31,7 +31,13 @@ pub fn routes() -> Router<Arc<AppState>> {
 }
 
 /// The intents and whether each is sensitive now: public, as it says nothing about the house.
-async fn api_list(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
+async fn api_list(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    if crate::api_caller::caller(&st, &headers)?.is_none() {
+        return Ok(crate::api_caller::unauthorized());
+    }
     let mut out = Vec::new();
     for i in intent::all() {
         out.push(serde_json::json!({
@@ -69,6 +75,11 @@ async fn api_request(
     headers: HeaderMap,
     Json(body): Json<IntentBody>,
 ) -> Result<Response, AppError> {
+    // Nobody: 401. Another caller (an agent, a screen) has its own way in, and is refused here;
+    // the admin's request still has to come from a page of this install.
+    if let Some(r) = crate::api_caller::admin_only(&st, &headers)? {
+        return Ok(r);
+    }
     if let Err(r) = settings::admin(&st, &headers, true) {
         return Ok(r);
     }

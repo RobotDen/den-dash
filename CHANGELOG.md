@@ -31,6 +31,15 @@ checks all three.
 - docs/assistant.md: an install started from a sample, not any new install, binds the sample assistant.
 - The README no longer says that nothing can be changed after setup and that there are no releases yet.
 
+### Security
+
+- Every read under `/api/v0/` now needs a caller: the signed-in admin, an agent with its token, or a paired screen.
+  Until now the people (names and roles), places, displays and packs lists, the capabilities and the intents
+  answered anyone who could reach Den Dash, which matters once it listens beyond this machine (`--listen 0.0.0.0`).
+  Anyone else gets `401` and no data, the same whether what they asked for exists or not. A paired screen reads only
+  the people its display's audience sees, its own place and its own display; an agent, itself and the person it acts
+  for. Bindings and the ledger stay the admin's. [Who may read the API](docs/api.md) lists every route.
+
 ## [0.1.0-beta.4] - 2026-12-05
 
 The rest of milestone 2: an assistant on the displays (a chat card, with Hermes or any OpenAI-compatible chat server

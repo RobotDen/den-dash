@@ -1,0 +1,80 @@
+//! Who is asking the JSON API (`/api/v0/...`). Every read there needs a caller:
+//!
+//! - **the signed-in admin** (the `dd_admin` session cookie);
+//! - **an agent or robot** with its token (`Authorization: Bearer dd_agent_...`, issued on
+//!   Settings → Agents and robots), held to what it may see;
+//! - **a paired screen** (the `dd_display` device cookie), held to its display's audience (D37).
+//!
+//! Anyone else gets 401 with no data, and the same answer whether or not what they asked for
+//! exists. A request that presents a bearer token that is unknown or revoked is refused, even if
+//! it also carries a cookie.
+
+use crate::fixture::Role;
+use crate::intent::Actor;
+use crate::store::{DisplayView, StoreError};
+use crate::web::AppState;
+use axum::Json;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+
+/// The caller of a JSON API request.
+pub enum Caller {
+    Admin,
+    /// A service actor, by its token.
+    Agent(Actor),
+    /// A screen paired with this display.
+    Display(DisplayView),
+}
+
+/// Who is asking, or `None` for nobody Den Dash knows.
+pub fn caller(st: &AppState, headers: &HeaderMap) -> Result<Option<Caller>, StoreError> {
+    if headers.contains_key(header::AUTHORIZATION) {
+        return Ok(crate::mcp::authenticate(st, headers)?
+            .ok()
+            .map(Caller::Agent));
+    }
+    if crate::settings::signed_in(st, headers)? {
+        return Ok(Some(Caller::Admin));
+    }
+    Ok(crate::display_web::paired_display(st, headers)?.map(Caller::Display))
+}
+
+/// The answer to a request with no caller: 401, nothing about what exists.
+pub fn unauthorized() -> Response {
+    let mut r = (
+        StatusCode::UNAUTHORIZED,
+        Json(serde_json::json!({
+            "error": "sign in, use a paired screen, or send an agent token"
+        })),
+    )
+        .into_response();
+    r.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        header::HeaderValue::from_static("Bearer realm=\"den-dash\""),
+    );
+    r
+}
+
+/// The answer to a caller who may not have this at all (only the admin may).
+pub fn forbidden() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({ "error": "only the signed-in admin may read this" })),
+    )
+        .into_response()
+}
+
+/// For what only the admin may read or do through the API: `None` for the admin, else the
+/// answer to send (401 for nobody, 403 for an agent or a screen).
+pub fn admin_only(st: &AppState, headers: &HeaderMap) -> Result<Option<Response>, StoreError> {
+    Ok(match caller(st, headers)? {
+        Some(Caller::Admin) => None,
+        Some(_) => Some(forbidden()),
+        None => Some(unauthorized()),
+    })
+}
+
+/// Whether a display's audience includes a person with this role.
+pub fn audience_sees_role(d: &DisplayView, role: &str) -> bool {
+    d.audience.see.iter().any(|r: &Role| r.as_str() == role)
+}

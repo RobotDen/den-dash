@@ -101,7 +101,12 @@ jobs:
           curl -fsS http://127.0.0.1:18080/healthz
           curl -fsS http://127.0.0.1:18080/readyz
           curl -fsS -o /dev/null http://127.0.0.1:18080/d/kitchen-panel
-          curl -fsS http://127.0.0.1:18080/api/v0/displays | grep -q kitchen-panel
+          # The API answers only a caller: nobody gets 401; the signed-in admin sees the displays.
+          status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/v0/displays)
+          [ "$status" = 401 ] || { echo "the API answered $status to nobody" >&2; exit 1; }
+          code=$(./den-dash admin code --data-dir "$RUNNER_TEMP/data" | sed -n 's/^Admin code[^:]*: //p')
+          curl -fsS -c "$RUNNER_TEMP/jar" -o /dev/null -d "code=$code" http://127.0.0.1:18080/admin
+          curl -fsS -b "$RUNNER_TEMP/jar" http://127.0.0.1:18080/api/v0/displays | grep -q kitchen-panel
           kill %1
 
   installer:
@@ -247,12 +252,22 @@ jobs:
           role = "adult"
           EOF
           [ "$(sudo stat -c %a "$f")" = 600 ]
+          # The people list is read as the signed-in admin (the API answers nobody else), and each
+          # read must succeed, so a refusal can't pass for "no Sam".
+          people() {
+            code=$(sudo den-dash-admin code | sed -n 's/^Admin code[^:]*: //p')
+            curl -fsS -c "$RUNNER_TEMP/jar" -o /dev/null -d "code=$code" http://127.0.0.1:8080/admin
+            curl -fsS -b "$RUNNER_TEMP/jar" http://127.0.0.1:8080/api/v0/people > "$RUNNER_TEMP/people.json"
+          }
           sudo den-dash-admin household-replace "$f" --dry-run | tee out.txt
           grep -q 'Dry run: nothing was changed' out.txt
-          if curl -fsS http://127.0.0.1:8080/api/v0/people | grep -q '"Sam"'; then echo "a dry run changed it" >&2; exit 1; fi
+          people
+          grep -q '"role":"adult"' "$RUNNER_TEMP/people.json"
+          if grep -q '"Sam"' "$RUNNER_TEMP/people.json"; then echo "a dry run changed it" >&2; exit 1; fi
           sudo den-dash-admin household-replace "$f" | tee out.txt
           grep -q 'Replaced the household with The Invented Family' out.txt
-          curl -fsS http://127.0.0.1:8080/api/v0/people | grep -q '"Sam"'
+          people
+          grep -q '"Sam"' "$RUNNER_TEMP/people.json"
           if sudo den-dash-admin household-replace "$f" --force 2>/dev/null; then echo "took an unknown option" >&2; exit 1; fi
           # Still every file the service's own.
           pid=$(systemctl show -p MainPID --value den-dash)

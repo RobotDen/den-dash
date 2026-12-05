@@ -121,11 +121,31 @@ async fn sign_in(app: &Router, st: &web::AppState) -> String {
 }
 
 #[tokio::test]
-async fn the_intent_list_is_public_with_sensitivity() {
-    let (app, _, _) = app();
+async fn the_intent_list_needs_a_caller_and_shows_sensitivity() {
+    let (app, st, _) = app();
     let r = send(
         &app,
         req("GET", "/api/v0/intents", None, "", String::new(), None),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        r.body.matches("tasks.").count(),
+        0,
+        "nothing listed: {}",
+        r.body
+    );
+    let cookie = sign_in(&app, &st).await;
+    let r = send(
+        &app,
+        req(
+            "GET",
+            "/api/v0/intents",
+            Some(&cookie),
+            "",
+            String::new(),
+            None,
+        ),
     )
     .await;
     assert_eq!(r.status, StatusCode::OK);
@@ -151,7 +171,7 @@ async fn requests_need_an_admin_session_from_this_site() {
         send(&app, intent_req(None, body.clone(), None))
             .await
             .status,
-        StatusCode::FORBIDDEN
+        StatusCode::UNAUTHORIZED
     );
     let cookie = sign_in(&app, &st).await;
     let r = send(
