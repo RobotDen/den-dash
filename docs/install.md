@@ -73,7 +73,8 @@ To serve the screens around the home, install again with `--listen 0.0.0.0:8080`
 can reach that address then sees the display pages, which have no sign-in yet, so do it only on a network you trust.
 
 For the settings pages, get an admin code with `sudo den-dash-admin code` ([getting an admin
-code](#getting-an-admin-code)).
+code](#getting-an-admin-code)). Then connect your services: [Home Assistant, calendars, Immich and Music
+Assistant, step by step](integrations/README.md).
 
 To make a Pi with a screen show a display full screen from start-up, see [kiosk.md](kiosk.md).
 
@@ -147,7 +148,7 @@ den-dash --data-dir <its data directory> admin code
 ```
 
 Until the install is set up (the admin has signed in, and a screen is paired or a service connected), the landing page
-lists these next steps.
+lists these next steps. Its last step, connecting services, links to [the walkthroughs](integrations/README.md).
 
 **Why the setup code isn't in the journal.** Members of the `adm` and `systemd-journal` groups can read the system
 journal without `sudo`. A setup code there would let any of them set up the install as its admin, so on the one-line

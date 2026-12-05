@@ -7,6 +7,24 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- Walkthroughs for connecting Home Assistant, an iCal calendar, Immich and Music Assistant on the settings pages, from
+  a new install to the cards showing the service's data (`docs/integrations/`), linked from the landing page's next
+  steps and the install guide. A test follows each one through the real settings forms against a fake service with
+  invented data and takes its screenshot, so the steps and the forms can't drift apart.
+- The settings page says how each service binding is doing: *Working*, *Waiting for the first answer*, or *Not
+  working* with the reason (such as Home Assistant refusing the access token), which was only on the cards before.
+
+### Fixed
+
+- Immich can be bound on the settings page at an `http://` address on the house network. Its address was held to
+  the rule for internet feeds (https, public) and refused.
+- A bind form the settings page refuses keeps what was typed (secrets excepted), instead of coming back empty.
+- An address without `http://` is refused with what to write instead ("write the whole address, starting with
+  http://…") rather than "not a usable URL", and a `webcal://` calendar address is refused with "write https:// in
+  place of webcal://".
+
 ## [0.1.0-beta.2] - 2026-12-04
 
 Fixes for installing on a Raspberry Pi and living with the result: a time zone for the household, a household you can
