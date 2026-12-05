@@ -40,7 +40,9 @@ nothing until an admin issues one on **Settings → Agents and robots**: an upgr
   propose postings when logged events match, held for an adult's approval like any sensitive intent. Postings are
   append-only, and an export carries them. The built-in Chore coins pack earns a chore's assignee 5 coins when it is
   ticked off, with a Balances card (on the sample kitchen panel's new Chores scene) and a report at `/ledger`.
-  `ledger.post` is a sensitive intent in the named-intent registry. Schema version 7.
+  `ledger.post` is a sensitive intent in the named-intent registry. Schema version 7. A posting moves a whole,
+  non-zero amount within the ledger's range, checked at every step from an intent or an agent's MCP call to the
+  append-only table, so no amount can overflow a balance.
 - The upgrade drill runs from every published build: 0.1.0-alpha.1, 0.1.0-beta.1 and 0.1.0-beta.2. From a build that
   pairs screens, it first uses the install through its own pages (pairs a screen, sets a PIN, binds a service with a
   secret) and checks that those survive the upgrade and are left out of an export.
