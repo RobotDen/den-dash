@@ -567,6 +567,7 @@ fn render_scene(
     scene_id: &str,
     layout: &Layout,
     now: jiff::Timestamp,
+    for_screen: bool,
 ) -> Result<String, StoreError> {
     let zone = crate::zone::household(store)?;
     let mut out = String::new();
@@ -618,6 +619,107 @@ fn render_scene(
     }
     out.push_str("</main>");
     Ok(out)
+}
+
+/// One card of a scene as a screen or the admin's preview gets it.
+pub(crate) struct ShownCard<'a> {
+    pub card: std::borrow::Cow<'a, fixture::Card>,
+    pub view: Option<View>,
+    /// A capability card with nothing bound: a screen leaves it out; the admin's preview shows it
+    /// with a hint.
+    pub unbound: bool,
+}
+
+/// Whether a card asks for a capability that nothing is bound to (no binding named by its settings
+/// and no default one), and would only say "No ... is connected". A picture show isn't: with nothing
+/// to show it shows the time.
+fn unbound(store: &Store, reg: &Registry, card: &fixture::Card) -> Result<bool, StoreError> {
+    let Some(c) = reg.card(&card.kind) else {
+        return Ok(false);
+    };
+    let DataSource::Capability(cap) = c.entry.data else {
+        return Ok(false);
+    };
+    if card.settings.get("show").and_then(|v| v.as_str()) == Some("slideshow") {
+        return Ok(false);
+    }
+    let bound = match card.settings.get("binding").and_then(|v| v.as_str()) {
+        Some(id) => store.binding(id)?.is_some_and(|b| b.capability == cap),
+        None => store.default_binding(cap)?.is_some(),
+    };
+    Ok(!bound)
+}
+
+/// A scene's cards for a screen (`for_screen`) or the admin's preview. A screen gets no card that
+/// would only say nothing is connected: an unbound board never shows a wall of empty boxes. If that
+/// leaves it nothing but the time, it gets one calm card that says what to do, where the largest
+/// left-out card was.
+pub(crate) fn scene_cards<'a>(
+    store: &Store,
+    reg: &Registry,
+    ints: &crate::integration_host::Integrations,
+    d: &DisplayView,
+    layout: &'a Layout,
+    tz: &jiff::tz::TimeZone,
+    now: jiff::Timestamp,
+    for_screen: bool,
+) -> Result<Vec<ShownCard<'a>>, StoreError> {
+    let mut out = Vec::new();
+    let mut left_out: Vec<&fixture::Card> = Vec::new();
+    for c in &layout.cards {
+        let unbound = unbound(store, reg, c)?;
+        if unbound && for_screen {
+            left_out.push(c);
+            continue;
+        }
+        out.push(ShownCard {
+            card: std::borrow::Cow::Borrowed(c),
+            view: card_view(store, reg, ints, c, Some(d), tz, now)?,
+            unbound,
+        });
+    }
+    let only_time = out.iter().all(|s| {
+        reg.card(&s.card.kind)
+            .is_some_and(|c| matches!(c.entry.data, DataSource::Time))
+    });
+    if let Some(at) = left_out.iter().max_by_key(|c| c.w * c.h)
+        && only_time
+    {
+        out.push(ShownCard {
+            card: std::borrow::Cow::Owned(fixture::Card {
+                id: "set-up".into(),
+                kind: "set-up".into(),
+                x: at.x,
+                y: at.y,
+                w: at.w,
+                h: at.h,
+                settings: serde_json::json!({}),
+            }),
+            view: Some(set_up_view()),
+            unbound: false,
+        });
+    }
+    Ok(out)
+}
+
+/// The calm card an unbound board shows in place of its empty ones.
+fn set_up_view() -> View {
+    use crate::pack::view::{Direction, TextStyle};
+    let text = |style: TextStyle, text: &str| View::Text {
+        style,
+        text: text.into(),
+    };
+    View::Stack {
+        direction: Direction::Column,
+        children: vec![
+            text(TextStyle::Title, "Nearly ready"),
+            text(TextStyle::Body, "Nothing is connected to this display yet."),
+            text(
+                TextStyle::Caption,
+                "An adult can connect a calendar, the weather and more on Settings, from a phone or a computer.",
+            ),
+        ],
+    }
 }
 
 /// Render a card's view tree: find its template in the packs, hand it the data its source names,
@@ -1059,9 +1161,9 @@ async fn api_scene(
         )
             .into_response()
     };
-    if crate::display_web::access(&st, &headers, &display)?.is_none() {
+    let Some(access) = crate::display_web::access(&st, &headers, &display)? else {
         return Ok(crate::display_web::not_paired());
-    }
+    };
     let Some(d) = st.store.display(&display)? else {
         return Ok(not_found("display"));
     };
@@ -1070,13 +1172,27 @@ async fn api_scene(
     };
     let reg = st.registry()?;
     let zone = crate::zone::household(&st.store)?;
-    let now = st.now();
+    let for_screen = matches!(access, crate::display_web::Access::Device { .. });
     let mut cards = Vec::new();
-    for c in &s.layout.cards {
-        cards.push(serde_json::json!({
+    for sc in scene_cards(
+        &st.store,
+        &reg,
+        &st.integrations,
+        &d,
+        &s.layout,
+        &zone.tz,
+        st.now(),
+        for_screen,
+    )? {
+        let c = &sc.card;
+        let mut card = serde_json::json!({
             "id": c.id, "kind": c.kind, "x": c.x, "y": c.y, "w": c.w, "h": c.h,
-            "view": card_view(&st.store, &reg, &st.integrations, c, Some(&d), &zone.tz, now)?,
-        }));
+            "view": sc.view,
+        });
+        if sc.unbound {
+            card["unbound"] = true.into();
+        }
+        cards.push(card);
     }
     Ok(Json(serde_json::json!({
         "display": d.id,
