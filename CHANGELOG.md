@@ -7,6 +7,31 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.2] - 2026-12-04
+
+Fixes for installing on a Raspberry Pi and living with the result: a time zone for the household, a household you can
+edit after setup, a kiosk recipe, an admin path that keeps codes out of the journal, clearer pairing, and wasmtime
+36.0.24 for nine sandbox advisories.
+
+**Upgrading from 0.1.0-beta.1.**
+
+- **One-line install:** for a backup, stop the service and copy its data directory
+  (`sudo systemctl stop den-dash && sudo cp -a /var/lib/private/den-dash /root/den-dash-beta1`); 0.1.0-beta.1 has
+  no `den-dash-admin` to export with, and running `den-dash` as root on the service's data could leave files the
+  service can't write. Then run the installer again with `--version v0.1.0-beta.2`, and with the same `--listen` you used
+  if any (without it the service goes back to `127.0.0.1:8080`). It starts the service again on the new version,
+  keeps the data and adds `den-dash-admin`
+  (`/usr/local/sbin`): get admin codes and exports with `sudo den-dash-admin code` and
+  `sudo den-dash-admin export FILE` from now on.
+- **Container image:** export first (`docker exec den-dash /usr/local/bin/den-dash export --to /data/den-dash-beta1.db`,
+  which lands in the volume), then run the `0.1.0-beta.2` image on the same volume.
+- **Helm chart:** export the same way with `kubectl exec`, then upgrade to the `0.1.0-beta.2` chart; the volume keeps the
+  data.
+
+The database is brought up to date in place when the new version starts. Clocks and dates now follow the household's
+time zone, which is the machine's until you choose one under **Settings → Time zone**: set it if the machine runs on
+UTC.
+
 ### Added
 
 - The household has a time zone (**Settings → Time zone**, an IANA name like `Europe/Lisbon`). Until one is chosen it
