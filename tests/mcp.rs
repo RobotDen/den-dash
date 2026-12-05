@@ -532,3 +532,47 @@ async fn the_endpoint_refuses_other_origins_streams_and_batches() {
     let v: Value = serde_json::from_str(&r.body).unwrap();
     assert_eq!(v["result"]["structuredContent"]["status"], "denied", "{v}");
 }
+
+#[tokio::test]
+async fn an_agent_acts_only_on_bindings_it_may_see() {
+    let (app, st, rec) = app();
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["lights.*".to_string()], "test")
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=x").await;
+
+    // Control: the default lights binding is seen and acted on.
+    let ok = call(
+        &app,
+        &token,
+        "lights_turn_on",
+        json!({ "light": "kitchen" }),
+    )
+    .await;
+    assert_eq!(ok["structuredContent"]["status"], "executed", "{ok}");
+
+    // Now only adults may see it: an agent may neither read it nor act on it, named or by default.
+    st.store
+        .set_binding_audience("sample-lights", Some(&[fixture::Role::Adult]), "test")
+        .unwrap();
+    let read = call(&app, &token, "read", json!({ "capability": "lights" })).await;
+    assert_eq!(read["isError"], true, "{read}");
+    for args in [
+        json!({ "light": "kitchen" }),
+        json!({ "light": "kitchen", "binding": "sample-lights" }),
+    ] {
+        let no = call(&app, &token, "lights_turn_off", args).await;
+        assert_eq!(no["structuredContent"]["status"], "denied", "{no}");
+        assert!(
+            no["structuredContent"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("not shown to you")
+        );
+    }
+    assert_eq!(rec.0.lock().unwrap().as_slice(), ["lights.turn_on"]);
+    assert!(events(&st).iter().any(|(a, act, s)| act == "intent.denied"
+        && s == "lights.turn_off"
+        && a.starts_with("person:house-helper")));
+}
