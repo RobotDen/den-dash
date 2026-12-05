@@ -336,9 +336,12 @@ async fn session(
     let (mut sink, mut source) = ws.split();
 
     if let Some(first) = &spec.first_message {
-        sink.send(Message::text(first.clone()))
-            .await
-            .map_err(|e| format!("write failed: {e}"))?;
+        sink.send(Message::text(first.clone())).await.map_err(|e| {
+            // Before the connection is up, what failed is kept to show (a fixed message);
+            // what the library said goes only to the log.
+            tracing::debug!("integration socket: signing in failed: {e}");
+            "the connection closed while signing in".to_string()
+        })?;
     }
     connected.store(true, Ordering::SeqCst);
     let reply = call(handler, Event::Open).await;
