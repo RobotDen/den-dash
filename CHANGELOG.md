@@ -9,6 +9,14 @@ checks all three.
 
 ### Added
 
+- The agent surface (docs/mcp.md): an MCP server at `/mcp` (streamable HTTP, JSON answers) through which agents and
+  robots, as service actors, reach the same intents as a finger on a card, with the same grants, sensitivity rule and
+  event log. `discover` returns the agent, the person it acts for, its place and the state it may see in one call;
+  `read` reads one capability; each granted intent is a tool that names its related tools. A sensitive intent is only
+  proposed, and waits for an adult on **Settings → Intents**; the core's own changes are not offered at all.
+  - Tokens for service actors: issued and revoked on **Settings → Agents and robots** (the core intents
+    `tokens.issue` and `tokens.revoke`), shown once, stored hashed. A token can act for a person, and may then do only
+    what both may do. Exports leave tokens out.
 - The ledger (D16, docs/ledger.md): accounts per person, units from packs (coins, points, minutes), and rule tables that
   propose postings when logged events match, held for an adult's approval like any sensitive intent. Postings are
   append-only, and an export carries them. The built-in Chore coins pack earns a chore's assignee 5 coins when it is
