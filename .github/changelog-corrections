@@ -1,0 +1,5 @@
+# Deliberate corrections to released CHANGELOG sections (.github/scripts/check_changelog.py).
+# One line per version: the version, the SHA-256 of the corrected section the check prints, and why.
+# A released section otherwise must match its tag exactly.
+
+0.1.0-beta.2 002ab03c3879f68804e13a21b0bc716edd106c08842228ad64307f3fac658c27   # #60: its installer doesn't restart a running service; say how
