@@ -1249,7 +1249,24 @@ async fn a_day_board_starts_with_dinner_and_groceries_chosen_and_dims_at_night()
     let day = get(&app, "/d/kitchen-wall", Some(&format!("dd_admin={ADMIN}"))).await;
     assert!(day.body.contains("<html lang=\"en\">"), "{}", day.body);
 
-    // The sample's photos have no pictures: Settings says a picture show shows the time instead.
+    // The sample's photos have pictures (built in): Settings has no "nothing to show" for them.
+    let settings = get(&app, "/settings", Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(
+        !settings
+            .body
+            .contains("No photo source with pictures is bound"),
+        "{}",
+        settings.body
+    );
+    // With no photo source at all, it says a picture show shows the time instead.
+    let photos = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "photos")
+        .unwrap();
+    st.store.delete_binding(&photos.id, "test").unwrap();
     let settings = get(&app, "/settings", Some(&format!("dd_admin={ADMIN}"))).await;
     assert!(
         settings

@@ -7,8 +7,17 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **New display** offers a **Picture album** for the display's photo cards and picture show (every album to start
+  with). The sample household has three invented pictures (a landscape, a portrait and a panorama), served at `/media`
+  like any photo source's, so its picture show has something to show ([displays](docs/displays.md)).
+
 ### Changed
 
+- The picture show and the photo card show the whole picture, on a plain dark backdrop where it doesn't fill the
+  space, rather than cropping it to fill: a portrait on the 1920x860 panel was cut down to a strip of its middle. A
+  card that would rather crop takes `fit = "cover"` in its settings.
 - The 0.1.0-beta.7 field results are recorded, from the same Raspberry Pi 5: Immich 3.4.2 shows real photos again,
   Home Assistant and iCal work, and Music Assistant asks for its token as designed. One open issue: after the service
   restarts, a screen can keep an old picture show error until its browser is restarted (docs/integrations/README.md,
