@@ -1,0 +1,16 @@
+# The alert feed (D20): every status item, in any group, that is warning, failing or offline, with
+# since when. Read-only, from the status binding (the default one, or settings.binding). settings:
+# title, max_items.
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ settings.title | default \"Alerts\" }}" },
+  { type = "text", style = "caption", when = "!source.connected", text = "No status source is connected." },
+  { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
+  { type = "list", when = "source.connected", each = "status.items", sort = "item.state", limit = "settings.max_items", empty = "All clear.", item = { type = "stack", direction = "row", when = "item.state == \"failing\" || item.state == \"warning\" || item.state == \"offline\"", children = [
+    { type = "badge", tone = "warning", text = "{{ item.state }}" },
+    { type = "text", text = "{{ item.name }}" },
+    { type = "text", style = "caption", when = "has(item.detail)", text = "{{ item.detail }}" },
+    { type = "text", style = "caption", when = "has(item.since)", text = "since {{ item.since | time }}" },
+  ] } },
+]

@@ -72,14 +72,16 @@ act = []
 id = "overview"
 name = "Overview"
 grid = { columns = 12, rows = 8 }
-# The command center: read-only status lists, one per group, from the status binding.
+# The command center (D36), from the lab pack's cards (D20): read-only.
 cards = [
   { id = "clock", kind = "clock", x = 0, y = 0, w = 3, h = 2, settings = { hour_cycle = "24h", show_date = true } },
-  { id = "cluster", kind = "status", x = 3, y = 0, w = 5, h = 4, settings = { group = "cluster", title = "Cluster" } },
-  { id = "tasks", kind = "status", x = 8, y = 0, w = 4, h = 4, settings = { group = "tasks", title = "Running tasks" } },
-  { id = "agents", kind = "status", x = 0, y = 2, w = 3, h = 6, settings = { group = "agents", title = "Agents" } },
-  { id = "hardware", kind = "status", x = 3, y = 4, w = 5, h = 4, settings = { group = "hardware", title = "Hardware" } },
-  { id = "runbook", kind = "list", x = 8, y = 4, w = 4, h = 4, settings = { list = "runbook" } },
+  { id = "alerts", kind = "lab/alerts", x = 0, y = 2, w = 3, h = 3 },
+  { id = "sensors", kind = "lab/sensors", x = 0, y = 5, w = 3, h = 3, settings = { area = "server-shelf" } },
+  { id = "kubernetes", kind = "lab/kubernetes", x = 3, y = 0, w = 3, h = 4 },
+  { id = "proxmox", kind = "lab/proxmox", x = 6, y = 0, w = 3, h = 4 },
+  { id = "gpus", kind = "lab/gpus", x = 9, y = 0, w = 3, h = 4 },
+  { id = "jobs", kind = "lab/jobs", x = 3, y = 4, w = 4, h = 4 },
+  { id = "cameras", kind = "lab/cameras", x = 7, y = 4, w = 5, h = 4 },
 ]
 
 [[displays.scenes]]
@@ -87,9 +89,12 @@ id = "incident"
 name = "Incident"
 grid = { columns = 12, rows = 8 }
 cards = [
-  { id = "alerts", kind = "list", x = 0, y = 0, w = 8, h = 8, settings = { list = "alerts" } },
-  { id = "clock", kind = "clock", x = 8, y = 0, w = 4, h = 2, settings = { hour_cycle = "24h", show_date = false } },
-  { id = "runbook", kind = "list", x = 8, y = 2, w = 4, h = 6, settings = { list = "runbook" } },
+  { id = "alerts", kind = "lab/alerts", x = 0, y = 0, w = 6, h = 5 },
+  { id = "clock", kind = "clock", x = 6, y = 0, w = 3, h = 2, settings = { hour_cycle = "24h", show_date = false } },
+  { id = "jobs", kind = "lab/jobs", x = 9, y = 0, w = 3, h = 5 },
+  { id = "runbook", kind = "lab/runbook", x = 6, y = 2, w = 3, h = 6 },
+  { id = "experiment-log", kind = "lab/experiment-log", x = 0, y = 5, w = 6, h = 3 },
+  { id = "sensors", kind = "lab/sensors", x = 9, y = 5, w = 3, h = 3 },
 ]
 
 [[displays]]

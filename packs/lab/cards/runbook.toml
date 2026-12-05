@@ -1,0 +1,11 @@
+# Runbook cards (D20): what to do when something goes wrong, one step per line, from a tasks list
+# (the default tasks binding, or settings.binding). Read-only: steps are shown, not ticked off here.
+# settings: title, list (default "runbook").
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ settings.title | default \"Runbook\" }}" },
+  { type = "text", style = "caption", when = "!source.connected", text = "No runbook is connected." },
+  { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
+  { type = "list", when = "source.connected", each = "tasks.lists", plain = true, limit = 1, empty = "No runbook.", item = { type = "list", when = "item.id == (has(settings.list) ? settings.list : \"runbook\")", each = "item.items", empty = "Nothing in this runbook.", item = { type = "text", text = "{{ item.text }}" } } },
+]

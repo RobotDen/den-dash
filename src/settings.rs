@@ -849,12 +849,28 @@ async fn api_bindings(
     Ok(Json(out).into_response())
 }
 
-/// Bind every capability to the built-in sample data, for an install started from a sample:
-/// status lists to the sample lab, everything else to the sample household.
+/// Bind every capability to the built-in sample data, for an install started from the sample
+/// household: status lists to the sample lab, everything else to the sample household.
 pub fn bind_samples(store: &crate::store::Store, actor: &str) -> Result<(), StoreError> {
+    bind_samples_for(store, actor, "sample-household")
+}
+
+/// Bind every capability to the built-in sample data, for an install started from the sample
+/// named `sample`. The sample lab's status lists, sensors, tasks lists (its runbook and experiment
+/// log) and photos (its cameras) come from the lab, and everything else from the sample household;
+/// the household gets the lab's status lists and the rest of its own.
+pub fn bind_samples_for(
+    store: &crate::store::Store,
+    actor: &str,
+    sample: &str,
+) -> Result<(), StoreError> {
+    let lab = sample == "sample-lab";
     for cap in Capability::ALL {
         let provider = match cap {
             Capability::Status => "sample-data/lab",
+            Capability::Sensors | Capability::Tasks | Capability::Photos if lab => {
+                "sample-data/lab"
+            }
             _ => "sample-data/household",
         };
         store.save_binding(
