@@ -178,6 +178,30 @@ fn explain(name: &str, service: Service, key: &str) -> Option<Plain> {
             )
         });
     }
+    // Music Assistant 2.7 and later need a token: none in the binding (one bound before the field
+    // existed), or one the server turned down.
+    if service == Service::MusicAssistant
+        && (has("sign-in secret is not set") || has("refused the token"))
+    {
+        let what = if has("refused the token") {
+            "Music Assistant needs a token: it turned down the one in this binding (it's wrong, or it \
+             expired or was deleted)."
+        } else {
+            "Music Assistant needs a token: Music Assistant 2.7 and later answer nothing without one."
+        };
+        return Some(plain(
+            what,
+            "In Music Assistant, open Settings, then Profile, create a long-lived access token, and paste it \
+             into this binding's Access token (Edit).",
+        ));
+    }
+    // A binding with no secret where its integration signs in with one.
+    if has("sign-in secret is not set") {
+        return Some(plain(
+            format!("{name} needs a token or key to sign in, and this binding has none."),
+            format!("Create one in {name} and paste it into this binding (Edit)."),
+        ));
+    }
     // Turned away for its credentials.
     if has("refused the access token")
         || has("refused the api key")
@@ -496,6 +520,26 @@ mod tests {
             assert!(p.what.contains(want), "{error}: {p:?}");
             assert!(!p.next.is_empty(), "{error}: no next step");
             assert!(!p.what.contains("feed 1"), "{error}: {p:?}");
+        }
+    }
+
+    #[test]
+    fn music_assistant_says_it_needs_a_token() {
+        for (error, says) in [
+            (
+                "Music Assistant refused the token",
+                "turned down the one in this binding",
+            ),
+            (
+                "the sign-in secret is not set",
+                "answer nothing without one",
+            ),
+        ] {
+            let p = binding("Music Assistant", MA, error, None);
+            assert!(p.what.starts_with("Music Assistant needs a token"), "{p:?}");
+            assert!(p.what.contains(says), "{p:?}");
+            assert!(p.next.contains("Settings, then Profile"), "{p:?}");
+            assert!(!p.what.contains("isn't working"), "{p:?}");
         }
     }
 

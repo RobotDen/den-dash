@@ -794,6 +794,7 @@ async fn a_refused_form_says_what_to_do_and_keeps_what_was_typed() {
                 ("id", "media-player-server"),
                 ("label", "Music Assistant"),
                 ("s_address", "music.example:8095"),
+                ("s_token", "invented-token"),
                 ("default", "1"),
             ],
         ),
@@ -907,7 +908,11 @@ fn player(id: &str, name: &str, state: &str, title: &str) -> Value {
             "current_media": { "title": title, "artist": "The Invented Trio", "album": "Breakfast Hours" } })
 }
 
-/// A fake Music Assistant with a kitchen speaker playing and an idle one in the den.
+const MA_TOKEN: &str = "invented-music-assistant-token";
+
+/// A fake Music Assistant with a kitchen speaker playing and an idle one in the den. It signs in
+/// as Music Assistant 2.7 and later do: nothing is answered before `auth` with the right token, a
+/// wrong one gets error 23.
 async fn fake_music_assistant() -> u16 {
     let (listener, port) = ws_listener().await;
     tokio::spawn(async move {
@@ -916,13 +921,29 @@ async fn fake_music_assistant() -> u16 {
             tokio::spawn(async move {
                 let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
                 let send = |v: Value| Message::text(v.to_string());
-                let hello = json!({ "server_id": "invented", "server_version": "2.0.0", "schema_version": 27 });
+                let hello = json!({ "server_id": "invented", "server_version": "2.10.0", "schema_version": 65 });
                 if ws.send(send(hello)).await.is_err() {
                     return;
                 }
+                let mut signed_in = false;
                 while let Some(Ok(Message::Text(text))) = ws.next().await {
                     let f: Value = serde_json::from_str(&text).unwrap();
                     let id = f["message_id"].clone();
+                    if f["command"] == "auth" || !signed_in {
+                        let ok = f["command"] == "auth" && f["args"]["token"] == MA_TOKEN;
+                        signed_in |= ok;
+                        let answer = if ok {
+                            json!({ "message_id": id, "result": { "authenticated": true } })
+                        } else if f["command"] == "auth" {
+                            json!({ "message_id": id, "error_code": 23, "details": "Invalid or expired token" })
+                        } else {
+                            json!({ "message_id": id, "error_code": 20, "details": "Authentication required" })
+                        };
+                        if ws.send(send(answer)).await.is_err() {
+                            return;
+                        }
+                        continue;
+                    }
                     let result = match f["command"].as_str() {
                         Some("players/all") => json!([
                             player(
@@ -959,12 +980,80 @@ async fn music_assistant_walkthrough() {
         capability: "media_player",
         capability_label: "Media player",
         provider: "music-assistant/server",
-        fields: &[("Music Assistant address", "http://music.example:8095")],
+        fields: &[
+            ("Music Assistant address", "http://music.example:8095"),
+            ("Access token", "your long-lived access token"),
+        ],
     }];
-    check_steps("music-assistant", &binds, &[]);
-    house.bind(&binds[0], &[]).await;
+    check_steps("music-assistant", &binds, &["Access token"]);
+    house.bind(&binds[0], &[("Access token", MA_TOKEN)]).await;
     house.shows("music-assistant").await;
     house.settings_say("media-player-server", "Working").await;
+}
+
+/// A token Music Assistant turns down: Settings says it needs a token and where to make one, in
+/// the walkthrough's words, never "isn't working" and never the token; the card says the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_music_assistant_token_says_it_needs_a_token() {
+    let port = fake_music_assistant().await;
+    let mut hosts = Hosts::default();
+    hosts.0.insert("music.example".into(), port);
+    let house = Install::new(hosts, Feeds::default()).await;
+    let ma = Bind {
+        capability: "media_player",
+        capability_label: "Media player",
+        provider: "music-assistant/server",
+        fields: &[
+            ("Music Assistant address", "http://music.example:8095"),
+            ("Access token", ""),
+        ],
+    };
+    house.bind(&ma, &[("Access token", "not-the-token")]).await;
+    house
+        .settings_say("media-player-server", "Music Assistant needs a token")
+        .await;
+    let page = send(&house.router, get("/settings", &house.cookie))
+        .await
+        .body;
+    assert!(page.contains("Settings, then Profile"), "where to make one");
+    assert!(!page.contains("not-the-token"), "the token is never shown");
+    let line = page
+        .split("<li>")
+        .find(|l| l.contains("(media-player-server)"))
+        .unwrap();
+    assert!(!line.contains("isn't working"), "{line}");
+    // The kitchen panel's family scene has the now-playing card.
+    let scene = house.scene().await;
+    assert!(scene.contains("Music Assistant needs a token"), "{scene}");
+    assert!(!scene.contains("not-the-token"));
+    let d = doc("music-assistant");
+    assert!(section(&d, "If it doesn't work").contains("Music Assistant needs a token"));
+}
+
+/// A binding needs the token: the form refuses to save one without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_music_assistant_form_needs_the_token() {
+    let house = Install::new(Hosts::default(), Feeds::default()).await;
+    let r = send(
+        &house.router,
+        post(
+            "/settings/bind",
+            &house.cookie,
+            &[
+                ("capability", "media_player"),
+                ("provider", "music-assistant/server"),
+                ("editing", ""),
+                ("id", "media-player-server"),
+                ("label", "Music Assistant"),
+                ("s_address", "http://music.example:8095"),
+                ("s_token", ""),
+                ("default", "1"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert!(r.body.contains("Access token"), "{}", r.body);
 }
 
 // --- when it doesn't work: plain words and a next step, never the address -----------------------

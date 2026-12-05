@@ -1,6 +1,11 @@
 //! Den Dash's Music Assistant integration, as a component. The host holds the WebSocket to the
-//! server the admin bound (a `local_url` setting) and hands this component each event; the server's
-//! local API needs no sign-in. The component never sees the network, and
+//! server the admin bound (a `local_url` setting) and hands this component each event. Music
+//! Assistant 2.7 and later (API schema 28 on) answer nothing before an `auth` command with a
+//! long-lived access token: the host sends it, with the token, as the connection's first message,
+//! so the token never reaches this component. The component waits for the server's answer to it
+//! before asking for the players, and a refused token stops the connection (a wrong token isn't
+//! tried again and again). An older server, which has no sign-in, says so by its API schema in its
+//! first frame and is listed at once; its answer that it doesn't know the command is ignored. The component never sees the network, and
 //! treats everything the server sends as untrusted: names and titles are cut and cleaned, the
 //! number of players is capped, and anything it doesn't recognise is ignored.
 //!
@@ -32,6 +37,15 @@ const MAX_ID: usize = 100;
 const MAX_ART: usize = 2000;
 /// The message id of the command that lists the players.
 const LIST_ID: &str = "players";
+/// The message id of the sign-in the host sends first (the manifest's `first_message`).
+const AUTH_ID: &str = "auth";
+/// The first API schema whose server requires the sign-in (Music Assistant 2.7).
+const AUTH_SCHEMA: u64 = 28;
+/// The server's error codes that mean the sign-in was refused: authentication required, failed,
+/// and an invalid or expired token.
+const AUTH_REFUSED: [i64; 3] = [20, 21, 23];
+/// What a refused sign-in says (`plain` words it for people).
+const REFUSED: &str = "Music Assistant refused the token";
 
 /// Handle one call.
 pub fn handle(input: &str) -> String {
@@ -112,9 +126,10 @@ impl State {
     }
 }
 
-/// Several frames in order, as if each came alone: one answer, with the data once.
+/// Several frames in order, as if each came alone: one answer, with the data once, every frame to
+/// send in order, and a stop if any frame asked for one (nothing after it is acted on).
 fn messages(mut state: State, texts: &[&str]) -> Value {
-    let (mut changed, mut error) = (false, None);
+    let (mut changed, mut error, mut send, mut stop) = (false, None, Vec::new(), false);
     for t in texts {
         let out = message(state.clone(), t);
         if let Some(s) = out.get("state") {
@@ -124,24 +139,45 @@ fn messages(mut state: State, texts: &[&str]) -> Value {
         if let Some(e) = out.get("error") {
             error = Some(e.clone());
         }
+        if let Some(a) = out["send"].as_array() {
+            send.extend(a.iter().cloned());
+        }
+        if out["stop"] == true {
+            stop = true;
+            break;
+        }
     }
     let mut out = if changed { state.changed() } else { json!({}) };
     if let Some(e) = error {
         out["error"] = e;
     }
+    if !send.is_empty() {
+        out["send"] = json!(send);
+    }
+    if stop {
+        out["stop"] = json!(true);
+    }
     out
 }
 
-/// The connection is up: ask for every player.
+/// The connection is up, and the host has sent the sign-in: wait for the server's answer to it
+/// before asking for anything.
 fn open() -> Value {
-    json!({
-        "state": State::default().to_json(),
-        "send": [json!({ "message_id": LIST_ID, "command": "players/all" }).to_string()],
-    })
+    json!({ "state": State::default().to_json() })
+}
+
+/// Ask for every player.
+fn list() -> Value {
+    json!({ "send": [json!({ "message_id": LIST_ID, "command": "players/all" }).to_string()] })
 }
 
 /// The connection dropped: show every player as off until it is back, rather than stale music.
+/// With no players ever listed (a refused sign-in, say) there is nothing to show: no data, so the
+/// card says why rather than that nothing is playing.
 fn closed(mut state: State) -> Value {
+    if state.players.is_empty() {
+        return json!({ "state": state.to_json() });
+    }
     state.art.clear();
     for p in &mut state.players {
         p["state"] = json!("off");
@@ -158,7 +194,35 @@ fn message(mut state: State, text: &str) -> Value {
     let Ok(m) = serde_json::from_str::<Value>(text) else {
         return json!({});
     };
+    // The server's first frame says who it is: a server from before the sign-in won't answer
+    // the auth command usefully, so ask for the players at once.
+    if m.get("message_id").is_none()
+        && m["schema_version"]
+            .as_u64()
+            .is_some_and(|v| v < AUTH_SCHEMA)
+    {
+        return list();
+    }
+    if m["message_id"] == AUTH_ID {
+        if let Some(code) = m["error_code"].as_i64() {
+            if AUTH_REFUSED.contains(&code) {
+                return json!({ "error": REFUSED, "stop": true });
+            }
+            // A server without the sign-in doesn't know the command (error 12): its first frame,
+            // with an API schema under 28, has already asked for the players. Nothing to do.
+            return json!({});
+        }
+        // Signed in (the answer is `{"authenticated": true, "user": …}`; any answer without an
+        // error code is taken as yes, so a change in its shape doesn't stop a working server).
+        return list();
+    }
     if m["message_id"] == LIST_ID {
+        if m["error_code"]
+            .as_i64()
+            .is_some_and(|c| AUTH_REFUSED.contains(&c))
+        {
+            return json!({ "error": REFUSED, "stop": true });
+        }
         if m.get("error_code").is_some() {
             return json!({ "error": "the server refused to list its players" });
         }
