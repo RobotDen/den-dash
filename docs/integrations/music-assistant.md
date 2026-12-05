@@ -10,8 +10,9 @@ How Den Dash talks to Music Assistant is in [the Music Assistant reference](../m
 - Den Dash is installed and set up ([installing](../install.md)), and you can get an admin code on its machine.
 - Music Assistant runs on your network, and the machine running Den Dash can reach it (its web interface's address,
   port 8095 by default).
-- Music Assistant's local API needs no token, so there is no secret to create. A server that requires sign-in isn't
-  supported yet.
+- A **long-lived access token** from Music Assistant: Music Assistant 2.7 and later answer nothing without one. In
+  Music Assistant, open **Settings**, then **Profile**, and create one under **Long-lived access tokens**. Copy it
+  when it is shown: you paste it into Den Dash in step 3. (An older server, from before sign-in, takes any token.)
 
 ## Steps
 
@@ -26,6 +27,7 @@ How Den Dash talks to Music Assistant is in [the Music Assistant reference](../m
    | Field | Enter |
    |---|---|
    | Music Assistant address | Where Music Assistant answers, with `http://` and the port. This walkthrough uses `http://music.example:8095`; yours may be an address like `http://192.0.2.20:8095`. |
+   | Access token | The long-lived access token you created in Music Assistant. It's kept secret: Den Dash uses it to sign in, never shows it again, and leaves it out of exports. |
 
    Keep **The default for Media player** ticked: the cards then use Music Assistant in place of the sample player.
 4. **Press Save.** Back on **Settings**, the binding is listed under **Media player** with the **default** badge. It
@@ -61,4 +63,7 @@ words as below; it never repeats the address. Den Dash's log has the details.
 - **Something answers at that address, but it isn't Music Assistant.** Use the address you open Music Assistant at.
 - **That player isn't on the Music Assistant server now** (on the card, after a button): the speaker is off or was
   removed. Check it's on and shows in Music Assistant, then try again.
-- No players are listed: the server may require sign-in, which isn't supported yet.
+- **Music Assistant needs a token.** The binding has none, or Music Assistant turned the one in it down: it's wrong, or
+  it expired or was deleted. In Music Assistant, open **Settings**, then **Profile**, create a long-lived access
+  token, and paste it into this binding's **Access token** (Edit). Den Dash doesn't try a refused token again until
+  you save the binding.

@@ -36,6 +36,13 @@ checks all three.
 
 ### Fixed
 
+- Music Assistant 2.7 and later need a token, and Den Dash now sends one. The Music Assistant binding has an
+  **Access token** field (a long-lived access token from Music Assistant's **Settings**, then **Profile**), kept
+  secret like Home Assistant's: never shown again, never in exports. Den Dash signs in with it before asking for
+  anything. A binding without one, or with one the server turns down, says "Music Assistant needs a token" on
+  Settings and on its cards, with where to create one, instead of "isn't working"; a refused token isn't tried again
+  until the binding is saved. An older server without sign-in still works. Before this, a current Music Assistant
+  answered nothing and every Music Assistant binding said it wasn't working.
 - A night (dim) scene is dark from the server's first page, before the display's script runs. Its muted text and badges
   are now at least 4.5:1 on what they are drawn on.
 - Setting `DEN_DASH_NOW` logs a warning at startup, so a real install can't keep a fixed clock unnoticed.

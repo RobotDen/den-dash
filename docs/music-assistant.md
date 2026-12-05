@@ -13,10 +13,17 @@ On `/settings`, choose **Music Assistant** for the media player capability and f
 | Setting | |
 |---|---|
 | Music Assistant address | Where Music Assistant answers on your network, like `http://192.0.2.20:8095` (port 8095 by default). Den Dash connects to exactly this scheme, host and port and nothing else on your network. |
+| Access token | A long-lived access token (in Music Assistant: **Settings**, then **Profile**, **Long-lived access tokens**). Music Assistant 2.7 and later need it. Kept secret: never shown again, never in exports. |
 
 ## What it reads and sends
 
-Den Dash keeps one WebSocket open to the server's `/ws`. When it connects, the component asks for every player
+Den Dash keeps one WebSocket open to the server's `/ws`. When it connects, Den Dash first signs in: it sends
+`{"message_id": "auth", "command": "auth", "args": {"token": …}}` with the token, as Music Assistant 2.7 and later
+(API schema 28 on) require before anything else. The token goes from the host straight onto the connection and never
+reaches the component. If the server turns it down (error 20, 21 or 23), the binding says Music Assistant needs a
+token and the connection stops, so a wrong token isn't tried again; saving the binding starts it afresh. An older
+server, from before sign-in, says so by its API schema and answers the sign-in as an unknown command, which is
+ignored. Once signed in, the component asks for every player
 (`players/all`), and from then on it follows `player_added`, `player_updated` and `player_removed` events. A player the
 server marks unavailable or powered off shows as off. While the connection is down, cards keep the last players,
 shown as off, and Den Dash reconnects on its own.
@@ -41,7 +48,5 @@ reaches nothing but the bound address.
 
 ## Not yet
 
-- **Sign-in.** Music Assistant's local API has traditionally needed no token, and this pack sends none. A server
-  that requires one won't list any players yet.
 - The protocol follows Music Assistant's documented WebSocket API and is tested against a fake server with invented
   players (`tests/music_assistant.rs`), not yet against a real server.
