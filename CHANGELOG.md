@@ -36,6 +36,10 @@ checks all three.
 
 ### Fixed
 
+- Immich 3.2 and later answered "HTTP 400" to Den Dash's memories request, and the whole binding failed. Memories
+  are now asked for with a plain date, as those versions want, and again with a date and time for an Immich that
+  answers 400 to that (older versions). And memories never fail the binding any more: when they can't be read, the
+  albums show as usual, there is no "On this day", and **Settings** says the binding works, with a note.
 - Music Assistant 2.7 and later need a token, and Den Dash now sends one. The Music Assistant binding has an
   **Access token** field (a long-lived access token from Music Assistant's **Settings**, then **Profile**), kept
   secret like Home Assistant's: never shown again, never in exports. Den Dash signs in with it before asking for

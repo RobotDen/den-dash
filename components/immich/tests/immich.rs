@@ -50,7 +50,7 @@ fn albums_and_on_this_day_become_photos_over_two_rounds() {
         [
             "/api/albums/a1b2c3d4-0000-4000-8000-000000000001?withoutAssets=false",
             "/api/albums/a1b2c3d4-0000-4000-8000-000000000002?withoutAssets=false",
-            "/api/memories?for=2026-12-05T00%3A00%3A00.000Z&type=on_this_day",
+            "/api/memories?for=2026-12-05&type=on_this_day",
         ]
     );
     // Round 2: the albums' assets and the memories.
@@ -62,7 +62,12 @@ fn albums_and_on_this_day_become_photos_over_two_rounds() {
     ]});
     let summer =
         json!({ "assets": [asset("p-4", "IMAGE", json!({})), asset("p-1", "IMAGE", json!({}))] });
-    let memories = json!([{ "type": "on_this_day", "data": { "year": 2021 }, "assets": [asset("p-9", "IMAGE", json!({}))] }]);
+    // Immich 3.x's answer: a plain list of memories (MemoryResponseDto), each with its assets.
+    let memories = json!([{
+        "id": "f0e1d2c3-0000-4000-8000-000000000009", "type": "on_this_day", "data": { "year": 2021 },
+        "memoryAt": "2021-12-05T00:00:00.000Z", "createdAt": "2026-12-05T00:00:00.000Z",
+        "updatedAt": "2026-12-05T00:00:00.000Z", "ownerId": "f0e1d2c3-0000-4000-8000-000000000001",
+        "isSaved": false, "assets": [asset("p-9", "IMAGE", json!({}))] }]);
     let r2 = call(
         2,
         settings,
@@ -122,7 +127,7 @@ fn an_older_immich_is_asked_for_its_memory_lane() {
         r1["state"].clone(),
         json!([
             ok("/api/albums/a-1?withoutAssets=false", json!({ "assets": [asset("p-1", "IMAGE", json!({}))] })),
-            { "setting": "address", "path": "/api/memories?for=2026-12-04T00%3A00%3A00.000Z&type=on_this_day", "status": 404, "body": "" },
+            { "setting": "address", "path": "/api/memories?for=2026-12-04&type=on_this_day", "status": 404, "body": "" },
         ]),
     );
     assert_eq!(
@@ -212,14 +217,117 @@ fn photos_are_capped() {
                 "/api/albums/a-1?withoutAssets=false",
                 json!({ "assets": many })
             ),
-            ok(
-                "/api/memories?for=2026-12-04T00%3A00%3A00.000Z&type=on_this_day",
-                json!([])
-            ),
+            ok("/api/memories?for=2026-12-04&type=on_this_day", json!([])),
         ]),
     );
     assert_eq!(
         r2["data"]["photos"]["photos"].as_array().unwrap().len(),
         den_immich::MAX_PHOTOS
     );
+}
+
+/// Round 1 and 2 of a poll with one album, the album's answer and the given memories answer.
+fn round_two(memories: Value) -> (Value, Value) {
+    let settings = json!({});
+    let r1 = call(
+        1,
+        settings.clone(),
+        Value::Null,
+        json!([ok(
+            "/api/albums",
+            json!([{ "id": "a-1", "albumName": "Family" }])
+        )]),
+    );
+    let r2 = call(
+        2,
+        settings,
+        r1["state"].clone(),
+        json!([
+            ok(
+                "/api/albums/a-1?withoutAssets=false",
+                json!({ "assets": [asset("p-1", "IMAGE", json!({}))] })
+            ),
+            memories,
+        ]),
+    );
+    (r1, r2)
+}
+
+fn ids(r: &Value) -> Vec<String> {
+    r["data"]["photos"]["photos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn an_immich_before_3_2_is_asked_again_with_a_date_and_time() {
+    // An older Immich: `for` must be a date and time, so a plain date is a 400.
+    let (_, r2) = round_two(json!({ "setting": "address",
+        "path": "/api/memories?for=2026-12-04&type=on_this_day", "status": 400,
+        "body": r#"{"message":["for must be a Date instance"],"error":"Bad Request","statusCode":400}"# }));
+    assert_eq!(
+        r2["fetch"][0]["path"],
+        "/api/memories?for=2026-12-04T00%3A00%3A00.000Z&type=on_this_day"
+    );
+    assert!(
+        r2.get("error").is_none() && r2.get("data").is_none(),
+        "{r2}"
+    );
+    let r3 = call(
+        3,
+        json!({}),
+        r2["state"].clone(),
+        json!([ok(
+            "/api/memories?for=2026-12-04T00%3A00%3A00.000Z&type=on_this_day",
+            json!([{ "type": "on_this_day", "data": { "year": 2020 }, "assets": [asset("p-8", "IMAGE", json!({}))] }]),
+        )]),
+    );
+    assert_eq!(ids(&r3), ["p-8", "p-1"]);
+    assert!(
+        r3.get("note").is_none() && r3.get("error").is_none(),
+        "{r3}"
+    );
+}
+
+#[test]
+fn memories_that_cant_be_read_never_fail_the_albums() {
+    // A 400 both ways, a key without the memory permission, an error, junk: the album's photo
+    // still shows, there's no "on this day", and the answer says memories are unavailable.
+    let p = "/api/memories?for=2026-12-04&type=on_this_day";
+    let (_, r2) =
+        round_two(json!({ "setting": "address", "path": p, "status": 400, "body": "{}" }));
+    let r3 = call(
+        3,
+        json!({}),
+        r2["state"].clone(),
+        json!([{ "setting": "address",
+        "path": "/api/memories?for=2026-12-04T00%3A00%3A00.000Z&type=on_this_day", "status": 400, "body": "{}" }]),
+    );
+    for r in [
+        r3,
+        round_two(json!({ "setting": "address", "path": p, "status": 403, "body": "{}" })).1,
+        round_two(json!({ "setting": "address", "path": p, "status": 500, "body": "oops" })).1,
+        round_two(
+            json!({ "setting": "address", "path": p, "error": "it took too long to answer" }),
+        )
+        .1,
+        round_two(ok(p, json!({ "not": "a list" }))).1,
+    ] {
+        assert!(r.get("error").is_none(), "{r}");
+        assert_eq!(ids(&r), ["p-1"], "{r}");
+        assert_eq!(r["note"], den_immich::MEMORIES_UNAVAILABLE, "{r}");
+        assert!(
+            r["data"]["photos"]["albums"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|a| a["id"] != "on-this-day")
+        );
+    }
+    // An empty day is no note: there just are no memories today.
+    let (_, r2) = round_two(ok(p, json!([])));
+    assert!(r2.get("note").is_none(), "{r2}");
 }
