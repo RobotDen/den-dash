@@ -4,15 +4,21 @@
 //! portal at /media/<binding>/<id> (the host fetches them when a display asks); this only lists
 //! them. It never sees the API key, the network or files.
 //!
-//! Rounds of one poll (the host's op "fetched", with "round"):
+//! Rounds of one poll (the host's op "fetched", with "round"). A poll costs the same number of
+//! requests, and about the same bytes, with ten photos or a hundred thousand:
 //! 1. /api/albums (the manifest's poll path): pick the albums (the "albums" setting names them;
-//!    all of them, up to [MAX_ALBUMS], when it's empty) and ask for each album's assets and for
-//!    today's memories ("on this day").
-//! 2. The albums' assets and the memories: the photos. Memories are asked for with `for` as a
-//!    plain date, as Immich 3.2 and later require; an Immich that answers 400 to that (older
-//!    versions took a date and time) is asked again with the time, and one too old for
-//!    /api/memories (404) is asked for its older memory lane instead, and
-//! 3. that answer completes the photos.
+//!    all of them, up to [MAX_ALBUMS], when it's empty) and ask for each album's months
+//!    (`/api/timeline/buckets`: a month and a count each) and for today's memories ("on this day").
+//!    Immich 3 no longer lists an album's assets with the album.
+//! 2. Pick up to [MAX_MONTHS] of those months at random, weighted by their counts, afresh each poll,
+//!    and ask for each (`/api/timeline/bucket`: one month, in compact columns). Memories are read
+//!    here: asked with `for` as a plain date, as Immich 3.2 and later require; an Immich that
+//!    answers 400 to that (older versions took a date and time) is asked again with the time, and
+//!    one too old for /api/memories (404) is asked for its older memory lane. An Immich older than
+//!    the compact timeline (1.133) answers the months list with 400 or 404: its albums are asked
+//!    for with their assets, as they still carry them there.
+//! 3. A share of the photos from each month, at random: pictures only (never videos), never
+//!    trashed or archived. Pictures are served at preview or thumbnail size, never originals.
 //!
 //! Memories never fail the binding: when they can't be read (an error, a refusal, an API key
 //! without the memory permission), the albums' photos still show, there is no "on this day", and
@@ -25,10 +31,22 @@ pub const MAX_ALBUMS: usize = 10;
 /// The most photos listed, unless the "max_photos" setting asks for fewer.
 pub const MAX_PHOTOS: usize = 500;
 const DEFAULT_PHOTOS: usize = 100;
+/// The most months read in one poll: each a single request, so a refresh costs the same with ten
+/// photos or a hundred thousand.
+pub const MAX_MONTHS: usize = 6;
+/// A month with more assets than this is passed over (its answer could outgrow what the host
+/// reads).
+pub const MAX_MONTH_ASSETS: u64 = 20_000;
 /// The synthetic album "on this day" photos are listed under.
 pub const ON_THIS_DAY: &str = "on-this-day";
 /// The note an answer carries when the albums were read but the memories couldn't be.
 pub const MEMORIES_UNAVAILABLE: &str = "memories unavailable";
+/// The note an answer carries when no album is named and the library has no favourites.
+pub const NO_FAVOURITES: &str = "no favourites";
+/// The source of the photos when no album is named: the library's favourites (the default) ...
+pub const FAVOURITES: &str = "favourites";
+/// ... or, when the binding's "without_albums" setting chooses it, the whole library.
+pub const LIBRARY: &str = "library";
 
 pub fn handle(input: &str) -> String {
     let out = match serde_json::from_str::<Value>(input) {
@@ -72,16 +90,20 @@ fn by_path<'a>(v: &'a Value, prefix: &str) -> Vec<&'a Value> {
         .unwrap_or_default()
 }
 
-/// Today's date in the household's zone (UTC when unset or unknown).
-fn today(v: &Value) -> Option<jiff::civil::Date> {
-    let now: jiff::Timestamp = v["now"].as_str()?.parse().ok()?;
-    let tz = v["settings"]["time_zone"]
+/// The household's zone (UTC when unset or unknown).
+fn zone(v: &Value) -> jiff::tz::TimeZone {
+    v["settings"]["time_zone"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(|s| jiff::tz::TimeZone::get(s).ok())
-        .unwrap_or(jiff::tz::TimeZone::UTC);
-    Some(tz.to_datetime(now).date())
+        .unwrap_or(jiff::tz::TimeZone::UTC)
+}
+
+/// Today's date in the household's zone.
+fn today(v: &Value) -> Option<jiff::civil::Date> {
+    let now: jiff::Timestamp = v["now"].as_str()?.parse().ok()?;
+    Some(zone(v).to_datetime(now).date())
 }
 
 fn fetched(v: &Value) -> Result<Value, String> {
@@ -116,10 +138,20 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 .collect();
             albums.sort_by_key(|a| a.1.to_lowercase());
             albums.truncate(MAX_ALBUMS);
+            // No album named: the library's favourites, or the whole library if the binding says so
+            // (it can show anything in it).
+            if wanted.is_empty() {
+                albums = vec![if s["without_albums"].as_str() == Some("whole library") {
+                    (LIBRARY.to_string(), "Whole library".to_string())
+                } else {
+                    (FAVOURITES.to_string(), "Favourites".to_string())
+                }];
+            }
             let date = today(v).ok_or("now is not an RFC 3339 time")?;
+            // Each album's months (a short list, whatever the album's size), then a few of them.
             let mut fetch: Vec<Value> = albums
                 .iter()
-                .map(|(id, _)| json!({ "setting": "address", "path": format!("/api/albums/{id}?withoutAssets=false") }))
+                .map(|(id, _)| json!({ "setting": "address", "path": buckets_path(id) }))
                 .collect();
             fetch.push(json!({ "setting": "address", "path": memories_path(date, false) }));
             let names: Map<String, Value> = albums
@@ -128,77 +160,370 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 .collect();
             Ok(json!({ "state": { "albums": names }, "fetch": fetch }))
         }
-        2 | 3 => {
+        2 => {
             let names = v["state"]["albums"]
                 .as_object()
                 .cloned()
                 .unwrap_or_default();
-            let mut photos = Photos::new(s);
-            // On this day comes first: it is what a picture frame shows today.
-            let memories = by_path(v, "/api/memories")
+            let max = max_photos(s);
+            let date = today(v).ok_or("now is not an RFC 3339 time")?;
+            let mut fetch: Vec<Value> = Vec::new();
+            // The months to read: weighted by how many photos each holds, chosen afresh each poll.
+            let mut months: Vec<(String, String, u64)> = Vec::new();
+            let mut no_favourites = names.contains_key(FAVOURITES);
+            for r in by_path(v, "/api/timeline/buckets") {
+                let Some(album) = source_of(r["path"].as_str().unwrap_or("")) else {
+                    continue;
+                };
+                if !names.contains_key(&album) {
+                    continue;
+                }
+                match r["status"].as_u64() {
+                    // An Immich before the columnar timeline (1.133): its albums still carry
+                    // their assets.
+                    Some(400 | 404) if album != FAVOURITES && album != LIBRARY => fetch
+                        .push(json!({ "setting": "address",
+                            "path": format!("/api/albums/{album}?withoutAssets=false") })),
+                    Some(400 | 404) => {}
+                    _ => {
+                        let list = body(r, "listing an album's months")?;
+                        for b in list.as_array().into_iter().flatten() {
+                            if let (Some(t), Some(n)) =
+                                (b["timeBucket"].as_str(), b["count"].as_u64())
+                                && n > 0
+                                && n <= MAX_MONTH_ASSETS
+                                && t.len() <= 40
+                            {
+                                months.push((album.clone(), t.to_string(), n));
+                                if album == FAVOURITES {
+                                    no_favourites = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let mut rng = Rng::seeded(v["now"].as_str().unwrap_or(""));
+            for (album, t, _) in rng.weighted_picks(months, MAX_MONTHS) {
+                fetch.push(json!({ "setting": "address", "path": bucket_path(&album, &t) }));
+            }
+            // Today's memories: read now, or asked once more (see memories_path).
+            let memories = by_path(v, "/api/memories").into_iter().next();
+            let status = memories.and_then(|m| m["status"].as_u64());
+            let mut on_this_day = Photos::with_max(max);
+            let mut note = None;
+            match status {
+                Some(400) => {
+                    fetch.push(json!({ "setting": "address", "path": memories_path(date, true) }))
+                }
+                Some(404) => fetch.push(json!({ "setting": "address", "path": format!(
+                    "/api/assets/memory-lane?day={}&month={}", date.day(), date.month()) })),
+                _ => match memories.map(memory_assets) {
+                    Some(Some(assets)) => {
+                        for a in &assets {
+                            on_this_day.add(a, ON_THIS_DAY);
+                        }
+                    }
+                    Some(None) => note = Some(MEMORIES_UNAVAILABLE),
+                    None => {}
+                },
+            }
+            // Nothing named and no favourites: Settings says what to do (and the card, calmly).
+            if no_favourites {
+                note = Some(NO_FAVOURITES);
+            }
+            let state = json!({ "albums": names, "memories": on_this_day.list,
+                                "note": note, "seed": rng.0.to_string() });
+            if fetch.is_empty() {
+                return Ok(answer(&names, on_this_day.list, Vec::new(), note, max));
+            }
+            Ok(json!({ "state": state, "fetch": fetch }))
+        }
+        3 => {
+            let st = &v["state"];
+            let names = st["albums"].as_object().cloned().unwrap_or_default();
+            let max = max_photos(s);
+            let mut note: Option<&str> = match st["note"].as_str() {
+                Some(NO_FAVOURITES) => Some(NO_FAVOURITES),
+                Some(_) => Some(MEMORIES_UNAVAILABLE),
+                None => None,
+            };
+            let mut on_this_day: Vec<Value> =
+                st["memories"].as_array().cloned().unwrap_or_default();
+            // A memories answer asked again in this round.
+            let again = by_path(v, "/api/memories")
                 .into_iter()
                 .next()
                 .or_else(|| by_path(v, "/api/assets/memory-lane").into_iter().next());
-            let status = memories.and_then(|m| m["status"].as_u64());
-            if round == 2 && matches!(status, Some(400 | 404)) {
-                // An Immich before 3.2 (400: `for` wants a date and time) is asked again; one too
-                // old for /api/memories (404) is asked for its memory lane. The albums' photos are
-                // carried over to the next round.
-                let date = today(v).ok_or("now is not an RFC 3339 time")?;
-                let carried: Vec<Value> = by_path(v, "/api/albums/").into_iter().cloned().collect();
-                let path = if status == Some(400) {
-                    memories_path(date, true)
-                } else {
-                    format!(
-                        "/api/assets/memory-lane?day={}&month={}",
-                        date.day(),
-                        date.month()
-                    )
+            if let Some(m) = again {
+                let mut p = Photos::with_max(max);
+                match memory_assets(m) {
+                    Some(assets) => assets.iter().for_each(|a| p.add(a, ON_THIS_DAY)),
+                    None if note.is_none() => note = Some(MEMORIES_UNAVAILABLE),
+                    None => {}
+                }
+                on_this_day = p.list;
+            }
+            let mut rng = Rng(st["seed"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(1));
+            let mut album_photos: Vec<Value> = Vec::new();
+            // The months read: a share of the photos from each, at random, pictures only.
+            let months = by_path(v, "/api/timeline/bucket?");
+            let room = max.saturating_sub(on_this_day.len());
+            let tz = zone(v);
+            for (i, r) in months.iter().enumerate() {
+                let Some(album) = source_of(r["path"].as_str().unwrap_or("")) else {
+                    continue;
                 };
-                return Ok(json!({
-                    "state": { "albums": names, "carried": carried_photos(&carried, &names, s)? },
-                    "fetch": [{ "setting": "address", "path": path }],
-                }));
-            }
-            // Quietly: a memories answer that can't be read leaves the albums as they are.
-            let mut note = None;
-            match memories.map(memory_assets) {
-                Some(Some(assets)) => {
-                    for a in &assets {
-                        photos.add(a, ON_THIS_DAY);
-                    }
+                let name = names
+                    .get(&album)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if !names.contains_key(&album) {
+                    continue;
                 }
-                Some(None) => note = Some(MEMORIES_UNAVAILABLE),
-                None => {}
+                // A month that can't be read is left out; the others still show.
+                let Ok(b) = body(r, "reading a month") else {
+                    continue;
+                };
+                let left = months.len() - i;
+                let share = (room.saturating_sub(album_photos.len())).div_ceil(left);
+                album_photos.extend(month_photos(&b, &album, &name, &tz, share, &mut rng));
             }
-            if round == 3 {
-                for p in v["state"]["carried"].as_array().into_iter().flatten() {
-                    photos.push_ready(p.clone());
-                }
-            } else {
-                for p in carried_photos(
-                    &by_path(v, "/api/albums/")
-                        .into_iter()
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                    &names,
-                    s,
-                )? {
-                    photos.push_ready(p);
-                }
-            }
-            let mut albums: Vec<Value> = Vec::new();
-            if photos.has_on_this_day {
-                albums.push(json!({ "id": ON_THIS_DAY, "name": "On this day" }));
-            }
-            albums.extend(names.iter().map(|(id, n)| json!({ "id": id, "name": n })));
-            let mut out = json!({ "data": { "photos": { "albums": albums, "photos": photos.list } }, "state": { "albums": names } });
-            if let Some(n) = note {
-                out["note"] = json!(n);
-            }
-            Ok(out)
+            // An older Immich's albums, with their assets.
+            album_photos.extend(carried_photos(
+                &by_path(v, "/api/albums/")
+                    .into_iter()
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                &names,
+                s,
+            )?);
+            Ok(answer(&names, on_this_day, album_photos, note, max))
         }
         _ => Ok(json!({})),
+    }
+}
+
+/// The poll's answer: on this day first, then the albums' photos, at most `max`.
+fn answer(
+    names: &Map<String, Value>,
+    on_this_day: Vec<Value>,
+    album_photos: Vec<Value>,
+    note: Option<&str>,
+    max: usize,
+) -> Value {
+    let mut photos = Photos::with_max(max);
+    let has_on_this_day = !on_this_day.is_empty();
+    for p in on_this_day.into_iter().chain(album_photos) {
+        photos.push_ready(p);
+    }
+    let mut albums: Vec<Value> = Vec::new();
+    if has_on_this_day {
+        albums.push(json!({ "id": ON_THIS_DAY, "name": "On this day" }));
+    }
+    albums.extend(names.iter().map(|(id, n)| json!({ "id": id, "name": n })));
+    let mut out = json!({ "data": { "photos": { "albums": albums, "photos": photos.list } },
+                          "state": { "albums": names } });
+    if let Some(n) = note {
+        out["note"] = json!(n);
+    }
+    out
+}
+
+fn max_photos(s: &Value) -> usize {
+    s["max_photos"]
+        .as_f64()
+        .map(|n| n.clamp(1.0, MAX_PHOTOS as f64) as usize)
+        .unwrap_or(DEFAULT_PHOTOS)
+}
+
+/// The timeline's filter for a source: an album, the favourites, or the whole library.
+fn filter(source: &str) -> String {
+    match source {
+        FAVOURITES => "isFavorite=true&".into(),
+        LIBRARY => String::new(),
+        album => format!("albumId={album}&"),
+    }
+}
+
+/// Which source a timeline path this component made reads.
+fn source_of(path: &str) -> Option<String> {
+    if let Some(a) = query_value(path, "albumId") {
+        return Some(a);
+    }
+    if path.contains("isFavorite=true") {
+        return Some(FAVOURITES.into());
+    }
+    path.starts_with("/api/timeline/").then(|| LIBRARY.into())
+}
+
+/// A source's months, with how many assets each holds (Immich's timeline, 1.133 and later).
+fn buckets_path(source: &str) -> String {
+    format!(
+        "/api/timeline/buckets?{}visibility=timeline",
+        filter(source)
+    )
+}
+
+/// One month of a source, in the timeline's compact columns.
+fn bucket_path(source: &str, month: &str) -> String {
+    format!(
+        "/api/timeline/bucket?{}timeBucket={}&visibility=timeline",
+        filter(source),
+        encode(month)
+    )
+}
+
+/// A query parameter's value in a path this component made (ids and months: no escapes to undo
+/// in an album id).
+fn query_value(path: &str, key: &str) -> Option<String> {
+    path.split_once('?')?
+        .1
+        .split('&')
+        .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+        .filter(|v| ok_id(v))
+        .map(str::to_string)
+}
+
+/// Percent-encode everything but A-Z, a-z, 0-9, - . _
+fn encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Up to `take` pictures of one month, at random: images only (no videos), not trashed, on the
+/// timeline (not archived, hidden or locked).
+fn month_photos(
+    b: &Value,
+    album: &str,
+    name: &str,
+    tz: &jiff::tz::TimeZone,
+    take: usize,
+    rng: &mut Rng,
+) -> Vec<Value> {
+    let col = |k: &str| b[k].as_array().cloned().unwrap_or_default();
+    let (ids, images, trashed, vis, ratio, taken) = (
+        col("id"),
+        col("isImage"),
+        col("isTrashed"),
+        col("visibility"),
+        col("ratio"),
+        col("fileCreatedAt"),
+    );
+    let mut ok: Vec<usize> = (0..ids.len().min(MAX_MONTH_ASSETS as usize))
+        .filter(|&i| {
+            ids[i].as_str().is_some_and(ok_id)
+                && images.get(i).and_then(Value::as_bool) == Some(true)
+                && trashed.get(i).and_then(Value::as_bool) != Some(true)
+                && vis
+                    .get(i)
+                    .and_then(Value::as_str)
+                    .is_none_or(|v| v == "timeline")
+        })
+        .collect();
+    rng.shuffle(&mut ok);
+    ok.into_iter()
+        .take(take)
+        .map(|i| {
+            // The aspect ratio is all the timeline gives: the shape, at a nominal size.
+            let (w, h) = match ratio.get(i).and_then(Value::as_f64) {
+                Some(r) if r.is_finite() && r > 0.01 && r < 100.0 => {
+                    if r >= 1.0 {
+                        ((1000.0 * r).round() as u32, 1000)
+                    } else {
+                        (1000, (1000.0 / r).round() as u32)
+                    }
+                }
+                _ => (0, 0),
+            };
+            let mut p = json!({ "id": ids[i], "album": album, "width": w, "height": h });
+            let when = taken
+                .get(i)
+                .and_then(Value::as_str)
+                .and_then(|t| t.parse::<jiff::Timestamp>().ok().map(|at| (t, at)));
+            if let Some((t, _)) = when {
+                p["taken_at"] = json!(t);
+            }
+            // The timeline has no description: the album's name and the day stand in for one.
+            let day =
+                when.map(|(_, at)| tz.to_datetime(at).date().strftime("%-d %B %Y").to_string());
+            let caption = match (name.is_empty(), day) {
+                (false, Some(d)) => format!("{name} · {d}"),
+                (false, None) => name.to_string(),
+                (true, Some(d)) => d,
+                (true, None) => String::new(),
+            };
+            if !caption.is_empty() {
+                p["caption"] = json!(caption.chars().take(200).collect::<String>());
+            }
+            p
+        })
+        .collect()
+}
+
+/// A small deterministic generator (splitmix64), seeded from the poll's time, so each poll picks
+/// afresh and a test can repeat one.
+struct Rng(u64);
+
+impl Rng {
+    fn seeded(now: &str) -> Self {
+        Rng(now.bytes().fold(0x9E37_79B9_7F4A_7C15, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3)
+        }))
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        if n == 0 { 0 } else { self.next() % n }
+    }
+
+    fn shuffle<T>(&mut self, v: &mut [T]) {
+        for i in (1..v.len()).rev() {
+            let j = self.below(i as u64 + 1) as usize;
+            v.swap(i, j);
+        }
+    }
+
+    /// Up to `k` of the months, without repeats, each chosen with a chance in proportion to its
+    /// count.
+    fn weighted_picks(
+        &mut self,
+        mut months: Vec<(String, String, u64)>,
+        k: usize,
+    ) -> Vec<(String, String, u64)> {
+        let mut out = Vec::new();
+        while out.len() < k && !months.is_empty() {
+            let total: u64 = months.iter().map(|m| m.2).sum();
+            let mut at = self.below(total);
+            let i = months
+                .iter()
+                .position(|m| {
+                    if at < m.2 {
+                        true
+                    } else {
+                        at -= m.2;
+                        false
+                    }
+                })
+                .unwrap_or(0);
+            out.push(months.swap_remove(i));
+        }
+        out
     }
 }
 
@@ -258,6 +583,15 @@ struct Photos {
 }
 
 impl Photos {
+    fn with_max(max: usize) -> Self {
+        Photos {
+            list: Vec::new(),
+            seen: Default::default(),
+            max,
+            has_on_this_day: false,
+        }
+    }
+
     fn new(s: &Value) -> Self {
         let max = s["max_photos"]
             .as_f64()

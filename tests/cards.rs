@@ -351,6 +351,29 @@ fn photo() {
         unbound("photo", "photos", json!({})),
         "No photos are connected."
     );
+    // A working source with nothing to show says what to do, calmly, in the card and in a
+    // picture show, until there is a picture.
+    let mut hinted = connected();
+    hinted["hint"] = json!("Pick an album or mark favourites in Immich");
+    let none = json!({ "photos": { "albums": [], "photos": [] }, "source": hinted.clone() });
+    let t = texts(&render("photo", json!({}), none.clone()));
+    assert!(
+        t.contains("Pick an album or mark favourites in Immich"),
+        "{t}"
+    );
+    let show = texts(&render("photo", json!({ "show": "slideshow" }), none));
+    assert!(
+        show.ends_with("Pick an album or mark favourites in Immich"),
+        "{show}"
+    );
+    let mut some = sample("photos");
+    some["photos"][1]["url"] = json!("/media/photos/p2");
+    let t = texts(&render(
+        "photo",
+        json!({}),
+        json!({ "photos": some, "source": hinted }),
+    ));
+    assert!(!t.contains("Pick an album"), "a picture shows: {t}");
 }
 
 #[test]

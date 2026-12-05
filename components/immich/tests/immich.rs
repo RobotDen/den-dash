@@ -2,16 +2,27 @@
 
 use serde_json::{Value, json};
 
-fn call(round: u64, settings: Value, state: Value, responses: Value) -> Value {
-    let input = json!({ "op": "fetched", "round": round, "now": "2026-12-04T23:30:00Z",
+const NOW: &str = "2026-12-04T23:30:00Z";
+
+fn call_at(now: &str, round: u64, settings: Value, state: Value, responses: Value) -> Value {
+    let input = json!({ "op": "fetched", "round": round, "now": now,
                         "settings": settings, "state": state, "responses": responses });
     serde_json::from_str(&den_immich::handle(&input.to_string())).unwrap()
+}
+
+fn call(round: u64, settings: Value, state: Value, responses: Value) -> Value {
+    call_at(NOW, round, settings, state, responses)
 }
 
 fn ok(path: &str, body: Value) -> Value {
     json!({ "setting": "address", "path": path, "status": 200, "body": body.to_string() })
 }
 
+fn status(path: &str, code: u16) -> Value {
+    json!({ "setting": "address", "path": path, "status": code, "body": "{}" })
+}
+
+/// An asset as Immich's full answers have it (memories, and an older Immich's albums).
 fn asset(id: &str, kind: &str, extra: Value) -> Value {
     let mut a = json!({ "id": id, "type": kind, "fileCreatedAt": "2021-12-05T10:00:00.000Z",
                         "exifInfo": { "exifImageWidth": 4000, "exifImageHeight": 3000 } });
@@ -21,184 +32,225 @@ fn asset(id: &str, kind: &str, extra: Value) -> Value {
     a
 }
 
+/// One kind of entry in a month's columns.
+#[derive(Clone, Copy)]
+enum Kind {
+    Picture,
+    Video,
+    Trashed,
+    Archived,
+}
+
+/// A month of an album as Immich's compact timeline answers it (TimeBucketAssetResponseDto).
+fn month(entries: &[(&str, Kind, f64)]) -> Value {
+    let col = |f: &dyn Fn(&(&str, Kind, f64)) -> Value| -> Value {
+        Value::Array(entries.iter().map(f).collect())
+    };
+    json!({
+        "id": col(&|e| json!(e.0)),
+        "isImage": col(&|e| json!(!matches!(e.1, Kind::Video))),
+        "isTrashed": col(&|e| json!(matches!(e.1, Kind::Trashed))),
+        "visibility": col(&|e| json!(if matches!(e.1, Kind::Archived) { "archive" } else { "timeline" })),
+        "ratio": col(&|e| json!(e.2)),
+        "fileCreatedAt": col(&|_| json!("2026-08-02T09:05:00.000Z")),
+        "isFavorite": col(&|_| json!(false)),
+        "ownerId": col(&|_| json!("f0e1d2c3-0000-4000-8000-000000000001")),
+        "thumbhash": col(&|_| Value::Null),
+        "duration": col(&|_| Value::Null),
+        "livePhotoVideoId": col(&|_| Value::Null),
+        "localOffsetHours": col(&|_| json!(1)),
+        "projectionType": col(&|_| Value::Null),
+        "createdAt": col(&|_| json!("2026-08-02T09:05:00.000Z")),
+    })
+}
+
+fn buckets(album: &str) -> String {
+    format!("/api/timeline/buckets?albumId={album}&visibility=timeline")
+}
+
+fn bucket(album: &str, t: &str) -> String {
+    format!("/api/timeline/bucket?albumId={album}&timeBucket={t}&visibility=timeline")
+}
+
+fn paths(r: &Value) -> Vec<String> {
+    r["fetch"]
+        .as_array()
+        .unwrap_or_else(|| panic!("asks for more: {r}"))
+        .iter()
+        .map(|f| f["path"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn ids(r: &Value) -> Vec<String> {
+    r["data"]["photos"]["photos"]
+        .as_array()
+        .unwrap_or_else(|| panic!("photos: {r}"))
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+const GARDEN: &str = "a1b2c3d4-0000-4000-8000-000000000001";
+const SUMMER: &str = "a1b2c3d4-0000-4000-8000-000000000002";
 const ALBUMS: &str = r#"[
   { "id": "a1b2c3d4-0000-4000-8000-000000000001", "albumName": "Garden" },
   { "id": "a1b2c3d4-0000-4000-8000-000000000002", "albumName": "Summer" },
   { "id": "a1b2c3d4-0000-4000-8000-000000000003", "albumName": "Receipts" }
 ]"#;
+const MEMORIES: &str = "/api/memories?for=2026-12-05&type=on_this_day";
 
 #[test]
-fn albums_and_on_this_day_become_photos_over_two_rounds() {
+fn albums_are_read_by_the_month_with_on_this_day_first() {
     let settings =
         json!({ "albums": "garden, Summer", "time_zone": "Europe/Berlin", "max_photos": 10 });
-    // Round 1: the album list. It asks for the two named albums and for today's memories, in
-    // Berlin (already 5 December there, at 23:30 UTC).
+    // Round 1: the album list. It asks for the two named albums' months and for today's memories,
+    // in Berlin (already 5 December there, at 23:30 UTC). Immich 3 lists no assets with an album.
     let r1 = call(
         1,
         settings.clone(),
         Value::Null,
         json!([ok("/api/albums", serde_json::from_str(ALBUMS).unwrap())]),
     );
-    let paths: Vec<&str> = r1["fetch"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f["path"].as_str().unwrap())
-        .collect();
     assert_eq!(
-        paths,
-        [
-            "/api/albums/a1b2c3d4-0000-4000-8000-000000000001?withoutAssets=false",
-            "/api/albums/a1b2c3d4-0000-4000-8000-000000000002?withoutAssets=false",
-            "/api/memories?for=2026-12-05&type=on_this_day",
-        ]
+        paths(&r1),
+        [buckets(GARDEN), buckets(SUMMER), MEMORIES.to_string()]
     );
-    // Round 2: the albums' assets and the memories.
-    let garden = json!({ "assets": [
-        asset("p-1", "IMAGE", json!({ "exifInfo": { "exifImageWidth": 4000, "exifImageHeight": 3000, "description": "First  tomatoes" } })),
-        asset("v-1", "VIDEO", json!({})),
-        asset("p-2", "IMAGE", json!({ "isTrashed": true })),
-        asset("p-3", "IMAGE", json!({ "exifInfo": { "exifImageWidth": 4000, "exifImageHeight": 3000, "orientation": "6" } })),
-    ]});
-    let summer =
-        json!({ "assets": [asset("p-4", "IMAGE", json!({})), asset("p-1", "IMAGE", json!({}))] });
-    // Immich 3.x's answer: a plain list of memories (MemoryResponseDto), each with its assets.
+
+    // Round 2: each album's months, and the memories (Immich 3: a list, each with its assets).
     let memories = json!([{
         "id": "f0e1d2c3-0000-4000-8000-000000000009", "type": "on_this_day", "data": { "year": 2021 },
         "memoryAt": "2021-12-05T00:00:00.000Z", "createdAt": "2026-12-05T00:00:00.000Z",
         "updatedAt": "2026-12-05T00:00:00.000Z", "ownerId": "f0e1d2c3-0000-4000-8000-000000000001",
-        "isSaved": false, "assets": [asset("p-9", "IMAGE", json!({}))] }]);
+        "isSaved": false, "assets": [asset("p-9", "IMAGE", json!({ "exifInfo": { "description": "Snow  day" } }))] }]);
     let r2 = call(
         2,
-        settings,
+        settings.clone(),
         r1["state"].clone(),
         json!([
-            ok(paths[0], garden),
-            ok(paths[1], summer),
-            ok(paths[2], memories),
+            ok(
+                &buckets(GARDEN),
+                json!([{ "timeBucket": "2026-08-01", "count": 4 }])
+            ),
+            ok(
+                &buckets(SUMMER),
+                json!([{ "timeBucket": "2025-07-01", "count": 2 }])
+            ),
+            ok(MEMORIES, memories),
         ]),
     );
-    let photos = &r2["data"]["photos"];
-    let ids: Vec<&str> = photos["photos"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        ids,
-        ["p-9", "p-1", "p-3", "p-4"],
-        "on this day first; no video, trashed or repeated photo"
-    );
-    assert_eq!(
-        photos["albums"][0],
-        json!({ "id": "on-this-day", "name": "On this day" })
-    );
-    let p1 = &photos["photos"][1];
-    assert_eq!(p1["caption"], "First tomatoes");
-    assert_eq!(
-        (p1["width"].as_u64(), p1["height"].as_u64()),
-        (Some(4000), Some(3000))
-    );
-    let p3 = &photos["photos"][2];
-    assert_eq!(
-        (p3["width"].as_u64(), p3["height"].as_u64()),
-        (Some(3000), Some(4000)),
-        "turned a quarter"
-    );
-    assert!(r2.get("fetch").is_none() && r2.get("error").is_none());
-}
+    let mut asked = paths(&r2);
+    asked.sort();
+    let mut want = [bucket(SUMMER, "2025-07-01"), bucket(GARDEN, "2026-08-01")];
+    want.sort();
+    assert_eq!(asked, want);
 
-#[test]
-fn an_older_immich_is_asked_for_its_memory_lane() {
-    let settings = json!({});
-    let r1 = call(
-        1,
-        settings.clone(),
-        Value::Null,
-        json!([ok(
-            "/api/albums",
-            json!([{ "id": "a-1", "albumName": "Family" }])
-        )]),
-    );
-    let r2 = call(
-        2,
-        settings.clone(),
-        r1["state"].clone(),
-        json!([
-            ok("/api/albums/a-1?withoutAssets=false", json!({ "assets": [asset("p-1", "IMAGE", json!({}))] })),
-            { "setting": "address", "path": "/api/memories?for=2026-12-04&type=on_this_day", "status": 404, "body": "" },
-        ]),
-    );
-    assert_eq!(
-        r2["fetch"][0]["path"],
-        "/api/assets/memory-lane?day=4&month=12"
-    );
-    assert!(r2.get("data").is_none());
+    // Round 3: the months. Pictures only: no video, nothing trashed or archived, no repeat.
     let r3 = call(
         3,
         settings,
         r2["state"].clone(),
-        json!([ok(
-            "/api/assets/memory-lane?day=4&month=12",
-            json!([{ "yearsAgo": 3, "assets": [asset("p-7", "IMAGE", json!({}))] }])
-        ),]),
+        json!([
+            ok(
+                &bucket(GARDEN, "2026-08-01"),
+                month(&[
+                    ("p-1", Kind::Picture, 4.0 / 3.0),
+                    ("v-1", Kind::Video, 1.0),
+                    ("p-2", Kind::Trashed, 1.0),
+                    ("p-3", Kind::Archived, 1.0),
+                ])
+            ),
+            ok(
+                &bucket(SUMMER, "2025-07-01"),
+                month(&[
+                    ("p-4", Kind::Picture, 0.75),
+                    ("p-1", Kind::Picture, 4.0 / 3.0),
+                ])
+            ),
+        ]),
     );
-    let ids: Vec<&str> = r3["data"]["photos"]["photos"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids, ["p-7", "p-1"]);
+    let got = ids(&r3);
+    assert_eq!(got[0], "p-9", "on this day first: {got:?}");
+    let mut rest = got[1..].to_vec();
+    rest.sort();
+    assert_eq!(rest, ["p-1", "p-4"]);
+    let photos = r3["data"]["photos"]["photos"].as_array().unwrap();
+    assert_eq!(photos[0]["caption"], "Snow day");
+    let p4 = photos.iter().find(|p| p["id"] == "p-4").unwrap();
+    assert_eq!(
+        p4["caption"], "Summer · 2 August 2026",
+        "the album and the day stand in for a caption"
+    );
+    let shape = |id: &str| {
+        let p = photos.iter().find(|p| p["id"] == id).unwrap();
+        (
+            p["width"].as_u64(),
+            p["height"].as_u64(),
+            p["album"].as_str(),
+        )
+    };
+    assert_eq!(
+        shape("p-4"),
+        (Some(1000), Some(1333), Some(SUMMER)),
+        "the shape from the ratio"
+    );
+    assert_eq!(
+        r3["data"]["photos"]["albums"][0],
+        json!({ "id": "on-this-day", "name": "On this day" })
+    );
+    assert!(r3.get("fetch").is_none() && r3.get("error").is_none() && r3.get("note").is_none());
 }
 
 #[test]
-fn refusals_and_junk_are_errors_that_name_no_address() {
-    let r = call(
-        1,
-        json!({}),
-        Value::Null,
-        json!([{ "setting": "address", "path": "/api/albums", "status": 401, "body": "" }]),
+fn a_refresh_costs_the_same_however_large_the_library() {
+    // One album of 72,000 photos over 20 years: 240 months of 300. A poll still reads six months,
+    // each once; a month too large to read is never picked; the picks change from poll to poll.
+    let months: Vec<Value> = (0..240)
+        .map(|m| json!({ "timeBucket": format!("{}-{:02}-01", 2006 + m / 12, m % 12 + 1), "count": 300 }))
+        .chain([json!({ "timeBucket": "2026-01-01", "count": 50_000 })])
+        .collect();
+    let picks = |now: &str| {
+        let r1 = call_at(
+            now,
+            1,
+            json!({ "albums": "Everything" }),
+            Value::Null,
+            json!([ok(
+                "/api/albums",
+                json!([{ "id": "a-1", "albumName": "Everything" }])
+            )]),
+        );
+        assert_eq!(paths(&r1).len(), 2, "the months and the memories");
+        let r2 = call_at(
+            now,
+            2,
+            json!({}),
+            r1["state"].clone(),
+            json!([
+                ok(&buckets("a-1"), json!(months)),
+                ok("/api/memories?for=2026-12-04&type=on_this_day", json!([])),
+            ]),
+        );
+        let p = paths(&r2);
+        assert_eq!(p.len(), den_immich::MAX_MONTHS, "{p:?}");
+        let distinct: std::collections::HashSet<_> = p.iter().collect();
+        assert_eq!(distinct.len(), p.len());
+        assert!(
+            !p.iter().any(|x| x.contains("2026-01-01")),
+            "too large to read: {p:?}"
+        );
+        p
+    };
+    assert_ne!(picks("2026-12-04T08:00:00Z"), picks("2026-12-04T08:15:00Z"));
+    assert_eq!(
+        picks("2026-12-04T08:00:00Z"),
+        picks("2026-12-04T08:00:00Z"),
+        "repeatable"
     );
-    assert_eq!(r["error"], "Immich refused the API key (listing albums)");
-    let r = call(
-        1,
-        json!({}),
-        Value::Null,
-        json!([{ "setting": "address", "path": "/api/albums", "error": "could not connect" }]),
-    );
-    assert_eq!(r["error"], "Immich: listing albums: could not connect");
-    let r = call(
-        1,
-        json!({}),
-        Value::Null,
-        json!([ok("/api/albums", json!("not a list"))]),
-    );
-    assert!(
-        r["fetch"].as_array().unwrap().len() == 1,
-        "no albums, just memories: {r}"
-    );
-    // Ids that couldn't be put in a path are left out.
-    let r = call(
-        1,
-        json!({}),
-        Value::Null,
-        json!([ok(
-            "/api/albums",
-            json!([{ "id": "../../x", "albumName": "Bad" }])
-        )]),
-    );
-    assert_eq!(r["fetch"].as_array().unwrap().len(), 1);
-    assert!(den_immich::handle("not json").contains("error"));
 }
 
 #[test]
-fn photos_are_capped() {
-    let many: Vec<Value> = (0..1000)
-        .map(|i| asset(&format!("p-{i}"), "IMAGE", json!({})))
-        .collect();
-    let settings = json!({ "max_photos": 100000 });
+fn photos_are_shared_across_the_months_and_capped() {
+    let settings = json!({ "max_photos": 100000, "albums": "All" });
     let r1 = call(
         1,
         settings.clone(),
@@ -208,30 +260,48 @@ fn photos_are_capped() {
             json!([{ "id": "a-1", "albumName": "All" }])
         )]),
     );
+    let months: Vec<Value> = (1..=6)
+        .map(|m| json!({ "timeBucket": format!("2025-{m:02}-01"), "count": 1000 }))
+        .collect();
     let r2 = call(
         2,
-        settings,
+        settings.clone(),
         r1["state"].clone(),
         json!([
-            ok(
-                "/api/albums/a-1?withoutAssets=false",
-                json!({ "assets": many })
-            ),
+            ok(&buckets("a-1"), json!(months)),
             ok("/api/memories?for=2026-12-04&type=on_this_day", json!([])),
         ]),
     );
-    assert_eq!(
-        r2["data"]["photos"]["photos"].as_array().unwrap().len(),
-        den_immich::MAX_PHOTOS
-    );
+    let answers: Vec<Value> = paths(&r2)
+        .iter()
+        .enumerate()
+        .map(|(m, p)| {
+            let names: Vec<String> = (0..1000).map(|i| format!("p-{m}-{i}")).collect();
+            let entries: Vec<(&str, Kind, f64)> = names
+                .iter()
+                .map(|n| (n.as_str(), Kind::Picture, 1.5))
+                .collect();
+            ok(p, month(&entries))
+        })
+        .collect();
+    let r3 = call(3, settings, r2["state"].clone(), json!(answers));
+    let got = ids(&r3);
+    assert_eq!(got.len(), den_immich::MAX_PHOTOS);
+    // Every month gives its share.
+    for m in 0..6 {
+        let n = got
+            .iter()
+            .filter(|id| id.starts_with(&format!("p-{m}-")))
+            .count();
+        assert!((80..=90).contains(&n), "month {m}: {n}");
+    }
 }
 
-/// Round 1 and 2 of a poll with one album, the album's answer and the given memories answer.
-fn round_two(memories: Value) -> (Value, Value) {
-    let settings = json!({});
+#[test]
+fn a_month_that_cant_be_read_is_left_out() {
     let r1 = call(
         1,
-        settings.clone(),
+        json!({ "albums": "Family" }),
         Value::Null,
         json!([ok(
             "/api/albums",
@@ -240,51 +310,147 @@ fn round_two(memories: Value) -> (Value, Value) {
     );
     let r2 = call(
         2,
-        settings,
+        json!({}),
         r1["state"].clone(),
         json!([
             ok(
-                "/api/albums/a-1?withoutAssets=false",
-                json!({ "assets": [asset("p-1", "IMAGE", json!({}))] })
+                &buckets("a-1"),
+                json!([
+            { "timeBucket": "2025-01-01", "count": 1 }, { "timeBucket": "2025-02-01", "count": 1 }])
             ),
-            memories,
+            ok("/api/memories?for=2026-12-04&type=on_this_day", json!([])),
         ]),
     );
-    (r1, r2)
-}
-
-fn ids(r: &Value) -> Vec<String> {
-    r["data"]["photos"]["photos"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["id"].as_str().unwrap().to_string())
-        .collect()
+    let p = paths(&r2);
+    let r3 = call(
+        3,
+        json!({}),
+        r2["state"].clone(),
+        json!([
+            status(&p[0], 500),
+            ok(&p[1], month(&[("p-1", Kind::Picture, 1.0)])),
+        ]),
+    );
+    assert!(r3.get("error").is_none(), "{r3}");
+    assert_eq!(ids(&r3), ["p-1"]);
 }
 
 #[test]
-fn an_immich_before_3_2_is_asked_again_with_a_date_and_time() {
-    // An older Immich: `for` must be a date and time, so a plain date is a 400.
-    let (_, r2) = round_two(json!({ "setting": "address",
-        "path": "/api/memories?for=2026-12-04&type=on_this_day", "status": 400,
-        "body": r#"{"message":["for must be a Date instance"],"error":"Bad Request","statusCode":400}"# }));
-    assert_eq!(
-        r2["fetch"][0]["path"],
-        "/api/memories?for=2026-12-04T00%3A00%3A00.000Z&type=on_this_day"
+fn an_immich_before_the_compact_timeline_reads_its_albums_assets() {
+    let r1 = call(
+        1,
+        json!({ "albums": "Family" }),
+        Value::Null,
+        json!([ok(
+            "/api/albums",
+            json!([{ "id": "a-1", "albumName": "Family" }])
+        )]),
     );
-    assert!(
-        r2.get("error").is_none() && r2.get("data").is_none(),
-        "{r2}"
+    // No compact timeline here (before 1.133): the months list is refused.
+    let r2 = call(
+        2,
+        json!({}),
+        r1["state"].clone(),
+        json!([
+            status(&buckets("a-1"), 400),
+            ok("/api/memories?for=2026-12-04&type=on_this_day", json!([])),
+        ]),
     );
+    assert_eq!(paths(&r2), ["/api/albums/a-1?withoutAssets=false"]);
     let r3 = call(
         3,
         json!({}),
         r2["state"].clone(),
         json!([ok(
-            "/api/memories?for=2026-12-04T00%3A00%3A00.000Z&type=on_this_day",
-            json!([{ "type": "on_this_day", "data": { "year": 2020 }, "assets": [asset("p-8", "IMAGE", json!({}))] }]),
+            "/api/albums/a-1?withoutAssets=false",
+            json!({ "assets": [
+            asset("p-1", "IMAGE", json!({ "exifInfo": { "exifImageWidth": 4000, "exifImageHeight": 3000, "orientation": "6", "description": "First  tomatoes" } })),
+            asset("v-1", "VIDEO", json!({})),
+        ] }),
         )]),
     );
+    assert_eq!(ids(&r3), ["p-1"]);
+    let p = &r3["data"]["photos"]["photos"][0];
+    assert_eq!(p["caption"], "First tomatoes");
+    assert_eq!(
+        (p["width"].as_u64(), p["height"].as_u64()),
+        (Some(3000), Some(4000)),
+        "turned a quarter"
+    );
+}
+
+/// Rounds 1 to 3 of a poll with one album of one month holding p-1: the memories answer of round
+/// 2, and the answers to what round 2 asked besides the month.
+fn poll(memories: Value, then: impl Fn(&str) -> Option<Value>) -> (Value, Value) {
+    let r1 = call(
+        1,
+        json!({ "albums": "Family" }),
+        Value::Null,
+        json!([ok(
+            "/api/albums",
+            json!([{ "id": "a-1", "albumName": "Family" }])
+        )]),
+    );
+    let r2 = call(
+        2,
+        json!({}),
+        r1["state"].clone(),
+        json!([
+            ok(
+                &buckets("a-1"),
+                json!([{ "timeBucket": "2025-01-01", "count": 1 }])
+            ),
+            memories,
+        ]),
+    );
+    let answers: Vec<Value> = paths(&r2)
+        .iter()
+        .map(|p| {
+            if p.starts_with("/api/timeline/bucket?") {
+                ok(p, month(&[("p-1", Kind::Picture, 1.0)]))
+            } else {
+                then(p).unwrap_or_else(|| panic!("unexpected {p}"))
+            }
+        })
+        .collect();
+    let r3 = call(3, json!({}), r2["state"].clone(), json!(answers));
+    (r2, r3)
+}
+
+#[test]
+fn an_older_immich_is_asked_for_its_memory_lane() {
+    let (r2, r3) = poll(
+        status("/api/memories?for=2026-12-04&type=on_this_day", 404),
+        |p| {
+            (p == "/api/assets/memory-lane?day=4&month=12").then(|| {
+                ok(
+                    p,
+                    json!([{ "yearsAgo": 3, "assets": [asset("p-7", "IMAGE", json!({}))] }]),
+                )
+            })
+        },
+    );
+    assert!(paths(&r2).contains(&"/api/assets/memory-lane?day=4&month=12".to_string()));
+    assert_eq!(ids(&r3), ["p-7", "p-1"]);
+}
+
+#[test]
+fn an_immich_before_3_2_is_asked_again_with_a_date_and_time() {
+    let again = "/api/memories?for=2026-12-04T00%3A00%3A00.000Z&type=on_this_day";
+    let (r2, r3) = poll(
+        json!({ "setting": "address", "path": "/api/memories?for=2026-12-04&type=on_this_day",
+            "status": 400, "body": r#"{"message":["for must be a Date instance"],"statusCode":400}"# }),
+        |p| {
+            (p == again).then(|| {
+                ok(
+                    p,
+                    json!([{ "type": "on_this_day", "data": { "year": 2020 },
+            "assets": [asset("p-8", "IMAGE", json!({}))] }]),
+                )
+            })
+        },
+    );
+    assert!(paths(&r2).contains(&again.to_string()));
     assert_eq!(ids(&r3), ["p-8", "p-1"]);
     assert!(
         r3.get("note").is_none() && r3.get("error").is_none(),
@@ -297,24 +463,22 @@ fn memories_that_cant_be_read_never_fail_the_albums() {
     // A 400 both ways, a key without the memory permission, an error, junk: the album's photo
     // still shows, there's no "on this day", and the answer says memories are unavailable.
     let p = "/api/memories?for=2026-12-04&type=on_this_day";
-    let (_, r2) =
-        round_two(json!({ "setting": "address", "path": p, "status": 400, "body": "{}" }));
-    let r3 = call(
-        3,
-        json!({}),
-        r2["state"].clone(),
-        json!([{ "setting": "address",
-        "path": "/api/memories?for=2026-12-04T00%3A00%3A00.000Z&type=on_this_day", "status": 400, "body": "{}" }]),
-    );
+    let again = |q: &str| Some(status(q, 400));
+    let none = |_: &str| None;
     for r in [
-        r3,
-        round_two(json!({ "setting": "address", "path": p, "status": 403, "body": "{}" })).1,
-        round_two(json!({ "setting": "address", "path": p, "status": 500, "body": "oops" })).1,
-        round_two(
-            json!({ "setting": "address", "path": p, "error": "it took too long to answer" }),
+        poll(status(p, 400), again).1,
+        poll(status(p, 403), none).1,
+        poll(
+            json!({ "setting": "address", "path": p, "status": 500, "body": "oops" }),
+            none,
         )
         .1,
-        round_two(ok(p, json!({ "not": "a list" }))).1,
+        poll(
+            json!({ "setting": "address", "path": p, "error": "it took too long to answer" }),
+            none,
+        )
+        .1,
+        poll(ok(p, json!({ "not": "a list" })), none).1,
     ] {
         assert!(r.get("error").is_none(), "{r}");
         assert_eq!(ids(&r), ["p-1"], "{r}");
@@ -328,6 +492,198 @@ fn memories_that_cant_be_read_never_fail_the_albums() {
         );
     }
     // An empty day is no note: there just are no memories today.
-    let (_, r2) = round_two(ok(p, json!([])));
+    assert!(poll(ok(p, json!([])), none).1.get("note").is_none());
+}
+
+#[test]
+fn refusals_and_junk_are_errors_that_name_no_address() {
+    let r = call(
+        1,
+        json!({}),
+        Value::Null,
+        json!([status("/api/albums", 401)]),
+    );
+    assert_eq!(r["error"], "Immich refused the API key (listing albums)");
+    let r = call(
+        1,
+        json!({}),
+        Value::Null,
+        json!([{ "setting": "address", "path": "/api/albums", "error": "could not connect" }]),
+    );
+    assert_eq!(r["error"], "Immich: listing albums: could not connect");
+    let r = call(
+        1,
+        json!({ "albums": "Family" }),
+        Value::Null,
+        json!([ok("/api/albums", json!("not a list"))]),
+    );
+    assert_eq!(paths(&r).len(), 1, "no such album, just memories: {r}");
+    // Ids that couldn't be put in a path are left out.
+    let r = call(
+        1,
+        json!({ "albums": "Bad" }),
+        Value::Null,
+        json!([ok(
+            "/api/albums",
+            json!([{ "id": "../../x", "albumName": "Bad" }])
+        )]),
+    );
+    assert_eq!(paths(&r).len(), 1);
+    // A refused key on an album's months is the binding's error too.
+    let r1 = call(
+        1,
+        json!({ "albums": "Family" }),
+        Value::Null,
+        json!([ok(
+            "/api/albums",
+            json!([{ "id": "a-1", "albumName": "Family" }])
+        )]),
+    );
+    let r2 = call(
+        2,
+        json!({}),
+        r1["state"].clone(),
+        json!([
+            status(&buckets("a-1"), 403),
+            ok("/api/memories?for=2026-12-04&type=on_this_day", json!([]))
+        ]),
+    );
+    assert_eq!(
+        r2["error"],
+        "Immich refused the API key (listing an album's months)"
+    );
+    assert!(den_immich::handle("not json").contains("error"));
+}
+
+/// Round 2 of a poll with no album named: the months answer for the given source and no memories.
+fn favourites_round_two(settings: Value, months: Value) -> (Value, Value) {
+    let r1 = call(
+        1,
+        settings.clone(),
+        Value::Null,
+        json!([ok(
+            "/api/albums",
+            json!([{ "id": "a-1", "albumName": "Family" }])
+        )]),
+    );
+    let p = paths(&r1);
+    let r2 = call(
+        2,
+        settings,
+        r1["state"].clone(),
+        json!([
+            ok(&p[0], months),
+            ok("/api/memories?for=2026-12-04&type=on_this_day", json!([]))
+        ]),
+    );
+    (r1, r2)
+}
+
+#[test]
+fn with_no_album_named_the_favourites_show_and_the_whole_library_only_when_chosen() {
+    // No album named: the library's favourites, even though the account has an album.
+    let r1 = call(
+        1,
+        json!({}),
+        Value::Null,
+        json!([ok(
+            "/api/albums",
+            json!([{ "id": "a-1", "albumName": "Family" }])
+        )]),
+    );
+    assert_eq!(
+        paths(&r1),
+        [
+            "/api/timeline/buckets?isFavorite=true&visibility=timeline",
+            "/api/memories?for=2026-12-04&type=on_this_day",
+        ]
+    );
+    // The whole library only when the binding chooses it.
+    let all = call(
+        1,
+        json!({ "without_albums": "whole library" }),
+        Value::Null,
+        json!([ok("/api/albums", json!([]))]),
+    );
+    assert_eq!(paths(&all)[0], "/api/timeline/buckets?visibility=timeline");
+
+    // The favourites, by the month, captioned with where they're from and the day.
+    let (_, r2) = favourites_round_two(
+        json!({}),
+        json!([{ "timeBucket": "2026-08-01", "count": 1 }]),
+    );
+    let p = paths(&r2);
+    assert_eq!(
+        p,
+        ["/api/timeline/bucket?isFavorite=true&timeBucket=2026-08-01&visibility=timeline"]
+    );
+    let r3 = call(
+        3,
+        json!({}),
+        r2["state"].clone(),
+        json!([ok(&p[0], month(&[("p-1", Kind::Picture, 1.0)]))]),
+    );
+    assert_eq!(ids(&r3), ["p-1"]);
+    let photo = &r3["data"]["photos"]["photos"][0];
+    assert_eq!(photo["album"], "favourites");
+    assert_eq!(photo["caption"], "Favourites · 2 August 2026");
+    assert_eq!(
+        r3["data"]["photos"]["albums"],
+        json!([{ "id": "favourites", "name": "Favourites" }])
+    );
+    assert!(r3.get("note").is_none(), "{r3}");
+}
+
+#[test]
+fn an_album_photo_is_captioned_with_its_album_and_day() {
+    // The day in the household's zone: 23:30 UTC on 1 August is 2 August in Berlin.
+    let settings = json!({ "albums": "Family", "time_zone": "Europe/Berlin" });
+    let r1 = call(
+        1,
+        settings.clone(),
+        Value::Null,
+        json!([ok(
+            "/api/albums",
+            json!([{ "id": "a-1", "albumName": "Family" }])
+        )]),
+    );
+    let r2 = call(
+        2,
+        settings.clone(),
+        r1["state"].clone(),
+        json!([
+            ok(
+                &buckets("a-1"),
+                json!([{ "timeBucket": "2026-08-01", "count": 1 }])
+            ),
+            ok("/api/memories?for=2026-12-05&type=on_this_day", json!([])),
+        ]),
+    );
+    let p = paths(&r2);
+    let mut m = month(&[("p-1", Kind::Picture, 1.0)]);
+    m["fileCreatedAt"] = json!(["2026-08-01T23:30:00.000Z"]);
+    let r3 = call(3, settings, r2["state"].clone(), json!([ok(&p[0], m)]));
+    assert_eq!(
+        r3["data"]["photos"]["photos"][0]["caption"],
+        "Family · 2 August 2026"
+    );
+}
+
+#[test]
+fn no_album_and_no_favourites_is_a_calm_empty_show_with_a_note() {
+    for months in [
+        json!([]),
+        json!([{ "timeBucket": "2026-08-01", "count": 0 }]),
+    ] {
+        let (_, r2) = favourites_round_two(json!({}), months);
+        assert!(
+            r2.get("fetch").is_none() && r2.get("error").is_none(),
+            "{r2}"
+        );
+        assert!(ids(&r2).is_empty());
+        assert_eq!(r2["note"], den_immich::NO_FAVOURITES, "{r2}");
+    }
+    // Chosen, the whole library has no favourites to miss.
+    let (_, r2) = favourites_round_two(json!({ "without_albums": "whole library" }), json!([]));
     assert!(r2.get("note").is_none(), "{r2}");
 }
