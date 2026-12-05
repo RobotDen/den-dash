@@ -74,6 +74,45 @@ impl Drop for Polling {
     }
 }
 
+/// What a polling or connected component binding reads when nothing at all, neither data nor an
+/// error, has come of it for [`STILL_WAITING_AFTER`] with its current settings: these words, `: `
+/// and where it is stuck (one of the `STAGE_` words). Fixed words only (`plain` says them for
+/// people), so Settings says why rather than "waiting" for good.
+pub const STILL_WAITING: &str = "nothing has come from the service yet";
+/// How long a binding may have nothing to show before it reads [`STILL_WAITING`].
+pub const STILL_WAITING_AFTER: Duration = Duration::from_secs(60);
+/// The connection is being dialled, or it is dialled and the handshake or sign-in hasn't finished.
+pub const STAGE_CONNECTING: &str = "still connecting";
+/// Connected, and nothing at all has come since.
+pub const STAGE_SILENT: &str = "connected, nothing received";
+/// The connection was never started (its setup failed).
+pub const STAGE_NOT_STARTED: &str = "its connection was not started";
+/// A binding that holds a connection, with none held for it.
+pub const STAGE_NO_CONNECTION: &str = "no connection is held for it";
+/// A polling binding not yet polled with its current settings.
+pub const STAGE_NOT_POLLED: &str = "not polled yet";
+/// A polling binding whose first poll is still running.
+pub const STAGE_POLLING: &str = "its first poll hasn't finished";
+/// A polling binding polled, with neither data nor an error from it.
+pub const STAGE_POLLED_EMPTY: &str = "polled, but nothing came back";
+/// The server's integrations loop (every 5 s) hasn't run for [`LOOP_STALLED_AFTER`].
+pub const STAGE_STALLED: &str = "the integrations loop has stopped";
+/// How long without a round of the integrations loop before a waiting binding blames it.
+const LOOP_STALLED_AFTER: Duration = Duration::from_secs(30);
+
+/// A component binding that hasn't shown anything yet, from when it was first seen with its
+/// current settings.
+struct Waiting {
+    fingerprint: u64,
+    since: Instant,
+    /// Whether it holds a connection (otherwise it polls).
+    connects: bool,
+    /// Data or an error has come since: it isn't waiting any more.
+    answered: bool,
+    /// The log has had its one line about it.
+    warned: bool,
+}
+
 /// How long to wait before polling again after a poll that failed to run at all.
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
@@ -333,6 +372,13 @@ pub struct Integrations {
     socket_timing: crate::integration_socket::Timing,
     /// Held connections, by [`socket_key`]: bindings with the same provider and settings share one.
     sockets: Mutex<HashMap<String, Held>>,
+    /// Polling and connected bindings, by id, until they first show something (see
+    /// [`STILL_WAITING`]).
+    waiting: Mutex<HashMap<String, Waiting>>,
+    /// How long a binding may wait before it reads [`STILL_WAITING`] (tests shorten it).
+    still_waiting: Duration,
+    /// When the integrations loop last held the connections ([`Self::hold_connections`]).
+    last_round: Mutex<Option<Instant>>,
     /// The household's time zone ([`crate::zone`]): what a component's empty `time_zone` setting
     /// means.
     zone: Mutex<String>,
@@ -380,6 +426,9 @@ impl Integrations {
             resolver: Arc::new(egress::SystemResolver),
             socket_timing: Default::default(),
             sockets: Mutex::default(),
+            waiting: Mutex::default(),
+            still_waiting: STILL_WAITING_AFTER,
+            last_round: Mutex::default(),
             zone: Mutex::new("UTC".into()),
             sample_done: Mutex::default(),
             missed: Mutex::default(),
@@ -401,6 +450,9 @@ impl Integrations {
             resolver: Arc::new(egress::SystemResolver),
             socket_timing: Default::default(),
             sockets: Mutex::default(),
+            waiting: Mutex::default(),
+            still_waiting: STILL_WAITING_AFTER,
+            last_round: Mutex::default(),
             zone: Mutex::new("UTC".into()),
             sample_done: Mutex::default(),
             missed: Mutex::default(),
@@ -496,6 +548,17 @@ impl Integrations {
         self
     }
 
+    /// How long a binding may have nothing to show before it reads [`STILL_WAITING`] (tests
+    /// shorten it).
+    pub fn with_still_waiting(mut self, after: Duration) -> Self {
+        self.still_waiting = after;
+        self
+    }
+
+    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<String, Waiting>> {
+        self.waiting.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     fn sockets(&self) -> std::sync::MutexGuard<'_, HashMap<String, Held>> {
         self.sockets.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -551,7 +614,14 @@ impl Integrations {
     }
 
     /// The cached data for a component binding, if it has been polled with its current settings.
+    /// A polling or connected binding with nothing at all to show for [`STILL_WAITING_AFTER`]
+    /// reads [`STILL_WAITING`] and where it is stuck, and the log says so once.
     pub fn read(&self, b: &Binding) -> Option<Read> {
+        let read = self.cached(b);
+        self.unless_still_waiting(b, read)
+    }
+
+    fn cached(&self, b: &Binding) -> Option<Read> {
         if let Some(h) = self.sockets().get(&socket_key(b)) {
             return Some(h.socket.read(b.capability, &b.id));
         }
@@ -620,6 +690,131 @@ impl Integrations {
         self.misses().remove(&Self::miss_key(b, id));
     }
 
+    /// `read`, or [`STILL_WAITING`] when it has had nothing to show for too long.
+    fn unless_still_waiting(&self, b: &Binding, read: Option<Read>) -> Option<Read> {
+        let answered = read
+            .as_ref()
+            .is_some_and(|r| r.data.is_some() || r.error.is_some());
+        let (connects, warn, waited) = {
+            let mut waiting = self.waiting();
+            let Some(w) = waiting
+                .get_mut(&b.id)
+                .filter(|w| w.fingerprint == fingerprint(b))
+            else {
+                return read;
+            };
+            if answered {
+                w.answered = true;
+            }
+            if w.answered || w.since.elapsed() < self.still_waiting {
+                return read;
+            }
+            let warn = !w.warned;
+            w.warned = true;
+            (w.connects, warn, w.since.elapsed())
+        };
+        let stage = self.stage(b, connects);
+        if warn {
+            // One line per binding and settings: the provider and the binding's own id, never an
+            // address or a secret.
+            tracing::warn!(
+                "integration {}: binding {} has had no answer and no error for {} s: {stage}",
+                b.provider,
+                b.id,
+                waited.as_secs()
+            );
+        }
+        let mut r = read.unwrap_or(Read {
+            data: None,
+            updated: None,
+            error: None,
+            cause: None,
+            note: None,
+        });
+        r.error = Some(format!("{STILL_WAITING}: {stage}"));
+        Some(r)
+    }
+
+    /// Where a binding that has shown nothing yet is stuck: one of the `STAGE_` words.
+    fn stage(&self, b: &Binding, connects: bool) -> &'static str {
+        let last_round = *self.last_round.lock().unwrap_or_else(|p| p.into_inner());
+        if last_round.is_some_and(|t| t.elapsed() >= LOOP_STALLED_AFTER) {
+            return STAGE_STALLED;
+        }
+        if connects {
+            return match self.sockets().get(&socket_key(b)) {
+                Some(h) => h.socket.stage(),
+                None => STAGE_NO_CONNECTION,
+            };
+        }
+        if self.polling().contains(&b.id) {
+            return STAGE_POLLING;
+        }
+        let polled = self
+            .live()
+            .get(&b.id)
+            .is_some_and(|l| l.fingerprint == fingerprint(b));
+        if polled {
+            STAGE_POLLED_EMPTY
+        } else {
+            STAGE_NOT_POLLED
+        }
+    }
+
+    /// Note the polling and connected component bindings, from when each was first seen with its
+    /// current settings, so one that shows nothing for too long says so ([`STILL_WAITING`]). A
+    /// binding that only takes pushes isn't noted: waiting for a push is its normal state.
+    fn note_waiting(&self, reg: &Registry, bindings: &[Binding]) {
+        let now = Instant::now();
+        *self.last_round.lock().unwrap_or_else(|p| p.into_inner()) = Some(now);
+        let mut waiting = self.waiting();
+        waiting.retain(|id, _| bindings.iter().any(|b| &b.id == id));
+        for b in bindings {
+            let Some(i) = reg.integration(&b.provider) else {
+                continue;
+            };
+            let e = &i.entry;
+            if e.source != IntegrationSource::Component
+                || (e.connection.is_none() && e.poll.is_none())
+            {
+                waiting.remove(&b.id);
+                continue;
+            }
+            let fp = fingerprint(b);
+            if waiting.get(&b.id).is_none_or(|w| w.fingerprint != fp) {
+                waiting.insert(
+                    b.id.clone(),
+                    Waiting {
+                        fingerprint: fp,
+                        since: now,
+                        connects: e.connection.is_some(),
+                        answered: false,
+                        warned: false,
+                    },
+                );
+            }
+        }
+    }
+
+    /// The bindings waiting past their time and not yet in the log: read, so the log has its line
+    /// even when nobody looks at Settings or a card.
+    fn log_still_waiting(&self, bindings: &[Binding]) {
+        let due: Vec<&Binding> = {
+            let waiting = self.waiting();
+            bindings
+                .iter()
+                .filter(|b| {
+                    waiting.get(&b.id).is_some_and(|w| {
+                        !w.answered && !w.warned && w.since.elapsed() >= self.still_waiting
+                    })
+                })
+                .collect()
+        };
+        for b in due {
+            self.read(b);
+        }
+    }
+
     /// The path of a picture a connection's component named for a binding, by the id the host
     /// gave it (served at `/media/<binding>/<id>`). `None` for any other id.
     pub fn picture_path(&self, b: &Binding, id: &str) -> Option<String> {
@@ -658,6 +853,7 @@ impl Integrations {
     /// few seconds.
     pub fn poll_due(self: &Arc<Self>, reg: &Arc<Registry>, bindings: &[Binding]) -> usize {
         self.hold_connections(reg, bindings);
+        self.log_still_waiting(bindings);
         // A deleted binding's cache goes with it.
         self.live()
             .retain(|id, _| bindings.iter().any(|b| &b.id == id));
@@ -998,7 +1194,7 @@ impl Integrations {
 
     /// Open the connections that bindings now need, and close the ones none needs any more.
     /// Bindings with the same provider and settings share one. The server calls this with
-    /// [`Self::poll_due`].
+    /// [`Self::poll_due`]; it also notes which bindings are still waiting for a first answer.
     pub fn hold_connections(&self, reg: &Registry, bindings: &[Binding]) {
         let mut wanted: HashMap<String, (&Binding, &IntegrationEntry)> = HashMap::new();
         for b in bindings {
@@ -1046,6 +1242,10 @@ impl Integrations {
             };
             sockets.insert(key, held);
         }
+        drop(sockets);
+        // After the connections are started: the wait counts the service's time, not the
+        // component's first compile.
+        self.note_waiting(reg, bindings);
     }
 
     /// Carry out an action through a component binding that holds a connection: the component

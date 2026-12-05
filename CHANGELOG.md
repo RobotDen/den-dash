@@ -16,6 +16,14 @@ checks all three.
 
 ### Fixed
 
+- A binding no longer says "Waiting for the first answer" for good. Found with Music Assistant 2.10 as a Home Assistant
+  add-on on 0.1.0-beta.7: with a token set, the binding waited over 20 minutes and the log said nothing about it. A
+  polling or connected binding that has shown neither data nor an error for a minute now says where it is stuck
+  (still connecting, connected but silent, not polled yet, or the integrations loop stopped), in plain words with a
+  next step, and the log gets one warning naming the integration, the binding and the stage. Music Assistant's next
+  step covers its port and the add-on's Network settings. Each connection's log lines now name the integration
+  (`integration socket <provider>: could not connect: …`, and `connected`), and sending the sign-in has the same
+  time limit as dialling and the handshake ([Music Assistant](docs/integrations/music-assistant.md)).
 - A picture Immich doesn't give when a screen asks (not found, an error, an empty answer) no longer leaves a broken
   image: the screen hides it and moves to the next picture straight away, the portal leaves it out for a while and
   doesn't ask for it again until then (5 minutes, doubling up to an hour), and the log says so once per picture.

@@ -49,7 +49,9 @@ this walkthrough against a fake Music Assistant with invented data.
 ## If it doesn't work
 
 Look under the binding on **Settings**. When it isn't working, it says what happened and what to do, in the same
-words as below; it never repeats the address. Den Dash's log has the details.
+words as below; it never repeats the address. Den Dash's log has the details: each connection attempt that fails
+is logged as `integration socket music-assistant/server: could not connect: …`, and a binding that has shown nothing
+for a minute gets one warning line with its id and the stage it is stuck at.
 
 - **The form says "write the whole address, starting with http:// (or https://)…"**: an address like
   `192.0.2.20:8095` needs `http://` in front.
@@ -67,6 +69,13 @@ words as below; it never repeats the address. Den Dash's log has the details.
   shown): something answers at the address but doesn't reply. Check the address is Music Assistant itself (its web
   interface, port 8095 by default) and that it runs normally; restarting it often helps. The binding keeps its
   connection, so an answer that comes later still counts.
+- **Den Dash can't finish connecting to Music Assistant: there has been no answer at all** (after a minute with
+  nothing shown): the connection was never completed. Check the address is Music Assistant itself, with its port (8095
+  by default), and that it opens in a browser on the same network as Den Dash. When Music Assistant runs as a Home
+  Assistant add-on, check that port 8095 is exposed under the add-on's **Network** settings: Home Assistant's own
+  address and port don't reach it.
+- **Den Dash hasn't been able to ask Music Assistant for anything yet** (after a minute with nothing shown): restart
+  Den Dash. If it lasts, the log has one warning line naming the binding and where it is stuck.
 - **Music Assistant needs a token.** The binding has none, or Music Assistant turned the one in it down: it's wrong, or
   it expired or was deleted. In Music Assistant, open **Settings**, then **Profile**, create a long-lived access
   token, and paste it into this binding's **Access token** (Edit). Den Dash doesn't try a refused token again until

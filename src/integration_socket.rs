@@ -81,6 +81,9 @@ pub trait Handler: Send + Sync + 'static {
 
 #[derive(Clone)]
 pub struct Spec {
+    /// Which integration this is, for the log (the provider, such as `music-assistant/server`):
+    /// never an address or a secret.
+    pub label: String,
     /// The `ws://` or `wss://` URL for the handshake (host, path); the stream itself comes from the
     /// [`Dial`].
     pub url: String,
@@ -94,6 +97,7 @@ pub struct Spec {
 impl std::fmt::Debug for Spec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Spec")
+            .field("label", &self.label)
             .field("url", &self.url)
             .field(
                 "first_message",
@@ -107,6 +111,7 @@ impl std::fmt::Debug for Spec {
 impl Spec {
     pub fn new(url: impl Into<String>) -> Self {
         Self {
+            label: String::new(),
             url: url.into(),
             first_message: None,
             max_message: 4 * 1024 * 1024,
@@ -285,9 +290,16 @@ async fn run(
             // The handler already said to stop; what it answers now changes nothing.
             call(&handler, Event::Closed(reason.clone())).await;
         }
-        tracing::info!("integration socket: {reason}");
+        let label = &spec.label;
+        if was_up {
+            tracing::info!("integration socket {label}: disconnected: {reason}");
+        } else {
+            tracing::info!("integration socket {label}: could not connect: {reason}");
+        }
         if stop {
-            tracing::info!("integration socket: stopped by the integration; not dialling again");
+            tracing::info!(
+                "integration socket {label}: stopped by the integration; not dialling again"
+            );
             return;
         }
         if started.elapsed() >= timing.stable_after {
@@ -302,9 +314,9 @@ async fn run(
 /// A failed WebSocket handshake as a fixed message: an HTTP answer that isn't an upgrade means
 /// something answers at the address, but not the service's live connection (a web page, another
 /// program, a proxy's login). What it said isn't repeated.
-fn handshake_refused(e: &tokio_tungstenite::tungstenite::Error) -> String {
+fn handshake_refused(label: &str, e: &tokio_tungstenite::tungstenite::Error) -> String {
     use tokio_tungstenite::tungstenite::Error;
-    tracing::debug!("integration socket: handshake failed: {e}");
+    tracing::debug!("integration socket {label}: handshake failed: {e}");
     match e {
         Error::Http(r) if matches!(r.status().as_u16(), 401 | 403) => {
             "it refused the connection without signing in".into()
@@ -336,18 +348,27 @@ async fn session(
     )
     .await
     .map_err(|_| "the handshake took too long".to_string())?
-    .map_err(|e| handshake_refused(&e))?;
+    .map_err(|e| handshake_refused(&spec.label, &e))?;
     let (mut sink, mut source) = ws.split();
 
     if let Some(first) = &spec.first_message {
-        sink.send(Message::text(first.clone())).await.map_err(|e| {
+        // Time-limited like the dial and the handshake: a server that takes the connection and
+        // then reads nothing can't hold the first attempt open for good.
+        tokio::time::timeout(
+            timing.connect_timeout,
+            sink.send(Message::text(first.clone())),
+        )
+        .await
+        .map_err(|_| "signing in took too long".to_string())?
+        .map_err(|e| {
             // Before the connection is up, what failed is kept to show (a fixed message);
             // what the library said goes only to the log.
-            tracing::debug!("integration socket: signing in failed: {e}");
+            tracing::debug!("integration socket {}: signing in failed: {e}", spec.label);
             "the connection closed while signing in".to_string()
         })?;
     }
     connected.store(true, Ordering::SeqCst);
+    tracing::info!("integration socket {}: connected", spec.label);
     let reply = call(handler, Event::Open).await;
     write(&mut sink, reply.send).await?;
     if reply.stop {
