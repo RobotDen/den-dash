@@ -516,6 +516,8 @@ fn discover(st: &AppState, actor: &Actor) -> Result<Value, StoreError> {
         "you": me.map(|p| json!({ "id": p.id, "name": p.name, "kind": p.kind, "token": token })),
         "acting_for": acting_for,
         "context": place(st, &reg, actor)?,
+        // The household's date and time: what "today" is here (docs/mcp.md, "Dates and times").
+        "time": crate::zone::agent_time(&crate::zone::household(&st.store)?, st.now()),
         "state": state,
         "tools": tools,
         "waiting_proposals": waiting,
@@ -548,7 +550,21 @@ fn call_tool(
             let binding = args.get("binding").and_then(Value::as_str);
             return Ok(Some(
                 match read_capability(st, &reg, actor, cap, binding)? {
-                    Ok(v) => tool_result(v, false),
+                    Ok(mut v) => {
+                        // Times to place: say what "now" and "today" are in the household.
+                        if matches!(cap, Capability::Calendar | Capability::Timers)
+                            && let Some(o) = v.as_object_mut()
+                        {
+                            o.insert(
+                                "time".into(),
+                                crate::zone::agent_time(
+                                    &crate::zone::household(&st.store)?,
+                                    st.now(),
+                                ),
+                            );
+                        }
+                        tool_result(v, false)
+                    }
                     Err(e) => tool_result(json!({ "error": e }), true),
                 },
             ));
