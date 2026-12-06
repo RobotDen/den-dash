@@ -7,6 +7,15 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Agents are told the household's date and time.** `discover`, and a `read` of the calendar or timers, carry `time`:
+  the household's time zone and the local date, time, weekday and offset in it. The assistant's first message says the
+  same in a sentence. Found in the field: an agent reading the calendar in the evening, west of UTC, took UTC's date as
+  today and placed tomorrow's event on today. docs/mcp.md now says how to read dates and times: a timed event's offset,
+  an all-day event's dates in the household's zone, and its end the day after
+  ([dates and times](docs/mcp.md#dates-and-times)).
+
 ## [0.1.0-beta.9] - 2026-12-06
 
 An assistant on a display (a chat card on the day board, or the lab's Workshop), chosen on New display or on a
