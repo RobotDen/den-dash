@@ -152,6 +152,18 @@ impl Limiter {
     }
 }
 
+impl Limiter {
+    /// How many more seconds `key` is locked out for, if it is.
+    pub fn locked_for(&self, key: &str) -> Option<u64> {
+        let now = Instant::now();
+        self.lock()
+            .get(key)
+            .and_then(|w| w.locked_until)
+            .filter(|t| *t > now)
+            .map(|t| (t - now).as_secs().max(1))
+    }
+}
+
 impl Attempt<'_> {
     /// The answer was right: the count starts over (the lock-out history stays).
     pub fn succeeded(mut self) {

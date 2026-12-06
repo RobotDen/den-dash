@@ -97,5 +97,7 @@ server {
 1. **Health.** `curl -sI https://dash.example.com/readyz` answers `200`, with `x-den-dash-version`.
 2. **Cookies and Host.** Sign in at `https://dash.example.com/admin`. The browser's cookie for the site is marked
    *Secure*. Then save something on **Settings**: **cross-site request refused** means the proxy changed `Host`.
+   Wrong admin codes pause the sign-in for everyone, since all requests come through the proxy
+   ([getting an admin code](install.md#getting-an-admin-code)).
 3. **Plain HTTP is closed.** From another machine on the network, `curl -m 5 http://192.0.2.10:8080/healthz` should
    fail, unless that machine is the proxy.
