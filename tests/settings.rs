@@ -807,3 +807,41 @@ async fn the_household_time_zone_is_chosen_in_settings_and_used_by_the_clock() {
     assert_eq!(r.status, StatusCode::SEE_OTHER);
     assert_eq!(st.store.time_zone().unwrap(), None);
 }
+
+#[tokio::test]
+async fn wrong_admin_codes_pause_the_sign_in_and_a_right_one_before_the_limit_still_works() {
+    let (app, st) = sample_app();
+    let try_code = |code: String| {
+        let app = app.clone();
+        async move { send(&app, post("/admin", None, &format!("code={code}"), None)).await }
+    };
+    let wrong = || "0000000000000000".to_string();
+
+    // Four wrong codes, then a right one: under the limit, it signs in, and the count starts over.
+    for _ in 0..4 {
+        assert_eq!(try_code(wrong()).await.status, StatusCode::FORBIDDEN);
+    }
+    let code = den_dash::settings::new_token();
+    st.store.add_admin_code(&code, 900).unwrap();
+    assert_eq!(try_code(code).await.status, StatusCode::SEE_OTHER);
+
+    // Five wrong codes in a row: the fifth pauses the sign-in (one count for every request, as
+    // behind a proxy they all come from one address).
+    for _ in 0..4 {
+        assert_eq!(try_code(wrong()).await.status, StatusCode::FORBIDDEN);
+    }
+    let r = try_code(wrong()).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(r.body.contains("Too many wrong codes"), "{}", r.body);
+
+    // While it lasts, a right code isn't even checked, and so isn't used up: it still works later.
+    let code = den_dash::settings::new_token();
+    st.store.add_admin_code(&code, 900).unwrap();
+    let r = try_code(code.clone()).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(!r.body.contains(&code), "the code is never repeated");
+    assert!(
+        st.store.use_admin_code(&code).unwrap(),
+        "not used up by the paused try"
+    );
+}

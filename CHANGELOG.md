@@ -23,6 +23,13 @@ checks all three.
   run, where a Music Assistant binding went from waiting to working with nothing logged either way
   ([integrations](docs/integrations/README.md)).
 
+### Security
+
+- Wrong admin codes pause the sign-in. Five wrong codes in 10 minutes pause `/admin` for a minute, then twice as long
+  each time, up to 15 minutes; it always ends, and a restart ends it at once. One count for all requests, since behind
+  a reverse proxy they all come from the proxy. The log has one warning when a pause starts, never the code
+  (docs/install.md).
+
 ## [0.1.0-beta.8] - 2026-12-05
 
 The fixes from the first 0.1.0-beta.7 field run: a screen that recovers by itself after the server restarts or is

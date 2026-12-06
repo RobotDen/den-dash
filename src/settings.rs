@@ -24,6 +24,61 @@ use std::sync::Arc;
 
 /// How long a one-time admin code lasts.
 pub const CODE_TTL_SECS: i64 = 15 * 60;
+
+/// Codes typed on /admin. Anyone who can reach the page can try one, and behind a reverse proxy
+/// every request comes from the proxy, so there is one count for all of them, not one per address:
+/// 5 wrong codes in 10 minutes stop the sign-in for a minute, doubling with each lock-out after,
+/// up to 15 minutes (a code's own lifetime). It always ends: a right code works again after it, and
+/// restarting Den Dash (which keeps this in memory) clears it at once. A code is 64 random bits, so
+/// this is not what keeps it from being guessed; it keeps a flood of tries off the page and out of
+/// the log.
+pub const ADMIN_POLICY: crate::display_web::Policy = crate::display_web::Policy {
+    max_failures: 5,
+    window: std::time::Duration::from_secs(10 * 60),
+    first_lockout: std::time::Duration::from_secs(60),
+    max_lockout: std::time::Duration::from_secs(15 * 60),
+};
+
+/// The one limiter key every /admin sign-in counts under.
+const ADMIN_KEY: &str = "admin";
+
+/// What a code typed on /admin came to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AdminTry {
+    SignedIn,
+    Wrong,
+    /// Not checked, or the try that started a lock-out: wait this many seconds.
+    Locked(u64),
+}
+
+/// Try a code under `policy`: `check` runs only when the sign-in isn't locked out, one try at a
+/// time, counted as wrong before it runs. The try that starts a lock-out writes the one warning
+/// about it; nothing in it names the code.
+pub(crate) fn admin_try(
+    limits: &crate::display_web::Limiter,
+    policy: crate::display_web::Policy,
+    check: impl FnOnce() -> Result<bool, StoreError>,
+) -> Result<AdminTry, StoreError> {
+    let attempt = match limits.begin(ADMIN_KEY, policy) {
+        Ok(a) => a,
+        Err(busy) => return Ok(AdminTry::Locked(busy.retry_after())),
+    };
+    if check()? {
+        attempt.succeeded();
+        return Ok(AdminTry::SignedIn);
+    }
+    drop(attempt);
+    Ok(match limits.locked_for(ADMIN_KEY) {
+        Some(secs) => {
+            tracing::warn!(
+                "admin sign-in locked for {secs} s after {} wrong codes in a row",
+                policy.max_failures
+            );
+            AdminTry::Locked(secs)
+        }
+        None => AdminTry::Wrong,
+    })
+}
 /// How long an admin session lasts.
 pub const SESSION_TTL_SECS: i64 = 12 * 60 * 60;
 const COOKIE: &str = "dd_admin";
@@ -174,16 +229,38 @@ async fn admin_enter(
         .chars()
         .filter(|c| c.is_ascii_hexdigit())
         .collect();
-    if code.is_empty() || !st.store.use_admin_code(&code.to_ascii_lowercase())? {
-        tracing::warn!("admin sign-in refused: wrong or expired code");
-        return Ok((
-            StatusCode::FORBIDDEN,
-            Html(admin_form(
-                st.registry()?.as_ref(),
-                Some("That code is wrong, used or expired."),
-            )),
-        )
-            .into_response());
+    let tried = admin_try(&st.limits, ADMIN_POLICY, || {
+        Ok(!code.is_empty() && st.store.use_admin_code(&code.to_ascii_lowercase())?)
+    })?;
+    match tried {
+        AdminTry::SignedIn => {}
+        AdminTry::Wrong => {
+            tracing::info!("admin sign-in refused: wrong, used or expired code");
+            return Ok((
+                StatusCode::FORBIDDEN,
+                Html(admin_form(
+                    st.registry()?.as_ref(),
+                    Some("That code is wrong, used or expired."),
+                )),
+            )
+                .into_response());
+        }
+        AdminTry::Locked(secs) => {
+            let wait = if secs >= 60 {
+                format!("{} minutes", secs.div_ceil(60))
+            } else {
+                "a moment".to_string()
+            };
+            let msg = format!(
+                "Too many wrong codes. The sign-in is paused: try again in {wait}. Restarting Den Dash clears it."
+            );
+            return Ok((
+                StatusCode::TOO_MANY_REQUESTS,
+                [(header::RETRY_AFTER, secs.to_string())],
+                Html(admin_form(st.registry()?.as_ref(), Some(&msg))),
+            )
+                .into_response());
+        }
     }
     let token = new_token();
     st.store.add_admin_session(&token, SESSION_TTL_SECS)?;
@@ -931,4 +1008,52 @@ pub fn bind_samples_for(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod admin_limit_tests {
+    use super::*;
+    use crate::display_web::{Limiter, Policy};
+    use std::time::Duration;
+
+    const QUICK: Policy = Policy {
+        max_failures: 3,
+        window: Duration::from_secs(60),
+        first_lockout: Duration::from_secs(1),
+        max_lockout: Duration::from_secs(1),
+    };
+
+    #[test]
+    fn a_lockout_ends_and_a_right_code_works_again() {
+        let l = Limiter::default();
+        assert_eq!(admin_try(&l, QUICK, || Ok(false)).unwrap(), AdminTry::Wrong);
+        assert_eq!(admin_try(&l, QUICK, || Ok(false)).unwrap(), AdminTry::Wrong);
+        // The third wrong code starts the lock-out.
+        assert!(matches!(
+            admin_try(&l, QUICK, || Ok(false)).unwrap(),
+            AdminTry::Locked(_)
+        ));
+        // While it lasts, even a right code isn't checked.
+        let mut checked = false;
+        let r = admin_try(&l, QUICK, || {
+            checked = true;
+            Ok(true)
+        })
+        .unwrap();
+        assert!(matches!(r, AdminTry::Locked(_)) && !checked);
+        // It ends: a right code signs in, and the count starts over.
+        std::thread::sleep(Duration::from_millis(1100));
+        assert_eq!(
+            admin_try(&l, QUICK, || Ok(true)).unwrap(),
+            AdminTry::SignedIn
+        );
+        assert_eq!(admin_try(&l, QUICK, || Ok(false)).unwrap(), AdminTry::Wrong);
+    }
+
+    #[test]
+    fn the_admin_policy_is_bounded() {
+        assert_eq!(ADMIN_POLICY.max_failures, 5);
+        assert!(ADMIN_POLICY.max_lockout <= Duration::from_secs(CODE_TTL_SECS as u64));
+        assert!(ADMIN_POLICY.first_lockout <= ADMIN_POLICY.max_lockout);
+    }
 }
