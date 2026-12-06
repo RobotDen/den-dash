@@ -23,8 +23,10 @@ sample pictures only for photos bindings), which has no entry of its own.
 restarts the service), or move to the `0.1.0-beta.9` image or chart. The database schema is unchanged (version 8).
 Screens on 0.1.0-beta.8 reload by themselves after the upgrade.
 
-- **Wrong admin codes now pause `/admin`**: five in 10 minutes pause it for a minute, then longer, up to 15 minutes.
-  Behind a reverse proxy, every request counts as one source. A restart ends a pause at once.
+- **Wrong admin codes now pause `/admin`**: five in 10 minutes pause it for a minute, then twice as long each time, up
+  to 15 minutes. A right code, or 15 quiet minutes, starts the next pause at a minute again. While paused, even the right
+  code waits (it isn't used up). Behind a reverse proxy every request counts as one source, so wrong codes from anyone
+  can pause the admin too. A restart ends a pause at once ([install](docs/install.md)).
 
 ### Added
 
