@@ -1448,10 +1448,35 @@ async fn assistant_submit(
             }
         }
     }
-    for ((scene, cards), (_, was)) in scenes.iter().zip(&before) {
-        let same = serde_json::to_value(cards).ok() == serde_json::to_value(was).ok();
-        if !same {
-            st.store.set_scene_cards(&id, scene, cards, "admin")?;
+    let changed: Vec<&SceneCards> = scenes
+        .iter()
+        .zip(&before)
+        .filter(|((_, cards), (_, was))| {
+            serde_json::to_value(cards).ok() != serde_json::to_value(was).ok()
+        })
+        .map(|(now, _)| now)
+        .collect();
+    // Every changed scene is checked before any is written, so a card that doesn't fit (one a
+    // chat card gives back from a crafted `replaces`) is a plain 400 and changes nothing.
+    for (scene, cards) in &changed {
+        let grid = d
+            .scenes
+            .iter()
+            .find(|s| s.id == *scene)
+            .map(|s| &s.layout.grid);
+        if let Some(grid) = grid
+            && let Err(e) = crate::fixture::check_cards(grid, cards)
+        {
+            return bad(&format!("These cards don't fit the display's layout: {e}."));
+        }
+    }
+    for (scene, cards) in changed {
+        match st.store.set_scene_cards(&id, scene, cards, "admin") {
+            Ok(_) => {}
+            Err(StoreError::Invalid(e)) => {
+                return bad(&format!("These cards don't fit the display's layout: {e}."));
+            }
+            Err(e) => return Err(e.into()),
         }
     }
     Ok(Redirect::to("/settings/displays").into_response())

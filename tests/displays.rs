@@ -2085,6 +2085,40 @@ async fn scene_cards_are_checked_before_they_are_stored() {
 }
 
 #[tokio::test]
+async fn a_chat_card_giving_back_a_card_that_does_not_fit_is_a_400() {
+    let (st, app) = household();
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Kitchen+wall&place=kitchen&template=day-board%2Fday-board&assistant=default",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // A crafted chat card: what it would give back lies outside the grid.
+    let mut cards = scene_cards_of(&st, "kitchen-wall", "board");
+    let chat = cards.iter_mut().find(|c| c.kind == "chat").unwrap();
+    chat.settings["replaces"]["x"] = serde_json::json!(100);
+    st.store
+        .set_scene_cards("kitchen-wall", "board", &cards, "admin")
+        .unwrap();
+
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/assistant",
+        "assistant=none",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert!(r.body.contains("fit the display"), "{}", r.body);
+    assert!(r.body.contains("outside the grid"), "{}", r.body);
+    // Nothing was written: the chat card is still there.
+    assert_eq!(
+        serde_json::to_value(scene_cards_of(&st, "kitchen-wall", "board")).unwrap(),
+        serde_json::to_value(&cards).unwrap()
+    );
+}
+
+#[tokio::test]
 async fn a_locked_day_board_refuses_to_ask_the_assistant() {
     // Safe mode is unchanged: until it's unlocked with its PIN, nobody asks from the board.
     let (st, app) = household();
