@@ -194,6 +194,7 @@ async fn ask(
     let context = Context {
         display: d.name.clone(),
         place,
+        time: crate::zone::agent_time_sentence(&crate::zone::household(&st.store)?, st.now()),
         audience: d
             .audience
             .see
@@ -248,6 +249,8 @@ struct Context {
     display: String,
     place: String,
     audience: Vec<String>,
+    /// The household's date, time and zone, in a sentence (zone::agent_time_sentence).
+    time: String,
 }
 
 /// One turn, carried out after the response has started.
@@ -454,6 +457,8 @@ fn request_body(b: &Binding, c: &Context, history: &[Turn], message: &str, displ
             c.audience.join(", ")
         },
     );
+    system.push(' ');
+    system.push_str(&c.time);
     if let Some(p) = setting(b, "persona") {
         system.push_str("\n\n");
         system.push_str(&p);
@@ -535,6 +540,7 @@ mod tests {
             display: "Kitchen panel".into(),
             place: "Kitchen".into(),
             audience: vec!["adult".into(), "child".into()],
+            time: "It is now Saturday 5 December 2026, 19:30.".into(),
         };
         let h = [Turn {
             role: "user".into(),
@@ -547,6 +553,7 @@ mod tests {
             sys.contains("You are Pat")
                 && sys.contains("Kitchen panel")
                 && sys.contains("adult, child")
+                && sys.contains("It is now Saturday 5 December 2026, 19:30.")
         );
         assert!(sys.ends_with("Be brief."));
         assert_eq!(v["messages"][1]["content"], "hi");

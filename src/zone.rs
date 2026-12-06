@@ -120,6 +120,34 @@ pub fn household(store: &Store) -> Result<Zone, StoreError> {
     })
 }
 
+/// What an agent is told about the time (docs/mcp.md, "Dates and times"): the household's zone,
+/// and the local date and time in it. A calendar's times carry their own offset, often UTC, so an
+/// agent that took "today" from them, or from its own clock, could be a day out in the evening.
+pub fn agent_time(zone: &Zone, now: jiff::Timestamp) -> serde_json::Value {
+    let z = now.to_zoned(zone.tz.clone());
+    serde_json::json!({
+        "zone": zone.name,
+        "now": z.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+        "date": z.date().to_string(),
+        "weekday": z.strftime("%A").to_string(),
+        "utc_offset": z.strftime("%:z").to_string(),
+    })
+}
+
+/// The same for an assistant's first message, in a sentence.
+pub fn agent_time_sentence(zone: &Zone, now: jiff::Timestamp) -> String {
+    let z = now.to_zoned(zone.tz.clone());
+    format!(
+        "It is now {}, {} in the household's time zone ({}, UTC{}); use this date for \"today\", \
+         not one worked out from a time in UTC. Times from Den Dash carry their own offset; an all-day \
+         event is a date, and its end date is the day after its last day.",
+        z.strftime("%A %-d %B %Y"),
+        z.strftime("%H:%M"),
+        zone.name,
+        z.strftime("%:z"),
+    )
+}
+
 /// Every zone name the database knows, sorted: for the settings form's suggestions.
 pub fn names() -> Vec<String> {
     let mut v: Vec<String> = jiff::tz::db()
@@ -134,6 +162,31 @@ pub fn names() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_is_told_the_household_s_date_not_utc_s() {
+        let zone = Zone {
+            name: "America/Denver".into(),
+            tz: lookup("America/Denver").unwrap(),
+            source: Source::Setting,
+        };
+        // 19:30 on the 5th in Denver is already the 6th in UTC.
+        let now: jiff::Timestamp = "2026-12-06T02:30:00Z".parse().unwrap();
+        let t = agent_time(&zone, now);
+        assert_eq!(t["zone"], "America/Denver");
+        assert_eq!(t["date"], "2026-12-05");
+        assert_eq!(t["weekday"], "Saturday");
+        assert_eq!(t["now"], "2026-12-05T19:30:00-07:00");
+        assert_eq!(t["utc_offset"], "-07:00");
+        let s = agent_time_sentence(&zone, now);
+        assert!(
+            s.starts_with("It is now Saturday 5 December 2026, 19:30 in the household's time zone (America/Denver, UTC-07:00)"),
+            "{s}"
+        );
+        let utc = agent_time(&Zone::utc(), now);
+        assert_eq!(utc["date"], "2026-12-06");
+        assert_eq!(utc["now"], "2026-12-06T02:30:00+00:00");
+    }
 
     #[test]
     fn only_real_zone_names_are_taken() {
