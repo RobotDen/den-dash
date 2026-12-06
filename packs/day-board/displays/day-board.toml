@@ -10,6 +10,9 @@ home_scene = "board"
 safe_mode = true
 profile = { width = 1920, height = 860, orientation = "landscape", input = "touch" }
 audience = { see = ["adult", "child", "guest"], act = ["adult", "child"] }
+# With the Assistant chosen on New display (or on the display's row), a chat card takes the board's
+# photo card's place; the idle picture show still shows the photos.
+assistant = { scene = "board", card = "photo" }
 
 [[scenes]]
 id = "board"

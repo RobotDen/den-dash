@@ -226,6 +226,8 @@ name = "Day board"
 grid = { columns = 12, rows = 6 }
 cards = [{ id = "clock", kind = "clock", x = 0, y = 0, w = 4, h = 3 }]
 # dim = true                    # optional: a dark, dim palette whatever the theme (a night scene)
+# assistant = { scene = "board", card = "clock" }   # optional, at the top level: the card a chat card
+#                               # takes the place of when the Assistant is chosen (displays.md)
 
 [[rules]]                       # optional scene rules (see displays.md)
 when = "idle_seconds >= 300"

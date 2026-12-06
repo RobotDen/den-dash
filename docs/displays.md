@@ -39,10 +39,21 @@ fill its space and crop takes `fit = "cover"` in its settings. **New display** o
 album to start with, or one, for the display's photo cards and its picture show. The sample household has three
 invented pictures (a landscape, a portrait and a panorama), so its picture show has something to show.
 
-**Which assistant.** A template's chat cards talk to the default assistant unless **New display** says otherwise:
-its **Assistant** choice lists the household's assistant bindings (a Hermes profile for the house, another for the
-workshop, say) and gives the chosen one to every chat card of the new display. It's offered when there is an assistant
-binding and a template with a chat card (the lab pack's **Workshop**).
+**An assistant on a display.** **New display**, and each display's row on **Settings → Displays**, has an
+**Assistant** choice: no chat card, the default assistant, or one of the household's assistant bindings by name (a
+Hermes profile for the house, another for the workshop, say).
+- **The day board** gets a chat card in its photo's place on the board (3 by 4 cells); the picture show still shows
+  the photos, and nothing else on the board moves. Choosing no chat card again puts the photo card back as it was.
+- **The lab's Workshop** has a chat card of its own: the choice says which assistant it talks to.
+- **The command center** keeps no place for one and stays read-only; so does the **picture frame**, which acts for
+  nobody.
+
+A template says where a chat card goes with `assistant = { scene = "…", card = "…" }`: the card it takes the place of
+([packs](packs.md#display-templates)). Asking is an action (`assistant.ask`): a display in safe mode asks nothing until
+it's unlocked with its PIN, and then asks with what its `audience.act` roles may do together. On the day board, that's
+adults and children: the adult role may do everything by default, so whoever stands at an unlocked day board, a child
+too, may ask. A display for children alone may not (`assistant.ask` isn't a child's by default). **Settings** says,
+under each assistant, which displays show a chat card for it, or that none does yet.
 
 **Countdowns.** The day board's countdown card says "14 days until the winter holidays" for each event in one
 calendar: make a calendar for them in your calendar app ("Countdowns", say), put birthdays, trips and holidays there,

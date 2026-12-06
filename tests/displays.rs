@@ -1654,7 +1654,7 @@ async fn new_display_offers_the_assistant_for_its_chat_cards() {
     .await;
     assert!(
         page.body.contains(
-            "<select name=\"assistant\"><option value=\"\">The default (Sample assistant)</option>"
+            "<select name=\"assistant\"><option value=\"none\" selected>No chat card (as the template has it)</option><option value=\"default\">The default assistant (Sample assistant)</option>"
         ),
         "{}",
         page.body
@@ -1715,4 +1715,285 @@ async fn new_display_offers_the_assistant_for_its_chat_cards() {
     )
     .await;
     assert!(!page.body.contains("name=\"assistant\""), "{}", page.body);
+}
+
+/// The cards of a display's scene.
+fn scene_cards_of(st: &AppState, display: &str, scene: &str) -> Vec<den_dash::fixture::Card> {
+    st.store
+        .display(display)
+        .unwrap()
+        .unwrap()
+        .scenes
+        .into_iter()
+        .find(|s| s.id == scene)
+        .unwrap()
+        .layout
+        .cards
+}
+
+#[tokio::test]
+async fn the_assistant_choice_places_a_chat_card_where_the_template_keeps_one() {
+    let (st, app) = household();
+    let assistant = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "assistant")
+        .unwrap();
+    let make = |name: &str, template: &str, choice: &str| {
+        format!("name={name}&place=kitchen&template={template}&assistant={choice}")
+    };
+    // The default assistant: on the day board, a chat card in the board's photo place.
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        &make("Kitchen+wall", "day-board%2Fday-board", "default"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let board = scene_cards_of(&st, "kitchen-wall", "board");
+    let chat = board
+        .iter()
+        .find(|c| c.kind == "chat")
+        .expect("a chat card");
+    assert_eq!((chat.x, chat.y, chat.w, chat.h), (9, 2, 3, 4));
+    assert!(
+        chat.settings.get("binding").is_none(),
+        "follows the default"
+    );
+    assert_eq!(chat.settings["replaces"]["kind"], "photo");
+    assert!(!board.iter().any(|c| c.kind == "photo"));
+    // The picture show still shows the photos; nothing else on the board moved.
+    assert!(
+        scene_cards_of(&st, "kitchen-wall", "pictures")
+            .iter()
+            .any(|c| c.kind == "photo")
+    );
+    for (id, x, y) in [("clock", 0, 0), ("agenda", 3, 0), ("timers", 9, 0)] {
+        let c = board.iter().find(|c| c.id == id).unwrap();
+        assert_eq!((c.x, c.y), (x, y), "{id}");
+    }
+
+    // A named one: its binding.
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        &make("Hall", "day-board%2Fday-board", &assistant.id),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let chat = scene_cards_of(&st, "hall", "board")
+        .into_iter()
+        .find(|c| c.kind == "chat")
+        .unwrap();
+    assert_eq!(chat.settings["binding"], assistant.id.as_str());
+
+    // None: the template as it is.
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        &make("Den", "day-board%2Fday-board", "none"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let den = scene_cards_of(&st, "den", "board");
+    assert!(den.iter().any(|c| c.kind == "photo") && !den.iter().any(|c| c.kind == "chat"));
+
+    // The command center keeps no place for one and stays read-only; the picture frame neither.
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        &make("Rack", "lab%2Fcommand-center", "default"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let rack = st.store.display("rack").unwrap().unwrap();
+    assert!(rack.audience.act.is_empty());
+    assert!(
+        !rack
+            .scenes
+            .iter()
+            .flat_map(|s| s.layout.cards.iter())
+            .any(|c| c.kind == "chat")
+    );
+}
+
+#[tokio::test]
+async fn a_displays_row_places_changes_and_drops_its_chat_card() {
+    let (st, app) = household();
+    let assistant = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "assistant")
+        .unwrap();
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Kitchen+wall&place=kitchen&template=day-board%2Fday-board&photo_album=garden",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let photo = scene_cards_of(&st, "kitchen-wall", "board")
+        .into_iter()
+        .find(|c| c.id == "photo")
+        .unwrap();
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Rack&place=kitchen&template=lab%2Fcommand-center",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // The row offers it where there's a place (the day board), not on the command center.
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body
+            .contains("action=\"/settings/displays/kitchen-wall/assistant\"")
+    );
+    assert!(
+        !page
+            .body
+            .contains("action=\"/settings/displays/rack/assistant\"")
+    );
+    // Settings says plainly that no display shows the assistant yet.
+    let settings = get(&app, "/settings", Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(
+        settings
+            .body
+            .contains("No display shows a chat card for it yet"),
+        "{}",
+        settings.body
+    );
+
+    // Placed, without re-creating the display.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/assistant",
+        "assistant=default",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let chat = scene_cards_of(&st, "kitchen-wall", "board")
+        .into_iter()
+        .find(|c| c.kind == "chat")
+        .unwrap();
+    assert!(chat.settings.get("binding").is_none());
+    let settings = get(&app, "/settings", Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(
+        settings
+            .body
+            .contains("Shown on Kitchen wall (a chat card)"),
+        "{}",
+        settings.body
+    );
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body.contains("<option value=\"default\" selected>"),
+        "{}",
+        page.body
+    );
+
+    // Changed to a named one.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/assistant",
+        &format!("assistant={}", assistant.id),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let chat = scene_cards_of(&st, "kitchen-wall", "board")
+        .into_iter()
+        .find(|c| c.kind == "chat")
+        .unwrap();
+    assert_eq!(chat.settings["binding"], assistant.id.as_str());
+
+    // Dropped: the photo card is back exactly as it was, its album too.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/assistant",
+        "assistant=none",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let back = scene_cards_of(&st, "kitchen-wall", "board")
+        .into_iter()
+        .find(|c| c.id == "photo")
+        .expect("the photo card is back");
+    assert_eq!(
+        serde_json::to_value(&back).unwrap(),
+        serde_json::to_value(&photo).unwrap()
+    );
+    assert_eq!(back.settings["album"], "garden");
+
+    // No place on the command center; no such assistant anywhere.
+    let r = admin_form(
+        &app,
+        "/settings/displays/rack/assistant",
+        "assistant=default",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(
+        r.body
+            .contains("This display has no place for a chat card."),
+        "{}",
+        r.body
+    );
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/assistant",
+        "assistant=sample-weather",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("There is no such assistant."), "{}", r.body);
+}
+
+#[tokio::test]
+async fn a_locked_day_board_refuses_to_ask_the_assistant() {
+    // Safe mode is unchanged: until it's unlocked with its PIN, nobody asks from the board.
+    let (st, app) = household();
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Kitchen+wall&place=kitchen&template=day-board%2Fday-board&assistant=default",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let device = pair(&app, "kitchen-wall").await;
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-wall/assistant",
+        &device,
+        serde_json::json!({ "message": "hello" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(r.body.contains("safe mode"), "{}", r.body);
+
+    // Once unlocked, asking is granted to the board as its act roles' grants together (adults and
+    // children): the adult role's "*" includes assistant.ask, so whoever stands at an unlocked board,
+    // a child too, may ask. A child's own grants don't include it, so a children-only display can't.
+    let board = den_dash::intent::Actor::Display("kitchen-wall".into());
+    assert!(den_dash::intent::allowed(&st.store, &board, "assistant.ask").unwrap());
+    let child_grants = den_dash::intent::default_grants("child");
+    assert!(
+        !child_grants
+            .iter()
+            .any(|g| *g == "assistant.ask" || *g == "assistant.*" || *g == "*")
+    );
 }
