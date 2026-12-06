@@ -53,7 +53,7 @@ names, people's names, album names or calendar titles.
 | 2026-12-05 | 0.1.0-beta.7 | iCal (provider not recorded) | the same | calendar | *Working* |
 | 2026-12-05 | 0.1.0-beta.7 | Immich 3.4.2 | the same | photo card: a real photo | Fixed in the field (#89, #99): no memories error after the restart, where 0.1.0-beta.5 logged HTTP 400 within a second and every 15 minutes. But the screen kept showing the old error on its picture show until its browser was restarted (it hadn't recovered after about 80 seconds); a fix is in progress. |
 | 2026-12-05 | 0.1.0-beta.7 | Music Assistant 2.10.15 | the same | not yet: no token entered | **Settings** says it needs a token, as designed (#91). Playback data is unverified until a token is entered. |
-| | | Music Assistant | | | to confirm #91 with an access token |
+| 2026-12-05 | 0.1.0-beta.7 | Music Assistant 2.10.15 | the same | not recorded | *Working* once its access token was entered on the binding (#91 confirmed). All ten of the install's bindings said *Working*. |
 
 "Bound on" is the screen: for example "a Pi 5 kiosk on the day board at 1920x860". A card that stayed empty, or showed
 an error, is a result too: say which, and what **Settings** said under the binding.
