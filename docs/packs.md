@@ -1,8 +1,11 @@
 # Packs
 
-A pack is the lightest kind of Den Dash plugin: a directory of data files with a manifest. Nothing in a pack runs.
+A pack is the lightest kind of Den Dash plugin: a directory of data files with a manifest. Nothing in a pack you install runs.
 Den Dash reads the files and checks each one before using it. A pack can carry a theme, card templates, or both.
-Logic that a pack can't express belongs in a component (sandboxed WebAssembly) or a connector, which come later.
+Logic that a pack can't express belongs in a component (sandboxed WebAssembly) or a connector (a program outside Den
+Dash that pushes data in). The built-in packs already use both: six integrations are components, and the `push`
+pack's webhook is a connector ([integrations](capabilities.md#an-integration)). A pack you install can't bring its
+own component or connector yet; only its `static` integrations are accepted.
 
 The two packs inside the binary, [`packs/basic-cards`](../packs/basic-cards) and
 [`packs/sample-theme`](../packs/sample-theme), use exactly this format and go through the same checks. They are the
@@ -33,7 +36,7 @@ template = "cards/greeting.toml"
 id = "household"
 name = "Sample household"
 provides = ["weather", "calendar"]
-source = "static"            # data from a file in the pack; "component" and "connector" come later
+source = "static"            # data from a file in the pack ("component" and "connector": built-in packs only, for now)
 data = "data/household.toml"
 
 [[ledger.units]]             # optional: ledger units and rules (see docs/ledger.md)
