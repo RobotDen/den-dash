@@ -1626,3 +1626,93 @@ async fn the_sample_household_has_pictures_and_a_display_can_show_one_album() {
         "{shown:?}"
     );
 }
+
+/// The chat cards of a display's scenes, as (scene, card settings).
+fn chat_cards(d: &den_dash::store::DisplayView) -> Vec<(String, serde_json::Value)> {
+    d.scenes
+        .iter()
+        .flat_map(|s| {
+            s.layout
+                .cards
+                .iter()
+                .filter(|c| c.kind == "chat")
+                .map(move |c| (s.id.clone(), c.settings.clone()))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn new_display_offers_the_assistant_for_its_chat_cards() {
+    let (st, app) = household();
+    // The sample binds an assistant, and the workshop template has a chat card: the choice is offered,
+    // the default assistant first.
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body.contains(
+            "<select name=\"assistant\"><option value=\"\">The default (Sample assistant)</option>"
+        ),
+        "{}",
+        page.body
+    );
+    let assistant = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "assistant")
+        .unwrap();
+
+    // Chosen: the workshop's chat card talks to that binding.
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        &format!(
+            "name=Workshop&place=kitchen&template=lab%2Fworkshop&assistant={}",
+            assistant.id
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let chats = chat_cards(&st.store.display("workshop").unwrap().unwrap());
+    assert_eq!(chats.len(), 1, "{chats:?}");
+    assert_eq!(chats[0].1["binding"], assistant.id.as_str());
+
+    // Not chosen: the chat card follows whichever assistant is the default.
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Shed&place=kitchen&template=lab%2Fworkshop",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let chats = chat_cards(&st.store.display("shed").unwrap().unwrap());
+    assert!(chats[0].1.get("binding").is_none(), "{chats:?}");
+
+    // Only an assistant binding of this install.
+    for bad in ["no-such-binding", "sample-weather"] {
+        let r = admin_form(
+            &app,
+            "/settings/displays/new",
+            &format!("name=Loft&place=kitchen&template=lab%2Fworkshop&assistant={bad}"),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+        assert!(r.body.contains("There is no such assistant."), "{}", r.body);
+    }
+    assert!(st.store.display("loft").unwrap().is_none());
+
+    // No assistant bound: no choice.
+    let (_st, bare) = unbound_household();
+    let page = get(
+        &bare,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(!page.body.contains("name=\"assistant\""), "{}", page.body);
+}

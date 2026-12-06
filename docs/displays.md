@@ -39,6 +39,11 @@ fill its space and crop takes `fit = "cover"` in its settings. **New display** o
 album to start with, or one, for the display's photo cards and its picture show. The sample household has three
 invented pictures (a landscape, a portrait and a panorama), so its picture show has something to show.
 
+**Which assistant.** A template's chat cards talk to the default assistant unless **New display** says otherwise:
+its **Assistant** choice lists the household's assistant bindings (a Hermes profile for the house, another for the
+workshop, say) and gives the chosen one to every chat card of the new display. It's offered when there is an assistant
+binding and a template with a chat card (the lab pack's **Workshop**).
+
 **Countdowns.** The day board's countdown card says "14 days until the winter holidays" for each event in one
 calendar: make a calendar for them in your calendar app ("Countdowns", say), put birthdays, trips and holidays there,
 and choose it as **Countdown calendar** on **New display** (one whose name says "countdown" is chosen to start with).

@@ -302,6 +302,25 @@ jobs:
           name: command-center-1920x1080
           path: ${{ runner.temp }}/lab-shots/*.png
           if-no-files-found: error
+      # The lab's Workshop at 1920x1080: the assistant beside the clock, the alerts and the job queue.
+      - name: The lab's workshop at 1920x1080
+        run: bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/workshop-shots"
+        env:
+          CHROME: google-chrome
+          SHOT_FIXTURE: sample-lab
+          SHOT_TEMPLATE: workshop
+          SHOT_NAME: Workshop wall
+          SHOT_PLACE: server-shelf
+          SHOT_DISPLAY: workshop-wall
+          SHOT_SCENES: workshop
+          SHOT_WIDTH: "1920"
+          SHOT_HEIGHT: "1080"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: workshop-1920x1080
+          path: ${{ runner.temp }}/workshop-shots/*.png
+          if-no-files-found: error
 
   cargo-deny:
     name: cargo deny

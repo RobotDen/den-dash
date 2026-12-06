@@ -1,0 +1,20 @@
+# A workshop's wall screen (1920x1080): an assistant to ask (the workshop's own Hermes profile, say,
+# chosen as the Assistant on New display), beside the clock, what's wrong right now and the job queue.
+# Unlike the command center, an adult may act from it, after unlocking it with its PIN (safe mode):
+# asking the assistant is an action (assistant.ask), and roles' grants are what a display may do.
+purpose = "Ask the assistant, beside the clock, the alerts and the job queue."
+home_scene = "workshop"
+safe_mode = true
+profile = { width = 1920, height = 1080, orientation = "landscape", input = "touch" }
+audience = { see = ["adult", "service"], act = ["adult"] }
+
+[[scenes]]
+id = "workshop"
+name = "Workshop"
+grid = { columns = 12, rows = 8 }
+cards = [
+  { id = "clock", kind = "clock", x = 0, y = 0, w = 3, h = 2, settings = { hour_cycle = "24h", show_date = true } },
+  { id = "alerts", kind = "lab/alerts", x = 0, y = 2, w = 3, h = 3 },
+  { id = "jobs", kind = "lab/jobs", x = 0, y = 5, w = 3, h = 3 },
+  { id = "assistant", kind = "chat", x = 3, y = 0, w = 9, h = 8 },
+]

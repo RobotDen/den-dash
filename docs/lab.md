@@ -47,7 +47,15 @@ What a provider sends, in each capability's shape:
 
 ![The incident scene at 1920x1080, from the sample lab](images/command-center-incident-1920x1080.png)
 
-It is for adults and service actors (`audience.see`), and nobody acts from it (`act = []`). Status lists are
+**Settings → Displays → New display → Workshop** makes a 1920x1080 display with one scene: the assistant, large,
+beside the clock, the alerts and the job queue. Pick which assistant it talks to with **Assistant** on New display (a
+workshop's own Hermes profile, say). It starts in safe mode: nothing acts from it until it's unlocked with its PIN.
+Then an adult may ask the assistant, which is an action (`assistant.ask`). Grants belong to roles, not displays, so an
+unlocked Workshop screen may request whatever the adult role is granted, as an unlocked day board may for its adults,
+though its cards offer nothing but the assistant's box. A sensitive intent from any display only becomes a proposal
+waiting for an adult on **Settings**.
+
+The command center is for adults and service actors (`audience.see`), and nobody acts from it (`act = []`). Status lists are
 for adults and service actors anyway, so on a display for anyone else the status cards say **Not shown on this
 display**
 ([what a display may show](displays.md#what-a-display-may-show)).
