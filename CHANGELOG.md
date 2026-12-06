@@ -7,22 +7,11 @@ checks all three.
 
 ## [Unreleased]
 
-### Changed
-
-- The **Assistant** choice now puts the assistant on a display, not only names it: on **New display** and on each
-  display's row on **Settings → Displays** (no chat card, the default assistant, or one by name). The day board takes
-  a chat card in its photo's place on the board (the picture show keeps the photos; choosing no chat card puts the
-  photo card back as it was), the Workshop's own chat card talks to the one chosen, and the command center and the
-  picture frame keep no place for one. **Settings** says under each assistant which displays show it, or that none
-  does yet, and that anyone who can ask there can have the assistant do what its own grants allow. Safe mode is
-  unchanged: a display asks nothing until it's unlocked with its PIN. A template says where a chat card goes with
-  `assistant = { scene, card }` ([displays](docs/displays.md)).
-
 ## [0.1.0-beta.9] - 2026-12-06
 
-An Assistant choice on New display and a Workshop template for the lab, a log line each time a binding starts
-working, fails or recovers, a paused admin sign-in after wrong codes, and a guide to running behind an HTTPS reverse
-proxy.
+An assistant on a display (a chat card on the day board, or the lab's Workshop), chosen on New display or on a
+display's row, a log line each time a binding starts working, fails or recovers, a paused admin sign-in after wrong
+codes, and a guide to running behind an HTTPS reverse proxy.
 
 **Already in 0.1.0-beta.8.** The reverse-proxy guide (#110) and the binding log lines (#111) merged before
 0.1.0-beta.8 was tagged, so that release has them, but its section was written first. They are listed here, and the
@@ -38,6 +27,9 @@ Screens on 0.1.0-beta.8 reload by themselves after the upgrade.
   to 15 minutes. A right code, or 15 quiet minutes, starts the next pause at a minute again. While paused, even the right
   code waits (it isn't used up). Behind a reverse proxy every request counts as one source, so wrong codes from anyone
   can pause the admin too. A restart ends a pause at once ([install](docs/install.md)).
+- **An assistant on the day board:** choose it on the display's row on **Settings → Displays**. A chat card takes the
+  photo card's place, and anyone at the unlocked board, a child too, may ask. What an ask can do is the assistant's
+  own grants, so keep its service actor's grants to what anyone there may do ([displays](docs/displays.md)).
 
 ### Added
 
@@ -54,6 +46,14 @@ Screens on 0.1.0-beta.8 reload by themselves after the upgrade.
 
 ### Changed
 
+- The **Assistant** choice now puts the assistant on a display, not only names it: on **New display** and on each
+  display's row on **Settings → Displays** (no chat card, the default assistant, or one by name). The day board takes
+  a chat card in its photo's place on the board (the picture show keeps the photos; choosing no chat card puts the
+  photo card back as it was), the Workshop's own chat card talks to the one chosen, and the command center and the
+  picture frame keep no place for one. **Settings** says under each assistant which displays show it, or that none
+  does yet, and that anyone who can ask there can have the assistant do what its own grants allow. Safe mode is
+  unchanged: a display asks nothing until it's unlocked with its PIN. A template says where a chat card goes with
+  `assistant = { scene, card }` ([displays](docs/displays.md)).
 - The log says when each polling or connected binding starts working, stops and works again, one line each, naming
   the integration and the binding (never its address or secret): `binding <id> is working` on its first answer with
   its current settings, so a token just saved shows up as soon as it works; a warning `is not working: <why>` once
