@@ -565,9 +565,6 @@ struct Typed<'a> {
     default: bool,
 }
 
-/// How a component binding is doing, for the settings page: working, not working and why, or not
-/// read yet. Not working is said in plain words with the next step (`plain::binding`), never the
-/// raw error, an address or a secret. Other bindings (sample data, pushed data) say nothing.
 /// Whether the default photos binding can give a picture show something to show: a live source
 /// (a service whose albums aren't known until it answers), or static data with at least one
 /// picture the portal serves. No binding, or the sample's photos without pictures, can't.
@@ -590,6 +587,9 @@ fn photos_to_show(reg: &Registry, photos: &[&Binding]) -> bool {
     }
 }
 
+/// How a component binding is doing, for the settings page: working, not working and why, or not
+/// read yet. Not working is said in plain words with the next step (`plain::binding`), never the
+/// raw error, an address or a secret. Other bindings (sample data, pushed data) say nothing.
 fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {
     let component = reg
         .integration(&b.provider)
