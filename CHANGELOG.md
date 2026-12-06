@@ -51,9 +51,10 @@ Screens on 0.1.0-beta.8 reload by themselves after the upgrade.
 ### Security
 
 - Wrong admin codes pause the sign-in. Five wrong codes in 10 minutes pause `/admin` for a minute, then twice as long
-  each time, up to 15 minutes; it always ends, and a restart ends it at once. One count for all requests, since behind
-  a reverse proxy they all come from the proxy. The log has one warning when a pause starts, never the code
-  (docs/install.md).
+  each time, up to 15 minutes; it always ends, and a restart ends it at once. The doubling is forgotten after a right
+  code, or after 15 minutes with no wrong code and no pause, so a later pause starts at a minute again. One count for
+  all requests, since behind a reverse proxy they all come from the proxy. The log has one warning when a pause starts,
+  never the code (docs/install.md).
 
 ## [0.1.0-beta.8] - 2026-12-05
 

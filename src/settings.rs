@@ -29,14 +29,16 @@ pub const CODE_TTL_SECS: i64 = 15 * 60;
 /// every request comes from the proxy, so there is one count for all of them, not one per address:
 /// 5 wrong codes in 10 minutes stop the sign-in for a minute, doubling with each lock-out after,
 /// up to 15 minutes (a code's own lifetime). It always ends: a right code works again after it, and
-/// restarting Den Dash (which keeps this in memory) clears it at once. A code is 64 random bits, so
-/// this is not what keeps it from being guessed; it keeps a flood of tries off the page and out of
-/// the log.
+/// restarting Den Dash (which keeps this in memory) clears it at once. The doubling is forgotten
+/// after a right code, or after 15 minutes with no wrong code and no lock-out in force, so the next
+/// lock-out is a minute again. A code is 256 random bits (64 hex characters), so this is not what
+/// keeps it from being guessed; it keeps a flood of tries off the page and out of the log.
 pub const ADMIN_POLICY: crate::display_web::Policy = crate::display_web::Policy {
     max_failures: 5,
     window: std::time::Duration::from_secs(10 * 60),
     first_lockout: std::time::Duration::from_secs(60),
     max_lockout: std::time::Duration::from_secs(15 * 60),
+    forgets_after: Some(std::time::Duration::from_secs(15 * 60)),
 };
 
 /// The one limiter key every /admin sign-in counts under.
@@ -1021,6 +1023,7 @@ mod admin_limit_tests {
         window: Duration::from_secs(60),
         first_lockout: Duration::from_secs(1),
         max_lockout: Duration::from_secs(1),
+        forgets_after: None,
     };
 
     #[test]
