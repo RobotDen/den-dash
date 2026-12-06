@@ -49,6 +49,31 @@ isn't granted is not listed, and calling it anyway is refused and logged.
 **Where you are.** `discover`'s `context.place` comes from the presence capability: the place it gives for the agent
 itself (a robot a provider tracks), else for the person the token acts for. When neither is placed, it says so.
 
+### Dates and times
+
+Read "today" and "now" from Den Dash, never from a time in UTC or from the agent's own clock: in the evening, west of
+UTC, UTC's date is already tomorrow.
+
+- `discover`, and `read` of `calendar` or `timers`, carry `time`: the household's time zone (the one chosen on
+  **Settings → Time zone**, else the machine's, else UTC), the local date and time in it, and its offset:
+
+  ```json
+  "time": { "zone": "America/Denver", "now": "2026-12-05T19:30:00-07:00", "date": "2026-12-05",
+            "weekday": "Saturday", "utc_offset": "-07:00" }
+  ```
+
+- **A timed event** (`"all_day": false`) has `start` and `end` as RFC 3339 times with their own offset, as its
+  calendar gives them: `Z` (UTC) or another offset is common. Convert to the household's zone before saying which day
+  or hour it is.
+- **An all-day event** (`"all_day": true`) has `start` and `end` as dates (`YYYY-MM-DD`), meant in the household's
+  zone, and `end` is the day *after* its last day: an event on the 5th alone is `"start": "2026-12-05",
+  "end": "2026-12-06"`.
+- **A timer**'s `ends_at` is an RFC 3339 time; `remaining_seconds` needs no zone.
+- The assistant's first message says the same date, time and zone in a sentence ([the assistant](assistant.md)).
+
+Known separately: an iCal binding writes its timed events in its own `time_zone` setting, UTC unless set, not in the
+household's zone. The times are still right (each carries its offset); only their offset differs.
+
 **What each intent tool says (D39).** Its description names the related tools of the same capability and the read
 tool, says when not to call it, and says whether it is sensitive. `_meta` carries `den-dash/intent` (the intent's
 name) and `den-dash/sensitive`.

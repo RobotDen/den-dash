@@ -310,6 +310,11 @@ async fn mock_hermes(
 #[tokio::test]
 async fn hermes_gets_the_turn_proposes_through_mcp_and_streams_its_reply() {
     let (st, app) = household();
+    // An evening in Denver, when UTC is already the next day.
+    st.store
+        .set_time_zone(Some("America/Denver"), "test")
+        .unwrap();
+    st.fix_clock("2026-12-06T02:30:00Z".parse().unwrap());
     let device = kitchen_screen(&app).await;
     // The agent: a service actor granted tasks, with a token an admin issued.
     st.store
@@ -407,6 +412,13 @@ async fn hermes_gets_the_turn_proposes_through_mcp_and_streams_its_reply() {
         system.contains("You are Pat")
             && system.contains("Kitchen panel")
             && system.contains("Kitchen")
+    );
+    // The household's date, time and zone, so "today" is the 5th here, not UTC's 6th.
+    assert!(
+        system.contains(
+            "It is now Saturday 5 December 2026, 19:30 in the household's time zone (America/Denver, UTC-07:00)"
+        ),
+        "{system}"
     );
     assert!(system.ends_with("Be brief."));
     assert_eq!(messages[1], json!({ "role": "user", "content": "hi" }));

@@ -41,7 +41,8 @@ runs no model itself. It passes the conversation to an assistant on the house ne
 2. Den Dash sends the turn to the assistant over the OpenAI-compatible chat completions API, streamed. The request
    carries (and this is all the assistant learns about the house from Den Dash):
    - a first message saying who the assistant is talking with (the display and its place, and who may be standing
-     there), followed by the persona;
+     there) and the household's date, time and time zone (so "today" is the household's day, not UTC's;
+     [dates and times](mcp.md#dates-and-times)), followed by the persona;
    - at most 20 earlier turns, each up to 2000 characters;
    - the message, up to 500 characters on one line.
 

@@ -642,3 +642,52 @@ async fn an_agent_cant_post_an_amount_outside_the_ledger_s_range() {
     assert_eq!(r["structuredContent"]["status"], "proposed", "{r}");
     assert!(st.store.postings(10).unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_agent_is_told_the_household_s_date_and_time_with_the_calendar() {
+    let (app, st, _) = app();
+    // An evening in Denver, when UTC is already the next day: the field report's case.
+    st.store
+        .set_time_zone(Some("America/Denver"), "test")
+        .unwrap();
+    st.fix_clock("2026-12-06T02:30:00Z".parse().unwrap());
+    let cookie = sign_in(&app, &st).await;
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+    let want = json!({
+        "zone": "America/Denver",
+        "now": "2026-12-05T19:30:00-07:00",
+        "date": "2026-12-05",
+        "weekday": "Saturday",
+        "utc_offset": "-07:00",
+    });
+
+    let found = call(&app, &token, "discover", json!({})).await;
+    let s = &found["structuredContent"];
+    assert_eq!(s["time"], want, "{s}");
+
+    // A calendar read says it too, and its events are as they were: an RFC 3339 time with its
+    // offset, or a date for an all-day event.
+    let cal = call(&app, &token, "read", json!({ "capability": "calendar" })).await;
+    assert_eq!(cal["isError"], false, "{cal}");
+    let c = &cal["structuredContent"];
+    assert_eq!(c["time"], want);
+    let events = c["calendar"]["events"].as_array().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["all_day"] == true && e["start"].as_str().unwrap().len() == 10),
+        "{c}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["all_day"] == false && e["start"].as_str().unwrap().contains('T')),
+        "{c}"
+    );
+    let timers = call(&app, &token, "read", json!({ "capability": "timers" })).await;
+    assert_eq!(timers["isError"], false, "{timers}");
+    assert_eq!(timers["structuredContent"]["time"], want);
+    // Other capabilities are unchanged.
+    let lights = call(&app, &token, "read", json!({ "capability": "lights" })).await;
+    assert!(lights["structuredContent"].get("time").is_none());
+}
