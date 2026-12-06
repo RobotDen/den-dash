@@ -62,9 +62,12 @@ UTC, UTC's date is already tomorrow.
             "weekday": "Saturday", "utc_offset": "-07:00" }
   ```
 
+- `utc_offset` is the household's offset **at this moment**, nothing more. Across a daylight-saving change it is
+  different: in America/Denver it is `-07:00` in December and `-06:00` in July. To turn any other time into the
+  household's local time, convert with `zone` (an IANA name your date library knows), never by adding `utc_offset`.
 - **A timed event** (`"all_day": false`) has `start` and `end` as RFC 3339 times with their own offset, as its
-  calendar gives them: `Z` (UTC) or another offset is common. Convert to the household's zone before saying which day
-  or hour it is.
+  calendar gives them: `Z` (UTC) or another offset is common. Convert to the household's zone, with `zone`, before
+  saying which day or hour it is.
 - **An all-day event** (`"all_day": true`) has `start` and `end` as dates (`YYYY-MM-DD`), meant in the household's
   zone, and `end` is the day *after* its last day: an event on the 5th alone is `"start": "2026-12-05",
   "end": "2026-12-06"`.
