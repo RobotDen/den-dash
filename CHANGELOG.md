@@ -13,6 +13,12 @@ checks all three.
   `X-Forwarded-Proto: https`, not buffer the assistant's stream, serve at the root), why Den Dash needs no
   trusted-proxy setting, how to keep plain HTTP on port 8080 to the proxy alone, and Caddy and nginx examples. Linked
   from the install and getting-started pages.
+- **New display** offers an **Assistant** for the new display's chat cards: the household's assistant bindings by
+  name (a Hermes profile for the house, another for the workshop, say), or the default. A chosen one must be an
+  assistant binding of this install. The lab pack has a new **Workshop** template (1920x1080): the assistant beside
+  the clock, the alerts and the job queue. It starts in safe mode; once unlocked with its PIN, an adult may ask the
+  assistant, and the screen has the same reach as an unlocked day board for its adults (sensitive intents only
+  become proposals). The command center stays read-only ([displays](docs/displays.md), [lab](docs/lab.md)).
 
 ### Changed
 

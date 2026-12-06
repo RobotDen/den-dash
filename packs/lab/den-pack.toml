@@ -69,3 +69,9 @@ id = "command-center"
 name = "Command center"
 description = "A lab's wall screen at 1920x1080: the cluster, Proxmox, the GPUs, the job queue, sensors, cameras and alerts; an incident scene with the alerts, the runbook and the experiment log."
 template = "displays/command-center.toml"
+
+[[displays]]
+id = "workshop"
+name = "Workshop"
+description = "A workshop's wall screen at 1920x1080: the assistant to ask (pick which one on New display), beside the clock, the alerts and the job queue. Adults act from it after the PIN."
+template = "displays/workshop.toml"

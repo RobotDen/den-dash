@@ -695,6 +695,9 @@ struct NewDisplayForm {
     /// The album the photo cards and the picture show show (empty: every album).
     #[serde(default)]
     photo_album: String,
+    /// The assistant binding the chat cards talk to (empty: the default assistant).
+    #[serde(default)]
+    assistant: String,
     /// The clocks' hour cycle, "24h" or "12h" (empty: as the template has it).
     #[serde(default)]
     hour_cycle: String,
@@ -808,6 +811,37 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
         &[],
         "Every album",
     ));
+    // The chat cards' assistant: offered when there is one to choose and a template with a chat card
+    // to give it to. Left empty, the cards talk to whichever assistant is the default.
+    let assistants: Vec<_> = st
+        .store
+        .bindings()?
+        .into_iter()
+        .filter(|b| b.capability == crate::capability::Capability::Assistant)
+        .collect();
+    let any_chat = reg.display_templates().iter().any(|(_, t)| {
+        t.template
+            .scenes
+            .iter()
+            .any(|s| s.cards.iter().any(|c| c.kind == "chat"))
+    });
+    if any_chat && !assistants.is_empty() {
+        let default = assistants
+            .iter()
+            .find(|b| b.is_default)
+            .map_or("none yet".to_string(), |b| b.label.clone());
+        let options: Vec<(String, String)> = assistants
+            .iter()
+            .map(|b| (b.id.clone(), b.label.clone()))
+            .collect();
+        out.push_str(&pick(
+            "Assistant",
+            "assistant",
+            &options,
+            &[],
+            &format!("The default ({default})"),
+        ));
+    }
     out.push_str(&pick(
         "Groceries list",
         "groceries_list",
@@ -843,6 +877,7 @@ fn apply_choices(
     countdown: &str,
     hour_cycle: &str,
     album: &str,
+    assistant: &str,
 ) {
     let ok = |s: &str| !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control);
     // The dinner calendar shows once: on the dinner card, not on any of the display's calendar
@@ -884,6 +919,9 @@ fn apply_choices(
                 }
                 "photo" if ok(album) && !s.contains_key("album") => {
                     s.insert("album".into(), album.into());
+                }
+                "chat" if ok(assistant) && !s.contains_key("binding") => {
+                    s.insert("binding".into(), assistant.into());
                 }
                 // The household's own way of telling the time, whatever the template has.
                 "clock" if matches!(hour_cycle, "24h" | "12h") => {
@@ -943,6 +981,16 @@ async fn new_display(
     let Some(t) = reg.display_template(&form.template) else {
         return bad("There is no such template.");
     };
+    // An assistant chosen for the chat cards must be one of this install's assistant bindings.
+    let assistant = form.assistant.trim();
+    if !assistant.is_empty()
+        && !st
+            .store
+            .binding(assistant)?
+            .is_some_and(|b| b.capability == crate::capability::Capability::Assistant)
+    {
+        return bad("There is no such assistant.");
+    }
     let id = display_id(&st, name)?;
     let mut display = t.template.display(&id, name, &form.place);
     apply_choices(
@@ -952,6 +1000,7 @@ async fn new_display(
         form.countdown_calendar.trim(),
         form.hour_cycle.trim(),
         form.photo_album.trim(),
+        form.assistant.trim(),
     );
     match st.store.create_display(&display, "admin") {
         Ok(()) => {}

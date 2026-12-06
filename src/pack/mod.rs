@@ -451,7 +451,8 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
             "cards/cameras.toml",
             "cards/runbook.toml",
             "cards/experiment-log.toml",
-            "displays/command-center.toml"
+            "displays/command-center.toml",
+            "displays/workshop.toml"
         ]
     ),
     builtin_pack!("json-feed", ["den-pack.toml"]),
