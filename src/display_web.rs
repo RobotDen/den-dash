@@ -51,6 +51,10 @@ pub struct Policy {
     pub first_lockout: Duration,
     /// Each lock-out after the first is twice as long, up to this.
     pub max_lockout: Duration,
+    /// When set, the lock-out history (what makes each lock-out longer) is forgotten on a right
+    /// answer, and once this long has passed with no wrong answer and no lock-out in force. When
+    /// not set, it lasts until a restart.
+    pub forgets_after: Option<Duration>,
 }
 
 /// PINs on a screen: 5 wrong in 10 minutes lock the display's unlocking for 5 minutes, doubling
@@ -60,6 +64,7 @@ pub const PIN_POLICY: Policy = Policy {
     window: Duration::from_secs(10 * 60),
     first_lockout: Duration::from_secs(5 * 60),
     max_lockout: Duration::from_secs(60 * 60),
+    forgets_after: None,
 };
 
 /// Codes the admin enters: only a signed-in admin can try one, so this only slows a stolen
@@ -69,6 +74,7 @@ pub const PAIR_POLICY: Policy = Policy {
     window: Duration::from_secs(10 * 60),
     first_lockout: Duration::from_secs(60),
     max_lockout: Duration::from_secs(60),
+    forgets_after: None,
 };
 
 /// Counts wrong codes and PINs per key ("pair:{display}", "pin:{display}"). One try per key is
@@ -85,6 +91,8 @@ struct Window {
     since: Instant,
     locked_until: Option<Instant>,
     lockouts: u32,
+    /// The last wrong answer.
+    last_wrong: Option<Instant>,
     in_flight: bool,
 }
 
@@ -129,6 +137,7 @@ impl Limiter {
             since: now,
             locked_until: None,
             lockouts: 0,
+            last_wrong: None,
             in_flight: false,
         });
         if let Some(t) = w.locked_until.filter(|t| *t > now) {
@@ -136,6 +145,13 @@ impl Limiter {
         }
         if w.in_flight {
             return Err(Busy::InFlight);
+        }
+        if let Some(quiet) = policy.forgets_after {
+            // Quiet since the later of the last wrong answer and the end of the last lock-out.
+            let since = w.last_wrong.max(w.locked_until);
+            if since.is_some_and(|t| now.saturating_duration_since(t) >= quiet) {
+                w.lockouts = 0;
+            }
         }
         if now.duration_since(w.since) > policy.window {
             w.failures = 0;
@@ -165,7 +181,8 @@ impl Limiter {
 }
 
 impl Attempt<'_> {
-    /// The answer was right: the count starts over (the lock-out history stays).
+    /// The answer was right: the count starts over. The lock-out history stays, unless the
+    /// policy forgets it ([`Policy::forgets_after`]).
     pub fn succeeded(mut self) {
         self.ok = true;
     }
@@ -180,7 +197,13 @@ impl Drop for Attempt<'_> {
         w.in_flight = false;
         if self.ok {
             w.failures = 0;
-        } else if w.failures >= self.policy.max_failures {
+            if self.policy.forgets_after.is_some() {
+                w.lockouts = 0;
+            }
+            return;
+        }
+        w.last_wrong = Some(Instant::now());
+        if w.failures >= self.policy.max_failures {
             let lock = self
                 .policy
                 .first_lockout
@@ -1599,6 +1622,85 @@ mod tests {
         match l.begin("pair:hall", PAIR_POLICY) {
             Err(Busy::Locked(secs)) => assert!(secs <= 60, "{secs}"),
             other => panic!("{:?}", other.map(|_| ())),
+        }
+    }
+
+    /// Two wrong answers lock out for 100 ms, doubling; forgotten after 300 ms of quiet.
+    const FORGETFUL: Policy = Policy {
+        max_failures: 2,
+        window: Duration::from_secs(60),
+        first_lockout: Duration::from_millis(100),
+        max_lockout: Duration::from_secs(5),
+        forgets_after: Some(Duration::from_millis(300)),
+    };
+
+    fn lockouts(l: &Limiter, key: &str) -> u32 {
+        l.lock().get(key).map_or(0, |w| w.lockouts)
+    }
+
+    /// Two wrong answers, once the key isn't locked.
+    fn lock_out(l: &Limiter, key: &str, p: Policy) {
+        while l.locked_for(key).is_some() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        wrong(l, key, p);
+        wrong(l, key, p);
+    }
+
+    #[test]
+    fn a_right_answer_forgets_the_lockout_history_when_the_policy_says_so() {
+        let l = Limiter::default();
+        lock_out(&l, "k", FORGETFUL);
+        lock_out(&l, "k", FORGETFUL);
+        assert_eq!(lockouts(&l, "k"), 2);
+        std::thread::sleep(Duration::from_millis(250));
+        l.begin("k", FORGETFUL).unwrap().succeeded();
+        assert_eq!(lockouts(&l, "k"), 0, "the next lock-out is the first again");
+
+        // Without the option (the PIN and pairing policies), the history stays.
+        let keep = Policy {
+            forgets_after: None,
+            ..FORGETFUL
+        };
+        lock_out(&l, "p", keep);
+        std::thread::sleep(Duration::from_millis(150));
+        l.begin("p", keep).unwrap().succeeded();
+        assert_eq!(lockouts(&l, "p"), 1);
+    }
+
+    #[test]
+    fn the_lockout_history_decays_after_a_quiet_spell_counted_from_the_end_of_the_lockout() {
+        let l = Limiter::default();
+        lock_out(&l, "k", FORGETFUL);
+        lock_out(&l, "k", FORGETFUL); // locked for 200 ms
+        assert_eq!(lockouts(&l, "k"), 2);
+        // Just after the lock-out ends, less than 300 ms of quiet: still remembered, so the next
+        // lock-out doubles again.
+        lock_out(&l, "k", FORGETFUL);
+        assert_eq!(lockouts(&l, "k"), 3);
+        assert!(l.locked_for("k").is_some());
+        // 400 ms lock-out, then 300 ms quiet after it: forgotten, the next is the first again.
+        std::thread::sleep(Duration::from_millis(400 + 350));
+        wrong(&l, "k", FORGETFUL);
+        assert_eq!(lockouts(&l, "k"), 0);
+        wrong(&l, "k", FORGETFUL);
+        assert_eq!(lockouts(&l, "k"), 1);
+        let w = l.lock().get("k").and_then(|w| w.locked_until).unwrap();
+        assert!(
+            w <= Instant::now() + FORGETFUL.first_lockout,
+            "a first-length lock-out"
+        );
+
+        // A pause never grows past the maximum, however long it keeps being triggered.
+        let many = Policy {
+            max_lockout: Duration::from_millis(150),
+            forgets_after: Some(Duration::from_secs(60)),
+            ..FORGETFUL
+        };
+        for _ in 0..5 {
+            lock_out(&l, "m", many);
+            let until = l.lock().get("m").and_then(|w| w.locked_until).unwrap();
+            assert!(until <= Instant::now() + many.max_lockout);
         }
     }
 

@@ -134,10 +134,12 @@ The settings pages (`/admin`) open with a one-time code that only someone at the
 works once, for 15 minutes.
 
 **Wrong codes pause the sign-in.** Five wrong codes in 10 minutes pause it for a minute; each pause after that is twice
-as long, up to 15 minutes. While it's paused, `/admin` says so and doesn't check any code, a right one included (a
-right code isn't used up by that, and works once the pause ends). There is one count for every request, not one per
-address: behind a reverse proxy, every request comes from the proxy. The log has one warning when a pause starts, and
-never the code. Restarting Den Dash (`sudo systemctl restart den-dash` on the one-line install) ends a pause at once.
+as long, up to 15 minutes. That doubling is forgotten after a right code, or after 15 minutes with no wrong code and no
+pause, so a later pause starts at a minute again. While it's paused, `/admin` says so and doesn't check any code, a
+right one included (a right code isn't used up by that, and works once the pause ends). There is one count for every
+request, not one per address: behind a reverse proxy, every request comes from the proxy. The log has one warning when a
+pause starts, and never the code. Restarting Den Dash (`sudo systemctl restart den-dash` on the one-line install) ends a
+pause at once.
 
 **On the one-line install:**
 
