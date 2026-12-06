@@ -16,6 +16,12 @@ checks all three.
   an all-day event's dates in the household's zone, and its end the day after
   ([dates and times](docs/mcp.md#dates-and-times)).
 
+### Fixed
+
+- A display's **Assistant** choice on **Settings → Displays** answers with a plain message, and changes nothing, when
+  the cards it would write don't fit the display's layout (a chat card giving back a card that doesn't fit), instead
+  of a server error.
+
 ## [0.1.0-beta.9] - 2026-12-06
 
 An assistant on a display (a chat card on the day board, or the lab's Workshop), chosen on New display or on a
