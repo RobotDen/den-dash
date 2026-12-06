@@ -1939,7 +1939,7 @@ async fn a_displays_row_places_changes_and_drops_its_chat_card() {
     );
     assert_eq!(back.settings["album"], "garden");
 
-    // No place on the command center; no such assistant anywhere.
+    // The command center acts for nobody: no chat card, whatever is asked. No such assistant anywhere.
     let r = admin_form(
         &app,
         "/settings/displays/rack/assistant",
@@ -1949,9 +1949,14 @@ async fn a_displays_row_places_changes_and_drops_its_chat_card() {
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert!(
         r.body
-            .contains("This display has no place for a chat card."),
+            .contains("This display acts for nobody, so a chat card there could never ask."),
         "{}",
         r.body
+    );
+    assert!(
+        scene_cards_of(&st, "rack", "overview")
+            .iter()
+            .all(|c| c.kind != "chat")
     );
     let r = admin_form(
         &app,
@@ -1961,6 +1966,122 @@ async fn a_displays_row_places_changes_and_drops_its_chat_card() {
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert!(r.body.contains("There is no such assistant."), "{}", r.body);
+}
+
+#[tokio::test]
+async fn a_workshops_own_chat_card_stays_and_changes_assistant() {
+    let (st, app) = household();
+    let assistant = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "assistant")
+        .unwrap();
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Workshop&place=kitchen&template=lab%2Fworkshop",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let cards = |st: &AppState| chat_cards(&st.store.display("workshop").unwrap().unwrap());
+
+    // Its row offers the assistant, but not "no chat card": the card is the workshop's own.
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    let at = page
+        .body
+        .find("action=\"/settings/displays/workshop/assistant\"")
+        .expect("the workshop's row offers the assistant");
+    let form = &page.body[at..at + page.body[at..].find("</form>").unwrap()];
+    assert!(!form.contains("value=\"none\""), "{form}");
+    assert!(
+        form.contains("<option value=\"default\" selected>"),
+        "{form}"
+    );
+
+    // None is refused, and the card stays.
+    let r = admin_form(
+        &app,
+        "/settings/displays/workshop/assistant",
+        "assistant=none",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(
+        r.body
+            .contains("chat card is part of its template: choose which assistant it talks to."),
+        "{}",
+        r.body
+    );
+    assert_eq!(cards(&st).len(), 1);
+
+    // A named assistant, then the default again: the same card each time.
+    let r = admin_form(
+        &app,
+        "/settings/displays/workshop/assistant",
+        &format!("assistant={}", assistant.id),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let chats = cards(&st);
+    assert_eq!(chats.len(), 1, "{chats:?}");
+    assert_eq!(chats[0].1["binding"], assistant.id.as_str());
+    let r = admin_form(
+        &app,
+        "/settings/displays/workshop/assistant",
+        "assistant=default",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let chats = cards(&st);
+    assert_eq!(chats.len(), 1, "{chats:?}");
+    assert!(chats[0].1.get("binding").is_none(), "{chats:?}");
+
+    // Settings says what anyone asking can have it do.
+    let settings = get(&app, "/settings", Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(
+        settings.body.contains(
+            "Anyone who can ask on a display with its chat card can have it do what its grants allow, so keep its grants to what you'd let them do."
+        ),
+        "{}",
+        settings.body
+    );
+}
+
+#[tokio::test]
+async fn scene_cards_are_checked_before_they_are_stored() {
+    let (st, app) = household();
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Kitchen+wall&place=kitchen&template=day-board%2Fday-board",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let mut cards = scene_cards_of(&st, "kitchen-wall", "board");
+    let before = cards.clone();
+    cards[0].x = 100;
+    let err = st
+        .store
+        .set_scene_cards("kitchen-wall", "board", &cards, "admin")
+        .unwrap_err();
+    assert!(err.to_string().contains("outside the grid"), "{err}");
+    cards[0] = before[1].clone();
+    let err = st
+        .store
+        .set_scene_cards("kitchen-wall", "board", &cards, "admin")
+        .unwrap_err();
+    assert!(err.to_string().contains("duplicate id"), "{err}");
+    assert_eq!(
+        serde_json::to_value(scene_cards_of(&st, "kitchen-wall", "board")).unwrap(),
+        serde_json::to_value(&before).unwrap()
+    );
 }
 
 #[tokio::test]

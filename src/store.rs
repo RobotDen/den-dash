@@ -1889,6 +1889,7 @@ impl Store {
             return Ok(false);
         };
         let mut layout: Layout = serde_json::from_str(&raw)?;
+        fixture::check_cards(&layout.grid, cards).map_err(StoreError::Invalid)?;
         layout.cards = cards.to_vec();
         tx.execute(
             "UPDATE scenes SET layout = ?1 WHERE display = ?2 AND id = ?3",

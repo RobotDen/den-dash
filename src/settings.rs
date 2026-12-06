@@ -597,6 +597,8 @@ fn photos_to_show(reg: &Registry, photos: &[&Binding]) -> bool {
 /// raw error, an address or a secret. Other bindings (sample data, pushed data) say nothing.
 /// Which displays show a chat card for an assistant binding, by name: the cards that name it, and,
 /// for the default, the ones that name none. Said plainly when none do.
+/// Which displays show a chat card for an assistant binding, and what anyone asking there can have
+/// it do: what its own grants allow (it acts with its service actor's token, not the display's).
 fn assistant_shown_on(st: &AppState, b: &Binding) -> Result<String, StoreError> {
     let mut names = Vec::new();
     for s in st.store.displays()? {
@@ -618,7 +620,9 @@ fn assistant_shown_on(st: &AppState, b: &Binding) -> Result<String, StoreError> 
             names.push(esc(&d.name));
         }
     }
-    Ok(if names.is_empty() {
+    let reach = " <p class=\"muted\">Anyone who can ask on a display with its chat card can have it do \
+                 what its grants allow, so keep its grants to what you'd let them do.</p>";
+    let shown = if names.is_empty() {
         " <p class=\"muted\">No display shows a chat card for it yet: choose it as the Assistant on a \
          display, on <a href=\"/settings/displays\">Displays</a>.</p>"
             .to_string()
@@ -627,7 +631,8 @@ fn assistant_shown_on(st: &AppState, b: &Binding) -> Result<String, StoreError> 
             " <p class=\"muted\">Shown on {} (a chat card).</p>",
             names.join(", ")
         )
-    })
+    };
+    Ok(format!("{shown}{reach}"))
 }
 
 fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {

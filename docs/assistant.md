@@ -23,7 +23,8 @@ runs no model itself. It passes the conversation to an assistant on the house ne
    | Name, Greeting | What the card shows, and what the household calls the assistant. |
    | Persona | Added to what Den Dash tells the assistant at the start of each turn. |
    | Service actor | The id of the service actor whose token the assistant uses on Den Dash's [MCP server](mcp.md), like `house-helper`. |
-3. **Let it act.** Give the service actor its grants on **Settings → Intents**, issue it a token on **Settings → Agents
+3. **Let it act.** Its grants are what anyone who can ask on its displays can have it do, so give them only what
+   you'd let everyone at those displays do. Give the service actor its grants on **Settings → Intents**, issue it a token on **Settings → Agents
    and robots**, and give Hermes's MCP client Den Dash's `/mcp` address and that token ([the agent surface](mcp.md)).
 
 ## What happens in a turn

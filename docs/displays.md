@@ -55,6 +55,14 @@ adults and children: the adult role may do everything by default, so whoever sta
 too, may ask. A display for children alone may not (`assistant.ask` isn't a child's by default). **Settings** says,
 under each assistant, which displays show a chat card for it, or that none does yet.
 
+**What an ask can do is the assistant's, not the display's.** The assistant acts back through Den Dash with its own
+service actor's token and grants ([the assistant](assistant.md)), whoever asked and wherever. So a child at an unlocked
+day board can have it do anything its grants allow that isn't sensitive (sensitive actions are only proposed, for an
+adult to confirm). Keep the assistant's service actor's grants to what anyone at that board may do.
+
+A template's own chat card (the Workshop's) can be given another assistant but not taken away; a chat card that took
+another card's place can, and that card comes back.
+
 **Countdowns.** The day board's countdown card says "14 days until the winter holidays" for each event in one
 calendar: make a calendar for them in your calendar app ("Countdowns", say), put birthdays, trips and holidays there,
 and choose it as **Countdown calendar** on **New display** (one whose name says "countdown" is chosen to start with).

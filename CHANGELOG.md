@@ -14,8 +14,9 @@ checks all three.
   a chat card in its photo's place on the board (the picture show keeps the photos; choosing no chat card puts the
   photo card back as it was), the Workshop's own chat card talks to the one chosen, and the command center and the
   picture frame keep no place for one. **Settings** says under each assistant which displays show it, or that none
-  does yet. Safe mode is unchanged: a display asks nothing until it's unlocked with its PIN. A template says where a
-  chat card goes with `assistant = { scene, card }` ([displays](docs/displays.md)).
+  does yet, and that anyone who can ask there can have the assistant do what its own grants allow. Safe mode is
+  unchanged: a display asks nothing until it's unlocked with its PIN. A template says where a chat card goes with
+  `assistant = { scene, card }` ([displays](docs/displays.md)).
 
 ## [0.1.0-beta.9] - 2026-12-06
 
