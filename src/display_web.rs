@@ -232,6 +232,7 @@ pub fn routes() -> Router<Arc<AppState>> {
             "/settings/displays/{id}/scenes/{scene}/dim",
             post(scene_dim_submit),
         )
+        .route("/settings/displays/{id}/assistant", post(assistant_submit))
         .route("/api/v0/displays/{id}/unlock", post(unlock))
         .route("/api/v0/displays/{id}/lock", post(lock))
         .route("/api/v0/displays/{id}/intents", post(display_intent))
@@ -598,6 +599,7 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
         body.push_str(&card_choices(st, &reg)?);
         body.push_str("<p><button type=\"submit\">Create</button></p></form></section>");
     }
+    let assistants = assistant_bindings(st)?;
     for s in st.store.displays()? {
         let Some(d) = st.store.display(&s.id)? else {
             continue;
@@ -676,6 +678,39 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
                 ""
             },
         );
+        // Its assistant: a chat card to place, change or drop, where the display has one or a
+        // template keeps a place for one (the day board's photo), when there's an assistant.
+        let chats: Vec<&crate::fixture::Card> = d
+            .scenes
+            .iter()
+            .flat_map(|s| s.layout.cards.iter())
+            .filter(|c| c.kind == "chat")
+            .collect();
+        let has_place = !chats.is_empty()
+            || assistant_slots(&reg).iter().any(|slot| {
+                d.scenes
+                    .iter()
+                    .any(|s| s.id == slot.scene && s.layout.cards.iter().any(|c| c.id == slot.card))
+            });
+        // A display that acts for nobody (the command center, a picture frame) could never ask.
+        if has_place && !assistants.is_empty() && !d.audience.act.is_empty() {
+            // The template's own chat card can't be taken away, only pointed at an assistant.
+            let own = chats.iter().any(|c| c.settings.get("replaces").is_none());
+            let none_label = (!own).then_some("No chat card");
+            let chosen = match chats.first() {
+                None => AssistantChoice::None,
+                Some(c) => match c.settings.get("binding").and_then(|b| b.as_str()) {
+                    Some(b) => AssistantChoice::Binding(b.to_string()),
+                    None => AssistantChoice::Default,
+                },
+            };
+            let _ = write!(
+                body,
+                "<form method=\"post\" action=\"/settings/displays/{id}/assistant\"><label>Assistant \
+                 {}</label> <button type=\"submit\">Save</button></form>",
+                assistant_select(&assistants, &chosen, none_label)
+            );
+        }
         // Each scene drawn dark and dim, or as the theme has it: a night scene on a wall in a dark
         // room (a display started from an older template has its scenes as they were then).
         body.push_str("<p class=\"muted\">Dark and dim, for a scene shown at night:</p><ul>");
@@ -846,36 +881,19 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
         &[],
         "Every album",
     ));
-    // The chat cards' assistant: offered when there is one to choose and a template with a chat card
-    // to give it to. Left empty, the cards talk to whichever assistant is the default.
-    let assistants: Vec<_> = st
-        .store
-        .bindings()?
-        .into_iter()
-        .filter(|b| b.capability == crate::capability::Capability::Assistant)
-        .collect();
-    let any_chat = reg.display_templates().iter().any(|(_, t)| {
-        t.template
-            .scenes
-            .iter()
-            .any(|s| s.cards.iter().any(|c| c.kind == "chat"))
-    });
-    if any_chat && !assistants.is_empty() {
-        let default = assistants
-            .iter()
-            .find(|b| b.is_default)
-            .map_or("none yet".to_string(), |b| b.label.clone());
-        let options: Vec<(String, String)> = assistants
-            .iter()
-            .map(|b| (b.id.clone(), b.label.clone()))
-            .collect();
-        out.push_str(&pick(
-            "Assistant",
-            "assistant",
-            &options,
-            &[],
-            &format!("The default ({default})"),
-        ));
+    // The assistant: a chat card where the template keeps a place for one (the day board, in its
+    // photo's place) or talks to it (the workshop's), when there is an assistant to talk to.
+    let assistants = assistant_bindings(st)?;
+    if !assistants.is_empty() {
+        let _ = write!(
+            out,
+            "<p><label>Assistant {}</label></p>",
+            assistant_select(
+                &assistants,
+                &AssistantChoice::None,
+                Some("No chat card (as the template has it)")
+            )
+        );
     }
     out.push_str(&pick(
         "Groceries list",
@@ -912,7 +930,6 @@ fn apply_choices(
     countdown: &str,
     hour_cycle: &str,
     album: &str,
-    assistant: &str,
 ) {
     let ok = |s: &str| !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control);
     // The dinner calendar shows once: on the dinner card, not on any of the display's calendar
@@ -955,9 +972,6 @@ fn apply_choices(
                 "photo" if ok(album) && !s.contains_key("album") => {
                     s.insert("album".into(), album.into());
                 }
-                "chat" if ok(assistant) && !s.contains_key("binding") => {
-                    s.insert("binding".into(), assistant.into());
-                }
                 // The household's own way of telling the time, whatever the template has.
                 "clock" if matches!(hour_cycle, "24h" | "12h") => {
                     s.insert("hour_cycle".into(), hour_cycle.into());
@@ -966,6 +980,176 @@ fn apply_choices(
             }
         }
     }
+}
+
+/// What the Assistant choice asks for (D18): no chat card, one that talks to whichever assistant is
+/// the default, or one that talks to a named assistant binding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AssistantChoice {
+    None,
+    Default,
+    Binding(String),
+}
+
+impl AssistantChoice {
+    /// From a form: empty or "none", "default", or a binding id.
+    pub(crate) fn parse(s: &str) -> Self {
+        match s.trim() {
+            "" | "none" => Self::None,
+            "default" => Self::Default,
+            id => Self::Binding(id.to_string()),
+        }
+    }
+}
+
+/// A scene's cards, by the scene's id, as a display has them.
+type SceneCards = (String, Vec<crate::fixture::Card>);
+
+/// Give a display's chat cards the assistant (`binding`, or none for the default), placing one
+/// where a template keeps a place for it (`slots`) when the display has no chat card yet. The
+/// card a chat card takes the place of is kept in its settings (`replaces`), so dropping the chat
+/// card puts it back as it was. False when there's no chat card and no such place.
+pub(crate) fn place_chat(
+    scenes: &mut [SceneCards],
+    slots: &[crate::pack::display::AssistantSlot],
+    binding: Option<&str>,
+) -> bool {
+    let set = |s: &mut serde_json::Value| {
+        if !s.is_object() {
+            *s = serde_json::json!({});
+        }
+        if let Some(o) = s.as_object_mut() {
+            match binding {
+                Some(b) => {
+                    o.insert("binding".into(), b.into());
+                }
+                None => {
+                    o.remove("binding");
+                }
+            }
+        }
+    };
+    let mut found = false;
+    for (_, cards) in scenes.iter_mut() {
+        for c in cards.iter_mut().filter(|c| c.kind == "chat") {
+            set(&mut c.settings);
+            found = true;
+        }
+    }
+    if found {
+        return true;
+    }
+    for slot in slots {
+        let Some((_, cards)) = scenes.iter_mut().find(|(id, _)| *id == slot.scene) else {
+            continue;
+        };
+        let Some(i) = cards.iter().position(|c| c.id == slot.card) else {
+            continue;
+        };
+        let old = cards[i].clone();
+        let mut settings =
+            serde_json::json!({ "replaces": serde_json::to_value(&old).unwrap_or_default() });
+        set(&mut settings);
+        cards[i] = crate::fixture::Card {
+            id: "assistant".into(),
+            kind: "chat".into(),
+            x: old.x,
+            y: old.y,
+            w: old.w,
+            h: old.h,
+            settings,
+        };
+        return true;
+    }
+    false
+}
+
+/// Take away the chat cards that took another card's place, giving that card back as it was. A
+/// template's own chat card (the workshop's) stays: it's what the display is for, and nothing
+/// could bring it back. False when there was none to take away.
+pub(crate) fn drop_chat(scenes: &mut [SceneCards]) -> bool {
+    let mut changed = false;
+    for (_, cards) in scenes.iter_mut() {
+        let before = cards.len();
+        let mut out = Vec::with_capacity(before);
+        for c in cards.drain(..) {
+            let old = (c.kind == "chat")
+                .then(|| c.settings.get("replaces"))
+                .flatten()
+                .and_then(|r| serde_json::from_value::<crate::fixture::Card>(r.clone()).ok());
+            match old {
+                Some(old) => {
+                    changed = true;
+                    out.push(old);
+                }
+                None => out.push(c),
+            }
+        }
+        *cards = out;
+    }
+    changed
+}
+
+/// Every place the installed templates keep for a chat card.
+fn assistant_slots(reg: &crate::pack::Registry) -> Vec<crate::pack::display::AssistantSlot> {
+    reg.display_templates()
+        .into_iter()
+        .filter_map(|(_, t)| t.template.assistant.clone())
+        .collect()
+}
+
+/// The household's assistant bindings, the default first.
+fn assistant_bindings(
+    st: &AppState,
+) -> Result<Vec<crate::capability::provider::Binding>, StoreError> {
+    let mut out: Vec<_> = st
+        .store
+        .bindings()?
+        .into_iter()
+        .filter(|b| b.capability == crate::capability::Capability::Assistant)
+        .collect();
+    out.sort_by_key(|b| !b.is_default);
+    Ok(out)
+}
+
+/// The Assistant select: no chat card (unless `none_label` is None), the default assistant, or one
+/// by name; `chosen` selected.
+fn assistant_select(
+    bindings: &[crate::capability::provider::Binding],
+    chosen: &AssistantChoice,
+    none_label: Option<&str>,
+) -> String {
+    let default = bindings
+        .iter()
+        .find(|b| b.is_default)
+        .map_or("none yet".to_string(), |b| b.label.clone());
+    let sel = |c: &AssistantChoice| if c == chosen { " selected" } else { "" };
+    let mut s = String::from("<select name=\"assistant\">");
+    if let Some(none) = none_label {
+        let _ = write!(
+            s,
+            "<option value=\"none\"{}>{}</option>",
+            sel(&AssistantChoice::None),
+            esc(none)
+        );
+    }
+    let _ = write!(
+        s,
+        "<option value=\"default\"{}>The default assistant ({})</option>",
+        sel(&AssistantChoice::Default),
+        esc(&default)
+    );
+    for b in bindings {
+        let _ = write!(
+            s,
+            "<option value=\"{}\"{}>{}</option>",
+            esc(&b.id),
+            sel(&AssistantChoice::Binding(b.id.clone())),
+            esc(&b.label)
+        );
+    }
+    s.push_str("</select>");
+    s
 }
 
 /// A display id from its name: lower-case letters, digits and dashes, made unique.
@@ -1017,11 +1201,11 @@ async fn new_display(
         return bad("There is no such template.");
     };
     // An assistant chosen for the chat cards must be one of this install's assistant bindings.
-    let assistant = form.assistant.trim();
-    if !assistant.is_empty()
+    let assistant = AssistantChoice::parse(&form.assistant);
+    if let AssistantChoice::Binding(b) = &assistant
         && !st
             .store
-            .binding(assistant)?
+            .binding(b)?
             .is_some_and(|b| b.capability == crate::capability::Capability::Assistant)
     {
         return bad("There is no such assistant.");
@@ -1035,8 +1219,27 @@ async fn new_display(
         form.countdown_calendar.trim(),
         form.hour_cycle.trim(),
         form.photo_album.trim(),
-        form.assistant.trim(),
     );
+    // A chat card where this template keeps a place for one, or its own chat card, for the
+    // assistant chosen; "none" leaves the template as it is.
+    let binding = match &assistant {
+        AssistantChoice::None => None,
+        AssistantChoice::Default => Some(None),
+        AssistantChoice::Binding(b) => Some(Some(b.as_str())),
+    };
+    if let Some(binding) = binding {
+        let slots: Vec<_> = t.template.assistant.iter().cloned().collect();
+        let mut scenes: Vec<SceneCards> = display
+            .scenes
+            .iter()
+            .map(|s| (s.id.clone(), s.cards.clone()))
+            .collect();
+        if place_chat(&mut scenes, &slots, binding) {
+            for (s, (_, cards)) in display.scenes.iter_mut().zip(scenes) {
+                s.cards = cards;
+            }
+        }
+    }
     match st.store.create_display(&display, "admin") {
         Ok(()) => {}
         Err(StoreError::Invalid(e)) => return bad(&e),
@@ -1173,6 +1376,83 @@ async fn scene_dim_submit(
     };
     if !st.store.set_scene_dim(&id, &scene, dim, "admin")? {
         return Ok((StatusCode::NOT_FOUND, "no such scene\n").into_response());
+    }
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
+#[derive(Deserialize)]
+struct AssistantForm {
+    #[serde(default)]
+    assistant: String,
+}
+
+/// A display's chat card, after it was made: placed where its template kept a place for one,
+/// given another assistant, or dropped (what it took the place of comes back).
+async fn assistant_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(f): Form<AssistantForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let bad = |msg: &str| -> Result<Response, AppError> {
+        Ok((
+            StatusCode::BAD_REQUEST,
+            Html(displays_html(&st, Some(("error", msg)))?),
+        )
+            .into_response())
+    };
+    let Some(d) = st.store.display(&id)? else {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    };
+    if d.audience.act.is_empty() {
+        return bad("This display acts for nobody, so a chat card there could never ask.");
+    }
+    let choice = AssistantChoice::parse(&f.assistant);
+    if let AssistantChoice::Binding(b) = &choice
+        && !st
+            .store
+            .binding(b)?
+            .is_some_and(|b| b.capability == crate::capability::Capability::Assistant)
+    {
+        return bad("There is no such assistant.");
+    }
+    let reg = st.registry()?;
+    let before: Vec<SceneCards> = d
+        .scenes
+        .iter()
+        .map(|s| (s.id.clone(), s.layout.cards.clone()))
+        .collect();
+    let mut scenes = before.clone();
+    match &choice {
+        AssistantChoice::None => {
+            let own = scenes
+                .iter()
+                .flat_map(|(_, cards)| cards.iter())
+                .any(|c| c.kind == "chat" && c.settings.get("replaces").is_none());
+            if !drop_chat(&mut scenes) && own {
+                return bad(
+                    "This display's chat card is part of its template: choose which assistant it talks to.",
+                );
+            }
+        }
+        AssistantChoice::Default | AssistantChoice::Binding(_) => {
+            let binding = match &choice {
+                AssistantChoice::Binding(b) => Some(b.as_str()),
+                _ => None,
+            };
+            if !place_chat(&mut scenes, &assistant_slots(&reg), binding) {
+                return bad("This display has no place for a chat card.");
+            }
+        }
+    }
+    for ((scene, cards), (_, was)) in scenes.iter().zip(&before) {
+        let same = serde_json::to_value(cards).ok() == serde_json::to_value(was).ok();
+        if !same {
+            st.store.set_scene_cards(&id, scene, cards, "admin")?;
+        }
     }
     Ok(Redirect::to("/settings/displays").into_response())
 }

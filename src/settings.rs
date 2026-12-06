@@ -458,6 +458,9 @@ fn settings_html(st: &AppState, time_zone_error: Option<&str>) -> Result<String,
                     },
                 );
                 body.push_str(&binding_status(st, &reg, b));
+                if b.capability == Capability::Assistant {
+                    body.push_str(&assistant_shown_on(st, b)?);
+                }
                 if !b.is_default {
                     let _ = write!(
                         body,
@@ -592,6 +595,46 @@ fn photos_to_show(reg: &Registry, photos: &[&Binding]) -> bool {
 /// How a component binding is doing, for the settings page: working, not working and why, or not
 /// read yet. Not working is said in plain words with the next step (`plain::binding`), never the
 /// raw error, an address or a secret. Other bindings (sample data, pushed data) say nothing.
+/// Which displays show a chat card for an assistant binding, by name: the cards that name it, and,
+/// for the default, the ones that name none. Said plainly when none do.
+/// Which displays show a chat card for an assistant binding, and what anyone asking there can have
+/// it do: what its own grants allow (it acts with its service actor's token, not the display's).
+fn assistant_shown_on(st: &AppState, b: &Binding) -> Result<String, StoreError> {
+    let mut names = Vec::new();
+    for s in st.store.displays()? {
+        let Some(d) = st.store.display(&s.id)? else {
+            continue;
+        };
+        let talks = d
+            .scenes
+            .iter()
+            .flat_map(|s| s.layout.cards.iter())
+            .any(|c| {
+                c.kind == "chat"
+                    && match c.settings.get("binding").and_then(|v| v.as_str()) {
+                        Some(id) => id == b.id,
+                        None => b.is_default,
+                    }
+            });
+        if talks {
+            names.push(esc(&d.name));
+        }
+    }
+    let reach = " <p class=\"muted\">Anyone who can ask on a display with its chat card can have it do \
+                 what its grants allow, so keep its grants to what you'd let them do.</p>";
+    let shown = if names.is_empty() {
+        " <p class=\"muted\">No display shows a chat card for it yet: choose it as the Assistant on a \
+         display, on <a href=\"/settings/displays\">Displays</a>.</p>"
+            .to_string()
+    } else {
+        format!(
+            " <p class=\"muted\">Shown on {} (a chat card).</p>",
+            names.join(", ")
+        )
+    };
+    Ok(format!("{shown}{reach}"))
+}
+
 fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {
     let component = reg
         .integration(&b.provider)

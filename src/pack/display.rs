@@ -42,6 +42,18 @@ pub struct DisplayTemplate {
     pub scenes: Vec<Scene>,
     #[serde(default)]
     pub rules: Vec<SceneRule>,
+    /// Where a chat card goes when **New display** (or a display's row) asks for the assistant: in
+    /// place of this card of this scene. A template without one gets no chat card that way.
+    #[serde(default)]
+    pub assistant: Option<AssistantSlot>,
+}
+
+/// A template's place for a chat card: the card it takes the place of (D18, D36).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssistantSlot {
+    pub scene: String,
+    pub card: String,
 }
 
 impl DisplayTemplate {
@@ -57,6 +69,17 @@ impl DisplayTemplate {
             CardKinds::AnyPackCard,
             &mut errs,
         );
+        if let Some(slot) = &t.assistant
+            && !t
+                .scenes
+                .iter()
+                .any(|s| s.id == slot.scene && s.cards.iter().any(|c| c.id == slot.card))
+        {
+            errs.push(format!(
+                "assistant: no card {} in a scene {}",
+                slot.card, slot.scene
+            ));
+        }
         if errs.is_empty() {
             Ok(t)
         } else {

@@ -1867,6 +1867,45 @@ impl Store {
         Ok(true)
     }
 
+    /// Set a scene's cards (the Assistant choice on a display's row places or drops a chat card).
+    /// False when there is no such scene.
+    pub fn set_scene_cards(
+        &self,
+        display: &str,
+        scene: &str,
+        cards: &[fixture::Card],
+        actor: &str,
+    ) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT layout FROM scenes WHERE display = ?1 AND id = ?2",
+                params![display, scene],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(raw) = raw else {
+            return Ok(false);
+        };
+        let mut layout: Layout = serde_json::from_str(&raw)?;
+        fixture::check_cards(&layout.grid, cards).map_err(StoreError::Invalid)?;
+        layout.cards = cards.to_vec();
+        tx.execute(
+            "UPDATE scenes SET layout = ?1 WHERE display = ?2 AND id = ?3",
+            params![serde_json::to_string(&layout)?, display, scene],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "display.scene_cards_set",
+            &format!("{display}/{scene}"),
+            &serde_json::json!({ "kinds": cards.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>() }),
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// A display's scene rules, as stored (JSON).
     pub fn display_rules(&self, display: &str) -> Result<Option<serde_json::Value>> {
         let raw: Option<String> = self

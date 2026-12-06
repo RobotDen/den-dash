@@ -42,6 +42,10 @@ if [ -n "$SHOT_UNBOUND" ]; then
   done
   ! curl -fsS -H "Cookie: dd_admin=$COOKIE" http://127.0.0.1:$PORT/settings | grep -q '/settings/bindings/[^/"]*/delete' || { echo "bindings left after SHOT_UNBOUND" >&2; exit 1; }
 fi
+# SHOT_DIM: scenes to draw dark and dim first (Settings → Displays), to see a scene in the dark palette.
+for sc in ${SHOT_DIM:-}; do
+  curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" --data "dim=on" "http://127.0.0.1:$PORT/settings/displays/$DISPLAY_ID/scenes/$sc/dim"
+done
 # The cookie the pictures are drawn with: the admin's, or a paired screen's (SHOT_SCREEN).
 AS=dd_admin
 AS_VALUE=$COOKIE

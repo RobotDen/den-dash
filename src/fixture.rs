@@ -492,6 +492,40 @@ pub fn check_display(
     }
 }
 
+/// Check a scene's cards on their grid, as a display's are checked: unique ids, a card id or
+/// pack-id/card-id for a kind, at least 1x1, inside the grid, no overlap. For cards written to a
+/// stored display after it was made.
+pub fn check_cards(grid: &Grid, cards: &[Card]) -> Result<(), String> {
+    let mut errs = Vec::new();
+    unique_ids("card", cards.iter().map(|c| &c.id), &mut errs);
+    for (i, c) in cards.iter().enumerate() {
+        if !card_kind_ok(&c.kind) {
+            errs.push(format!(
+                "card {}: kind is a card id, or pack-id/card-id",
+                c.id
+            ));
+        }
+        if c.w == 0 || c.h == 0 {
+            errs.push(format!("card {}: size must be at least 1x1", c.id));
+        }
+        if u64::from(c.x) + u64::from(c.w) > u64::from(grid.columns)
+            || u64::from(c.y) + u64::from(c.h) > u64::from(grid.rows)
+        {
+            errs.push(format!("card {}: outside the grid", c.id));
+        }
+        for other in &cards[..i] {
+            if overlaps(c, other) {
+                errs.push(format!("cards {} and {} overlap", other.id, c.id));
+            }
+        }
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(errs.join("; "))
+    }
+}
+
 fn unique_ids<'a>(
     what: &str,
     ids: impl Iterator<Item = &'a String>,

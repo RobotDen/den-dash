@@ -6,8 +6,12 @@ runs no model itself. It passes the conversation to an assistant on the house ne
 
 ## Put it on a display
 
-1. **The chat card.** Place the `chat` card (data `assistant`) in a scene. An install started from a sample binds
-   the sample assistant, which answers with a fixed reply, so the card works before anything is connected.
+1. **The chat card.** On **Settings → Displays**, choose the **Assistant** for a display: on **New display**, or on
+   an existing display's row. The day board takes a chat card in its photo's place; the lab's Workshop has one of its
+   own ([an assistant on a display](displays.md)). A display's own template can also place the `chat` card (data
+   `assistant`) in a scene. An install started from a sample binds the sample assistant, which answers with a fixed
+   reply, so the card works before anything is connected. Under the assistant, **Settings** says which displays show
+   it.
 2. **Connect Hermes**, or any server with an OpenAI-compatible chat API. Under **Assistant** on **Settings**, choose
    **Hermes (hermes/assistant)** and fill in:
 
@@ -19,7 +23,8 @@ runs no model itself. It passes the conversation to an assistant on the house ne
    | Name, Greeting | What the card shows, and what the household calls the assistant. |
    | Persona | Added to what Den Dash tells the assistant at the start of each turn. |
    | Service actor | The id of the service actor whose token the assistant uses on Den Dash's [MCP server](mcp.md), like `house-helper`. |
-3. **Let it act.** Give the service actor its grants on **Settings → Intents**, issue it a token on **Settings → Agents
+3. **Let it act.** Its grants are what anyone who can ask on its displays can have it do, so give them only what
+   you'd let everyone at those displays do. Give the service actor its grants on **Settings → Intents**, issue it a token on **Settings → Agents
    and robots**, and give Hermes's MCP client Den Dash's `/mcp` address and that token ([the agent surface](mcp.md)).
 
 ## What happens in a turn

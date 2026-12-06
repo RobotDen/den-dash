@@ -266,6 +266,26 @@ jobs:
             ${{ runner.temp }}/portrait-shots/*.png
             ${{ runner.temp }}/panorama-shots/*.png
           if-no-files-found: error
+      # The day board with the assistant chosen: a chat card in the photo's place, fitting with nothing
+      # pushed off; the night scene and the picture show as they were. Then the board drawn dark.
+      - name: The day board with the assistant
+        run: |
+          bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/assistant-shots"
+          SHOT_DIM=board SHOT_SCENES=board SHOT_GLANCE='' \
+            bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/assistant-dark-shots"
+        env:
+          CHROME: google-chrome
+          SHOT_GLANCE: "1"
+          SHOT_SCENES: board night pictures
+          SHOT_EXTRA: dinner_calendar=dinners groceries_list=groceries countdown_calendar=countdowns assistant=default
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: day-board-assistant-1920x860
+          path: |
+            ${{ runner.temp }}/assistant-shots/*.png
+            ${{ runner.temp }}/assistant-dark-shots/*.png
+          if-no-files-found: error
       # The same board before anything is connected, as a paired screen draws it: no empty cards,
       # one calm card that says what to do.
       - name: The day board with nothing connected, on a screen
