@@ -2254,3 +2254,130 @@ async fn a_timer_by_duration_runs_on_den_dash_shows_and_chimes_when_done() {
     act("timers.cancel", serde_json::json!({ "timer": tea_id })).await;
     assert!(!texts_of(&board().await, "timers").contains("Tea"));
 }
+
+/// Pair a screen as `pair` does, from a browser that says it is `ua`.
+async fn pair_as(app: &Router, display: &str, ua: &str) -> String {
+    let first = get(app, &format!("/d/{display}"), None).await;
+    let pairing = first.cookie("dd_pairing").expect("a pairing cookie");
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    admin_form(
+        app,
+        &format!("/settings/displays/{display}/pair"),
+        &format!("code={code}"),
+    )
+    .await;
+    let claimed = send(
+        app,
+        Request::get(format!("/d/{display}"))
+            .header(header::COOKIE, format!("dd_pairing={pairing}"))
+            .header(header::USER_AGENT, ua)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(claimed.status, StatusCode::SEE_OTHER);
+    claimed.cookie("dd_display").expect("a device token")
+}
+
+#[tokio::test]
+async fn the_displays_page_tells_paired_screens_apart_and_forgets_one() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    // Two screens on one display: a kiosk and a phone that opened it once.
+    let kiosk = pair_as(
+        &app,
+        "kitchen-panel",
+        "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chromium/120.0 Chrome/120.0 Safari/537.36",
+    )
+    .await;
+    let phone = pair_as(
+        &app,
+        "kitchen-panel",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+    )
+    .await;
+
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(page.body.contains("2 paired screens"), "{}", page.body);
+    assert!(
+        page.body
+            .contains("Chromium on Linux (ARM) · paired just now · last seen just now"),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body
+            .contains("Safari on iPhone · paired just now · last seen just now"),
+        "{}",
+        page.body
+    );
+    // Each display says whether its PIN is set, safe mode or not, and shows its id (the address a
+    // screen opens).
+    assert!(
+        page.body.contains("<code>kitchen-panel</code>"),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body.contains("2 paired screens · no PIN · safe mode"),
+        "{}",
+        page.body
+    );
+    let r = admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        page.body.contains("2 paired screens · PIN set · safe mode"),
+        "{}",
+        page.body
+    );
+    // The user agent itself is never kept or shown.
+    assert!(!page.body.contains("AppleWebKit"), "{}", page.body);
+
+    // Forget the phone: its token stops working, the kiosk's doesn't.
+    let screens = st.store.screens("kitchen-panel").unwrap();
+    let phone_row = screens
+        .iter()
+        .find(|s| s.kind.as_deref() == Some("Safari on iPhone"))
+        .unwrap()
+        .id;
+    let action = format!("/settings/displays/kitchen-panel/screens/{phone_row}/forget");
+    assert!(page.body.contains(&action), "{}", page.body);
+    let r = admin_form(&app, &action, "").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(st.store.paired_devices("kitchen-panel").unwrap(), 1);
+    let gone = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_display={phone}")),
+    )
+    .await;
+    assert!(
+        gone.cookie("dd_pairing").is_some(),
+        "the phone is asked to pair again"
+    );
+    let kept = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_display={kiosk}")),
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK);
+    assert!(
+        kept.cookie("dd_pairing").is_none(),
+        "the kiosk stays paired"
+    );
+
+    // Only the admin forgets, and only a screen of that display.
+    let r = send(&app, Request::post(&action).body(Body::empty()).unwrap()).await;
+    assert_ne!(r.status, StatusCode::SEE_OTHER);
+    let kiosk_row = st.store.screens("kitchen-panel").unwrap()[0].id;
+    let r = admin_form(
+        &app,
+        &format!("/settings/displays/kitchen-wall/screens/{kiosk_row}/forget"),
+        "",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.body);
+    assert_eq!(st.store.paired_devices("kitchen-panel").unwrap(), 1);
+}
