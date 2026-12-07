@@ -1,7 +1,15 @@
 import { render } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
-import { afterAnswer, afterTouch, ruleQuery, type RuleAnswer, type Ruled } from "./rules";
+import {
+  afterAnswer,
+  afterTouch,
+  holding,
+  ruleQuery,
+  screenUse,
+  type RuleAnswer,
+  type Ruled,
+} from "./rules";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
 import {
   actNote,
@@ -135,6 +143,9 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   // Scene rules: idle time is the screen's own; the server says which rules hold.
   const lastTouch = useRef(Date.now());
   const ruled = useRef<Ruled | null>(null);
+  // No rule moves a screen in use (IN_USE_MS after its last use); a scene chosen by hand holds for
+  // HOLD_MS after.
+  const pickedByHand = useRef(false);
   const current = useRef(sceneId);
   current.current = sceneId;
   const hasRules = data.display.rules.length > 0;
@@ -155,14 +166,18 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
         go(back.scene);
       }
     };
+    const onUse = () => {
+      lastTouch.current = Date.now();
+    };
+    const stop = () => {
+      document.removeEventListener("pointerdown", onTouch, true);
+      document.removeEventListener("keydown", onTouch, true);
+      screenUse.removeEventListener("use", onUse);
+    };
     document.addEventListener("pointerdown", onTouch, true);
     document.addEventListener("keydown", onTouch, true);
-    if (!hasRules) {
-      return () => {
-        document.removeEventListener("pointerdown", onTouch, true);
-        document.removeEventListener("keydown", onTouch, true);
-      };
-    }
+    screenUse.addEventListener("use", onUse);
+    if (!hasRules) return stop;
     const ask = async () => {
       try {
         const q = ruleQuery(
@@ -174,9 +189,11 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
         const a = await getJson<RuleAnswer>(
           `/api/v0/displays/${encodeURIComponent(displayId)}/rules?${q}`,
         );
-        const move = afterAnswer(current.current, ruled.current, a);
+        const held = holding(pickedByHand.current, lastTouch.current, Date.now());
+        const move = afterAnswer(current.current, ruled.current, a, held);
         if (move) {
           ruled.current = move.ruled;
+          pickedByHand.current = false;
           go(move.scene);
         }
       } catch (e) {
@@ -186,14 +203,15 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     const timer = setInterval(ask, RULES_MS);
     return () => {
       clearInterval(timer);
-      document.removeEventListener("pointerdown", onTouch, true);
-      document.removeEventListener("keydown", onTouch, true);
+      stop();
     };
   }, [displayId, hasRules]);
 
   const onScene = (id: string) => {
-    // Chosen by hand: no rule put it there.
+    // Chosen by hand: no rule put it there, and none takes it back while the screen is in use.
     ruled.current = null;
+    pickedByHand.current = true;
+    lastTouch.current = Date.now();
     go(id);
   };
 
