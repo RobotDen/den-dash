@@ -519,3 +519,63 @@ fn a_proposal_whose_binding_is_gone_keeps_waiting() {
     let o = intent::decide(&s, &reg, &exec, &person("rowan"), &id, true).unwrap();
     assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
 }
+
+/// Den Dash keeps timers itself: `timers.start` works with no timers provider bound at all, and
+/// never reaches a provider. Pausing a provider's timer (not one of Den Dash's) still needs one.
+#[test]
+fn a_timer_starts_with_nothing_bound_and_never_reaches_a_provider() {
+    let s = Store::open_in_memory().unwrap();
+    s.install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    let exec = Recorder::default();
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "timers.start",
+        json!({ "name": "Eggs", "seconds": 420.5 }),
+    );
+    let Outcome::Executed { result } = o else {
+        panic!("{o:?}")
+    };
+    // Rounded up to whole seconds.
+    assert_eq!(result["timer"]["duration_seconds"], 421, "{result}");
+    assert!(exec.ran().is_empty(), "{:?}", exec.ran());
+    let now = jiff::Timestamp::now().as_second();
+    let kept = s.timers(now).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].name, "Eggs");
+    // Out of range: refused by the core, logged as failed.
+    for seconds in [0, 2 * 24 * 60 * 60] {
+        let o = ask(
+            &s,
+            &exec,
+            &person("ada"),
+            "timers.start",
+            json!({ "name": "Too much", "seconds": seconds }),
+        );
+        assert!(matches!(o, Outcome::Failed { .. }), "{seconds}: {o:?}");
+    }
+    // A provider's timer goes to the provider (with nothing bound, none: the real providers
+    // then say it needs a binding).
+    ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "timers.pause",
+        json!({ "timer": "timer.soup" }),
+    );
+    assert_eq!(exec.ran(), [r#"timers.pause via - {"timer":"timer.soup"}"#]);
+    // A Den Dash timer is paused here, never by the provider.
+    let id = kept[0].id.clone();
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "timers.pause",
+        json!({ "timer": id }),
+    );
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    assert_eq!(exec.ran().len(), 1);
+    assert!(s.timer(&id).unwrap().unwrap().remaining_seconds.is_some());
+}

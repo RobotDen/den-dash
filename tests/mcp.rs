@@ -691,3 +691,37 @@ async fn an_agent_is_told_the_household_s_date_and_time_with_the_calendar() {
     let lights = call(&app, &token, "read", json!({ "capability": "lights" })).await;
     assert!(lights["structuredContent"].get("time").is_none());
 }
+
+/// With nothing bound at all, an agent can still set a timer, and read it back: Den Dash keeps
+/// timers itself. Another capability with nothing bound still says nothing provides it.
+#[tokio::test]
+async fn an_agent_sets_and_reads_a_timer_with_nothing_bound() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    store
+        .set_grants("person:house-helper", &["timers.*".into()], "admin")
+        .unwrap();
+    let st = web::AppState::with_executor(store, None, None, Box::new(Recorder::default()));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+
+    let r = call(
+        &app,
+        &token,
+        "timers_start",
+        json!({ "name": "Pizza", "seconds": 720 }),
+    )
+    .await;
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    let read = call(&app, &token, "read", json!({ "capability": "timers" })).await;
+    assert_eq!(read["isError"], false, "{read}");
+    let t = &read["structuredContent"]["timers"]["timers"];
+    assert_eq!(t[0]["name"], "Pizza", "{read}");
+    assert_eq!(t[0]["state"], "running", "{read}");
+    let lights = call(&app, &token, "read", json!({ "capability": "lights" })).await;
+    assert_eq!(lights["isError"], true, "{lights}");
+}

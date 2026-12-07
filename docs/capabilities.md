@@ -19,7 +19,7 @@ them before a card sees it: unknown fields, duplicate ids, bad times and out-of-
 | `sensors` | `sensors` (kind, value, unit, area, updated) | none |
 | `presence` | `people` (home, away or unknown, since) | none |
 | `tasks` | `lists`, each with `items` (done, due, assignee) | `add_item`, `complete_item`, `reopen_item` (open a done item again), `remove_item` (sensitive) |
-| `timers` | `timers` (running, paused or done, ends at, remaining) | `start`, `pause`, `cancel` |
+| `timers` | `timers` (running, paused or done, ends at, remaining): Den Dash's own and the bound provider's ([timers](#timers-den-dash-keeps)) | `start` (`name`, `seconds`), `pause`, `cancel` |
 | `calendar` | `calendars` and `events` (start and end: a time, or a date when all day) | none |
 | `photos` | `albums` and `photos` (caption, taken at, size, a portal address) | none |
 | `media_player` | `players` (state, title, artist, album, art, volume) | `play`, `pause`, `next`, `previous`, `set_volume` |
@@ -34,6 +34,25 @@ them before a card sees it: unknown fields, duplicate ids, bad times and out-of-
 
 `GET /api/v0/capabilities` lists the capabilities, their actions and every installed provider, with the settings each
 provider asks for. Like every API read, it answers only a caller Den Dash knows ([who may read the API](api.md)).
+
+## Timers Den Dash keeps
+
+"Set a timer for ten minutes" needs no service. `timers.start` with a `name` and `seconds` starts a timer Den Dash
+keeps itself, whatever is bound for timers, and with nothing bound at all:
+
+- **Where it shows.** The `timers` capability is the bound provider's timers (Home Assistant's timer helpers, say)
+  followed by Den Dash's, so a Timers card shows both, and counts as connected even with nothing bound. A card or an
+  agent reading timers needs no binding for Den Dash's.
+- **Where it's kept.** In the install's database, with the moment it ends, so it ends on time across a restart.
+- **Done and the chime.** A timer is done once its time has passed. A Timers card then shows it as done and gives the
+  chime its key, so a screen with sound chimes at its next refresh. A done timer stays for 15 minutes, then goes.
+- **Pause and cancel.** `timers.pause` keeps what a running timer has left (there is no resume: start a new one).
+  `timers.cancel` removes one, done or not. Both act on Den Dash's timer when the `timer` id is one of its own (it
+  starts with `den-dash-timer-`), and go to the bound provider otherwise.
+- **Limits.** 1 second to 24 hours (seconds are rounded up), and at most 20 running or paused at once.
+- **Starting a provider's own timer** (an existing Home Assistant helper, by name) isn't done by `timers.start` any
+  more: a provider can only start a timer it already has, so "ten minutes" always goes to Den Dash. Its helpers still
+  show, and still pause and cancel.
 
 ## A card on a capability
 

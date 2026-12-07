@@ -2,7 +2,7 @@
 
 The built-in `home-assistant` pack shows what a Home Assistant on the house network knows: weather, lights and
 scenes, sensors, who is home, to-do lists and timers. Changes appear as they happen. Cards can turn lights on and
-off, activate scenes, add and complete to-do items, and start, pause or cancel timers.
+off, activate scenes, add and complete to-do items, and pause or cancel timers.
 
 **Step by step:** [Connect Home Assistant](integrations/home-assistant.md) goes from a new install to cards showing your data.
 
@@ -50,7 +50,11 @@ Each item carries its area when Home Assistant knows it, from the entity or its 
 | `lights.activate_scene` | `scene.turn_on` |
 | `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item` | `todo.add_item`, `todo.update_item` (status completed, or needs_action to reopen) |
 | `tasks.remove_item` (sensitive) | `todo.remove_item` |
-| `timers.start`, `timers.pause`, `timers.cancel` | `timer.start` with a duration, `timer.pause`, `timer.cancel` |
+| `timers.pause`, `timers.cancel` (on a Home Assistant timer) | `timer.pause`, `timer.cancel` |
+
+`timers.start` starts a timer Den Dash keeps itself, never a Home Assistant helper: Home Assistant can only start a
+timer helper made there beforehand, and "ten minutes" needs none ([timers Den Dash keeps](capabilities.md#timers-den-dash-keeps)).
+Home Assistant's timers still show beside Den Dash's on a Timers card.
 
 An intent for an entity Home Assistant hasn't reported is refused. While the connection is down, intents fail rather
 than wait.

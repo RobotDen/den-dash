@@ -15,6 +15,7 @@ use std::sync::{Mutex, MutexGuard};
 
 pub mod household;
 pub mod ledger;
+pub mod timers;
 pub use household::ReplacePlan;
 
 /// The schema version this build writes: the number of migrations in [`MIGRATIONS`].
@@ -306,9 +307,25 @@ const SCHEMA_V9: &str = r#"
 ALTER TABLE proposals ADD COLUMN display TEXT;
 "#;
 
-const MIGRATIONS: [&str; 9] = [
+/// Version 10: timers Den Dash keeps itself (`timers.start` by name and duration). A running
+/// timer has `ends_at`; a paused one has `remaining_seconds` instead. One is done once `ends_at`
+/// has passed, so it ends on time across a restart.
+const SCHEMA_V10: &str = r#"
+CREATE TABLE timers (
+    id                TEXT PRIMARY KEY,
+    name              TEXT NOT NULL,
+    duration_seconds  INTEGER NOT NULL CHECK (duration_seconds > 0),
+    started_at        INTEGER NOT NULL,
+    ends_at           INTEGER,
+    remaining_seconds INTEGER,
+    started_by        TEXT NOT NULL,
+    CHECK ((ends_at IS NULL) != (remaining_seconds IS NULL))
+);
+"#;
+
+const MIGRATIONS: [&str; 10] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
-    SCHEMA_V9,
+    SCHEMA_V9, SCHEMA_V10,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one

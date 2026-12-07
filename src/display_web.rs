@@ -798,6 +798,7 @@ fn choices(
         &serde_json::json!({}),
         None,
         today,
+        st.now(),
     )?;
     Ok(data
         .as_ref()

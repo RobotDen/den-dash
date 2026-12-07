@@ -1,6 +1,7 @@
 # Timers: running, paused and done, with when they end or how long is left. A timer that is done
 # shows so; a screen with sound chimes when it becomes done (the chime widget's key appears). From whichever timers
-# binding the card is bound to (the default, or settings.binding). settings: binding (optional).
+# binding the card is bound to (the default, or settings.binding), followed by the timers Den Dash keeps itself
+# (timers.start by duration), which need no binding. settings: binding (optional).
 [view]
 type = "stack"
 children = [

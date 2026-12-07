@@ -546,6 +546,8 @@ fn binding_for(
     };
     Ok(match b {
         Some(b) => Ok(Some(b)),
+        // Den Dash keeps timers itself (crate::timers): one starts with no provider bound.
+        None if named.is_none() && cap == crate::capability::Capability::Timers => Ok(None),
         None => Err(format!("no {cap} binding to carry out {}", i.name)),
     })
 }
@@ -561,8 +563,13 @@ fn run(
     params: &serde_json::Map<String, serde_json::Value>,
     proposal: Option<&str>,
 ) -> Result<Outcome, StoreError> {
+    // A Den Dash timer is started, paused and cancelled here, not by the bound provider.
+    let timer_here = crate::timers::runs_here(&i.name, params);
+    let binding = if timer_here { None } else { binding };
     let result = if core_runs(&i.name) {
         crate::ledger::execute(store, reg, &i.name, params, proposal, who)
+    } else if timer_here {
+        crate::timers::execute(store, &i.name, params, who)
     } else {
         exec.execute(reg, binding, i, params)
     };

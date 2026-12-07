@@ -97,7 +97,8 @@ binding) stays off a paired screen, so a new board never shows a row of "No … 
 nothing bound at all, the screen shows one card instead, in the largest space the missing cards left: **Nearly ready**,
 and that an adult connects things on **Settings**. The admin's preview still shows every card, each one with nothing
 connected marked "Only you see this", so you can see what to bind. A picture show is never left out: with nothing to
-show, it shows the time.
+show, it shows the time. Nor is a Timers card: Den Dash keeps timers itself, so a timer set on the panel shows and
+chimes with nothing bound ([timers Den Dash keeps](capabilities.md#timers-den-dash-keeps)).
 
 **Ticking off a chore.** Each open chore has a **Done** button. On a display in safe mode, unlock it with its PIN
 first. A display ticks off a chore assigned to one of the household's people only if that person's role may act there;
@@ -117,7 +118,8 @@ where the list lives.
 **Chores per person.** The day board's chores card shows every open chore with who does it, by name. For one card per
 person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
 
-**A timer that is done chimes** once, on the screen, with a short tone the page makes itself (there is no sound file).
+**A timer that is done chimes** once (one set on the panel by duration, which Den Dash keeps itself, or a bound
+provider's), on the screen, with a short tone the page makes itself (there is no sound file).
 On a real panel this needs the kiosk to allow sound without a tap ([kiosk](kiosk.md#3-sound)); see
 [record your result](#record-your-result-on-a-real-panel) below.
 Every scene of the day board shows the timers (the picture show as a strip), since a screen only hears the timers of

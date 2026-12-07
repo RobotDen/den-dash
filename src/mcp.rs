@@ -452,7 +452,23 @@ fn read_capability(
         Some(id) => st.store.binding(id)?.filter(|b| b.capability == cap),
         None => st.store.default_binding(cap)?,
     };
+    let now = st.now();
+    let today = now.to_zoned(crate::zone::household(&st.store)?.tz).date();
     let Some(b) = b else {
+        // Den Dash keeps timers itself (crate::timers): they read with no provider bound.
+        if cap == Capability::Timers && binding.is_none() {
+            let data = crate::web::capability_data(
+                &st.store,
+                reg,
+                &st.integrations,
+                cap,
+                &json!({}),
+                None,
+                today,
+                now,
+            )?;
+            return Ok(data.ok_or_else(|| "timers are not shown to you".to_string()));
+        }
         return Ok(Err(match binding {
             Some(id) => format!("no {} binding {}", cap.id(), bounded(id)),
             None => format!("nothing provides {} on this install", cap.id()),
@@ -468,9 +484,8 @@ fn read_capability(
         cap,
         &json!({ "binding": b.id }),
         None,
-        st.now()
-            .to_zoned(crate::zone::household(&st.store)?.tz)
-            .date(),
+        today,
+        now,
     )?;
     Ok(data.ok_or_else(|| format!("{} is not shown to you", b.id)))
 }
