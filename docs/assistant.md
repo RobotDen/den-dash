@@ -32,7 +32,7 @@ runs no model itself. It passes the conversation to an assistant on the house ne
 1. The screen sends the message, with the conversation's recent turns, to
    `POST /api/v0/displays/<display>/assistant`. The request gets the same checks as any of the display's actions:
    - it must come from one of the display's paired screens, from this site;
-   - the screen must be unlocked if the display is in safe mode;
+   - it needs no PIN, in safe mode or not: asking is not a tap that changes something;
    - the display's act roles must be granted the intent `assistant.ask` (adults have it through `*`; give it to
      `role:child` on the intents page if children's screens should chat too);
    - the display's audience must be allowed to see the assistant's binding.

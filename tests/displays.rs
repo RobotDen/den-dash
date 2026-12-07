@@ -2119,8 +2119,8 @@ async fn a_chat_card_giving_back_a_card_that_does_not_fit_is_a_400() {
 }
 
 #[tokio::test]
-async fn a_locked_day_board_refuses_to_ask_the_assistant() {
-    // Safe mode is unchanged: until it's unlocked with its PIN, nobody asks from the board.
+async fn a_locked_day_board_may_ask_the_assistant() {
+    // Asking never needs the PIN (ruling 2026-12-07): a locked board may ask.
     let (st, app) = household();
     let r = admin_form(
         &app,
@@ -2137,12 +2137,12 @@ async fn a_locked_day_board_refuses_to_ask_the_assistant() {
         serde_json::json!({ "message": "hello" }),
     )
     .await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
-    assert!(r.body.contains("safe mode"), "{}", r.body);
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains("event: done"), "{}", r.body);
 
-    // Once unlocked, asking is granted to the board as its act roles' grants together (adults and
-    // children): the adult role's "*" includes assistant.ask, so whoever stands at an unlocked board,
-    // a child too, may ask. A child's own grants don't include it, so a children-only display can't.
+    // Asking is granted to the board as its act roles' grants together (adults and children): the
+    // adult role's "*" includes assistant.ask, so whoever stands at the board, a child too, may ask.
+    // A child's own grants don't include it, so a children-only display can't.
     let board = den_dash::intent::Actor::Display("kitchen-wall".into());
     assert!(den_dash::intent::allowed(&st.store, &board, "assistant.ask").unwrap());
     let child_grants = den_dash::intent::default_grants("child");
