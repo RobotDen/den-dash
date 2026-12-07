@@ -65,6 +65,14 @@ with `--merge-config`), so the script makes yours say "no" either way:
 - **The copy:** a file it changes is kept as it was in `~/.config/labwc/rc.xml.before-den-dash`, the first time.
 - **When it applies:** labwc reads the file when the desktop starts. To apply it at once, run `labwc --reconfigure`.
 
+**Typing.** A wall panel has no keyboard, so a display whose screen takes touch (`input = "touch"` in its profile, as
+the day board's does) draws its own. Tap the assistant's box, or the PIN field after **safe mode: read-only**, and keys
+dock at the top or the bottom of the screen, away from the field: letters for the assistant (with **123** for digits and
+punctuation, **Send**, and **hide**), digits for the PIN (with **OK**). The fields ask the system for no keyboard of its
+own, so an on-screen keyboard such as squeekboard doesn't pop up too. A full-screen kiosk browser covers that one
+anyway, and whether it shows at all depends on the browser's and the compositor's settings. A real keyboard, when one is
+plugged in, types as usual.
+
 An autostart entry adds to the desktop rather than replacing it. A `~/.config/labwc/autostart` file would replace
 the system's own, which also starts the panel and the screen configuration, so the script doesn't use one.
 
@@ -146,3 +154,17 @@ touch. Check whether labwc is emulating a mouse for the touchscreen:
 
 To undo it, put the copy back:
 `mv ~/.config/labwc/rc.xml.before-den-dash ~/.config/labwc/rc.xml`, then run `labwc --reconfigure`.
+
+**Nothing to type with.** Tap the assistant's box on the board: keys should appear at the top or the bottom of the
+screen within a moment, and typing on them fills the box. If none appear, check that the display's profile says
+`input = "touch"` (the day board's template does). If a system keyboard appears instead, or under the board, the page
+is from before the on-screen keyboard: upgrade, and the screen reloads by itself.
+
+**After upgrading, on the panel, check:**
+1. **The PIN.** Tap **safe mode: read-only**, then the PIN field. A digit pad appears; enter the PIN and tap **OK**. The
+   board unlocks.
+2. **The assistant.** Tap the assistant's box. Letters appear away from the box. Type a short question, tap **Send**,
+   and the reply streams in. Then tap **hide**: the keys go.
+3. **No second keyboard.** No system keyboard shows over or under the board at any point.
+
+Record what you saw in [displays](displays.md#record-your-result-on-a-real-panel).

@@ -440,3 +440,62 @@ html.dd-dim {
   --dd-on-accent: #b5afa3;
   --dd-warning: #3f301a;
 }
+
+/* The on-screen keyboard (keyboard.tsx): docked at the top or the bottom, away from the field, on
+   a touch screen; its keys are large targets and never steal the field's focus. */
+html.dd-app .dd-osk {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  padding: var(--dd-gap);
+  background: var(--dd-surface);
+  border-color: var(--dd-border);
+  border-style: solid;
+  border-width: 0;
+  box-shadow: 0 0 1.5rem rgb(0 0 0 / 35%);
+}
+html.dd-app .dd-osk-bottom {
+  bottom: 0;
+  border-top-width: 1px;
+}
+html.dd-app .dd-osk-top {
+  top: 0;
+  border-bottom-width: 1px;
+}
+.dd-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  align-items: center;
+}
+.dd-keys-row {
+  display: flex;
+  gap: 0.4rem;
+  justify-content: center;
+}
+.dd-keys-digits {
+  display: grid;
+  grid-template-columns: repeat(3, 5.5rem);
+  justify-content: center;
+}
+.dd-key {
+  min-width: 64px;
+  min-height: 64px;
+  font: inherit;
+  font-size: 1.4rem;
+  color: var(--dd-text);
+  background: var(--dd-background);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+  touch-action: manipulation;
+  user-select: none;
+}
+.dd-key-wide {
+  min-width: 112px;
+  padding: 0 1rem;
+}
+.dd-key:active {
+  background: var(--dd-accent);
+  color: var(--dd-on-accent);
+}

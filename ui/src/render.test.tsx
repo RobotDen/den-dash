@@ -17,6 +17,7 @@ import {
 } from "./view";
 import { Chat, EventSplitter, MAX_HISTORY, chatSession, historyFor } from "./chat";
 import { HOLD_MS, IN_USE_MS, afterAnswer, afterTouch, holding, ruleQuery } from "./rules";
+import { Keys, edited, layoutOf } from "./keyboard";
 import { ServerWatch, UP_MS, act, afterRefresh, backoff, type Seen, type WatchEvent } from "./server";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
@@ -771,5 +772,47 @@ describe("a picture that failed to load", () => {
     expect(retryDue(5_000, 5_000 + MISS_RETRY_MS - 1)).toBe(false);
     expect(retryDue(5_000, 5_000 + MISS_RETRY_MS)).toBe(true);
     expect(MISS_RETRY_MS).toBeGreaterThan(5_000);
+  });
+});
+
+describe("the on-screen keyboard", () => {
+  it("draws a 3x4 digit pad with delete and the enter label", () => {
+    const html = renderToString(<Keys layout="digits" onKey={() => {}} onBack={() => {}} onEnter={() => {}} enterLabel="Confirm" />);
+    const keys = html.match(/<button/g) ?? [];
+    expect(keys.length).toBe(12);
+    for (const d of "0123456789") expect(html).toContain(">" + d + "</button>");
+    expect(html).toContain('aria-label="Delete"');
+    expect(html).toContain(">Confirm</button>");
+    // Buttons only: never a submit, so a key can't send a form by itself.
+    expect(html).not.toContain('type="submit"');
+  });
+
+  it("draws letters with shift, 123, space and send", () => {
+    const html = renderToString(<Keys layout="text" onKey={() => {}} onBack={() => {}} onEnter={() => {}} />);
+    for (const ch of "qwertyuiopasdfghjklzxcvbnm") expect(html).toContain(">" + ch + "</button>");
+    expect(html).toContain('aria-label="Shift"');
+    expect(html).toContain('aria-label="Numbers and symbols"');
+    expect(html).toContain('aria-label="Space"');
+    expect(html).toContain(">Send</button>");
+  });
+
+  it("edits a value as a key would, at the caret, within maxLength", () => {
+    expect(edited("pas", 3, 3, "t")).toEqual({ value: "past", caret: 4 });
+    expect(edited("past", 2, 2, "Backspace")).toEqual({ value: "pst", caret: 1 });
+    expect(edited("past", 1, 3, "Backspace")).toEqual({ value: "pt", caret: 1 });
+    expect(edited("", 0, 0, "Backspace")).toBeNull();
+    expect(edited("1234", 4, 4, "5", 4)).toBeNull();
+    expect(edited("ab", 1, 1, " ")).toEqual({ value: "a b", caret: 2 });
+  });
+
+  it("gives digits to a numeric field, letters to a text one, nothing to a field that opts out", () => {
+    const f = { type: "text", inputMode: "", disabled: false, readOnly: false };
+    expect(layoutOf(f)).toBe("text");
+    expect(layoutOf({ ...f, type: "password", inputMode: "numeric" })).toBe("digits");
+    // Once marked (inputMode set to "none" so no system keyboard shows), the mark decides.
+    expect(layoutOf({ ...f, type: "password", inputMode: "none", layout: "digits" })).toBe("digits");
+    expect(layoutOf({ ...f, keys: "off" })).toBeNull();
+    expect(layoutOf({ ...f, disabled: true })).toBeNull();
+    expect(layoutOf({ ...f, type: "checkbox" })).toBeNull();
   });
 });
