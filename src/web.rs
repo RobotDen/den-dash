@@ -1367,6 +1367,7 @@ pub fn esc(s: &str) -> String {
 const STYLE: &str = "body{font-family:var(--dd-font-body);margin:0;padding:1rem;background:var(--dd-background);color:var(--dd-text)}\
     h1,h2,h3{font-family:var(--dd-font-display)}a{color:var(--dd-accent)}\
     .muted{color:var(--dd-muted)}.error{color:var(--dd-warning)}\
+    form.inline{display:inline;margin-left:.5rem}ul.screens{margin:.25rem 0 .75rem;padding-left:1.25rem}\
     .badge,.v-badge{font-size:.8rem;border-radius:var(--dd-radius);padding:.1rem .4rem;background:var(--dd-border);color:var(--dd-text)}\
     .v-accent{background:var(--dd-accent);color:var(--dd-on-accent)}.v-warning{background:var(--dd-warning);color:var(--dd-on-accent)}\
     nav{display:flex;gap:1rem;align-items:baseline;margin-bottom:var(--dd-gap)}nav .current{font-weight:600}\

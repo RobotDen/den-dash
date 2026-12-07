@@ -224,6 +224,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/settings/displays/{id}/pair", post(pair_submit))
         .route("/settings/displays/{id}/unpair", post(unpair_submit))
         .route(
+            "/settings/displays/{id}/screens/{screen}/forget",
+            post(forget_screen_submit),
+        )
+        .route(
             "/settings/displays/{id}/clear-codes",
             post(clear_codes_submit),
         )
@@ -312,12 +316,59 @@ pub fn access(
         return Ok(None);
     };
     Ok(match st.store.device(&token)? {
-        Some(d) if d.display == display => Some(Access::Device {
-            token,
-            unlocked: d.unlocked,
-        }),
+        Some(d) if d.display == display => {
+            // So Settings can tell this screen from the display's others.
+            st.store
+                .saw_device(&token, screen_kind(headers).as_deref())?;
+            Some(Access::Device {
+                token,
+                unlocked: d.unlocked,
+            })
+        }
         _ => None,
     })
+}
+
+/// What a screen is, in a few fixed words from its user agent ("Chromium on Linux (ARM)",
+/// "Safari on iPhone"), so Settings can tell a display's screens apart. Only these words are kept,
+/// never the user agent itself; `None` when it says nothing recognisable.
+pub fn screen_kind(headers: &HeaderMap) -> Option<String> {
+    let ua = headers.get(header::USER_AGENT)?.to_str().ok()?;
+    let browser = if ua.contains("Edg/") {
+        "Edge"
+    } else if ua.contains("Firefox/") {
+        "Firefox"
+    } else if ua.contains("Chromium/") {
+        "Chromium"
+    } else if ua.contains("Chrome/") || ua.contains("CriOS/") {
+        "Chrome"
+    } else if ua.contains("Safari/") {
+        "Safari"
+    } else {
+        "A browser"
+    };
+    let system = if ua.contains("Android") {
+        "Android"
+    } else if ua.contains("iPhone") {
+        "iPhone"
+    } else if ua.contains("iPad") {
+        "iPad"
+    } else if ua.contains("CrOS") {
+        "ChromeOS"
+    } else if ua.contains("Windows") {
+        "Windows"
+    } else if ua.contains("Macintosh") || ua.contains("Mac OS X") {
+        "macOS"
+    } else if ua.contains("Linux") {
+        if ua.contains("aarch64") || ua.contains("armv7") || ua.contains("armv8") {
+            "Linux (ARM)"
+        } else {
+            "Linux"
+        }
+    } else {
+        return (browser != "A browser").then(|| browser.to_string());
+    };
+    Some(format!("{browser} on {system}"))
 }
 
 /// The guard for anything a display's page fetches besides its own API (pictures, media): may
@@ -415,7 +466,10 @@ pub fn pair_screen(
         match st.store.pairing(&d.id, req, code)? {
             Pairing::Approved => {
                 let token = crate::settings::new_token();
-                if st.store.claim_pairing(&d.id, req, &token)? {
+                if st
+                    .store
+                    .claim_pairing(&d.id, req, &token, screen_kind(headers).as_deref())?
+                {
                     tracing::info!("display {} paired a screen", d.id);
                     let mut res = Redirect::to(path_and_query).into_response();
                     let h = res.headers_mut();
@@ -561,6 +615,53 @@ fn age(secs: i64) -> String {
     }
 }
 
+/// A screen not seen for this long is marked stale on Settings → Displays.
+const STALE_SECS: i64 = 24 * 60 * 60;
+
+/// How long ago, in words, for a screen's pairing and last sighting.
+fn ago(secs: i64) -> String {
+    match secs.max(0) {
+        s if s < 120 => "just now".into(),
+        s if s < 2 * 3600 => format!("{} minutes ago", s / 60),
+        s if s < 2 * 86400 => format!("{} hours ago", s / 3600),
+        s => format!("{} days ago", s / 86400),
+    }
+}
+
+/// A display's paired screens, one line each, so the admin can tell which device is which and
+/// forget a stale one: what it is, when it was paired and when last seen.
+fn screens_html(display: &str, screens: &[crate::store::Screen]) -> String {
+    if screens.is_empty() {
+        return String::new();
+    }
+    let now = crate::store::now_unix();
+    let mut out = String::from("<ul class=\"screens\">");
+    for s in screens {
+        let seen = match s.last_seen {
+            Some(t) if now - t >= STALE_SECS => {
+                format!(
+                    "<span class=\"error\">not seen for {}</span>",
+                    ago(now - t).trim_end_matches(" ago")
+                )
+            }
+            Some(t) => format!("last seen {}", ago(now - t)),
+            None => "<span class=\"error\">not seen since this was recorded</span>".into(),
+        };
+        let _ = write!(
+            out,
+            "<li>{kind} · paired {paired} · {seen} \
+             <form class=\"inline\" method=\"post\" action=\"/settings/displays/{d}/screens/{n}/forget\">\
+             <button type=\"submit\">Forget this screen</button></form></li>",
+            kind = esc(s.kind.as_deref().unwrap_or("A screen")),
+            paired = ago(now - s.paired_at),
+            d = esc(display),
+            n = s.id,
+        );
+    }
+    out.push_str("</ul>");
+    out
+}
+
 fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, StoreError> {
     let reg = st.registry()?;
     // While a code is accepted but its screen hasn't picked it up, the page checks again every
@@ -608,26 +709,29 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
         let Some(d) = st.store.display(&s.id)? else {
             continue;
         };
-        let paired = st.store.paired_devices(&d.id)?;
+        let screens = st.store.screens(&d.id)?;
+        let paired = screens.len();
         let has_pin = st.store.display_pin(&d.id)?.is_some();
         let id = esc(&d.id);
         let _ = write!(
             body,
-            "<section><h2>{name}</h2><p class=\"muted\">{purpose} · <a href=\"/d/{id}\">open</a> · \
-             {paired} paired screen{s}{safe}</p>",
+            "<section><h2>{name}</h2><p class=\"muted\"><code>{id}</code> · {purpose} · \
+             <a href=\"/d/{id}\">open</a> · {paired} paired screen{s} · {pin}{safe}</p>",
             name = esc(&d.name),
             purpose = esc(&d.purpose),
             s = if paired == 1 { "" } else { "s" },
+            pin = if has_pin { "PIN set" } else { "no PIN" },
             safe = if d.safe_mode {
                 if has_pin {
-                    " · safe mode, PIN set"
+                    " · safe mode"
                 } else {
-                    " · safe mode, no PIN yet: nobody can unlock it"
+                    " · safe mode, and no PIN: nobody can unlock it"
                 }
             } else {
                 ""
             },
         );
+        body.push_str(&screens_html(&d.id, &screens));
         let _ = write!(
             body,
             "<form method=\"post\" action=\"/settings/displays/{id}/pair\"><label>Code shown on the \
@@ -1343,6 +1447,22 @@ async fn clear_codes_submit(
     .into_response())
 }
 
+/// Forget one paired screen (a stale one, say): its token stops working, and that browser asks
+/// to be paired again.
+async fn forget_screen_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, screen)): Path<(String, i64)>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    if !st.store.forget_screen(&id, screen, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such paired screen\n").into_response());
+    }
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
 async fn unpair_submit(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1994,6 +2114,73 @@ async fn rules(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ua(s: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(header::USER_AGENT, s.parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn a_screen_is_told_by_a_few_fixed_words_never_its_user_agent() {
+        let pi = "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chromium/120.0 Chrome/120.0 Safari/537.36";
+        assert_eq!(
+            screen_kind(&ua(pi)).as_deref(),
+            Some("Chromium on Linux (ARM)")
+        );
+        let android = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
+        assert_eq!(
+            screen_kind(&ua(android)).as_deref(),
+            Some("Chrome on Android")
+        );
+        let ipad = "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/604.1";
+        assert_eq!(screen_kind(&ua(ipad)).as_deref(), Some("Safari on iPad"));
+        let fx = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0";
+        assert_eq!(screen_kind(&ua(fx)).as_deref(), Some("Firefox on Windows"));
+        // Whatever it says, only those words come back.
+        assert_eq!(screen_kind(&ua("<script>x</script>")), None);
+        assert_eq!(screen_kind(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn a_screen_not_seen_for_a_day_stands_out() {
+        let now = crate::store::now_unix();
+        let screens = [
+            crate::store::Screen {
+                id: 1,
+                paired_at: now - 3 * 86400,
+                last_seen: Some(now - 60),
+                kind: Some("Chromium on Linux (ARM)".into()),
+            },
+            crate::store::Screen {
+                id: 2,
+                paired_at: now - 9 * 86400,
+                last_seen: Some(now - 5 * 86400),
+                kind: Some("Safari on iPhone".into()),
+            },
+            crate::store::Screen {
+                id: 3,
+                paired_at: now - 20 * 86400,
+                last_seen: None,
+                kind: None,
+            },
+        ];
+        let html = screens_html("hall", &screens);
+        assert!(
+            html.contains("Chromium on Linux (ARM) · paired 3 days ago · last seen just now"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<span class=\"error\">not seen for 5 days</span>"),
+            "{html}"
+        );
+        assert!(html.contains("A screen · paired 20 days ago · <span class=\"error\">not seen since this was recorded</span>"), "{html}");
+        assert!(
+            html.contains("/settings/displays/hall/screens/2/forget"),
+            "{html}"
+        );
+        assert_eq!(screens_html("hall", &[]), "");
+    }
 
     fn wrong(l: &Limiter, key: &str, p: Policy) {
         drop(l.begin(key, p).unwrap());
