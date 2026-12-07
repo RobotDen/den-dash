@@ -33,6 +33,16 @@ it is.
   with the lists there are, so one more try is enough ([the agent surface](docs/mcp.md)).
 - The sensitive tools' descriptions, and the MCP server's instructions, said only Settings could confirm a proposal.
   Since 0.1.0-beta.11 the display an assistant was answering may confirm it with its PIN too; they say so now.
+- **A chat card keeps its box and Send in view.** After a few exchanges the conversation grew past a day board's
+  chat card and pushed the box and **Send** out of it, with nothing to scroll, so nobody could answer until the page
+  reloaded. Now the box and **Send** stay at the card's bottom and the turns above them scroll, following the newest
+  unless you've scrolled up; a proposal's PIN pad scrolls itself into view. A small chat card opens over the right of
+  the board while in use and goes back to its cell a minute after, or on **Done**. A reply is shown without the blank
+  lines it may start or end with, and holding a finger on one no longer selects it
+  ([displays](docs/displays.md)).
+- **A proposal asked for on a display without a PIN says how to fix that:** "This screen has no PIN, so confirm it in
+  Settings, or set a PIN for *the display* on Settings → Displays", with the display's own name, instead of only that
+  an adult must confirm it in Settings ([the assistant](docs/assistant.md)).
 
 ## [0.1.0-beta.11] - 2026-12-07
 

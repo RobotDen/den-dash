@@ -506,10 +506,14 @@ impl Turning {
                                 "words": words,
                                 "digest": intent::proposal_digest(p),
                                 "pin": here && has_pin,
-                                "message": if here && has_pin {
-                                    "waiting: enter this display's PIN to confirm it here, or an adult confirms or declines it in Settings"
-                                } else {
-                                    "waiting for an adult to confirm or decline in Settings"
+                                "message": match (here, has_pin) {
+                                    (true, true) => "waiting: enter this display's PIN to confirm it here, or an adult confirms or declines it in Settings".to_string(),
+                                    // Asked here, but nothing to confirm it with here: say how to fix that.
+                                    (true, false) => format!(
+                                        "This screen has no PIN, so confirm it in Settings, or set a PIN for {} on Settings → Displays",
+                                        self.context.display
+                                    ),
+                                    _ => "waiting for an adult to confirm or decline in Settings".to_string(),
                                 },
                             }),
                         ))
