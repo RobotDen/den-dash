@@ -691,3 +691,203 @@ async fn an_agent_is_told_the_household_s_date_and_time_with_the_calendar() {
     let lights = call(&app, &token, "read", json!({ "capability": "lights" })).await;
     assert!(lights["structuredContent"].get("time").is_none());
 }
+
+/// An executor that keeps each intent with its list, as the provider would get it.
+#[derive(Default, Clone)]
+struct Lists(Arc<Mutex<Vec<(String, String)>>>);
+
+impl Executor for Lists {
+    fn execute(
+        &self,
+        _: &Registry,
+        _: Option<&Binding>,
+        i: &Intent,
+        params: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        let list = params
+            .get("list")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        self.0.lock().unwrap().push((i.name.clone(), list));
+        Ok(json!({ "ok": true }))
+    }
+}
+
+#[tokio::test]
+async fn a_task_list_is_named_as_read_shows_it_or_by_id_or_left_out_when_there_is_one() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    settings::bind_samples(&store, "test").unwrap();
+    let lists = Lists::default();
+    let st = web::AppState::with_executor(store, None, None, Box::new(lists.clone()));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["tasks.*".to_string()], "test")
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+    let add = |list: Option<&str>, binding: Option<&str>| {
+        let mut a = json!({ "text": "milk" });
+        if let Some(l) = list {
+            a["list"] = json!(l);
+        }
+        if let Some(b) = binding {
+            a["binding"] = json!(b);
+        }
+        a
+    };
+    let last = || lists.0.lock().unwrap().last().cloned();
+
+    // The tool says how to name a list, and doesn't require one.
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let tool = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "tasks_add_item")
+        .unwrap()
+        .clone();
+    assert!(
+        tool["inputSchema"]["properties"]["list"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("name as read shows it")
+    );
+    assert!(
+        !tool["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("list"))
+    );
+
+    // By id, as before.
+    let r = call(&app, &token, "tasks_add_item", add(Some("groceries"), None)).await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    assert_eq!(last(), Some(("tasks.add_item".into(), "groceries".into())));
+    // By the name read shows, in any case and with spaces around it.
+    let r = call(&app, &token, "tasks_add_item", add(Some(" CHORES "), None)).await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    assert_eq!(last(), Some(("tasks.add_item".into(), "chores".into())));
+    // A name that matches nothing: refused, with the lists there are, so one more try is enough.
+    let r = call(&app, &token, "tasks_add_item", add(Some("Reminders"), None)).await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    let reason = r["structuredContent"]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("no list is called Reminders")
+            && reason.contains("Groceries (groceries)")
+            && reason.contains("Chores (chores)"),
+        "{reason}"
+    );
+    // Left out, with more than one list: refused the same way.
+    let r = call(&app, &token, "tasks_add_item", add(None, None)).await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    assert!(
+        r["structuredContent"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("name a list"),
+        "{r}"
+    );
+
+    // The field's case: a single list, "Reminders", whose id is todo.reminders. Pushed here, as
+    // Home Assistant would read it.
+    let secret = "an-invented-push-secret-for-this-test-only";
+    st.store
+        .save_binding(
+            &Binding {
+                id: "ha-todo".into(),
+                capability: den_dash::capability::Capability::Tasks,
+                provider: "push/webhook".into(),
+                label: "Reminders".into(),
+                settings: serde_json::from_value(json!({ "secret": secret })).unwrap(),
+                is_default: false,
+                secret_keys: vec!["secret".into()],
+            },
+            "test",
+        )
+        .unwrap();
+    let pushed = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v0/push/ha-todo")
+            .header(header::HOST, "den.example")
+            .header(header::AUTHORIZATION, format!("Bearer {secret}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "lists": [{ "id": "todo.reminders", "name": "Reminders", "items": [] }] })
+                    .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(pushed.status, StatusCode::NO_CONTENT, "{}", pushed.body);
+    let r = call(
+        &app,
+        &token,
+        "tasks_add_item",
+        add(Some("reminders"), Some("ha-todo")),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    assert_eq!(
+        last(),
+        Some(("tasks.add_item".into(), "todo.reminders".into()))
+    );
+    // With only that one list, it may be left out.
+    let r = call(&app, &token, "tasks_add_item", add(None, Some("ha-todo"))).await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    assert_eq!(
+        last(),
+        Some(("tasks.add_item".into(), "todo.reminders".into()))
+    );
+    // The same for the other tasks intents: completing an item by the list's name.
+    let r = call(
+        &app,
+        &token,
+        "tasks_complete_item",
+        json!({ "list": "Reminders", "item": "x", "binding": "ha-todo" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    assert_eq!(
+        last(),
+        Some(("tasks.complete_item".into(), "todo.reminders".into()))
+    );
+}
+
+#[tokio::test]
+async fn a_sensitive_tool_says_the_asking_display_may_confirm_it_too() {
+    let (app, st, _) = app();
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["tasks.*".to_string()], "test")
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    for t in v["result"]["tools"].as_array().unwrap() {
+        if t["_meta"]["den-dash/sensitive"] == true {
+            let d = t["description"].as_str().unwrap();
+            assert!(d.contains("display's PIN"), "{d}");
+        }
+    }
+    let r = rpc(
+        &app,
+        Some(&token),
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "fake", "version": "0" } }),
+    )
+    .await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert!(
+        v["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("display's PIN")
+    );
+}
