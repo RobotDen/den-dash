@@ -143,7 +143,8 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   // Scene rules: idle time is the screen's own; the server says which rules hold.
   const lastTouch = useRef(Date.now());
   const ruled = useRef<Ruled | null>(null);
-  // A scene chosen by hand holds while the screen is in use and for HOLD_MS after.
+  // No rule moves a screen in use (IN_USE_MS after its last use); a scene chosen by hand holds for
+  // HOLD_MS after.
   const pickedByHand = useRef(false);
   const current = useRef(sceneId);
   current.current = sceneId;

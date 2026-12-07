@@ -21,10 +21,10 @@ checks all three.
 - A display's **Assistant** choice on **Settings → Displays** answers with a plain message, and changes nothing, when
   the cards it would write don't fit the display's layout (a chat card giving back a card that doesn't fit), instead
   of a server error.
-- **A scene chosen by hand holds while the screen is in use.** A scene rule took it back within ten seconds: the day
-  board chosen at night went back to the night clock while someone was typing to the assistant. Now it holds while
-  the screen is used (a tap, a key, a reply still arriving) and for five minutes after, then the rules take over
-  again; an idle board still goes on to the picture show. A chat card keeps its conversation and typed text when the
+- **No scene rule moves a screen in use.** A rule took a scene back within ten seconds: the day board chosen at night
+  went back to the night clock while someone was typing to the assistant. Now no rule moves the screen until a minute
+  after its last use (a tap, a key, a reply still arriving), and a scene chosen by hand holds for five minutes after,
+  then the rules take over again; an idle board still goes on to the picture show. A chat card keeps its conversation and typed text when the
   scene changes ([scene rules](docs/displays.md#scene-rules)).
 
 ## [0.1.0-beta.9] - 2026-12-06

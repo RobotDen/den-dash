@@ -27,10 +27,14 @@ export interface Move {
  * board goes on to the picture show (or the night clock) when it would have anyway. */
 export const HOLD_MS = 5 * 60_000;
 
-/** Whether a scene chosen by hand still holds against the rules: chosen by hand (`pickedByHand`)
- * and used within HOLD_MS of `now`. */
+/** How long any scene holds after the screen was last used: no rule moves a screen someone is
+ * using (typing to the assistant on the day board at 20:59 isn't cut off by the night rule). */
+export const IN_USE_MS = 60_000;
+
+/** Whether the scene showing holds against the rules at `now`: any scene for IN_USE_MS after the
+ * screen's last use, and a scene chosen by hand (`pickedByHand`) for HOLD_MS after. */
 export function holding(pickedByHand: boolean, lastUse: number, now: number): boolean {
-  return pickedByHand && now - lastUse < HOLD_MS;
+  return now - lastUse < (pickedByHand ? HOLD_MS : IN_USE_MS);
 }
 
 /** The screen is in use: anything that isn't a tap or a key says so here (an assistant's reply
@@ -41,13 +45,14 @@ export function noteUse(): void {
 }
 
 /** Decide from an answer, given the scene showing, the rule that put it there (if any), and
- * whether a scene chosen by hand still holds (no rule moves it then). */
+ * whether the scene holds (`holding`: no rule moves it then, nor takes it back). */
 export function afterAnswer(
   current: string,
   ruled: Ruled | null,
   a: RuleAnswer,
   held = false,
 ): Move | null {
+  if (held) return null;
   if (ruled) {
     // Back once the rule that brought us here stops holding, for back = "clear".
     if (ruled.back === "clear" && !a.holds[ruled.rule]) {
@@ -55,7 +60,6 @@ export function afterAnswer(
     }
     return null;
   }
-  if (held) return null;
   if (a.show && a.show.scene !== current) {
     return {
       scene: a.show.scene,

@@ -16,7 +16,7 @@ import {
   undoOffer,
 } from "./view";
 import { Chat, EventSplitter, MAX_HISTORY, chatSession, historyFor } from "./chat";
-import { HOLD_MS, afterAnswer, afterTouch, holding, ruleQuery } from "./rules";
+import { HOLD_MS, IN_USE_MS, afterAnswer, afterTouch, holding, ruleQuery } from "./rules";
 import { ServerWatch, UP_MS, act, afterRefresh, backoff, type Seen, type WatchEvent } from "./server";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
@@ -377,8 +377,19 @@ describe("scene rules", () => {
       scene: "night",
       ruled: { rule: 0, from: "board", back: "clear" },
     });
-    // A scene no one chose by hand doesn't hold, however recently the screen was used.
-    expect(holding(false, lastUse, lastUse + 1)).toBe(false);
+  });
+
+  it("holds any scene while the screen is in use, a minute after its last use", () => {
+    const night = { rule: 0, scene: "night", back: "clear" as const };
+    // Typing on the day board the rules showed, at 20:59; the night rule holds at 21:00.
+    const lastUse = 2_000_000;
+    expect(IN_USE_MS).toBe(60_000);
+    expect(holding(false, lastUse, lastUse + 10_000)).toBe(true);
+    expect(afterAnswer("board", null, { holds: [true], show: night }, true)).toBeNull();
+    expect(holding(false, lastUse, lastUse + IN_USE_MS - 1)).toBe(true);
+    expect(holding(false, lastUse, lastUse + IN_USE_MS)).toBe(false);
+    // A scene chosen by hand holds longer.
+    expect(holding(true, lastUse, lastUse + IN_USE_MS)).toBe(true);
   });
 
   it("holds for as long as the picture show waits, so idle still leads to the picture show", () => {
@@ -390,9 +401,10 @@ describe("scene rules", () => {
       .toEqual({ scene: "pictures", ruled: { rule: 1, from: "board", back: "touch" } });
   });
 
-  it("keeps no hold on a rule's way back", () => {
+  it("takes a screen in use back only once it's no longer in use", () => {
     const ruled = { rule: 0, from: "board", back: "clear" as const };
-    expect(afterAnswer("night", ruled, { holds: [false], show: null }, true)).toEqual({
+    expect(afterAnswer("night", ruled, { holds: [false], show: null }, true)).toBeNull();
+    expect(afterAnswer("night", ruled, { holds: [false], show: null }, false)).toEqual({
       scene: "board",
       ruled: null,
     });
