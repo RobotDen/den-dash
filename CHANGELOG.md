@@ -25,6 +25,9 @@ checks all three.
 
 ### Security
 
+- **serde_json 1.0.157**, in the server and in every built-in component, for RUSTSEC-2026-0649 (a `RawValue` read
+  from a map skipped JSON validation) and RUSTSEC-2026-0650 (parsing untrusted JSON into a `Value` could overflow the
+  stack). Den Dash parses JSON from integrations and over HTTP. The components are rebuilt and pinned again.
 - **While an assistant answers on a display, it acts with that display's audience.** Before, an ask let the assistant
   do anything its own service actor was granted, whoever stood at the display. Now, while a turn runs, the assistant's
   MCP calls may do only what both its grants and the display's `audience.act` roles allow, and read only what the
