@@ -956,6 +956,18 @@ fn sensor_kind(dom: &str, class: &str) -> Option<&'static str> {
 }
 
 /// `YYYY-MM-DD` from a date or an RFC 3339 time.
+fn date_part(s: &str) -> Option<String> {
+    let d = s.get(..10)?;
+    let b = d.as_bytes();
+    let ok = b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && d.chars()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
+    ok.then(|| d.to_string())
+}
+
 /// Whether `s` is a moment with its offset, as RFC 3339 writes one: `2026-12-07T21:30:00-07:00`,
 /// seconds and their fraction optional, `Z` for UTC. (Den Dash checks it again.)
 fn moment(s: &str) -> bool {
@@ -992,18 +1004,6 @@ fn moment(s: &str) -> bool {
         }
         _ => false,
     }
-}
-
-fn date_part(s: &str) -> Option<String> {
-    let d = s.get(..10)?;
-    let b = d.as_bytes();
-    let ok = b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && d.chars()
-            .enumerate()
-            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
-    ok.then(|| d.to_string())
 }
 
 /// Seconds from `H:MM:SS` (Home Assistant's timer durations).

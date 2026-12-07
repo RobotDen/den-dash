@@ -514,7 +514,7 @@ fn normalize_params(
     store: &Store,
     i: &Intent,
     params: &mut serde_json::Map<String, serde_json::Value>,
-) -> Result<(), StoreError> {
+) -> Result<Result<(), String>, StoreError> {
     for (p, kind) in &i.params {
         if kind.trim_end_matches('?') != "when" {
             continue;
@@ -526,14 +526,21 @@ fn normalize_params(
         let out = match w {
             When::Day(d) => d.to_string(),
             When::Moment(t) => t.to_zoned(tz).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+            // A time in a daylight-saving gap moves forward, as clocks do; one jiff can't place at
+            // all (out of range) is refused rather than passed on without an offset.
             When::Local(dt) => match dt.to_zoned(tz) {
                 Ok(z) => z.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
-                Err(_) => continue,
+                Err(_) => {
+                    return Ok(Err(format!(
+                        "{}: {p} can't be placed in the household's time zone",
+                        i.name
+                    )));
+                }
             },
         };
         params.insert(p.clone(), out.into());
     }
-    Ok(())
+    Ok(Ok(()))
 }
 
 /// Request an intent. Never executes a sensitive one: that becomes a proposal.
@@ -569,7 +576,9 @@ pub fn request(
         return deny(e);
     }
     let mut params = r.params.clone();
-    normalize_params(store, &i, &mut params)?;
+    if let Err(e) = normalize_params(store, &i, &mut params)? {
+        return deny(e);
+    }
     let binding = match binding_for(store, &i, r.binding)? {
         Ok(b) => b,
         Err(e) => return deny(e),
@@ -925,9 +934,20 @@ mod tests {
         ] {
             let mut m = p(Some(given));
             assert!(check_params(&i, &m).is_ok(), "{given}");
-            normalize_params(&store, &i, &mut m).unwrap();
+            normalize_params(&store, &i, &mut m).unwrap().unwrap();
             assert_eq!(m["due"], sent, "{given}");
         }
+        // A time in a daylight-saving gap (02:30 on 2026-03-08 doesn't exist in Denver) moves
+        // forward an hour, as the clocks do.
+        let mut m = p(Some("2026-03-08T02:30"));
+        normalize_params(&store, &i, &mut m).unwrap().unwrap();
+        assert_eq!(m["due"], "2026-03-08T03:30:00-06:00");
+        // One that can't be placed at all is refused.
+        let mut m = p(Some("9999-12-31T23:59"));
+        store
+            .set_time_zone(Some("Pacific/Kiritimati"), "test")
+            .unwrap();
+        assert!(normalize_params(&store, &i, &mut m).unwrap().is_err());
     }
 
     #[test]
