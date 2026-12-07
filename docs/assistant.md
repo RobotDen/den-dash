@@ -82,6 +82,11 @@ runs no model itself. It passes the conversation to an assistant on the house ne
      Intents** for its 15 minutes.
    - **A display with no PIN** shows the proposal with "confirm in Settings", and no pad.
    - **Several displays asking at once:** a proposal made then can't be told apart, so it waits for Settings only.
+     With one display asking, any proposal the same service actor makes meanwhile (from another of its conversations,
+     a voice one say) counts as that display's: its words show there, and the display's PIN may confirm it. The words
+     say exactly what would run, and the display's audience must be allowed it.
+   - **The words show the action's arguments** (the item, the list), as the proposal stores them, with any character
+     that could hide or reorder text shown as an escape (`\u{202e}`).
    - Core changes (grants, tokens, plugins, people, settings) are never on this path: they stay on the settings pages.
    - **Which proposals:** those the service actor named in the binding made while this turn ran. The assistant uses one
      token for every conversation, so this can include another conversation's.

@@ -613,7 +613,6 @@ fn run(
     })
 }
 
-/// An adult's answer to a proposal.
 /// What a proposal would do, in plain words made by Den Dash from the intent's name, its
 /// parameters as stored and its binding's label: never from anything the proposer said about it
 /// (ruling 2026-12-07, B). An assistant can be talked into proposing one thing and describing
@@ -635,8 +634,8 @@ pub fn proposal_words(store: &Store, p: &crate::store::Proposal) -> Result<Strin
         .into_iter()
         .map(|k| {
             let v = match &p.params[k] {
-                serde_json::Value::String(s) => format!("\u{201c}{}\u{201d}", bounded(s)),
-                other => bounded(&other.to_string()),
+                serde_json::Value::String(s) => format!("\u{201c}{}\u{201d}", visible(&bounded(s))),
+                other => visible(&bounded(&other.to_string())),
             };
             format!("{} {v}", k.replace('_', " "))
         })
@@ -653,6 +652,29 @@ pub fn proposal_words(store: &Store, p: &crate::store::Proposal) -> Result<Strin
         out.push_str(&format!(", on {}", bounded(&label)));
     }
     Ok(out)
+}
+
+/// `s` with every character that could make it read as something else shown as an escape
+/// (`\u{202e}`): control characters, and the format characters that reorder or hide text (bidi
+/// overrides and isolates, zero-width and invisible characters, the soft hyphen, the BOM). The
+/// words a person confirms with a PIN must read as what runs.
+fn visible(s: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c,
+                '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e007f}')
+    };
+    s.chars()
+        .map(|c| {
+            if hidden(c) {
+                format!("\\u{{{:x}}}", c as u32)
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
 }
 
 /// A proposal's fingerprint: its id, intent, binding, parameters and expiry. A display shows a
@@ -740,6 +762,7 @@ pub fn confirm_on_display(
     )
 }
 
+/// An adult's answer to a proposal.
 pub fn decide(
     store: &Store,
     reg: &Registry,
@@ -828,6 +851,14 @@ mod tests {
             proposal_words(&store, &p).unwrap(),
             "Remove item (tasks): item \u{201c}g1\u{201d}, list \u{201c}groceries\u{201d}, on gone"
         );
+        // A value that would read backwards, or hide a character, shows what it is.
+        let mut tricky = p.clone();
+        tricky
+            .params
+            .insert("item".into(), "milk\u{202e}kcol\u{200b}".into());
+        let w = proposal_words(&store, &tricky).unwrap();
+        assert!(w.contains("milk\\u{202e}kcol\\u{200b}"), "{w}");
+        assert!(!w.contains('\u{202e}') && !w.contains('\u{200b}'), "{w}");
         let d = proposal_digest(&p);
         assert_eq!(d.len(), 64);
         let mut changed = p.clone();
