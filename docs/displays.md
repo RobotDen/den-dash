@@ -174,8 +174,10 @@ audience; see **An assistant on a display** under [Starting a display](#starting
   refusal is written to the event log.
 - **Acting while unlocked.** A display acts with the grants of the roles its audience lets act there
   (`audience.act`). A display with `act = []` can't act at all.
-- **Sensitive intents.** A display never confirms a sensitive intent: those are proposed and wait for an adult
-  (D44). A display whose audience is adults alone shows, under its bar, what an agent or robot has proposed and is
+- **Sensitive intents.** A tap on a display never confirms a sensitive intent: those are proposed and wait for an
+  adult (D44). One exception (ruling 2026-12-07): a sensitive action the display's assistant proposed while answering
+  its question may be confirmed right there with the display's PIN, on an on-screen pad, in Den Dash's own words for
+  it ([the assistant](assistant.md)). Wrong PINs there count with unlocking. A display whose audience is adults alone shows, under its bar, what an agent or robot has proposed and is
   waiting (the action, the agent and who it acts for; never the parameters), with "Confirm or decline in Settings".
 
 ## What a display may show

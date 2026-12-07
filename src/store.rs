@@ -299,8 +299,16 @@ CREATE TABLE agent_tokens (
 );
 "#;
 
-const MIGRATIONS: [&str; 8] = [
+/// Version 9: the display a proposal was asked for on (ruling 2026-12-07): an assistant's
+/// sensitive proposal made while it answered a display's question may be confirmed there, with
+/// that display's PIN. Null for every other proposal (Settings only, as before).
+const SCHEMA_V9: &str = r#"
+ALTER TABLE proposals ADD COLUMN display TEXT;
+"#;
+
+const MIGRATIONS: [&str; 9] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
+    SCHEMA_V9,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -835,6 +843,26 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(Some(p))
+    }
+
+    /// Say that proposal `id` was asked for on `display` (an assistant answering its question).
+    pub fn set_proposal_display(&self, id: &str, display: &str) -> Result<()> {
+        self.conn().execute(
+            "UPDATE proposals SET display = ?2 WHERE id = ?1",
+            params![id, display],
+        )?;
+        Ok(())
+    }
+
+    /// The display proposal `id` was asked for on, if any.
+    pub fn proposal_display(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT display FROM proposals WHERE id = ?1", [id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .flatten())
     }
 
     /// Proposals still waiting for an adult, oldest first.

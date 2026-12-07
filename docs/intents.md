@@ -65,7 +65,9 @@ When a sensitive intent is requested:
    - **On adults-only displays**, a line under the bar says what an agent or robot proposed, by which agent and for
      whom (never the parameters), and to confirm or decline in Settings. It shows only on displays whose audience is
      adults alone, only for proposals on bindings that audience may see, and goes once an adult decides. A display has
-     no button for it: it never confirms.
+     no button for it.
+   - **On the display that asked** (ruling 2026-12-07): a proposal a display's assistant made while answering it may be
+     confirmed there with the display's PIN, in Den Dash's own words for it ([the assistant](assistant.md)).
 4. On confirmation it runs once and is logged (`intent.confirmed`, then `intent.executed` or `intent.failed`). A
    declined, already decided or expired proposal can't be confirmed later. Proposals expire after 15 minutes.
 

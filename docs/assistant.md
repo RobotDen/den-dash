@@ -68,8 +68,26 @@ runs no model itself. It passes the conversation to an assistant on the house ne
      answered (a voice assistant, a scheduled job) keep the service actor's own grants.
 
    Anything sensitive (deletions; later locks, doors, money, messages outside the house) is only *proposed*. The
-   card shows `proposed` events (the action, never its parameters) as waiting for an adult, who confirms or declines on
-   **Settings → Intents**. The display never confirms anything.
+   card shows each `proposed` event in **Den Dash's own words**, made from the intent and the parameters as stored
+   (`Remove item (tasks): item "g1", list "groceries", on Sample tasks and lists`), never from what the assistant
+   said about it: a calendar entry or a web page could talk an assistant into proposing one thing and describing
+   another.
+   - **Confirm it on the display that asked, with its PIN** (ruling 2026-12-07). A proposal the assistant made while
+     it answered this display's question, on a display with a PIN, shows **Confirm with the PIN**: an on-screen digit
+     pad, no keyboard needed. The right PIN confirms and carries out that one proposal, as the display's confirmation
+     (logged as `display:<id>`). The PIN is checked against the proposal exactly as shown (its id, intent, binding,
+     parameters and expiry), so a changed, expired, already decided or other display's proposal can't be confirmed
+     with it. Wrong PINs count with the display's unlocking (5 in 10 minutes, then a pause). The intent must also be
+     one the display's audience may act with. **Cancel**, or letting it be, leaves it waiting on **Settings →
+     Intents** for its 15 minutes.
+   - **A display with no PIN** shows the proposal with "confirm in Settings", and no pad.
+   - **Several displays asking at once:** a proposal made then can't be told apart, so it waits for Settings only.
+     With one display asking, any proposal the same service actor makes meanwhile (from another of its conversations,
+     a voice one say) counts as that display's: its words show there, and the display's PIN may confirm it. The words
+     say exactly what would run, and the display's audience must be allowed it.
+   - **The words show the action's arguments** (the item, the list), as the proposal stores them, with any character
+     that could hide or reorder text shown as an escape (`\u{202e}`).
+   - Core changes (grants, tokens, plugins, people, settings) are never on this path: they stay on the settings pages.
    - **Which proposals:** those the service actor named in the binding made while this turn ran. The assistant uses one
      token for every conversation, so this can include another conversation's.
    - **Only what the display's audience may see** (D37): a proposal on a binding the audience can't see is left out.

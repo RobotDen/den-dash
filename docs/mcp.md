@@ -51,7 +51,8 @@ isn't granted is not listed, and calling it anyway is refused and logged.
 and see: `tools/list` and `discover` list only the intents the display's `audience.act` roles may also do, other
 intents are `denied` with the reason, and a binding the display's audience may not see is not shown. The hold lasts
 until the assistant's answer has ended (read to its end even if the screen has gone), and a while after: a few seconds
-after a normal end, up to five minutes from the question after an error or a timeout. Outside an ask, nothing changes.
+after a normal end, and after an error or a timeout until five minutes from the question and at least a minute more
+(about six minutes after a timeout). Outside an ask, nothing changes.
 
 **Where you are.** `discover`'s `context.place` comes from the presence capability: the place it gives for the agent
 itself (a robot a provider tracks), else for the person the token acts for. When neither is placed, it says so.
@@ -101,7 +102,8 @@ name) and `den-dash/sensitive`.
 
 A sensitive intent (deletions now; locks, doors, garage, alarm, cameras, money, messages outside the house as those
 capabilities arrive) is never carried out through an agent. It becomes a proposal, and an adult confirms or declines
-it on **Settings → Intents**, the same list every proposal goes to. A display never confirms one. Proposals expire
+it on **Settings → Intents**, the same list every proposal goes to. One made by a display's assistant while it answered
+that display's question may also be confirmed there with the display's PIN ([the assistant](assistant.md)). Proposals expire
 after 15 minutes.
 
 The core's own changes (settings, grants, people, plugins, tokens) are not on this surface at all: they are made only

@@ -234,6 +234,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         )
         .route("/settings/displays/{id}/assistant", post(assistant_submit))
         .route("/api/v0/displays/{id}/unlock", post(unlock))
+        .route(
+            "/api/v0/displays/{id}/proposals/{proposal}/confirm",
+            post(confirm_proposal),
+        )
         .route("/api/v0/displays/{id}/lock", post(lock))
         .route("/api/v0/displays/{id}/intents", post(display_intent))
         .route("/api/v0/displays/{id}/rules", get(rules))
@@ -1621,6 +1625,119 @@ async fn unlock(
     attempt.succeeded();
     st.store.set_unlocked(&token, UNLOCK_SECS)?;
     Ok(Json(serde_json::json!({ "unlocked_for": UNLOCK_SECS })).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfirmBody {
+    pin: String,
+    /// The proposal's digest as the screen was shown it (intent::proposal_digest).
+    digest: String,
+}
+
+/// Confirm one sensitive proposal the assistant made while it answered this display's question,
+/// with the display's PIN (ruling 2026-12-07; D44 as revised): the PIN stands in for an adult at
+/// the screen. One proposal, by its id and digest, asked for on this display and still waiting;
+/// the same per-display limiter as unlocking (one count for both), so a pad here gives no extra
+/// guesses. A display with no PIN set can't confirm: Settings only. Locked or not, the PIN is the
+/// check. A refusal leaves the proposal waiting.
+async fn confirm_proposal(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, proposal)): Path<(String, String)>,
+    body: axum::body::Bytes,
+) -> Result<Response, AppError> {
+    if !same_origin(&headers) {
+        return Ok(json_error(
+            StatusCode::FORBIDDEN,
+            "cross-site request refused",
+        ));
+    }
+    let Some(Access::Device { .. }) = access(&st, &headers, &id)? else {
+        return Ok(not_paired());
+    };
+    let Ok(body) = serde_json::from_slice::<ConfirmBody>(&body) else {
+        return Ok(json_error(
+            StatusCode::BAD_REQUEST,
+            "send {\"pin\", \"digest\"} as JSON",
+        ));
+    };
+    let Some(phc) = st.store.display_pin(&id)? else {
+        return Ok(json_error(
+            StatusCode::CONFLICT,
+            "this display has no PIN: confirm it in Settings",
+        ));
+    };
+    // Shown here, still waiting, and exactly as shown: checked before a PIN is counted, so a
+    // stale screen doesn't spend the display's tries.
+    let shown = st
+        .store
+        .waiting_proposals()?
+        .into_iter()
+        .find(|p| p.id == proposal)
+        .filter(|p| crate::intent::proposal_digest(p) == body.digest);
+    if shown.is_none() || st.store.proposal_display(&proposal)?.as_deref() != Some(id.as_str()) {
+        return Ok(json_error(
+            StatusCode::CONFLICT,
+            "this proposal is no longer waiting here as it was shown",
+        ));
+    }
+    let attempt = match st.limits.begin(&format!("pin:{id}"), PIN_POLICY) {
+        Ok(a) => a,
+        Err(busy) => {
+            let secs = busy.retry_after();
+            let error = match busy {
+                Busy::Locked(_) => "too many wrong PINs",
+                Busy::InFlight => "another PIN is being checked",
+            };
+            return Ok((
+                StatusCode::TOO_MANY_REQUESTS,
+                [(header::RETRY_AFTER, secs.to_string())],
+                Json(serde_json::json!({ "error": error, "retry_after": secs })),
+            )
+                .into_response());
+        }
+    };
+    let pin = body.pin;
+    let ok = pin_ok(&pin)
+        && tokio::task::spawn_blocking(move || verify_pin(&pin, &phc))
+            .await
+            .unwrap_or(false);
+    if !ok {
+        drop(attempt);
+        tracing::warn!("display {id}: a wrong PIN for a proposal");
+        st.store.log(
+            &format!("display:{id}"),
+            "display.confirm_refused",
+            &proposal,
+            &serde_json::json!({}),
+        )?;
+        return Ok(json_error(StatusCode::FORBIDDEN, "wrong PIN"));
+    }
+    attempt.succeeded();
+    let reg = st.registry()?;
+    let outcome = crate::intent::confirm_on_display(
+        &st.store,
+        &reg,
+        st.executor.as_ref(),
+        &id,
+        &proposal,
+        &body.digest,
+    )?;
+    Ok(match outcome {
+        crate::intent::Outcome::Executed { result } => {
+            Json(serde_json::json!({ "status": "executed", "result": result })).into_response()
+        }
+        crate::intent::Outcome::Failed { error } => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "status": "failed", "error": error })),
+        )
+            .into_response(),
+        crate::intent::Outcome::Denied { reason } => json_error(StatusCode::CONFLICT, &reason),
+        crate::intent::Outcome::Proposed { .. } => {
+            json_error(StatusCode::CONFLICT, "it is still only proposed")
+        }
+    })
 }
 
 async fn lock(

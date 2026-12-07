@@ -499,3 +499,38 @@ html.dd-app .dd-osk-top {
   background: var(--dd-accent);
   color: var(--dd-on-accent);
 }
+
+/* A proposal the assistant made, confirmed on the display that asked with its PIN: Den Dash's own
+   words, then a digit pad (keyboard.tsx's Keys) that keeps the field's focus where it is. */
+html.dd-app .v-chat-proposed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+html.dd-app .v-chat-confirm,
+html.dd-app .v-chat-cancel {
+  min-height: 48px;
+  padding: 0 1rem;
+  font: inherit;
+  border-radius: var(--dd-radius);
+  border: 1px solid var(--dd-border);
+  background: var(--dd-surface);
+  color: var(--dd-text);
+}
+html.dd-app .v-chat-confirm {
+  background: var(--dd-accent);
+  color: var(--dd-on-accent);
+  border-color: var(--dd-accent);
+}
+html.dd-app .v-chat-pin {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  align-items: center;
+}
+html.dd-app .v-chat-pin-dots {
+  margin: 0;
+  font-size: 1.6rem;
+  letter-spacing: 0.3em;
+  min-height: 2rem;
+}
