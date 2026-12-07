@@ -275,7 +275,7 @@ jobs:
             bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/assistant-dark-shots"
           # A paired screen asks the sample assistant six questions: the card opens over the board while
           # in use and goes back to its cell, with the box, Send and the newest turn in view in both.
-          SHOT_SCREEN=1 SHOT_SCENES=board SHOT_GLANCE='' SHOT_CHAT=6 \
+          SHOT_SCREEN=1 SHOT_SCENES=board SHOT_GLANCE='' SHOT_CHAT=6 SHOT_CHAT_KEYS=1 \
             bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/assistant-chat-shots"
         env:
           CHROME: google-chrome

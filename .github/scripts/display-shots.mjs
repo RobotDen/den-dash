@@ -124,6 +124,9 @@ if (process.env.SHOT_CHAT) {
   const asked = [];
   for (let q = 1; q <= Number(process.env.SHOT_CHAT); q++) asked.push(await ev(ASK("Question " + q + ": what is on the board today?")));
   chat.asked = asked;
+  // The box tapped again, as someone would to type the next question: on a touch display the keys
+  // dock over the open card, and the box, Send and the newest turn must stay clear of them.
+  await ev("(() => { const i = document.querySelector('.v-chat-input'); i.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); i.focus(); })()");
   await new Promise((r) => setTimeout(r, 500));
   chat.open = JSON.parse(await ev(SEEN));
   writeFileSync(outdir + "/" + display + "-chat-open.png", Buffer.from((await s("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
@@ -135,6 +138,8 @@ if (process.env.SHOT_CHAT) {
   const fails = [];
   if (asked.some((a) => a !== "ok")) fails.push("asking: " + asked.join(", "));
   if (!chat.open.open) fails.push("the card didn't open while in use");
+  if (chat.open.turns !== 2 * asked.length) fails.push("not every question and reply is shown: " + chat.open.turns + " turns for " + asked.length + " questions");
+  if (process.env.SHOT_CHAT_KEYS && !chat.open.keys) fails.push("the on-screen keys didn't show for the box");
   if (chat.cell.open) fails.push("the card didn't go back to its cell on Done");
   if (!chat.cell.scrolls) fails.push("the conversation doesn't overflow its cell, so this checks nothing: ask more");
   // Open, the keys dock over the card while the box has focus: the box and Send must stay clear of them.

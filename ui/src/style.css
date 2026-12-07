@@ -386,6 +386,10 @@ html.dd-app .v-chat-turns {
    * copied on a wall panel. */
   user-select: none;
 }
+/* The turns sit at the bottom, just above the box, the newest last: clear of keys docked at the top. */
+html.dd-app .v-chat-turns > :first-child {
+  margin-top: auto;
+}
 html.dd-app .v-chat-turn {
   margin: 0;
   padding: 0.35em 0.6em;

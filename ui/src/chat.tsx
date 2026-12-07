@@ -257,11 +257,17 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
       const r = card.getBoundingClientRect();
       small.current = wantsRoom(r, { width: innerWidth, height: innerHeight });
     }
-    card.classList.toggle("card-open", open && small.current === true);
+    const opened = open && small.current === true;
+    card.classList.toggle("card-open", opened);
+    // Open, it starts where the board does, so the bar above it (its scenes, safe mode) stays in view.
+    const grid = card.closest(".grid");
+    (card as HTMLElement).style.top = opened && grid ? `${Math.round(grid.getBoundingClientRect().top)}px` : "";
   });
   useEffect(
     () => () => {
-      root.current?.closest(".card")?.classList.remove("card-open");
+      const card = root.current?.closest(".card") as HTMLElement | null | undefined;
+      card?.classList.remove("card-open");
+      if (card) card.style.top = "";
     },
     [],
   );
@@ -286,10 +292,11 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
 
   const send = async (e: Event) => {
     e.preventDefault();
-    const message = draft.trim();
+    // Read now, not from the last drawing: a key and Enter can come before the card is drawn again.
+    const message = session.state.draft.trim();
     const id = displayId();
-    if (!message || busy || id === null) return;
-    const history = historyFor(turns);
+    if (!message || session.state.busy || id === null) return;
+    const history = historyFor(session.state.turns);
     // An earlier turn's quiet timer must not forget this one while its reply arrives.
     session.awake();
     follow.current = true;
@@ -298,7 +305,7 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
       error: null,
       used: Date.now(),
       busy: true,
-      turns: [...turns, { role: "user", text: message }, { role: "assistant", text: "" }],
+      turns: [...session.state.turns, { role: "user", text: message }, { role: "assistant", text: "" }],
     });
     noteUse();
     const add = (text: string) => {
