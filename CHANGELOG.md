@@ -16,6 +16,9 @@ checks all three.
   the board while in use and goes back to its cell a minute after, or on **Done**. A reply is shown without the blank
   lines it may start or end with, and holding a finger on one no longer selects it
   ([displays](docs/displays.md)).
+- **A proposal asked for on a display without a PIN says how to fix that:** "This screen has no PIN, so confirm it in
+  Settings, or set a PIN for *the display* on Settings → Displays", with the display's own name, instead of only that
+  an adult must confirm it in Settings ([the assistant](docs/assistant.md)).
 
 ## [0.1.0-beta.11] - 2026-12-07
 
