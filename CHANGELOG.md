@@ -17,12 +17,13 @@ forgotten after five quiet minutes.
 `den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.11` and the same `--listen` (it
 restarts the service), or move to the `0.1.0-beta.11` image or chart. **The database schema goes from version 8 to 9**
 on the first start (the display a proposal was asked for on). 0.1.0-beta.10 refuses the upgraded database, and an
-export from this version, so going back means restoring the export you took first. Screens reload by themselves after the upgrade.
+export from this version, so going back means restoring the export you took first. Screens reload by themselves after
+the upgrade.
 
-- **An assistant binding must name its Service actor, with an active token.** On **Settings**, edit each assistant
-  binding: its **Service actor** is the agent Hermes acts as on Den Dash's MCP server, and that actor needs a token
-  that isn't revoked (**Settings → Agents and robots**). Settings warns when either is missing; until then, a display's
-  questions are refused.
+- **An assistant binding must name its Service actor.** On **Settings**, edit each assistant binding: its **Service
+  actor** is the agent Hermes acts as on Den Dash's MCP server. Without one, a display's questions are refused. That
+  actor also needs a token that isn't revoked (**Settings → Agents and robots**): without one, the assistant answers
+  but can't act on Den Dash. Settings warns when either is missing.
 - **While it answers on a display, the assistant acts with that display's audience**, not only its own grants (this
   replaces 0.1.0-beta.10's note that an ask could do whatever the assistant's own grants allowed). A display asks one
   question at a time.
