@@ -807,6 +807,62 @@ impl Store {
         Ok(now + ttl_secs)
     }
 
+    /// Record a proposal, unless the same one is already waiting: the same proposer, intent,
+    /// binding, parameters and asking display, not decided and not expired. Then that one's id and
+    /// expiry come back, with `true`, and nothing new is made (an assistant that retries a sensitive
+    /// call doesn't pile up copies for an adult to wade through). Checked and written in one
+    /// transaction, so two retries at once make one proposal.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_proposal_once(
+        &self,
+        id: &str,
+        intent: &str,
+        binding: Option<&str>,
+        params: &serde_json::Map<String, serde_json::Value>,
+        proposed_by: &str,
+        ttl_secs: i64,
+        display: Option<&str>,
+    ) -> Result<(String, i64, bool)> {
+        let now = now_unix();
+        let params = serde_json::Value::Object(params.clone()).to_string();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let waiting: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT id, expires_at FROM proposals WHERE status = 'proposed' AND expires_at > ?1 \
+                 AND proposed_by = ?2 AND intent = ?3 AND binding IS ?4 AND params = ?5 AND display IS ?6 \
+                 ORDER BY created_at LIMIT 1",
+                params![now, proposed_by, intent, binding, params, display],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((first, expires_at)) = waiting {
+            log_event(
+                &tx,
+                proposed_by,
+                "intent.already_proposed",
+                intent,
+                &serde_json::json!({ "proposal": first }),
+            )?;
+            tx.commit()?;
+            return Ok((first, expires_at, true));
+        }
+        tx.execute(
+            "INSERT INTO proposals (id, intent, binding, params, proposed_by, created_at, expires_at, status, display) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'proposed', ?8)",
+            params![id, intent, binding, params, proposed_by, now, now + ttl_secs, display],
+        )?;
+        log_event(
+            &tx,
+            proposed_by,
+            "intent.proposed",
+            intent,
+            &serde_json::json!({ "proposal": id, "binding": binding }),
+        )?;
+        tx.commit()?;
+        Ok((id.to_string(), now + ttl_secs, false))
+    }
+
     /// Decide a waiting proposal, once: true marks it confirmed, false declined. `None` if it is
     /// not waiting (decided already, expired, or unknown). Logged.
     pub fn claim_proposal(&self, id: &str, confirm: bool, by: &str) -> Result<Option<Proposal>> {

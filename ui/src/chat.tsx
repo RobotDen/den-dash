@@ -340,8 +340,9 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
           if (ev.event === "delta" && typeof d.text === "string") add(d.text);
           else if (ev.event === "proposed")
             session.set((s) => ({
+              // A proposal asked for again (the same one, still waiting) replaces the one shown.
               proposed: [
-                ...s.proposed,
+                ...s.proposed.filter((q) => q.id !== String(d.id)),
                 {
                   id: String(d.id),
                   intent: String(d.intent),
