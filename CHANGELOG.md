@@ -7,6 +7,40 @@ checks all three.
 
 ## [Unreleased]
 
+### Security
+
+- **While an assistant answers on a display, it acts with that display's audience.** Before, an ask let the assistant
+  do anything its own service actor was granted, whoever stood at the display. Now, while a turn runs, the assistant's
+  MCP calls may do only what both its grants and the display's `audience.act` roles allow, and read only what the
+  display's audience may see; `tools/list` and `discover` list only those intents. Its calls outside an ask are as
+  before. The hold lasts until the assistant's answer has ended, read to its end even if the screen goes away, and a
+  while after, longer after an error or a timeout. An assistant binding must name its **Service actor**, and Settings
+  warns when it names none or that actor has no active token; without one, a display's question is refused. A display
+  asks one question at a time: a second while the first is answered is refused (`429`)
+  ([the assistant](docs/assistant.md)).
+
+## [0.1.0-beta.10] - 2026-12-07
+
+The first field round on the kiosk panel: taps that reach the page, an on-screen keyboard for the PIN and the
+assistant, asking the assistant without the PIN, a scene that stays while someone uses the screen, and agents that
+know the household's date.
+
+**Upgrading from 0.1.0-beta.9.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.10` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.10` image or chart. The database schema is unchanged (version 8).
+Screens reload by themselves after the upgrade.
+
+- **On a kiosk, run `kiosk-setup.sh` from this release again** (`--dry-run` first) for native touch: it makes
+  `~/.config/labwc/rc.xml` say `mouseEmulation="no"` for the touchscreen, starting from a copy of the system's if you
+  have none, and keeps a copy of a file it changes. If it changed the file, run `labwc --reconfigure` or restart the
+  desktop once ([kiosk](docs/kiosk.md)).
+- **Typing on the panel needs no system keyboard:** a touch display draws its own keys for the PIN and the
+  assistant's box. Check it as [the kiosk recipe](docs/kiosk.md#6-troubleshooting) says, and record it in
+  [displays](docs/displays.md#record-your-result-on-a-real-panel).
+- **Asking a display's assistant needs no PIN now**, even in safe mode. Safe mode still guards a tap that changes
+  something on the board. What the assistant does in answer is its own service actor's grants, so check those on
+  **Settings → Intents**: keep them to what anyone at its displays may do ([displays](docs/displays.md)).
+
 ### Added
 
 - **Confirm the assistant's sensitive proposal on the display that asked, with its PIN** (ruling 2026-12-07). The chat
@@ -30,19 +64,8 @@ checks all three.
 ### Changed
 
 - **Asking a display's assistant never needs the PIN**, in safe mode or not (ruling 2026-12-07). Safe mode still
-  guards a direct tap that changes something on the board ([displays](docs/displays.md)).
-
-### Security
-
-- **While an assistant answers on a display, it acts with that display's audience.** Before, an ask let the assistant
-  do anything its own service actor was granted, whoever stood at the display. Now, while a turn runs, the assistant's
-  MCP calls may do only what both its grants and the display's `audience.act` roles allow, and read only what the
-  display's audience may see; `tools/list` and `discover` list only those intents. Its calls outside an ask are as
-  before. The hold lasts until the assistant's answer has ended, read to its end even if the screen goes away, and a
-  while after, longer after an error or a timeout. An assistant binding must name its **Service actor**, and Settings
-  warns when it names none or that actor has no active token; without one, a display's question is refused. A display
-  asks one question at a time: a second while the first is answered is refused (`429`)
-  ([the assistant](docs/assistant.md)).
+  guards a direct tap that changes something on the board. What the assistant does in answer is still its own service
+  actor's grants, so keep those to what anyone at its displays may do ([displays](docs/displays.md)).
 
 ### Fixed
 
