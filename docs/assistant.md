@@ -56,6 +56,11 @@ runs no model itself. It passes the conversation to an assistant on the house ne
      is refused (`denied`, with the display's name, and logged as `intent.denied`), and `tools/list` and `discover`
      list only those;
    - **a binding** must be one the display's audience may see as well as the service actor;
+   - **for as long as the answer lasts, and a while after:** Den Dash reads the assistant's answer to its end even if
+     the screen goes away, and keeps the hold 5 seconds after a normal end, or, after an error or a timeout, until 5
+     minutes from the question (at least a minute): the assistant may still be acting;
+   - **only on the service actor named in the binding:** Hermes must use that actor's own token. **Settings** says when
+     the binding names none, or when that actor has no active token;
    - **one question at a time per display:** while one is being answered, another from the same display is refused
      (`429`, "still answering") rather than starting a second model turn;
    - the token is one for every conversation, so a call can't say which ask it serves: while several asks are being

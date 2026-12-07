@@ -644,6 +644,22 @@ async fn the_agent_setting_must_name_a_service_actor() {
     let r = ask(&app, &device, json!({ "message": "hello" })).await;
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
     assert!(r.body.contains("service actor"), "{}", r.body);
+    // Settings says so under the assistant.
+    let page = get(&app, "/settings", Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(
+        page.body.contains("names no service actor"),
+        "{}",
+        page.body
+    );
+    // Named, but with no live token, Settings says that too.
+    let mut named = st.store.binding("assistant-hermes").unwrap().unwrap();
+    named.settings.insert("agent".into(), json!("house-helper"));
+    st.store.save_binding(&named, "test").unwrap();
+    st.store.revoke_agent_token("t1", "test").unwrap();
+    let page = get(&app, "/settings", Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(page.body.contains("has no active token"), "{}", page.body);
+    named.settings.insert("agent".into(), json!("rowan"));
+    st.store.save_binding(&named, "test").unwrap();
     assert!(st.store.waiting_proposals().unwrap().is_empty());
     // Nor with none at all.
     let mut b = st.store.binding("assistant-hermes").unwrap().unwrap();
@@ -737,65 +753,11 @@ async fn mcp_call(app: &Router, tool: &str, args: Value) -> Value {
 
 #[tokio::test]
 async fn while_it_answers_on_a_childrens_display_the_assistant_acts_with_the_childrens_grants() {
-    // The kitchen panel lets only children act there, and it stays locked in safe mode.
-    let store = Store::open_in_memory().unwrap();
-    let fx = samples::SAMPLE_HOUSEHOLD.replace(r#"act = ["adult", "child"]"#, r#"act = ["child"]"#);
-    assert_ne!(fx, samples::SAMPLE_HOUSEHOLD);
-    store
-        .install_fixture(&fixture::parse(&fx).unwrap(), "test")
-        .unwrap();
-    den_dash::settings::bind_samples(&store, "test").unwrap();
-    store.add_admin_session(ADMIN, 3600).unwrap();
-    let ints = Integrations::inert().with_resolver(Arc::new(Loopback));
-    let st = AppState::with_integrations(
-        store,
-        None,
-        None,
-        Box::new(den_dash::intent::Providers::default()),
-        Arc::new(ints),
+    let (st, app) = childrens_kitchen();
+    st.asks.set_grace(
+        std::time::Duration::from_millis(100),
+        std::time::Duration::from_millis(300),
     );
-    let app = web::router(st.clone());
-    // Children may ask and add to a list; the assistant itself may do anything with lights and
-    // tasks.
-    st.store
-        .set_grants(
-            "role:child",
-            &["assistant.ask".to_string(), "tasks.add_item".to_string()],
-            "test",
-        )
-        .unwrap();
-    st.store
-        .set_grants(
-            "person:house-helper",
-            &["lights.*".to_string(), "tasks.*".to_string()],
-            "test",
-        )
-        .unwrap();
-    st.store
-        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
-        .unwrap();
-    // A list only adults and agents may see.
-    st.store
-        .save_binding(
-            &Binding {
-                id: "adult-tasks".into(),
-                capability: Capability::Tasks,
-                provider: "sample-data/household".into(),
-                label: "Adults' tasks".into(),
-                settings: Default::default(),
-                is_default: false,
-                secret_keys: vec![],
-            },
-            "test",
-        )
-        .unwrap();
-    st.store
-        .set_binding_audience(
-            "adult-tasks",
-            Some(&[fixture::Role::Adult, fixture::Role::Service]),
-            "test",
-        )
-        .unwrap();
     let answers = Arc::new(Mutex::new(Vec::new()));
     let port = scripted_hermes(
         app.clone(),
@@ -886,7 +848,8 @@ async fn while_it_answers_on_a_childrens_display_the_assistant_acts_with_the_chi
             && s == "lights.turn_on"
     ));
 
-    // Once the turn is over, its calls are its own grants again, as before.
+    // Once the turn is over (and its short grace with it), its calls are its own grants again.
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     let after = mcp_call(
         &app,
         "lights_turn_on",
@@ -965,4 +928,303 @@ async fn a_display_asks_one_question_at_a_time() {
     )
     .await;
     assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+}
+
+/// The kitchen panel where only children act; children may ask and add to a list; the assistant's
+/// service actor may do anything with lights and tasks; a list only adults and agents may see.
+fn childrens_kitchen() -> (Arc<AppState>, Router) {
+    // The kitchen panel lets only children act there, and it stays locked in safe mode.
+    let store = Store::open_in_memory().unwrap();
+    let fx = samples::SAMPLE_HOUSEHOLD.replace(r#"act = ["adult", "child"]"#, r#"act = ["child"]"#);
+    assert_ne!(fx, samples::SAMPLE_HOUSEHOLD);
+    store
+        .install_fixture(&fixture::parse(&fx).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let ints = Integrations::inert().with_resolver(Arc::new(Loopback));
+    let st = AppState::with_integrations(
+        store,
+        None,
+        None,
+        Box::new(den_dash::intent::Providers::default()),
+        Arc::new(ints),
+    );
+    let app = web::router(st.clone());
+    // Children may ask and add to a list; the assistant itself may do anything with lights and
+    // tasks.
+    st.store
+        .set_grants(
+            "role:child",
+            &["assistant.ask".to_string(), "tasks.add_item".to_string()],
+            "test",
+        )
+        .unwrap();
+    st.store
+        .set_grants(
+            "person:house-helper",
+            &["lights.*".to_string(), "tasks.*".to_string()],
+            "test",
+        )
+        .unwrap();
+    st.store
+        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+        .unwrap();
+    // A list only adults and agents may see.
+    st.store
+        .save_binding(
+            &Binding {
+                id: "adult-tasks".into(),
+                capability: Capability::Tasks,
+                provider: "sample-data/household".into(),
+                label: "Adults' tasks".into(),
+                settings: Default::default(),
+                is_default: false,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    st.store
+        .set_binding_audience(
+            "adult-tasks",
+            Some(&[fixture::Role::Adult, fixture::Role::Service]),
+            "test",
+        )
+        .unwrap();
+    (st, app)
+}
+
+fn bind_hermes(st: &AppState, port: u16) {
+    st.store
+        .save_binding(
+            &Binding {
+                id: "assistant-hermes".into(),
+                capability: Capability::Assistant,
+                provider: "hermes/assistant".into(),
+                label: "Hermes".into(),
+                settings: serde_json::from_value(json!({
+                    "address": format!("http://hermes.example:{port}"),
+                    "agent": "house-helper",
+                }))
+                .unwrap(),
+                is_default: true,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+}
+
+/// A screen paired with the kitchen panel and left locked.
+async fn locked_kitchen_screen(app: &Router) -> String {
+    let first = get(app, "/d/kitchen-panel", None).await;
+    let pairing = first.cookie("dd_pairing").unwrap();
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    admin_form(
+        app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    let claimed = get(
+        app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_pairing={pairing}")),
+    )
+    .await;
+    claimed.cookie("dd_display").unwrap()
+}
+
+/// What a scripted Hermes does, in order.
+enum Step {
+    /// A piece of the reply (the 200 and its headers go first, once).
+    Delta(&'static str),
+    Wait(u64),
+    /// An MCP call with its token; the answer is kept.
+    Call(&'static str, Value),
+    /// Answer with this status and no body, and stop answering (later steps still run).
+    Status(u16),
+    /// `[DONE]`, and the stream ends.
+    Done,
+}
+
+async fn stepped_hermes(app: Router, steps: Vec<Step>, answers: Arc<Mutex<Vec<Value>>>) -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = Vec::new();
+        loop {
+            let mut chunk = [0u8; 4096];
+            let n = sock.read(&mut chunk).await.unwrap();
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..i]).to_string();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length: ")
+                            .map(|v| v.trim().parse().unwrap())
+                    })
+                    .unwrap();
+                while buf.len() < i + 4 + len {
+                    let n = sock.read(&mut chunk).await.unwrap();
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                break;
+            }
+        }
+        let mut started = false;
+        for step in steps {
+            match step {
+                Step::Delta(text) => {
+                    if !started {
+                        let _ = sock
+                            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n")
+                            .await;
+                        started = true;
+                    }
+                    let ev = json!({ "choices": [{ "delta": { "content": text } }] });
+                    let _ = sock.write_all(format!("data: {ev}\n\n").as_bytes()).await;
+                    let _ = sock.flush().await;
+                }
+                Step::Wait(ms) => tokio::time::sleep(std::time::Duration::from_millis(ms)).await,
+                Step::Call(tool, args) => {
+                    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                        "params": { "name": tool, "arguments": args } });
+                    let res = app.clone().oneshot(mcp_request(&call)).await.unwrap();
+                    let body = res.into_body().collect().await.unwrap().to_bytes();
+                    answers
+                        .lock()
+                        .unwrap()
+                        .push(serde_json::from_slice(&body).unwrap());
+                }
+                Step::Status(code) => {
+                    let _ = sock
+                        .write_all(format!("HTTP/1.1 {code} Oops\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes())
+                        .await;
+                    let _ = sock.shutdown().await;
+                }
+                Step::Done => {
+                    let _ = sock.write_all(b"data: [DONE]\n\n").await;
+                    let _ = sock.shutdown().await;
+                }
+            }
+        }
+    });
+    port
+}
+
+async fn answered(answers: &Arc<Mutex<Vec<Value>>>, n: usize) -> Vec<Value> {
+    for _ in 0..100 {
+        if answers.lock().unwrap().len() >= n {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
+    answers.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn the_hold_lasts_after_the_screen_leaves_until_the_assistant_has_finished() {
+    let (st, app) = childrens_kitchen();
+    // A normal end's grace far shorter than Hermes's pauses: the hold must come from reading on.
+    st.asks.set_grace(
+        std::time::Duration::from_millis(20),
+        std::time::Duration::ZERO,
+    );
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    // Hermes says a word, carries on after the screen has gone, then calls a tool.
+    let port = stepped_hermes(
+        app.clone(),
+        vec![
+            Step::Delta("Sure,"),
+            Step::Wait(300),
+            Step::Delta(" turning"),
+            Step::Wait(300),
+            Step::Call("lights_turn_on", json!({ "light": "kitchen-ceiling" })),
+            Step::Delta(" them on."),
+            Step::Done,
+        ],
+        answers.clone(),
+    )
+    .await;
+    bind_hermes(&st, port);
+    let screen = locked_kitchen_screen(&app).await;
+    // The screen reads the first piece of the answer, then goes away (a reload).
+    let req = Request::post("/api/v0/displays/kitchen-panel/assistant")
+        .header(header::HOST, "den.example")
+        .header("origin", "http://den.example")
+        .header(header::COOKIE, format!("dd_display={screen}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "message": "lights on" }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut body = res.into_body();
+    let first = body.frame().await.unwrap().unwrap();
+    assert!(first.data_ref().is_some());
+    drop(body);
+    // The tool call Hermes makes after that is still held to the children's display.
+    let a = answered(&answers, 1).await;
+    assert_eq!(a.len(), 1, "{a:?}");
+    let lights = &a[0]["result"]["structuredContent"];
+    assert_eq!(lights["status"], "denied", "{lights}");
+    assert!(
+        lights["reason"].as_str().unwrap().contains("Kitchen panel"),
+        "{lights}"
+    );
+}
+
+#[tokio::test]
+async fn after_an_answer_that_fails_the_hold_lingers_then_ends() {
+    let (st, app) = childrens_kitchen();
+    st.asks.set_grace(
+        std::time::Duration::from_millis(50),
+        std::time::Duration::from_millis(800),
+    );
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    // Hermes answers 500, but its agent loop carries on and calls a tool a moment later.
+    let port = stepped_hermes(
+        app.clone(),
+        vec![
+            Step::Status(500),
+            Step::Wait(200),
+            Step::Call("lights_turn_on", json!({ "light": "kitchen-ceiling" })),
+        ],
+        answers.clone(),
+    )
+    .await;
+    bind_hermes(&st, port);
+    let screen = locked_kitchen_screen(&app).await;
+    let r = ask(&app, &screen, json!({ "message": "lights on" })).await;
+    assert_eq!(r.events().last().unwrap().0, "error", "{}", r.body);
+    // The display may ask again at once (its slot is free) ...
+    assert!(
+        st.asks
+            .displays_for("house-helper")
+            .contains(&"kitchen-panel".to_string())
+    );
+    // ... but the late call is still held to it.
+    let a = answered(&answers, 1).await;
+    assert_eq!(
+        a[0]["result"]["structuredContent"]["status"], "denied",
+        "{}",
+        a[0]
+    );
+    // After the grace, the hold ends.
+    tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+    assert!(st.asks.displays_for("house-helper").is_empty());
+    let after = mcp_call(
+        &app,
+        "lights_turn_on",
+        json!({ "light": "kitchen-ceiling" }),
+    )
+    .await;
+    assert_ne!(
+        after["result"]["structuredContent"]["status"], "denied",
+        "{after}"
+    );
 }

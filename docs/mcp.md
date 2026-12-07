@@ -49,8 +49,9 @@ isn't granted is not listed, and calling it anyway is refused and logged.
 **While an assistant answers on a display.** A service actor named as a display assistant's **Service actor**
 ([the assistant](assistant.md)) is held, while it answers an ask on a display, to what that display's audience may do
 and see: `tools/list` and `discover` list only the intents the display's `audience.act` roles may also do, other
-intents are `denied` with the reason, and a binding the display's audience may not see is not shown. Outside an ask,
-nothing changes.
+intents are `denied` with the reason, and a binding the display's audience may not see is not shown. The hold lasts
+until the assistant's answer has ended (read to its end even if the screen has gone), and a while after: a few seconds
+after a normal end, up to five minutes from the question after an error or a timeout. Outside an ask, nothing changes.
 
 **Where you are.** `discover`'s `context.place` comes from the presence capability: the place it gives for the agent
 itself (a robot a provider tracks), else for the person the token acts for. When neither is placed, it says so.

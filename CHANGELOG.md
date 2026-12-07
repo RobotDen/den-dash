@@ -32,7 +32,9 @@ checks all three.
   do anything its own service actor was granted, whoever stood at the display. Now, while a turn runs, the assistant's
   MCP calls may do only what both its grants and the display's `audience.act` roles allow, and read only what the
   display's audience may see; `tools/list` and `discover` list only those intents. Its calls outside an ask are as
-  before. An assistant binding must name its **Service actor**; without one, a display's question is refused. A display
+  before. The hold lasts until the assistant's answer has ended, read to its end even if the screen goes away, and a
+  while after, longer after an error or a timeout. An assistant binding must name its **Service actor**, and Settings
+  warns when it names none or that actor has no active token; without one, a display's question is refused. A display
   asks one question at a time: a second while the first is answered is refused (`429`)
   ([the assistant](docs/assistant.md)).
 

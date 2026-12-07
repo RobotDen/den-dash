@@ -4,9 +4,14 @@
 //! - **One route**, `POST /api/v0/displays/{id}/assistant`, answered with server-sent events:
 //!   `delta` (a piece of the reply), `proposed` (a sensitive action the assistant proposed
 //!   during this turn), then `done`, or `error`.
-//! - **The same checks as a display's actions:** a paired screen, from this site, not locked, the
-//!   intent `assistant.ask` granted to the display, and the assistant's binding one its audience
-//!   may see. Asking is everyday; it can't be made sensitive, since a proposal can't stream.
+//! - **The same checks as a display's actions, but no PIN:** a paired screen, from this site (in
+//!   safe mode too: asking is not a tap that changes something), the intent `assistant.ask`
+//!   granted to the display, and the assistant's binding one its audience may see. Asking is
+//!   everyday; it can't be made sensitive, since a proposal can't stream. One question at a time
+//!   per display.
+//! - **The assistant acts with the display's audience** (`Asks`): while it answers, and for a
+//!   while after, its service actor's MCP calls are held to what the display's audience may do
+//!   and see. Hermes's answer is read to its end even if the display goes away.
 //! - **Den Dash runs no model** (D18). An `openai-chat` binding (Hermes, D44) gets each turn over the
 //!   OpenAI-compatible chat completions API, streamed, at the address the admin bound and nowhere
 //!   else. Den Dash gives it no tools: the assistant acts through the MCP server with its own
@@ -45,54 +50,140 @@ pub const ASK: &str = "assistant.ask";
 /// every open ask's display, which errs on the side of doing less.
 #[derive(Default)]
 pub struct Asks {
-    /// (id, the answering service actor if any, the display)
-    open: std::sync::Mutex<Vec<(u64, Option<String>, String)>>,
+    open: std::sync::Mutex<Vec<OpenEntry>>,
     next: std::sync::atomic::AtomicU64,
+    /// Tests shorten SETTLE and LINGER (in milliseconds; 0 keeps the default).
+    grace_ms: std::sync::Mutex<(u64, u64)>,
+}
+
+struct OpenEntry {
+    id: u64,
+    /// The service actor answering, if any (the sample assistant has none).
+    agent: Option<String>,
+    display: String,
+    /// The display's question is still being answered: no other from it until then. Once the
+    /// answer has ended, the hold on the agent may linger (see `OpenAsk`) with the display free.
+    answering: bool,
 }
 
 impl Asks {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(u64, Option<String>, String)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<OpenEntry>> {
         self.open.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Open an ask on `display`, answered by `agent` (a service actor's person id, if any), unless
-    /// one is already being answered there: one question at a time per display, so a screen can't
+    /// one is still being answered there: one question at a time per display, so a screen can't
     /// start one model turn after another without waiting for the answers.
     fn try_open(&self, agent: Option<&str>, display: &str) -> Option<u64> {
         let mut open = self.lock();
-        if open.iter().any(|(_, _, d)| d == display) {
+        if open.iter().any(|e| e.answering && e.display == display) {
             return None;
         }
         let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        open.push((id, agent.map(str::to_string), display.to_string()));
+        open.push(OpenEntry {
+            id,
+            agent: agent.map(str::to_string),
+            display: display.to_string(),
+            answering: true,
+        });
         Some(id)
     }
 
-    fn close(&self, id: u64) {
-        self.lock().retain(|(i, _, _)| *i != id);
+    /// The answer has ended: the display may ask again; the hold on the agent stays until `close`.
+    fn settle(&self, id: u64) {
+        for e in self.lock().iter_mut().filter(|e| e.id == id) {
+            e.answering = false;
+        }
     }
 
-    /// The displays `agent` is answering on now, each once.
+    fn close(&self, id: u64) {
+        self.lock().retain(|e| e.id != id);
+    }
+
+    /// For tests: how long the hold outlasts a normal end and an abnormal one, instead of
+    /// SETTLE and LINGER (TURN from the start still applies to an abnormal end).
+    #[doc(hidden)]
+    pub fn set_grace(&self, settle: Duration, linger: Duration) {
+        *self.grace_ms.lock().unwrap_or_else(|p| p.into_inner()) =
+            (settle.as_millis() as u64, linger.as_millis() as u64);
+    }
+
+    fn grace(&self) -> (Duration, Duration) {
+        let (s, l) = *self.grace_ms.lock().unwrap_or_else(|p| p.into_inner());
+        (
+            if s == 0 {
+                SETTLE
+            } else {
+                Duration::from_millis(s)
+            },
+            if l == 0 {
+                LINGER
+            } else {
+                Duration::from_millis(l)
+            },
+        )
+    }
+
+    /// The displays `agent` is held to now (answering, or still lingering), each once.
     pub fn displays_for(&self, agent: &str) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for (_, a, d) in self.lock().iter() {
-            if a.as_deref() == Some(agent) && !out.contains(d) {
-                out.push(d.clone());
+        for e in self.lock().iter() {
+            if e.agent.as_deref() == Some(agent) && !out.contains(&e.display) {
+                out.push(e.display.clone());
             }
         }
         out
     }
 }
 
-/// An open ask, closed when the turn ends however it ends.
+/// How long the hold on the agent outlasts an answer that ended normally (Hermes sent `[DONE]`
+/// or closed its stream), in case its last tool calls arrive a moment late; and the least it
+/// outlasts one that ended any other way (an error, a timeout, the size cap), when Hermes may
+/// still be acting: then it lasts until `TURN` from the question's start, and at least this.
+const SETTLE: Duration = Duration::from_secs(5);
+const LINGER: Duration = Duration::from_secs(60);
+
+/// An open ask. When the turn ends, the display may ask again at once, but the hold on the agent
+/// ends only after `linger`: when in doubt, the assistant stays held to the display.
 struct OpenAsk {
     st: Arc<AppState>,
     id: u64,
+    started: std::time::Instant,
+    linger: Duration,
+}
+
+impl OpenAsk {
+    /// How long to keep the hold after the turn, by how it ended.
+    fn ended(&mut self, normally: bool) {
+        let (settle, linger) = self.st.asks.grace();
+        self.linger = if normally {
+            settle
+        } else {
+            let left = TURN.saturating_sub(self.started.elapsed());
+            // A test's short grace stands in for the whole wait.
+            if linger < LINGER {
+                linger
+            } else {
+                left.max(linger)
+            }
+        };
+    }
 }
 
 impl Drop for OpenAsk {
     fn drop(&mut self) {
-        self.st.asks.close(self.id);
+        self.st.asks.settle(self.id);
+        let (st, id, linger) = (self.st.clone(), self.id, self.linger);
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) if !linger.is_zero() => {
+                rt.spawn(async move {
+                    tokio::time::sleep(linger).await;
+                    st.asks.close(id);
+                });
+            }
+            // No runtime to wait on (a test dropping it outside one): close now.
+            _ => st.asks.close(id),
+        }
     }
 }
 /// The longest message, in characters (the intent's `text` kind).
@@ -295,6 +386,9 @@ async fn ask(
     let open = Some(OpenAsk {
         st: st.clone(),
         id: ask_id,
+        started: std::time::Instant::now(),
+        // Until the turn says how it ended, assume the worst.
+        linger: LINGER,
     });
     let (tx, rx) = mpsc::channel::<Bytes>(64);
     let turn = Turning {
@@ -337,8 +431,7 @@ struct Context {
 
 /// One turn, carried out after the response has started.
 struct Turning {
-    /// The ask, open while the turn runs (dropped with it).
-    #[allow(dead_code)]
+    /// The ask, open while the turn runs; dropped with it, after which its hold lingers.
     open: Option<OpenAsk>,
     st: Arc<AppState>,
     /// The display, for what its audience may see.
@@ -354,11 +447,16 @@ struct Turning {
 }
 
 impl Turning {
-    async fn run(self, tx: mpsc::Sender<Bytes>) {
+    async fn run(mut self, tx: mpsc::Sender<Bytes>) {
         let who = format!("display:{}", self.display);
         let result = tokio::time::timeout(TURN, self.reply(&tx))
             .await
             .unwrap_or(Err("the assistant took too long".into()));
+        // How long the hold on the assistant outlasts the turn: briefly after a normal end, else
+        // until Hermes may still be acting (OpenAsk).
+        if let Some(o) = self.open.as_mut() {
+            o.ended(result.is_ok());
+        }
         let store = &self.st.store;
         match result {
             Ok(characters) => {
@@ -489,6 +587,9 @@ impl Turning {
         }
         let mut parser = Events::default();
         let mut characters = 0;
+        // The display may go away before the answer ends; Hermes may still be acting for it, so its
+        // stream is read to the end anyway (and its words dropped), and the hold lasts until then.
+        let mut gone = false;
         while let Some(chunk) = res.next(IDLE).await {
             let chunk = chunk.map_err(|e| crate::integration_host::refused_message(&e))?;
             for data in parser.push(&chunk) {
@@ -502,13 +603,13 @@ impl Turning {
                     && !text.is_empty()
                 {
                     characters += text.chars().count();
-                    if tx
-                        .send(sse("delta", &json!({ "text": text })))
-                        .await
-                        .is_err()
+                    if !gone
+                        && tx
+                            .send(sse("delta", &json!({ "text": text })))
+                            .await
+                            .is_err()
                     {
-                        // The display went away: stop reading.
-                        return Ok(characters);
+                        gone = true;
                     }
                 }
             }
@@ -608,6 +709,16 @@ mod tests {
         assert!(a.try_open(Some("helper"), "kitchen").is_some());
         a.close(two);
         assert!(a.try_open(None, "hall").is_some());
+        // Settled: the display may ask again, but the hold stays until it is closed.
+        let three = a.try_open(Some("helper"), "porch").unwrap();
+        a.settle(three);
+        assert_eq!(
+            a.displays_for("helper"),
+            vec!["kitchen".to_string(), "porch".to_string()]
+        );
+        assert!(a.try_open(None, "porch").is_some());
+        a.close(three);
+        assert_eq!(a.displays_for("helper"), vec!["kitchen".to_string()]);
     }
 
     #[test]

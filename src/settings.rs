@@ -617,8 +617,61 @@ fn assistant_shown_on(st: &AppState, b: &Binding) -> Result<String, StoreError> 
             names.push(esc(&d.name));
         }
     }
-    let reach = " <p class=\"muted\">Anyone who can ask on a display with its chat card can have it do \
-                 what its grants allow, so keep its grants to what you'd let them do.</p>";
+    let mut reach =
+        " <p class=\"muted\">While it answers on a display, it may do only what both its grants \
+                 and that display's audience allow.</p>"
+            .to_string();
+    // An assistant that reaches the house acts as the service actor the binding names, with that
+    // actor's token: the hold on what it does while it answers is on that actor only.
+    let reg = st.registry()?;
+    let reaches = reg
+        .integration(&b.provider)
+        .is_some_and(|i| i.entry.source != crate::pack::IntegrationSource::Static);
+    if reaches {
+        let agent = b
+            .settings
+            .get("agent")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|a| !a.is_empty());
+        let service = match agent {
+            Some(a) => st
+                .store
+                .person(a)?
+                .filter(|p| p.role == "service")
+                .map(|p| (a.to_string(), p.name)),
+            None => None,
+        };
+        match service {
+            None => reach.push_str(
+                " <p class=\"error\">It names no service actor, so displays' questions to it are refused: \
+                 set its Service actor to the agent whose token Hermes uses.</p>",
+            ),
+            Some((id, name)) => {
+                let live = st
+                    .store
+                    .agent_tokens()?
+                    .iter()
+                    .any(|t| t.person == id && t.revoked_at.is_none());
+                if live {
+                    let _ = write!(
+                        reach,
+                        " <p class=\"muted\">Hermes must use {}'s own token: only that actor is held to \
+                         the display while it answers.</p>",
+                        esc(&name)
+                    );
+                } else {
+                    let _ = write!(
+                        reach,
+                        " <p class=\"error\">{} has no active token: issue one on \
+                         <a href=\"/settings/agents\">Agents and robots</a> and give it to Hermes. Only that \
+                         actor's calls are held to the display while it answers.</p>",
+                        esc(&name)
+                    );
+                }
+            }
+        }
+    }
     let shown = if names.is_empty() {
         " <p class=\"muted\">No display shows a chat card for it yet: choose it as the Assistant on a \
          display, on <a href=\"/settings/displays\">Displays</a>.</p>"
