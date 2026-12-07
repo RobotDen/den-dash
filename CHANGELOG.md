@@ -10,7 +10,8 @@ checks all three.
 ## [0.1.0-beta.10] - 2026-12-07
 
 The first field round on the kiosk panel: taps that reach the page, an on-screen keyboard for the PIN and the
-assistant, a scene that stays while someone uses the screen, and agents that know the household's date.
+assistant, asking the assistant without the PIN, a scene that stays while someone uses the screen, and agents that
+know the household's date.
 
 **Upgrading from 0.1.0-beta.9.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
 `den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.10` and the same `--listen` (it
@@ -24,6 +25,9 @@ Screens reload by themselves after the upgrade.
 - **Typing on the panel needs no system keyboard:** a touch display draws its own keys for the PIN and the
   assistant's box. Check it as [the kiosk recipe](docs/kiosk.md#6-troubleshooting) says, and record it in
   [displays](docs/displays.md#record-your-result-on-a-real-panel).
+- **Asking a display's assistant needs no PIN now**, even in safe mode. Safe mode still guards a tap that changes
+  something on the board. What the assistant does in answer is its own service actor's grants, so check those on
+  **Settings → Intents**: keep them to what anyone at its displays may do ([displays](docs/displays.md)).
 
 ### Added
 
