@@ -4,8 +4,9 @@
 //! Timers card shows both and chimes when either's timer is done.
 //!
 //! Where each intent goes:
-//! - `timers.start` always starts a Den Dash timer: a provider such as Home Assistant can only
-//!   start a timer that already exists there, so "ten minutes" can't go to it.
+//! - `timers.start` starts a Den Dash timer, unless the bound provider already has a timer with
+//!   that name (in any case) or id: then it starts that one, as before. A provider such as Home
+//!   Assistant can only start a timer that already exists there, so "ten minutes" can't go to it.
 //! - `timers.pause` and `timers.cancel` act on a Den Dash timer when the id is one of its own
 //!   ([`ID_PREFIX`]), and go to the bound provider otherwise.
 
@@ -13,7 +14,8 @@ use crate::store::timers::{ID_PREFIX, Timer, TimerState};
 use crate::store::{Store, StoreError};
 use serde_json::{Map, Value, json};
 
-const START: &str = "timers.start";
+/// The intent that starts a timer.
+pub const START: &str = "timers.start";
 const PAUSE: &str = "timers.pause";
 const CANCEL: &str = "timers.cancel";
 

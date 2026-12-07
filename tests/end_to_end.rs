@@ -955,6 +955,35 @@ async fn one_install_runs_a_day_board_and_a_read_only_command_center() {
         "Home Assistant was not asked"
     );
 
+    // Naming Home Assistant's own timer (in any case) starts that one there, as before.
+    let r = house
+        .act(
+            &board,
+            "timers.start",
+            json!({ "name": "soup", "seconds": 300 }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let started = |calls: &[Value]| {
+        calls.iter().any(|c| {
+            c["domain"] == "timer"
+                && c["service"] == "start"
+                && c["target"]["entity_id"] == "timer.soup"
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && !started(&house.ha_calls.lock().unwrap()) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let calls = house.ha_calls.lock().unwrap().clone();
+    assert!(started(&calls), "Home Assistant got: {calls:?}");
+    let t = texts(&house.scene(&board, "board").await, "timers");
+    assert_eq!(
+        t.to_lowercase().matches("soup").count(),
+        1,
+        "no Den Dash soup: {t}"
+    );
+
     // The command center: every intent there is, with well-formed parameters, is refused, and
     // nothing reaches a service or waits for an adult.
     let calls_before = house.ha_calls.lock().unwrap().len();

@@ -28,6 +28,11 @@ impl Executor for Recorder {
         ));
         Ok(json!({ "ok": true }))
     }
+
+    /// The bound provider has one timer of its own, the kettle.
+    fn has_timer(&self, _reg: &Registry, _b: &Binding, name: &str) -> bool {
+        name.eq_ignore_ascii_case("kettle")
+    }
 }
 
 impl Recorder {
@@ -556,16 +561,16 @@ fn a_timer_starts_with_nothing_bound_and_never_reaches_a_provider() {
         );
         assert!(matches!(o, Outcome::Failed { .. }), "{seconds}: {o:?}");
     }
-    // A provider's timer goes to the provider (with nothing bound, none: the real providers
-    // then say it needs a binding).
-    ask(
+    // A provider's timer needs the provider: with nothing bound, refused before anything runs.
+    let o = ask(
         &s,
         &exec,
         &person("ada"),
         "timers.pause",
         json!({ "timer": "timer.soup" }),
     );
-    assert_eq!(exec.ran(), [r#"timers.pause via - {"timer":"timer.soup"}"#]);
+    assert!(denied(&o).contains("no timers binding"), "{o:?}");
+    assert!(exec.ran().is_empty());
     // A Den Dash timer is paused here, never by the provider.
     let id = kept[0].id.clone();
     let o = ask(
@@ -576,6 +581,71 @@ fn a_timer_starts_with_nothing_bound_and_never_reaches_a_provider() {
         json!({ "timer": id }),
     );
     assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
-    assert_eq!(exec.ran().len(), 1);
+    assert!(exec.ran().is_empty());
     assert!(s.timer(&id).unwrap().unwrap().remaining_seconds.is_some());
+
+    // Made sensitive by the admin, a start with nothing bound waits for an adult, and an adult
+    // can confirm it: a Den Dash timer needs no binding.
+    s.set_intent_sensitivity("timers.start", Some(true), "admin")
+        .unwrap();
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "timers.start",
+        json!({ "name": "Roast", "seconds": 3600 }),
+    );
+    let Outcome::Proposed { id, .. } = o else {
+        panic!("{o:?}")
+    };
+    let o = intent::decide(
+        &s,
+        &Registry::builtin_only(),
+        &exec,
+        &person("rowan"),
+        &id,
+        true,
+    )
+    .unwrap();
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    let now = jiff::Timestamp::now().as_second();
+    assert!(s.timers(now).unwrap().iter().any(|t| t.name == "Roast"));
+}
+
+/// A start naming a timer the bound provider already has (in any case) starts that one there, as
+/// before Den Dash kept timers itself; any other name is a Den Dash timer.
+#[test]
+fn a_start_naming_the_provider_s_own_timer_goes_to_the_provider() {
+    let s = household();
+    let exec = Recorder::default();
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "timers.start",
+        json!({ "name": "KETTLE", "seconds": 120 }),
+    );
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    let ran = exec.ran();
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert!(ran[0].starts_with("timers.start via "), "{ran:?}");
+    assert!(
+        s.timers(jiff::Timestamp::now().as_second())
+            .unwrap()
+            .is_empty()
+    );
+
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "timers.start",
+        json!({ "name": "Kettle for the tea", "seconds": 120 }),
+    );
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    assert_eq!(exec.ran().len(), 1, "not the provider's");
+    assert_eq!(
+        s.timers(jiff::Timestamp::now().as_second()).unwrap().len(),
+        1
+    );
 }

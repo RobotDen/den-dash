@@ -38,21 +38,26 @@ provider asks for. Like every API read, it answers only a caller Den Dash knows 
 ## Timers Den Dash keeps
 
 "Set a timer for ten minutes" needs no service. `timers.start` with a `name` and `seconds` starts a timer Den Dash
-keeps itself, whatever is bound for timers, and with nothing bound at all:
+keeps itself, whatever is bound for timers, and with nothing bound at all, unless the bound provider already has a
+timer by that name (see the last point):
 
 - **Where it shows.** The `timers` capability is the bound provider's timers (Home Assistant's timer helpers, say)
   followed by Den Dash's, so a Timers card shows both, and counts as connected even with nothing bound. A card or an
   agent reading timers needs no binding for Den Dash's.
+- **Who sees them.** Everyone: Den Dash's own timers have no binding, so no audience. They show on every display's
+  Timers card and to every agent that may read timers, names included. Name a timer with that in mind.
 - **Where it's kept.** In the install's database, with the moment it ends, so it ends on time across a restart.
 - **Done and the chime.** A timer is done once its time has passed. A Timers card then shows it as done and gives the
   chime its key, so a screen with sound chimes at its next refresh. A done timer stays for 15 minutes, then goes.
 - **Pause and cancel.** `timers.pause` keeps what a running timer has left (there is no resume: start a new one).
   `timers.cancel` removes one, done or not. Both act on Den Dash's timer when the `timer` id is one of its own (it
-  starts with `den-dash-timer-`), and go to the bound provider otherwise.
+  starts with `den-dash-timer-`), and go to the bound provider otherwise (refused when nothing is bound).
+- **Sensitive.** Timers aren't, by default. An admin who makes `timers.start` sensitive gets a proposal an adult
+  confirms as usual, with nothing bound too.
 - **Limits.** 1 second to 24 hours (seconds are rounded up), and at most 20 running or paused at once.
-- **Starting a provider's own timer** (an existing Home Assistant helper, by name) isn't done by `timers.start` any
-  more: a provider can only start a timer it already has, so "ten minutes" always goes to Den Dash. Its helpers still
-  show, and still pause and cancel.
+- **A provider's own timer.** When the bound provider that acts (Home Assistant) already has a timer with that name,
+  in any case, or that id, `timers.start` starts that one there, as before. Any other name is a Den Dash timer, since
+  a provider can only start a timer it already has.
 
 ## A card on a capability
 

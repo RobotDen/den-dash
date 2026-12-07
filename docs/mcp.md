@@ -81,7 +81,7 @@ UTC, UTC's date is already tomorrow.
   "end": "2026-12-06"`.
 - **A timer**'s `ends_at` is an RFC 3339 time; `remaining_seconds` needs no zone.
 - **Setting a timer** (`timers_start` with `name` and `seconds`) always works, with no binding: Den Dash keeps it
-  itself, and `read` of `timers` lists it beside any bound provider's ([timers Den Dash keeps](capabilities.md#timers-den-dash-keeps)).
+  itself (or, when the bound provider already has a timer by that name, starts that one there), and `read` of `timers` lists it beside any bound provider's ([timers Den Dash keeps](capabilities.md#timers-den-dash-keeps)).
 - The assistant's first message says the same date, time and zone in a sentence ([the assistant](assistant.md)).
 
 Known separately: an iCal binding writes its timed events in its own `time_zone` setting, UTC unless set, not in the
