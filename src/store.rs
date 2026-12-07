@@ -306,9 +306,17 @@ const SCHEMA_V9: &str = r#"
 ALTER TABLE proposals ADD COLUMN display TEXT;
 "#;
 
-const MIGRATIONS: [&str; 9] = [
+/// Version 10: telling a display's paired screens apart on Settings → Displays. When each was
+/// last seen (written at most once a minute), and what it is in a few fixed words ("Chromium on
+/// Linux (ARM)"), never the raw user agent. Both are unknown for a screen paired before.
+const SCHEMA_V10: &str = r#"
+ALTER TABLE display_devices ADD COLUMN last_seen INTEGER;
+ALTER TABLE display_devices ADD COLUMN kind TEXT;
+"#;
+
+const MIGRATIONS: [&str; 10] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
-    SCHEMA_V9,
+    SCHEMA_V9, SCHEMA_V10,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -369,6 +377,18 @@ pub struct Device {
     pub display: String,
     /// Unlocked by PIN right now (D37).
     pub unlocked: bool,
+}
+
+/// One paired screen, as Settings → Displays lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    /// A handle for forgetting it (not its token).
+    pub id: i64,
+    pub paired_at: i64,
+    /// Unknown for a screen not seen since this was recorded (version 10).
+    pub last_seen: Option<i64>,
+    /// What it is, in a few fixed words; unknown likewise.
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1638,7 +1658,13 @@ impl Store {
 
     /// The screen claims an approved pairing: the pairing is used up, and `token` becomes the
     /// screen's device token. False if there was nothing approved to claim.
-    pub fn claim_pairing(&self, display: &str, request: &str, token: &str) -> Result<bool> {
+    pub fn claim_pairing(
+        &self,
+        display: &str,
+        request: &str,
+        token: &str,
+        kind: Option<&str>,
+    ) -> Result<bool> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let used = tx.execute(
@@ -1648,8 +1674,9 @@ impl Store {
         )? == 1;
         if used {
             tx.execute(
-                "INSERT INTO display_devices (token_hash, display, paired_at) VALUES (?1, ?2, ?3)",
-                params![sha256_hex(token), display, now_unix()],
+                "INSERT INTO display_devices (token_hash, display, paired_at, last_seen, kind) \
+                 VALUES (?1, ?2, ?3, ?3, ?4)",
+                params![sha256_hex(token), display, now_unix(), kind],
             )?;
             log_event(
                 &tx,
@@ -1678,6 +1705,59 @@ impl Store {
                 },
             )
             .optional()?)
+    }
+
+    /// Note that a paired screen was just seen, and what it is: written at most once a minute per
+    /// screen, since a display's page asks every few seconds.
+    pub fn saw_device(&self, token: &str, kind: Option<&str>) -> Result<()> {
+        let now = now_unix();
+        self.conn().execute(
+            "UPDATE display_devices SET last_seen = ?2, kind = coalesce(?3, kind) \
+             WHERE token_hash = ?1 AND (last_seen IS NULL OR last_seen <= ?2 - 60 \
+                OR kind IS NOT ?3 AND ?3 IS NOT NULL)",
+            params![sha256_hex(token), now, kind],
+        )?;
+        Ok(())
+    }
+
+    /// The screens paired with `display`, most recently seen first: for telling them apart.
+    pub fn screens(&self, display: &str) -> Result<Vec<Screen>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT rowid, paired_at, last_seen, kind FROM display_devices WHERE display = ?1 \
+             ORDER BY coalesce(last_seen, paired_at) DESC, rowid",
+        )?;
+        let rows = stmt.query_map([display], |r| {
+            Ok(Screen {
+                id: r.get(0)?,
+                paired_at: r.get(1)?,
+                last_seen: r.get(2)?,
+                kind: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// Forget one paired screen of `display`: its device token stops working, and the screen asks
+    /// to be paired again. False if there is no such screen.
+    pub fn forget_screen(&self, display: &str, screen: i64, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let gone = tx.execute(
+            "DELETE FROM display_devices WHERE rowid = ?1 AND display = ?2",
+            params![screen, display],
+        )? == 1;
+        if gone {
+            log_event(
+                &tx,
+                actor,
+                "display.screen_forgotten",
+                display,
+                &serde_json::json!({}),
+            )?;
+        }
+        tx.commit()?;
+        Ok(gone)
     }
 
     /// How many screens are paired with `display`.
@@ -1712,7 +1792,6 @@ impl Store {
         })
     }
 
-    /// Forget every screen paired with `display` (and its waiting codes).
     /// How many pairing codes `display` has waiting (not expired).
     pub fn waiting_pairings(&self, display: &str) -> Result<i64> {
         Ok(self.conn().query_row(
@@ -1784,6 +1863,7 @@ impl Store {
         Ok(n)
     }
 
+    /// Forget every screen paired with `display` (and its waiting codes).
     pub fn unpair_display(&self, display: &str, actor: &str) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -2201,7 +2281,7 @@ pub struct PairingCode {
     pub accepted: bool,
 }
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
 

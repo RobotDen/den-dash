@@ -7,6 +7,17 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 9 to 10** on the first start: when each paired screen was last seen, and what
+it is.
+
+### Changed
+
+- **Settings → Displays tells a display's paired screens apart.** Each one is listed with what it is ("Chromium on
+  Linux (ARM)", "Safari on iPhone": a few fixed words from its browser, never the full user agent), when it was paired
+  and when it was last seen; one not seen for a day stands out. **Forget this screen** unpairs just that one. Each
+  display also shows its id and whether its PIN is set, in safe mode or not. A screen paired before this shows as
+  "not seen since this was recorded" until it next loads ([displays](docs/displays.md#pairing-a-screen)).
+
 ### Fixed
 
 - **One question no longer leaves two identical proposals waiting.** Found in the field on 0.1.0-beta.11: the
