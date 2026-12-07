@@ -7,6 +7,18 @@ checks all three.
 
 ## [Unreleased]
 
+### Security
+
+- **While an assistant answers on a display, it acts with that display's audience.** Before, an ask let the assistant
+  do anything its own service actor was granted, whoever stood at the display. Now, while a turn runs, the assistant's
+  MCP calls may do only what both its grants and the display's `audience.act` roles allow, and read only what the
+  display's audience may see; `tools/list` and `discover` list only those intents. Its calls outside an ask are as
+  before. The hold lasts until the assistant's answer has ended, read to its end even if the screen goes away, and a
+  while after, longer after an error or a timeout. An assistant binding must name its **Service actor**, and Settings
+  warns when it names none or that actor has no active token; without one, a display's question is refused. A display
+  asks one question at a time: a second while the first is answered is refused (`429`)
+  ([the assistant](docs/assistant.md)).
+
 ## [0.1.0-beta.10] - 2026-12-07
 
 The first field round on the kiosk panel: taps that reach the page, an on-screen keyboard for the PIN and the
@@ -46,19 +58,8 @@ Screens reload by themselves after the upgrade.
 ### Changed
 
 - **Asking a display's assistant never needs the PIN**, in safe mode or not (ruling 2026-12-07). Safe mode still
-  guards a direct tap that changes something on the board ([displays](docs/displays.md)).
-
-### Security
-
-- **While an assistant answers on a display, it acts with that display's audience.** Before, an ask let the assistant
-  do anything its own service actor was granted, whoever stood at the display. Now, while a turn runs, the assistant's
-  MCP calls may do only what both its grants and the display's `audience.act` roles allow, and read only what the
-  display's audience may see; `tools/list` and `discover` list only those intents. Its calls outside an ask are as
-  before. The hold lasts until the assistant's answer has ended, read to its end even if the screen goes away, and a
-  while after, longer after an error or a timeout. An assistant binding must name its **Service actor**, and Settings
-  warns when it names none or that actor has no active token; without one, a display's question is refused. A display
-  asks one question at a time: a second while the first is answered is refused (`429`)
-  ([the assistant](docs/assistant.md)).
+  guards a direct tap that changes something on the board. What the assistant does in answer is still its own service
+  actor's grants, so keep those to what anyone at its displays may do ([displays](docs/displays.md)).
 
 ### Fixed
 
