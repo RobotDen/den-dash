@@ -50,7 +50,7 @@ Hermes profile for the house, another for the workshop, say).
   without the blank lines some assistants start or end it with.
 - **A small chat card opens while in use:** a tap on it opens a day board's card over the right of the board, as tall
   as the screen, with the on-screen keys over its top while you type. It goes back to its cell a minute after its
-  last use (a tap, a key, a reply arriving), or on **Done**. A card already that large (the Workshop's) stays as it is.
+  last use (a tap, a key, a reply arriving), or on **Done**, beside **Send**, where the keys never cover it. A card already that large (the Workshop's) stays as it is.
 - **The command center** keeps no place for one and stays read-only; so does the **picture frame**, which acts for
   nobody.
 

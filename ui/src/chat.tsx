@@ -404,11 +404,6 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
 
   return (
     <div class={open ? "v-chat v-chat-open" : "v-chat"} ref={root} onPointerDownCapture={use}>
-      {open && small.current && (
-        <button type="button" class="v-chat-close" onClick={close}>
-          Done
-        </button>
-      )}
       <div class="v-chat-turns" aria-live="polite" ref={list} onScroll={onScroll}>
         {turns.map((t, i) => {
           // A reply is shown without its leading and trailing blank lines; one with nothing to show
@@ -449,6 +444,13 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
         <button class="v-chat-send" type="submit" disabled={busy || draft.trim() === ""}>
           Send
         </button>
+        {/* Beside Send, in the row the docked keys never cover (they dock away from the box); shown
+            only on a card drawn open over the board (style.css), which is what Done closes. */}
+        {open && (
+          <button type="button" class="v-chat-close" onClick={close}>
+            Done
+          </button>
+        )}
       </form>
     </div>
   );

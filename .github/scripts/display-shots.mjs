@@ -119,7 +119,7 @@ if (process.env.SHOT_CHAT) {
     const one = (e) => { if (!e) return { found: false }; const r = e.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const top = document.elementFromPoint(x, y); const underKeys = !!k && y >= k.top && y <= k.bottom; return { found: true, box: Math.round(r.width) + 'x' + Math.round(r.height) + '@' + Math.round(r.left) + ',' + Math.round(r.top), inCard: r.top >= c.top - 1 && r.bottom <= c.bottom + 1, onTop: !underKeys && (top === e || e.contains(top)) }; };
     const turns = [...document.querySelectorAll('.v-chat-turn')];
     const list = document.querySelector('.v-chat-turns');
-    return { open: card.classList.contains('card-open'), card: Math.round(c.width) + 'x' + Math.round(c.height), turns: turns.length, scrolls: list.scrollHeight > list.clientHeight, input: one(document.querySelector('.v-chat-input')), send: one(document.querySelector('.v-chat-send')), newest: one(turns[turns.length - 1]), keys: k ? Math.round(k.top) + '-' + Math.round(k.bottom) : null, over: card.scrollHeight > card.clientHeight + 1 };
+    return { open: card.classList.contains('card-open'), card: Math.round(c.width) + 'x' + Math.round(c.height), turns: turns.length, scrolls: list.scrollHeight > list.clientHeight, input: one(document.querySelector('.v-chat-input')), send: one(document.querySelector('.v-chat-send')), done: card.classList.contains('card-open') ? one(document.querySelector('.v-chat-close')) : null, newest: one(turns[turns.length - 1]), keys: k ? Math.round(k.top) + '-' + Math.round(k.bottom) : null, over: card.scrollHeight > card.clientHeight + 1 };
   })())`;
   const asked = [];
   for (let q = 1; q <= Number(process.env.SHOT_CHAT); q++) asked.push(await ev(ASK("Question " + q + ": what is on the board today?")));
@@ -149,6 +149,8 @@ if (process.env.SHOT_CHAT) {
       if (!p.found || !p.inCard || !p.onTop) fails.push(state + ": " + part + " isn't in view " + JSON.stringify(p));
     }
     if (r.over) fails.push(state + ": the card's content is cut off");
+    // Open, Done must be reachable whatever the keys do.
+    if (r.open && !(r.done && r.done.found && r.done.inCard && r.done.onTop)) fails.push(state + ": Done isn't in view " + JSON.stringify(r.done));
   }
   if (fails.length) {
     console.error("the chat card hides what it needs: " + fails.join("; "));

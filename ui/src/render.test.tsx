@@ -425,6 +425,21 @@ describe("a chat card that fits its cell", () => {
     expect(renderToString(<Chat name="Helper" binding="open-helper" />)).toContain('class="v-chat"');
   });
 
+  it("puts Done in the form row beside Send, never above the conversation", () => {
+    const s = chatSession("done-helper");
+    s.set({ used: Date.now(), turns: [{ role: "user", text: "hi" }] });
+    const out = renderToString(<Chat name="Helper" binding="done-helper" />);
+    const form = out.indexOf('class="v-chat-form"');
+    const done = out.indexOf('class="v-chat-close"');
+    expect(form).toBeGreaterThan(-1);
+    expect(done).toBeGreaterThan(out.indexOf('class="v-chat-send"'));
+    expect(out.slice(form, out.indexOf("</form>", form))).toContain("Done");
+    // Not a submit: closing never sends what was typed.
+    expect(out.slice(done - 40, done)).toContain('type="button"');
+    s.set({ used: 0 });
+    expect(renderToString(<Chat name="Helper" binding="done-helper" />)).not.toContain("v-chat-close");
+  });
+
   it("opens larger only from a small card: a day board's cell, not the workshop's board", () => {
     const view = { width: 1920, height: 860 };
     expect(wantsRoom({ width: 470, height: 255 }, view)).toBe(true);

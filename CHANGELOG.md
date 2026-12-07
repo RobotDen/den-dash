@@ -43,6 +43,9 @@ it is.
 - **A proposal asked for on a display without a PIN says how to fix that:** "This screen has no PIN, so confirm it in
   Settings, or set a PIN for *the display* on Settings → Displays", with the display's own name, instead of only that
   an adult must confirm it in Settings ([the assistant](docs/assistant.md)).
+- **An open chat card's Done is always in reach.** While someone typed, the on-screen keys docked over the top of the
+  open card and covered **Done**, so closing it took **hide** first. **Done** is now beside **Send**, in the row the
+  keys never cover ([displays](docs/displays.md)).
 
 ## [0.1.0-beta.11] - 2026-12-07
 
