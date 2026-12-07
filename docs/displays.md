@@ -241,5 +241,5 @@ so check these on a real panel and record them here. Name the screen by model an
 
 For the night scene, the household's time zone must be set (**Settings → Time zone**), or the machine's must be right.
 For the chime, start a short timer and leave the screen alone. For typing, follow the three checks at the end of
-[the kiosk recipe](kiosk.md): the PIN with the digit pad, a question to the assistant with the
+[the kiosk recipe](kiosk.md#6-troubleshooting): the PIN with the digit pad, a question to the assistant with the
 letters, and no system keyboard at any point.

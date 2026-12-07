@@ -23,6 +23,16 @@ checks all three.
 
 ### Fixed
 
+- A kiosk panel's taps reach the page. On Raspberry Pi OS with labwc and a USB touchscreen, labwc was set to emulate a
+  mouse for touch (`mouseEmulation="yes"` in `~/.config/labwc/rc.xml`), and the taps reached the system but not
+  Chromium. `kiosk-setup.sh` now makes the user's `rc.xml` say `"no"`, whether the setting came from it or from
+  the system's `/etc/xdg/labwc/rc.xml`. With no `rc.xml` of the user's own it starts from a copy of the system's. It
+  changes only `<touch>` elements and adds a catch-all, keeps a copy of a file it changes, and changes nothing on a
+  second run. docs/kiosk.md has a troubleshooting step: see the touches with
+  `libinput debug-events`, then check the touch line.
+
+### Fixed
+
 - A display's **Assistant** choice on **Settings → Displays** answers with a plain message, and changes nothing, when
   the cards it would write don't fit the display's layout (a chat card giving back a card that doesn't fit), instead
   of a server error.
