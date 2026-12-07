@@ -7,8 +7,25 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 9 to 10** on the first start: when each paired screen was last seen, and what
-it is.
+## [0.1.0-beta.12] - 2026-12-07
+
+The second field round with the assistant on the kitchen panel: a chat card that keeps its box in view and opens
+larger while in use, one proposal for one question, an agent that finds a task list by the name it reads, and
+Settings → Displays telling a display's paired screens apart.
+
+**Upgrading from 0.1.0-beta.11.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.12` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.12` image or chart. **The database schema goes from version 9 to
+10** on the first start (when each paired screen was last seen, and what it is). 0.1.0-beta.11 refuses the upgraded
+database, and an export from this version, so going back means restoring the export you took first. Screens reload by
+themselves after the upgrade.
+
+- **A day board's chat card opens larger while in use**, over the right of the board, and goes back to its cell a
+  minute after its last use, or on **Done**.
+- **Set the PIN on the display you confirm on.** **Settings → Displays** now shows each display's id, whether its PIN
+  is set, and its paired screens, each with what it is and when it was last seen. A sensitive proposal asked for on a
+  display without a PIN says so there and names the display; set its **Safe-mode PIN** to confirm on that screen. A
+  screen paired before this upgrade shows as "not seen since this was recorded" until it next loads.
 
 ### Changed
 
