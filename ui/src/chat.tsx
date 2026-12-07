@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { Keys } from "./keyboard";
 import { noteUse } from "./rules";
 
 // The chat card's conversation (D18): a box to type in, the reply as it streams, and any action the
@@ -21,6 +22,75 @@ export interface Proposed {
   id: string;
   intent: string;
   message: string;
+  /** What it would do, in Den Dash's own words (never the assistant's). */
+  words: string;
+  /** The proposal as shown: the confirmation is bound to it. */
+  digest: string;
+  /** This display may confirm it here with its PIN. */
+  pin: boolean;
+  /** When it stops waiting (Unix seconds). */
+  expiresAt: number;
+  /** What became of a confirmation on this screen, if one was tried. */
+  outcome?: "confirmed" | "failed";
+}
+
+/** The longest PIN the pad takes (the portal's own limit). */
+const MAX_PIN = 12;
+
+/** A proposal this display may confirm with its PIN: the words, and a digit pad when opened. */
+export function ProposalPin({
+  p,
+  onConfirm,
+}: {
+  p: Proposed;
+  onConfirm: (pin: string) => Promise<string | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (p.outcome === "confirmed") return <span class="v-chat-done">confirmed</span>;
+  if (!open)
+    return (
+      <button type="button" class="v-chat-confirm" onClick={() => setOpen(true)}>
+        Confirm with the PIN
+      </button>
+    );
+  const submit = async () => {
+    if (busy || pin.length < 4) return;
+    setBusy(true);
+    const err = await onConfirm(pin);
+    setBusy(false);
+    setPin("");
+    setError(err);
+    if (!err) setOpen(false);
+  };
+  return (
+    <div class="v-chat-pin" data-dd-keys="off">
+      <p class="v-chat-pin-dots" aria-label="PIN entered">
+        {pin.length ? "\u2022".repeat(pin.length) : "PIN"}
+      </p>
+      <Keys
+        layout="digits"
+        enterLabel="Confirm"
+        onKey={(d) => setPin((v) => (v.length < MAX_PIN ? v + d : v))}
+        onBack={() => setPin((v) => v.slice(0, -1))}
+        onEnter={submit}
+      />
+      <button
+        type="button"
+        class="v-chat-cancel"
+        onClick={() => {
+          setOpen(false);
+          setPin("");
+          setError(null);
+        }}
+      >
+        Cancel: leave it waiting in Settings
+      </button>
+      {error && <p class="v-chat-error">{error}</p>}
+    </div>
+  );
 }
 
 /** The most earlier turns sent with a message, each cut to the portal's limit. */
@@ -169,7 +239,15 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
             session.set((s) => ({
               proposed: [
                 ...s.proposed,
-                { id: String(d.id), intent: String(d.intent), message: String(d.message) },
+                {
+                  id: String(d.id),
+                  intent: String(d.intent),
+                  message: String(d.message),
+                  words: typeof d.words === "string" ? d.words : String(d.intent),
+                  digest: typeof d.digest === "string" ? d.digest : "",
+                  pin: d.pin === true,
+                  expiresAt: Number(d.expires_at) || 0,
+                },
               ],
             }));
           else if (ev.event === "error") session.set({ error: String(d.message) });
@@ -184,6 +262,36 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
     }
   };
 
+  /** Confirm proposal p here with the PIN: null when done, else what to say. */
+  const confirmHere = async (p: Proposed, pin: string): Promise<string | null> => {
+    const id = displayId();
+    if (id === null) return "not on a display";
+    noteUse();
+    const r = await fetch(
+      `/api/v0/displays/${encodeURIComponent(id)}/proposals/${encodeURIComponent(p.id)}/confirm`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pin, digest: p.digest }),
+      },
+    ).catch(() => null);
+    if (!r) return "Den Dash can't be reached";
+    const j = await r.json().catch(() => null);
+    if (r.ok || r.status === 502) {
+      session.set((s) => ({
+        proposed: s.proposed.map((q) =>
+          q.id === p.id ? { ...q, outcome: r.ok ? "confirmed" : "failed" } : q,
+        ),
+      }));
+      return r.ok ? null : "confirmed, but it didn't work";
+    }
+    return (j && typeof j.error === "string" && j.error) || `refused (${r.status})`;
+  };
+
+  // A proposal that has stopped waiting goes from the screen (it may still be in Settings' log).
+  const now = Date.now() / 1000;
+  const shown = proposed.filter((p) => p.outcome || !p.expiresAt || p.expiresAt > now);
+
   return (
     <div class="v-chat">
       <div class="v-chat-turns" aria-live="polite">
@@ -192,10 +300,17 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
             {t.text || (busy && i === turns.length - 1 ? "…" : "")}
           </p>
         ))}
-        {proposed.map((p) => (
-          <p key={p.id} class="v-chat-proposed">
-            <span class="v-badge v-warning">proposed</span> {p.intent}: {p.message}
-          </p>
+        {shown.map((p) => (
+          <div key={p.id} class="v-chat-proposed">
+            <p>
+              <span class="v-badge v-warning">proposed</span> {p.words}
+            </p>
+            {p.pin ? (
+              <ProposalPin p={p} onConfirm={(pin) => confirmHere(p, pin)} />
+            ) : (
+              <p class="v-caption">{p.outcome === "confirmed" ? "confirmed" : p.message}</p>
+            )}
+          </div>
         ))}
         {error && <p class="v-chat-error">{error}</p>}
       </div>

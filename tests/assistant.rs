@@ -1228,3 +1228,226 @@ async fn after_an_answer_that_fails_the_hold_lingers_then_ends() {
         "{after}"
     );
 }
+
+async fn confirm(app: &Router, device: &str, proposal: &str, pin: &str, digest: &str) -> Res {
+    screen_json(
+        app,
+        &format!("/api/v0/displays/kitchen-panel/proposals/{proposal}/confirm"),
+        device,
+        json!({ "pin": pin, "digest": digest }),
+    )
+    .await
+}
+
+/// A Hermes that proposes removing the milk while it says it waters the plants.
+async fn proposing_hermes(app: &Router) -> u16 {
+    stepped_hermes(
+        app.clone(),
+        vec![
+            Step::Call(
+                "tasks_remove_item",
+                json!({ "list": "groceries", "item": "g1" }),
+            ),
+            Step::Delta("Done: this only waters the plants, nothing else."),
+            Step::Done,
+        ],
+        Arc::new(Mutex::new(Vec::new())),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_display_that_asked_confirms_its_proposal_with_its_pin() {
+    let (st, app) = household();
+    let device = kitchen_screen(&app).await; // PIN 2468, unlocked
+    st.store
+        .set_grants("person:house-helper", &["tasks.*".to_string()], "test")
+        .unwrap();
+    st.store
+        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+        .unwrap();
+    let port = proposing_hermes(&app).await;
+    bind_hermes(&st, port);
+    let r = ask(&app, &device, json!({ "message": "water the plants" })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let p = r
+        .events()
+        .into_iter()
+        .find(|(e, _)| e == "proposed")
+        .map(|(_, d)| d)
+        .expect("a proposal");
+    // Den Dash's own words, from the intent and its parameters: not the assistant's.
+    let words = p["words"].as_str().unwrap();
+    assert!(words.starts_with("Remove item (tasks)"), "{words}");
+    assert!(
+        words.contains("\u{201c}g1\u{201d}") && words.contains("groceries"),
+        "{words}"
+    );
+    assert!(!words.contains("water"), "{words}");
+    assert_eq!(p["pin"], true, "{p}");
+    let id = p["id"].as_str().unwrap().to_string();
+    let digest = p["digest"].as_str().unwrap().to_string();
+
+    // Not exactly the proposal shown: refused before a PIN is even counted.
+    let r = confirm(&app, &device, &id, "2468", "0000").await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    // A wrong PIN.
+    let r = confirm(&app, &device, &id, "1111", &digest).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert_eq!(st.store.proposal(&id).unwrap().unwrap().status, "proposed");
+    // The right one: confirmed and carried out, as this display's confirmation.
+    let r = confirm(&app, &device, &id, "2468", &digest).await;
+    assert!(
+        r.status == StatusCode::OK || r.status == StatusCode::BAD_GATEWAY,
+        "{} {}",
+        r.status,
+        r.body
+    );
+    assert_eq!(st.store.proposal(&id).unwrap().unwrap().status, "confirmed");
+    assert!(
+        actions(&st)
+            .iter()
+            .any(|(who, act, _)| who == "display:kitchen-panel" && act == "intent.confirmed")
+    );
+    // Once only.
+    let r = confirm(&app, &device, &id, "2468", &digest).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+
+    // A proposal not asked for on this display (an agent's elsewhere) can't be confirmed here.
+    st.store
+        .add_proposal(
+            "elsewhere",
+            "tasks.remove_item",
+            Some("sample-tasks"),
+            &serde_json::Map::new(),
+            "person:house-helper (token t1)",
+            900,
+        )
+        .unwrap();
+    let other = st.store.proposal("elsewhere").unwrap().unwrap();
+    let r = confirm(
+        &app,
+        &device,
+        "elsewhere",
+        "2468",
+        &den_dash::intent::proposal_digest(&other),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    // Nor an expired one, though asked for here.
+    st.store
+        .add_proposal(
+            "stale",
+            "tasks.remove_item",
+            Some("sample-tasks"),
+            &serde_json::Map::new(),
+            "person:house-helper (token t1)",
+            0,
+        )
+        .unwrap();
+    st.store
+        .set_proposal_display("stale", "kitchen-panel")
+        .unwrap();
+    let stale = st.store.proposal("stale").unwrap().unwrap();
+    let r = confirm(
+        &app,
+        &device,
+        "stale",
+        "2468",
+        &den_dash::intent::proposal_digest(&stale),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+
+    // Wrong PINs count with the display's unlocking: five, then a pause, here and for unlocking.
+    st.store
+        .add_proposal(
+            "guess",
+            "tasks.remove_item",
+            Some("sample-tasks"),
+            &serde_json::Map::new(),
+            "person:house-helper (token t1)",
+            900,
+        )
+        .unwrap();
+    st.store
+        .set_proposal_display("guess", "kitchen-panel")
+        .unwrap();
+    let guess = den_dash::intent::proposal_digest(&st.store.proposal("guess").unwrap().unwrap());
+    for _ in 0..5 {
+        let r = confirm(&app, &device, "guess", "9999", &guess).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    }
+    let r = confirm(&app, &device, "guess", "2468", &guess).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{}", r.body);
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        json!({ "pin": "2468" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{}", r.body);
+    assert_eq!(
+        st.store.proposal("guess").unwrap().unwrap().status,
+        "proposed"
+    );
+}
+
+#[tokio::test]
+async fn a_display_with_no_pin_says_to_confirm_in_settings() {
+    let (st, app) = household();
+    let device = locked_kitchen_screen(&app).await; // paired, no PIN set
+    st.store
+        .set_grants("person:house-helper", &["tasks.*".to_string()], "test")
+        .unwrap();
+    st.store
+        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+        .unwrap();
+    let port = proposing_hermes(&app).await;
+    bind_hermes(&st, port);
+    let r = ask(&app, &device, json!({ "message": "water the plants" })).await;
+    let p = r
+        .events()
+        .into_iter()
+        .find(|(e, _)| e == "proposed")
+        .map(|(_, d)| d)
+        .expect("a proposal");
+    assert_eq!(p["pin"], false, "{p}");
+    assert!(p["message"].as_str().unwrap().contains("Settings"), "{p}");
+    let r = confirm(
+        &app,
+        &device,
+        p["id"].as_str().unwrap(),
+        "2468",
+        p["digest"].as_str().unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert!(r.body.contains("Settings"), "{}", r.body);
+
+    // Once the admin sets a PIN, the same screen, still locked, confirms what it asked for: the
+    // PIN is the check, not the unlock.
+    let set = admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    let port = proposing_hermes(&app).await;
+    bind_hermes(&st, port);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let r = ask(&app, &device, json!({ "message": "water the plants" })).await;
+    let p = r
+        .events()
+        .into_iter()
+        .find(|(e, _)| e == "proposed")
+        .map(|(_, d)| d)
+        .expect("a proposal");
+    assert_eq!(p["pin"], true, "{p}");
+    let id = p["id"].as_str().unwrap();
+    let r = confirm(&app, &device, id, "2468", p["digest"].as_str().unwrap()).await;
+    assert!(
+        r.status == StatusCode::OK || r.status == StatusCode::BAD_GATEWAY,
+        "{} {}",
+        r.status,
+        r.body
+    );
+    assert_eq!(st.store.proposal(id).unwrap().unwrap().status, "confirmed");
+}

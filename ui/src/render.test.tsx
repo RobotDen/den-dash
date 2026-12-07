@@ -15,7 +15,7 @@ import {
   retryDue,
   undoOffer,
 } from "./view";
-import { Chat, EventSplitter, MAX_HISTORY, chatSession, historyFor } from "./chat";
+import { Chat, EventSplitter, MAX_HISTORY, ProposalPin, chatSession, historyFor } from "./chat";
 import { HOLD_MS, IN_USE_MS, afterAnswer, afterTouch, holding, ruleQuery } from "./rules";
 import { Keys, edited, layoutOf } from "./keyboard";
 import { ServerWatch, UP_MS, act, afterRefresh, backoff, type Seen, type WatchEvent } from "./server";
@@ -814,5 +814,27 @@ describe("the on-screen keyboard", () => {
     expect(layoutOf({ ...f, keys: "off" })).toBeNull();
     expect(layoutOf({ ...f, disabled: true })).toBeNull();
     expect(layoutOf({ ...f, type: "checkbox" })).toBeNull();
+  });
+});
+
+describe("a proposal confirmed on the display", () => {
+  const p = {
+    id: "p1",
+    intent: "tasks.remove_item",
+    message: "waiting",
+    words: "Remove item (tasks): item \u201cg1\u201d",
+    digest: "d",
+    pin: true,
+    expiresAt: 0,
+  };
+  it("offers the PIN, closed until asked for", () => {
+    const html = renderToString(<ProposalPin p={p} onConfirm={async () => null} />);
+    expect(html).toContain("Confirm with the PIN");
+    expect(html).not.toContain("dd-keys");
+  });
+  it("says confirmed once it is", () => {
+    const html = renderToString(<ProposalPin p={{ ...p, outcome: "confirmed" }} onConfirm={async () => null} />);
+    expect(html).toContain("confirmed");
+    expect(html).not.toContain("Confirm with the PIN");
   });
 });

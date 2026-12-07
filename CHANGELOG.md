@@ -9,6 +9,12 @@ checks all three.
 
 ### Added
 
+- **Confirm the assistant's sensitive proposal on the display that asked, with its PIN** (ruling 2026-12-07). The chat
+  card shows what it would do in Den Dash's own words, made from the intent and its stored parameters, never from the
+  assistant's text, with **Confirm with the PIN** and an on-screen digit pad. The PIN confirms exactly that proposal
+  (bound to its id, parameters and expiry) and carries it out as the display's confirmation; wrong PINs count with the
+  display's unlocking. A display with no PIN says to confirm in Settings. Core changes stay on the settings pages
+  ([the assistant](docs/assistant.md)). The database goes to version 9 (the display a proposal was asked for on).
 - **An on-screen keyboard on a touch screen.** A wall panel has no keyboard, and the system's (squeekboard) sat under
   the full-screen kiosk browser, so nobody could type to the assistant or enter a PIN. A display whose screen takes
   touch now draws its own keys while a field has focus, docked away from the field: letters for the assistant's box,

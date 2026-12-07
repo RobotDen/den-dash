@@ -461,7 +461,15 @@ impl Turning {
         match result {
             Ok(characters) => {
                 let proposed = self.proposed(store).unwrap_or_default();
+                // A proposal asked for on this display may be confirmed here with its PIN; the
+                // words are Den Dash's own, from the intent and its stored parameters (never the
+                // assistant's), and the digest binds the confirmation to exactly this proposal.
+                let has_pin = store.display_pin(&self.display).ok().flatten().is_some();
                 for p in &proposed {
+                    let here = store.proposal_display(&p.id).ok().flatten().as_deref()
+                        == Some(self.display.as_str());
+                    let words =
+                        intent::proposal_words(store, p).unwrap_or_else(|_| p.intent.clone());
                     let _ = tx
                         .send(sse(
                             "proposed",
@@ -469,7 +477,14 @@ impl Turning {
                                 "id": p.id,
                                 "intent": p.intent,
                                 "expires_at": p.expires_at,
-                                "message": "waiting for an adult to confirm or decline in Settings",
+                                "words": words,
+                                "digest": intent::proposal_digest(p),
+                                "pin": here && has_pin,
+                                "message": if here && has_pin {
+                                    "waiting: enter this display's PIN to confirm it here, or an adult confirms or declines it in Settings"
+                                } else {
+                                    "waiting for an adult to confirm or decline in Settings"
+                                },
                             }),
                         ))
                         .await;

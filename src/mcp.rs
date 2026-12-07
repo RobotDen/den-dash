@@ -706,18 +706,26 @@ fn call_tool(
             json!({ "status": "executed", "intent": i.name, "result": result }),
             false,
         ),
-        Outcome::Proposed { id, expires_at } => tool_result(
-            json!({
-                "status": "proposed",
-                "message": "proposed, awaiting confirmation: an adult confirms or declines it in Den \
-                    Dash's settings; nothing happens until then",
-                "intent": i.name,
-                "proposal": id,
-                "expires_at": expires_at,
-                "check_with": "proposal",
-            }),
-            false,
-        ),
+        Outcome::Proposed { id, expires_at } => {
+            // Asked for while it answered one display's question: that display may confirm it
+            // with its PIN. With several asks open, nobody can say whose it is: Settings only.
+            if let [Some(d)] = asking(st, actor)?.as_slice() {
+                st.store.set_proposal_display(&id, &d.id)?;
+            }
+            tool_result(
+                json!({
+                    "status": "proposed",
+                    "message": "proposed, awaiting confirmation: an adult confirms or declines it in Den \
+                        Dash's settings, or confirms it with the PIN on the display it was asked for on; \
+                        nothing happens until then",
+                    "intent": i.name,
+                    "proposal": id,
+                    "expires_at": expires_at,
+                    "check_with": "proposal",
+                }),
+                false,
+            )
+        }
         Outcome::Denied { reason } => tool_result(
             json!({ "status": "denied", "intent": i.name, "reason": reason }),
             true,

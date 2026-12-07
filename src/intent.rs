@@ -614,6 +614,132 @@ fn run(
 }
 
 /// An adult's answer to a proposal.
+/// What a proposal would do, in plain words made by Den Dash from the intent's name, its
+/// parameters as stored and its binding's label: never from anything the proposer said about it
+/// (ruling 2026-12-07, B). An assistant can be talked into proposing one thing and describing
+/// another; the words a person confirms with a PIN are these.
+pub fn proposal_words(store: &Store, p: &crate::store::Proposal) -> Result<String, StoreError> {
+    let (group, action) = p.intent.split_once('.').unwrap_or(("", p.intent.as_str()));
+    let mut action = action.replace('_', " ");
+    if let Some(first) = action.get(..1) {
+        action = first.to_uppercase() + &action[1..];
+    }
+    let mut out = if group.is_empty() {
+        action
+    } else {
+        format!("{action} ({})", group.replace('_', " "))
+    };
+    let mut keys: Vec<&String> = p.params.keys().collect();
+    keys.sort();
+    let shown: Vec<String> = keys
+        .into_iter()
+        .map(|k| {
+            let v = match &p.params[k] {
+                serde_json::Value::String(s) => format!("\u{201c}{}\u{201d}", bounded(s)),
+                other => bounded(&other.to_string()),
+            };
+            format!("{} {v}", k.replace('_', " "))
+        })
+        .collect();
+    if !shown.is_empty() {
+        out.push_str(": ");
+        out.push_str(&shown.join(", "));
+    }
+    if let Some(b) = p.binding.as_deref() {
+        let label = store
+            .binding(b)?
+            .map(|b| b.label)
+            .unwrap_or_else(|| b.to_string());
+        out.push_str(&format!(", on {}", bounded(&label)));
+    }
+    Ok(out)
+}
+
+/// A proposal's fingerprint: its id, intent, binding, parameters and expiry. A display shows a
+/// proposal with it and confirms with it, so a proposal that is not exactly the one shown can't be
+/// confirmed by that entry (ruling 2026-12-07, C).
+pub fn proposal_digest(p: &crate::store::Proposal) -> String {
+    use sha2::Digest;
+    let canonical = serde_json::json!({
+        "id": p.id,
+        "intent": p.intent,
+        "binding": p.binding,
+        "params": serde_json::Value::Object(p.params.clone()),
+        "expires_at": p.expires_at,
+    })
+    .to_string();
+    sha2::Sha256::digest(canonical.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Confirm, on display `display`, a waiting proposal asked for there, once its PIN is checked
+/// (ruling 2026-12-07): the display's confirmation stands in for an adult's. The proposal must
+/// have been asked for on this display, still wait, match `digest`, and be an intent this
+/// display's audience may act with. Logged as the display's. A refusal leaves it waiting.
+pub fn confirm_on_display(
+    store: &Store,
+    reg: &Registry,
+    exec: &dyn Executor,
+    display: &str,
+    proposal: &str,
+    digest: &str,
+) -> Result<Outcome, StoreError> {
+    let actor = Actor::Display(display.to_string());
+    let who = actor.log_name();
+    let refuse = |reason: &str| -> Result<Outcome, StoreError> {
+        store.log(
+            &who,
+            "intent.decision_refused",
+            &bounded(proposal),
+            &serde_json::json!({ "reason": reason }),
+        )?;
+        Ok(Outcome::Denied {
+            reason: reason.to_string(),
+        })
+    };
+    let waiting = store
+        .waiting_proposals()?
+        .into_iter()
+        .find(|p| p.id == proposal);
+    let Some(p) = waiting else {
+        return refuse("no such waiting proposal (decided, expired or unknown)");
+    };
+    if store.proposal_display(&p.id)?.as_deref() != Some(display) {
+        return refuse("that proposal was not asked for on this display");
+    }
+    if proposal_digest(&p) != digest {
+        return refuse("that proposal is not the one shown");
+    }
+    let Some(i) = find(&p.intent) else {
+        return refuse("no such intent");
+    };
+    if !allowed(store, &actor, &i.name)? {
+        return refuse("this display's audience may not do that");
+    }
+    let binding = match p.binding.as_deref() {
+        Some(id) => store.binding(id)?,
+        None => None,
+    };
+    if i.capability.is_some() && binding.is_none() {
+        return refuse("the proposal's binding is gone");
+    }
+    let Some(p) = store.claim_proposal(proposal, true, &who)? else {
+        return refuse("no such waiting proposal (decided, expired or unknown)");
+    };
+    run(
+        store,
+        reg,
+        exec,
+        &who,
+        &i,
+        binding.as_ref(),
+        &p.params,
+        Some(proposal),
+    )
+}
+
 pub fn decide(
     store: &Store,
     reg: &Registry,
@@ -682,6 +808,39 @@ pub fn decide(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_proposal_is_said_in_den_dash_s_words_and_known_by_its_digest() {
+        let store = Store::open_in_memory().unwrap();
+        let mut params = serde_json::Map::new();
+        params.insert("list".into(), "groceries".into());
+        params.insert("item".into(), "g1".into());
+        let p = crate::store::Proposal {
+            id: "p1".into(),
+            intent: "tasks.remove_item".into(),
+            binding: Some("gone".into()),
+            params,
+            proposed_by: "person:house-helper (token t1)".into(),
+            expires_at: 100,
+            status: "proposed".into(),
+        };
+        assert_eq!(
+            proposal_words(&store, &p).unwrap(),
+            "Remove item (tasks): item \u{201c}g1\u{201d}, list \u{201c}groceries\u{201d}, on gone"
+        );
+        let d = proposal_digest(&p);
+        assert_eq!(d.len(), 64);
+        let mut changed = p.clone();
+        changed.params.insert("item".into(), "g2".into());
+        assert_ne!(
+            proposal_digest(&changed),
+            d,
+            "other arguments, another digest"
+        );
+        let mut later = p.clone();
+        later.expires_at = 101;
+        assert_ne!(proposal_digest(&later), d);
+    }
 
     #[test]
     fn every_capability_action_is_an_intent_and_the_core_ones_are_sensitive() {
