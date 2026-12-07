@@ -5,7 +5,7 @@ import { noteUse } from "./rules";
 // The chat card's conversation (D18): a box to type in, the reply as it streams, and any action the
 // assistant proposed, waiting for an adult. The screen keeps the conversation (the portal keeps
 // none of it) and forgets it after a few quiet minutes, since a shared screen has many people in
-// front of it. Every string is rendered as text.
+// front of it (typed text never sent too). Every string is rendered as text.
 //
 // The conversation lives outside the card, one per assistant on this page, so it outlasts the card:
 // a scene rule that moves the screen away and back (or a second chat card for the same assistant
@@ -98,8 +98,9 @@ export const MAX_HISTORY = 20;
 const MAX_TURN = 2000;
 /** The longest message the portal takes. */
 export const MAX_MESSAGE = 500;
-/** A quiet conversation is forgotten after this. */
-const FORGET_MS = 5 * 60_000;
+/** A quiet conversation, and text typed but never sent, are forgotten after this: no turn and no
+ * typing for five minutes. A shared screen shows the next person nothing of the last one's. */
+export const FORGET_MS = 5 * 60_000;
 
 /** The display this page shows, from its address (/d/{display}). */
 function displayId(): string | null {
@@ -170,10 +171,25 @@ export class ChatSession {
     };
   }
 
-  /** Forget the conversation (not the typed text) after FORGET_MS without a turn. */
+  /** Forget the conversation and the typed text after FORGET_MS without a turn or typing. */
   quiet(): void {
+    this.awake();
+    this.forget = setTimeout(
+      () => this.set({ turns: [], proposed: [], error: null, draft: "" }),
+      FORGET_MS,
+    );
+  }
+
+  /** No forgetting while a turn is under way (a reply still arriving). */
+  awake(): void {
     if (this.forget) clearTimeout(this.forget);
-    this.forget = setTimeout(() => this.set({ turns: [], proposed: [], error: null }), FORGET_MS);
+    this.forget = null;
+  }
+
+  /** The text typed so far; typing counts as a quiet conversation's activity. */
+  type(draft: string): void {
+    this.set({ draft });
+    if (!this.state.busy) this.quiet();
   }
 }
 
@@ -201,6 +217,8 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
     const id = displayId();
     if (!message || busy || id === null) return;
     const history = historyFor(turns);
+    // An earlier turn's quiet timer must not forget this one while its reply arrives.
+    session.awake();
     session.set({
       draft: "",
       error: null,
@@ -267,6 +285,7 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
     const id = displayId();
     if (id === null) return "not on a display";
     noteUse();
+    if (!session.state.busy) session.quiet();
     const r = await fetch(
       `/api/v0/displays/${encodeURIComponent(id)}/proposals/${encodeURIComponent(p.id)}/confirm`,
       {
@@ -322,7 +341,7 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
           placeholder={`Ask ${name}`}
           value={draft}
           disabled={busy}
-          onInput={(e) => session.set({ draft: (e.target as HTMLInputElement).value })}
+          onInput={(e) => session.type((e.target as HTMLInputElement).value)}
         />
         <button class="v-chat-send" type="submit" disabled={busy || draft.trim() === ""}>
           Send

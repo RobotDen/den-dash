@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
 import { Display, WaitingNotice, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
@@ -15,8 +15,25 @@ import {
   retryDue,
   undoOffer,
 } from "./view";
-import { Chat, EventSplitter, MAX_HISTORY, ProposalPin, chatSession, historyFor } from "./chat";
-import { HOLD_MS, IN_USE_MS, afterAnswer, afterTouch, holding, ruleQuery } from "./rules";
+import {
+  Chat,
+  ChatSession,
+  EventSplitter,
+  FORGET_MS,
+  MAX_HISTORY,
+  ProposalPin,
+  chatSession,
+  historyFor,
+} from "./chat";
+import {
+  HOLD_MS,
+  IN_USE_MS,
+  afterAnswer,
+  afterTouch,
+  holding,
+  ruleQuery,
+  stillPicked,
+} from "./rules";
 import { Keys, edited, layoutOf } from "./keyboard";
 import { ServerWatch, UP_MS, act, afterRefresh, backoff, type Seen, type WatchEvent } from "./server";
 
@@ -296,6 +313,58 @@ describe("a tap's answer", () => {
   });
 });
 
+describe("a quiet chat on a shared screen", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("forgets text typed but never sent after five quiet minutes", () => {
+    vi.useFakeTimers();
+    const s = new ChatSession();
+    s.type("my bank pin is");
+    vi.advanceTimersByTime(FORGET_MS - 1);
+    expect(s.state.draft).toBe("my bank pin is");
+    vi.advanceTimersByTime(1);
+    expect(s.state.draft).toBe("");
+  });
+
+  it("counts typing as activity, so someone still typing keeps their text", () => {
+    vi.useFakeTimers();
+    const s = new ChatSession();
+    s.type("add oats");
+    vi.advanceTimersByTime(FORGET_MS - 1000);
+    s.type("add oats and lemons");
+    vi.advanceTimersByTime(FORGET_MS - 1000);
+    expect(s.state.draft).toBe("add oats and lemons");
+  });
+
+  it("forgets the conversation and the draft together", () => {
+    vi.useFakeTimers();
+    const s = new ChatSession();
+    s.set({ turns: [{ role: "user", text: "hello" }, { role: "assistant", text: "hi" }] });
+    s.quiet();
+    s.type("one more");
+    vi.advanceTimersByTime(FORGET_MS);
+    expect(s.state.turns).toEqual([]);
+    expect(s.state.draft).toBe("");
+  });
+
+  it("forgets nothing while a reply is arriving", () => {
+    vi.useFakeTimers();
+    const s = new ChatSession();
+    s.set({ turns: [{ role: "user", text: "hello" }] });
+    s.quiet();
+    vi.advanceTimersByTime(FORGET_MS - 1000);
+    // A new turn starts: the earlier quiet timer must not fire under it.
+    s.awake();
+    s.set({ busy: true, turns: [...s.state.turns, { role: "assistant", text: "" }] });
+    s.type("next");
+    vi.advanceTimersByTime(FORGET_MS * 2);
+    expect(s.state.turns.length).toBe(2);
+    expect(s.state.draft).toBe("next");
+  });
+});
+
 describe("a chat card across scene changes", () => {
   it("finds its typed text, turns and a reply still arriving after the card is drawn again", () => {
     const s = chatSession("house-helper");
@@ -378,6 +447,16 @@ describe("scene rules", () => {
       scene: "night",
       ruled: { rule: 0, from: "board", back: "clear" },
     });
+  });
+
+  it("stops counting a scene as chosen by hand once its hold ends", () => {
+    const lastUse = 3_000_000;
+    expect(stillPicked(true, lastUse, lastUse + HOLD_MS - 1)).toBe(true);
+    expect(stillPicked(true, lastUse, lastUse + HOLD_MS)).toBe(false);
+    expect(stillPicked(false, lastUse, lastUse + 1)).toBe(false);
+    // Then a later use holds it only as any scene in use: a minute, not five.
+    const later = lastUse + HOLD_MS + 60_000;
+    expect(holding(stillPicked(false, later, later), later, later + IN_USE_MS)).toBe(false);
   });
 
   it("holds any scene while the screen is in use, a minute after its last use", () => {

@@ -16,6 +16,13 @@ checks all three.
   display's unlocking. A display with no PIN says to confirm in Settings. Core changes stay on the settings pages
   ([the assistant](docs/assistant.md)). The database goes to version 9 (the display a proposal was asked for on).
 
+### Fixed
+
+- **A chat card forgets text typed but never sent.** On a shared screen the next person saw the last one's unsent
+  text, however long ago it was typed. Now it goes with the conversation after five quiet minutes (no turn and no
+  typing), and an earlier turn's quiet minutes no longer forget a reply still arriving. A scene chosen by hand counts
+  as chosen by hand only until its five-minute hold ends ([scene rules](docs/displays.md#scene-rules)).
+
 ### Security
 
 - **While an assistant answers on a display, it acts with that display's audience.** Before, an ask let the assistant

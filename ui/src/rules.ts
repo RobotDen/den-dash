@@ -37,6 +37,12 @@ export function holding(pickedByHand: boolean, lastUse: number, now: number): bo
   return now - lastUse < (pickedByHand ? HOLD_MS : IN_USE_MS);
 }
 
+/** Whether a scene chosen by hand still counts as chosen by hand at `now`: only until its hold
+ * ends. After that it's like any scene, held only while the screen is in use. */
+export function stillPicked(pickedByHand: boolean, lastUse: number, now: number): boolean {
+  return pickedByHand && now - lastUse < HOLD_MS;
+}
+
 /** The screen is in use: anything that isn't a tap or a key says so here (an assistant's reply
  * arriving), so the hold and `idle_seconds` count it. */
 export const screenUse = new EventTarget();

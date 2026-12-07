@@ -6,6 +6,7 @@ import {
   afterAnswer,
   afterTouch,
   holding,
+  stillPicked,
   ruleQuery,
   screenUse,
   type RuleAnswer,
@@ -190,7 +191,10 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
         const a = await getJson<RuleAnswer>(
           `/api/v0/displays/${encodeURIComponent(displayId)}/rules?${q}`,
         );
-        const held = holding(pickedByHand.current, lastTouch.current, Date.now());
+        const now = Date.now();
+        // A scene chosen by hand is like any other once its hold has ended.
+        pickedByHand.current = stillPicked(pickedByHand.current, lastTouch.current, now);
+        const held = holding(pickedByHand.current, lastTouch.current, now);
         const move = afterAnswer(current.current, ruled.current, a, held);
         if (move) {
           ruled.current = move.ruled;
