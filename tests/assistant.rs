@@ -687,6 +687,10 @@ async fn scripted_hermes(
             }
         }
         for (tool, args) in calls {
+            if tool == "wait" {
+                tokio::time::sleep(std::time::Duration::from_millis(args.as_u64().unwrap())).await;
+                continue;
+            }
             let call = if tool == "tools/list" {
                 json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })
             } else {
@@ -900,4 +904,65 @@ async fn while_it_answers_on_a_childrens_display_the_assistant_acts_with_the_chi
     )
     .await;
     assert_eq!(read["result"]["isError"], false, "{read}");
+}
+
+#[tokio::test]
+async fn a_display_asks_one_question_at_a_time() {
+    let (st, app) = household();
+    let device = kitchen_screen(&app).await;
+    st.store
+        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+        .unwrap();
+    // A Hermes that takes a moment to answer.
+    let port = scripted_hermes(
+        app.clone(),
+        vec![("wait", json!(500))],
+        Arc::new(Mutex::new(Vec::new())),
+    )
+    .await;
+    st.store
+        .save_binding(
+            &Binding {
+                id: "assistant-hermes".into(),
+                capability: Capability::Assistant,
+                provider: "hermes/assistant".into(),
+                label: "Hermes".into(),
+                settings: serde_json::from_value(json!({
+                    "address": format!("http://hermes.example:{port}"),
+                    "agent": "house-helper",
+                }))
+                .unwrap(),
+                is_default: true,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    let first = {
+        let (app, device) = (app.clone(), device.clone());
+        tokio::spawn(async move { ask(&app, &device, json!({ "message": "first" })).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    // While the first is being answered, a second question from the display waits its turn.
+    let second = ask(&app, &device, json!({ "message": "second" })).await;
+    assert_eq!(
+        second.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        second.body
+    );
+    assert!(second.body.contains("still answering"), "{}", second.body);
+    let first = first.await.unwrap();
+    assert_eq!(first.reply(), "ok", "{}", first.body);
+    // Once it has answered, the display may ask again (the sample, to need no second Hermes).
+    let mut b = st.store.binding("assistant-hermes").unwrap().unwrap();
+    b.is_default = false;
+    st.store.save_binding(&b, "test").unwrap();
+    let again = ask(
+        &app,
+        &device,
+        json!({ "message": "again", "binding": "sample-assistant" }),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
 }

@@ -45,21 +45,27 @@ pub const ASK: &str = "assistant.ask";
 /// every open ask's display, which errs on the side of doing less.
 #[derive(Default)]
 pub struct Asks {
-    open: std::sync::Mutex<Vec<(u64, String, String)>>,
+    /// (id, the answering service actor if any, the display)
+    open: std::sync::Mutex<Vec<(u64, Option<String>, String)>>,
     next: std::sync::atomic::AtomicU64,
 }
 
 impl Asks {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(u64, String, String)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(u64, Option<String>, String)>> {
         self.open.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Open an ask: `agent` (a service actor's person id) answers on `display` until it is closed.
-    fn open(&self, agent: &str, display: &str) -> u64 {
+    /// Open an ask on `display`, answered by `agent` (a service actor's person id, if any), unless
+    /// one is already being answered there: one question at a time per display, so a screen can't
+    /// start one model turn after another without waiting for the answers.
+    fn try_open(&self, agent: Option<&str>, display: &str) -> Option<u64> {
+        let mut open = self.lock();
+        if open.iter().any(|(_, _, d)| d == display) {
+            return None;
+        }
         let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.lock()
-            .push((id, agent.to_string(), display.to_string()));
-        id
+        open.push((id, agent.map(str::to_string), display.to_string()));
+        Some(id)
     }
 
     fn close(&self, id: u64) {
@@ -70,7 +76,7 @@ impl Asks {
     pub fn displays_for(&self, agent: &str) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for (_, a, d) in self.lock().iter() {
-            if a == agent && !out.contains(d) {
+            if a.as_deref() == Some(agent) && !out.contains(d) {
                 out.push(d.clone());
             }
         }
@@ -280,9 +286,15 @@ async fn ask(
         .map(|p| p.id)
         .collect();
 
-    let open = agent.map(|a| OpenAsk {
+    let Some(ask_id) = st.asks.try_open(agent.as_deref(), &id) else {
+        return deny(
+            StatusCode::TOO_MANY_REQUESTS,
+            "this display's assistant is still answering: wait for its answer",
+        );
+    };
+    let open = Some(OpenAsk {
         st: st.clone(),
-        id: st.asks.open(&a, &id),
+        id: ask_id,
     });
     let (tx, rx) = mpsc::channel::<Bytes>(64);
     let turn = Turning {
@@ -583,6 +595,20 @@ impl Events {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_are_one_per_display_and_known_by_their_agent() {
+        let a = Asks::default();
+        let one = a.try_open(Some("helper"), "kitchen").unwrap();
+        assert!(a.try_open(Some("helper"), "kitchen").is_none());
+        let two = a.try_open(None, "hall").unwrap();
+        assert_eq!(a.displays_for("helper"), vec!["kitchen".to_string()]);
+        a.close(one);
+        assert!(a.displays_for("helper").is_empty());
+        assert!(a.try_open(Some("helper"), "kitchen").is_some());
+        a.close(two);
+        assert!(a.try_open(None, "hall").is_some());
+    }
 
     #[test]
     fn events_are_split_however_the_chunks_fall() {

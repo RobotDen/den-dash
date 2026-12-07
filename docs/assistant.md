@@ -56,6 +56,8 @@ runs no model itself. It passes the conversation to an assistant on the house ne
      is refused (`denied`, with the display's name, and logged as `intent.denied`), and `tools/list` and `discover`
      list only those;
    - **a binding** must be one the display's audience may see as well as the service actor;
+   - **one question at a time per display:** while one is being answered, another from the same display is refused
+     (`429`, "still answering") rather than starting a second model turn;
    - the token is one for every conversation, so a call can't say which ask it serves: while several asks are being
      answered, every call is held to all of their displays at once, the strictest. Calls made when no ask is being
      answered (a voice assistant, a scheduled job) keep the service actor's own grants.
