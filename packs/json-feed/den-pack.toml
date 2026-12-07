@@ -15,7 +15,7 @@ name = "JSON feed (internet address)"
 provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "calendar", "photos", "media_player", "status"]
 source = "component"
 component = "json-feed.wasm"
-component_sha256 = "b5bc3b8bf89fbba9327e9958efcd3609590fcf18e4c2038ee35cc1fda2864253"
+component_sha256 = "ea1b7f98f33dfc8ea17be975fe3627bf628e1a1bbc8bfa3f6e303e4a0a2627c3"
 poll = { settings = ["url"], every_secs = 60 }
 auth = { setting = "token", header = "authorization", prefix = "Bearer " }
 
@@ -38,7 +38,7 @@ name = "JSON feed (house network)"
 provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "calendar", "photos", "media_player", "status"]
 source = "component"
 component = "json-feed.wasm"
-component_sha256 = "b5bc3b8bf89fbba9327e9958efcd3609590fcf18e4c2038ee35cc1fda2864253"
+component_sha256 = "ea1b7f98f33dfc8ea17be975fe3627bf628e1a1bbc8bfa3f6e303e4a0a2627c3"
 poll = { settings = ["address"], every_secs = 15 }
 auth = { setting = "token", header = "authorization", prefix = "Bearer " }
 
