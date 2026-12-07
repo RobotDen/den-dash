@@ -524,10 +524,21 @@ async fn a_conversation_gets_the_refusals_a_display_action_gets() {
         Some(&format!("dd_pairing={pairing}")),
     )
     .await;
+    // Asking never needs the PIN: a screen still locked in safe mode may ask (ruling 2026-12-07).
     let locked = claimed.cookie("dd_display").unwrap();
     let r = ask(&app, &locked, json!({ "message": "hi" })).await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN);
-    assert!(r.body.contains("safe mode"), "{}", r.body);
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.reply().contains("sample assistant"), "{}", r.body);
+    // Safe mode still guards a direct tap: the same locked screen can't tick a chore.
+    let tap = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &locked,
+        json!({ "intent": "tasks.complete_item", "params": { "list": "chores", "item": "c1" } }),
+    )
+    .await;
+    assert_eq!(tap.status, StatusCode::FORBIDDEN, "{}", tap.body);
+    assert!(tap.body.contains("safe mode"), "{}", tap.body);
 
     let device = kitchen_screen(&app).await;
     // Too long, or more than one line.
