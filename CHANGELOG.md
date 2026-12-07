@@ -11,7 +11,7 @@ checks all three.
 
 The assistant on a display, made safe to leave on a shared screen: while it answers it acts with that display's
 audience, its sensitive proposals can be confirmed right there with the display's PIN, and what someone typed is
-forgotten after five quiet minutes.
+forgotten after five quiet minutes. Also serde_json 1.0.157, for two RustSec advisories.
 
 **Upgrading from 0.1.0-beta.10.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
 `den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.11` and the same `--listen` (it
