@@ -94,8 +94,8 @@ runs no model itself. It passes the conversation to an assistant on the house ne
      One without a binding (a ledger posting) shows only on a display whose audience is adults alone.
    - **Nothing** if the binding's service actor isn't a person with role `service`.
 
-**Nothing of the conversation is kept by Den Dash.** The screen holds it, and forgets it after five quiet minutes, since
-many people use a shared screen. The event log records `assistant.asked`, then `assistant.replied` or
+**Nothing of the conversation is kept by Den Dash.** The screen holds it, and forgets it, with any text typed but never
+sent, after five quiet minutes (no turn and no typing), since many people use a shared screen. The event log records `assistant.asked`, then `assistant.replied` or
 `assistant.failed`, with the display, the binding, sizes and the number of proposals, never the words. A failure is
 reported with a fixed message, never the assistant's address.
 
