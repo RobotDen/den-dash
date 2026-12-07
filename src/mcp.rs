@@ -9,7 +9,8 @@
 //!   person: it may then do only what both may do.
 //! - **The same door as a finger.** Every intent goes through [`intent::request`]: the same grants,
 //!   sensitivity rule and event log as a display or the admin. A sensitive intent becomes a
-//!   proposal an adult confirms on the settings pages; it is never executed through an agent. The
+//!   proposal an adult confirms on the settings pages (or, for one an assistant proposed while
+//!   answering a display, with that display's PIN); it is never executed through an agent. The
 //!   core's own changes (settings, grants, people, plugins, tokens) are not on this surface at all.
 //! - **D39.** `discover` answers who the agent is, where it (or the person it acts for) is, and the
 //!   state it may see, in one call. Each intent's tool names its siblings and the read tool, and
@@ -185,7 +186,8 @@ fn initialize(params: &Value) -> Value {
         "instructions": "Den Dash runs a home's displays. Call discover first: it says who you are, \
             where you are, what you may see right now and which tools you may call. Read state with \
             read. Each intent tool carries out one action; a sensitive one is only proposed, and \
-            waits for an adult to confirm it in Den Dash's settings (check it with proposal).",
+            waits for an adult to confirm it in Den Dash's settings or, when it was proposed while \
+            answering a question on a display, with that display's PIN (check it with proposal).",
     })
 }
 
@@ -292,9 +294,22 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
             })
             .map(|(o, _)| tool_name(&o.name))
             .collect();
+        // A task list is named as `read` shows it, or by id, and may be left out when there is
+        // only one (resolve_task_list).
+        let task_list = |p: &str| i.capability == Some(Capability::Tasks) && p == "list";
         let mut props = Map::new();
         for (p, kind) in &i.params {
-            props.insert(p.clone(), param_schema(kind));
+            props.insert(
+                p.clone(),
+                if task_list(p) {
+                    json!({
+                        "type": "string", "minLength": 1, "maxLength": 200,
+                        "description": "The list: its name as read shows it (any case), or its id. Leave it out when there is only one list.",
+                    })
+                } else {
+                    param_schema(kind)
+                },
+            );
         }
         if i.capability.is_some() {
             props.insert(
@@ -302,10 +317,16 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
                 json!({ "type": "string", "description": "a binding id; the capability's default if left out" }),
             );
         }
-        let required: Vec<&str> = i.params.iter().map(|(p, _)| p.as_str()).collect();
+        let required: Vec<&str> = i
+            .params
+            .iter()
+            .map(|(p, _)| p.as_str())
+            .filter(|p| !task_list(p))
+            .collect();
         let what = if *sensitive {
             "Sensitive: this only proposes it. Nothing happens until an adult confirms it in Den Dash's \
-             settings; the answer is a proposal id to check with proposal."
+             settings, or, when you propose it while answering a question on a display, with that \
+             display's PIN there; the answer is a proposal id to check with proposal."
         } else {
             "Carried out at once."
         };
@@ -574,6 +595,85 @@ fn discover(st: &AppState, actor: &Actor) -> Result<Value, StoreError> {
     }))
 }
 
+/// Make a tasks intent's `list` the list's id: an id as it is, else a name as `read` shows it,
+/// matched without regard to case or surrounding spaces; with none given, the only list there is.
+/// An agent sees lists by name, and the provider wants ids (Home Assistant's `todo.reminders` for
+/// "Reminders"). When nothing matches, why, with the lists there are, so the agent can try again
+/// once. When the lists can't be read, a given list goes to the provider as it is.
+fn resolve_task_list(
+    st: &AppState,
+    actor: &Actor,
+    binding: Option<&str>,
+    args: &mut Map<String, Value>,
+) -> Result<Result<(), String>, StoreError> {
+    let reg = st.registry()?;
+    let lists: Vec<(String, String)> =
+        match read_capability(st, &reg, actor, Capability::Tasks, binding)? {
+            Ok(v) => v["tasks"]["lists"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|l| {
+                            Some((
+                                l["id"].as_str()?.to_string(),
+                                l["name"].as_str()?.to_string(),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+    let known = || {
+        lists
+            .iter()
+            .map(|(id, name)| format!("{} ({id})", bounded(name)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let given = match args.get("list") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.trim().to_string()),
+        // Not a string: check_params says what is wrong.
+        Some(_) => return Ok(Ok(())),
+    };
+    let Some(given) = given else {
+        return Ok(match lists.as_slice() {
+            [(id, _)] => {
+                args.insert("list".into(), id.clone().into());
+                Ok(())
+            }
+            [] => Err("name a list (list): none can be read here".into()),
+            _ => Err(format!("name a list (list); the lists are: {}", known())),
+        });
+    };
+    if lists.is_empty() || lists.iter().any(|(id, _)| *id == given) {
+        args.insert("list".into(), given.into());
+        return Ok(Ok(()));
+    }
+    let wanted = given.to_lowercase();
+    let named: Vec<&(String, String)> = lists
+        .iter()
+        .filter(|(_, name)| name.trim().to_lowercase() == wanted)
+        .collect();
+    Ok(match named.as_slice() {
+        [(id, _)] => {
+            args.insert("list".into(), id.clone().into());
+            Ok(())
+        }
+        [] => Err(format!(
+            "no list is called {}; the lists are: {}",
+            bounded(&given),
+            known()
+        )),
+        _ => Err(format!(
+            "more than one list is called {}: name it by its id; the lists are: {}",
+            bounded(&given),
+            known()
+        )),
+    })
+}
+
 /// Run a tool: `None` for a name that is no tool at all.
 fn call_tool(
     st: &AppState,
@@ -665,6 +765,21 @@ fn call_tool(
         && !may_see(st, actor, &b)?
     {
         let reason = format!("{} is not shown to you", b.id);
+        st.store.log(
+            &actor.log_name(),
+            "intent.denied",
+            &i.name,
+            &json!({ "reason": reason }),
+        )?;
+        return Ok(Some(tool_result(
+            json!({ "status": "denied", "intent": i.name, "reason": reason }),
+            true,
+        )));
+    }
+    // A task list by the name `read` shows (any case) or by id; left out when there is only one.
+    if i.capability == Some(Capability::Tasks)
+        && let Err(reason) = resolve_task_list(st, actor, binding.as_deref(), &mut args)?
+    {
         st.store.log(
             &actor.log_name(),
             "intent.denied",
