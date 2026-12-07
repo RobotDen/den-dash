@@ -49,15 +49,14 @@ Hermes profile for the house, another for the workshop, say).
   nobody.
 
 A template says where a chat card goes with `assistant = { scene = "…", card = "…" }`: the card it takes the place of
-([packs](packs.md#display-templates)). Asking is an action (`assistant.ask`): a display in safe mode asks nothing until
-it's unlocked with its PIN, and then asks with what its `audience.act` roles may do together. On the day board, that's
-adults and children: the adult role may do everything by default, so whoever stands at an unlocked day board, a child
-too, may ask. A display for children alone may not (`assistant.ask` isn't a child's by default). **Settings** says,
+([packs](packs.md#display-templates)). Asking (`assistant.ask`) never needs the PIN, in safe mode or not: anyone at the
+screen may ask when the display's `audience.act` roles are granted `assistant.ask`. On the day board, that's adults
+and children: the adult role may do everything by default, so whoever stands at the day board, a child too, may ask. A display for children alone may not (`assistant.ask` isn't a child's by default). **Settings** says,
 under each assistant, which displays show a chat card for it, or that none does yet.
 
 **What an ask can do is the assistant's, not the display's.** The assistant acts back through Den Dash with its own
-service actor's token and grants ([the assistant](assistant.md)), whoever asked and wherever. So a child at an unlocked
-day board can have it do anything its grants allow that isn't sensitive (sensitive actions are only proposed, for an
+service actor's token and grants ([the assistant](assistant.md)), whoever asked and wherever. So anyone at the day
+board, a child too, and with no PIN, can have it do anything its grants allow that isn't sensitive (sensitive actions are only proposed, for an
 adult to confirm). Keep the assistant's service actor's grants to what anyone at that board may do.
 
 A template's own chat card (the Workshop's) can be given another assistant but not taken away; a chat card that took
@@ -157,7 +156,8 @@ A display shows only to the screens paired with it, and to the signed-in admin (
 
 ## Safe mode
 
-A display in safe mode (D37) is read-only until someone unlocks it with its PIN.
+A display in safe mode (D37) is read-only to a direct tap until someone unlocks it with its PIN. Asking its assistant
+is not such a tap: it never needs the PIN.
 
 - **Setting the PIN.** The admin sets the PIN on **Settings → Displays**: 4 to 12 digits, stored as an Argon2id
   hash. Changing it ends every unlock.
@@ -167,7 +167,8 @@ A display in safe mode (D37) is read-only until someone unlocks it with its PIN.
   parallel are held to the same limit. Five wrong PINs in 10 minutes lock out the display's unlocking for 5
   minutes; each further lock-out lasts twice as long, up to an hour. The lock-out is per display: any one of its
   screens, or anyone holding one, can trigger it for all of them.
-- **Acting while locked.** A locked display refuses every action. The refusal is written to the event log.
+- **Acting while locked.** A locked display refuses every action tapped on it; asking its assistant is not one. The
+  refusal is written to the event log.
 - **Acting while unlocked.** A display acts with the grants of the roles its audience lets act there
   (`audience.act`). A display with `act = []` can't act at all.
 - **Sensitive intents.** A display never confirms a sensitive intent: those are proposed and wait for an adult

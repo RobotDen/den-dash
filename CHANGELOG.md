@@ -21,6 +21,12 @@ checks all three.
   an all-day event's dates in the household's zone, and its end the day after
   ([dates and times](docs/mcp.md#dates-and-times)).
 
+### Changed
+
+- **Asking a display's assistant never needs the PIN**, in safe mode or not (ruling 2026-12-07). Safe mode still
+  guards a direct tap that changes something on the board. What the assistant does in answer is still its own service
+  actor's grants, so keep those to what anyone at its displays may do ([displays](docs/displays.md)).
+
 ### Fixed
 
 - A kiosk panel's taps reach the page. On Raspberry Pi OS with labwc and a USB touchscreen, labwc was set to emulate a

@@ -4,7 +4,8 @@
 //! - **One route**, `POST /api/v0/displays/{id}/assistant`, answered with server-sent events:
 //!   `delta` (a piece of the reply), `proposed` (a sensitive action the assistant proposed
 //!   during this turn), then `done`, or `error`.
-//! - **The same checks as a display's actions:** a paired screen, from this site, not locked, the
+//! - **The same checks as a display's actions, but no PIN:** a paired screen, from this site (in safe
+//!   mode too: asking is not a tap that changes something), the
 //!   intent `assistant.ask` granted to the display, and the assistant's binding one its audience
 //!   may see. Asking is everyday; it can't be made sensitive, since a proposal can't stream.
 //! - **Den Dash runs no model** (D18). An `openai-chat` binding (Hermes, D44) gets each turn over the
@@ -98,7 +99,7 @@ async fn ask(
         ));
     }
     // Who may ask comes first, so a stranger learns nothing about which displays exist.
-    let Some(acc @ Access::Device { .. }) = access(&st, &headers, &id)? else {
+    let Some(Access::Device { .. }) = access(&st, &headers, &id)? else {
         if crate::api_caller::caller(&st, &headers)?.is_none() {
             return Ok(crate::api_caller::unauthorized());
         }
@@ -120,12 +121,8 @@ async fn ask(
         )?;
         Ok(json_error(status, reason))
     };
-    if acc.locked(&d) {
-        return deny(
-            StatusCode::FORBIDDEN,
-            "this display is in safe mode: unlock it with its PIN first",
-        );
-    }
+    // Asking never needs the PIN, in safe mode or not (ruling 2026-12-07): safe mode guards a
+    // direct tap that changes something on the board, not the conversation.
     // Read only once the request may be made at all.
     let Ok(body) = serde_json::from_slice::<AskBody>(&raw) else {
         return deny(
