@@ -51,6 +51,20 @@ chromium --kiosk --noerrdialogs --disable-infobars --no-first-run --password-sto
 - **`--url`:** when Den Dash runs on another machine, pass where it answers, for example
   `--url http://192.0.2.10:8080`.
 
+**Touch.** The script also makes the touchscreen's taps reach the page as touch. labwc can emulate a mouse for a
+touchscreen (`mouseEmulation="yes"` on a `<touch>` element), and then a kiosk panel's taps reached the system but not
+the page; with `mouseEmulation="no"` they work at once. The setting can be in your own `~/.config/labwc/rc.xml` or in
+the system's `/etc/xdg/labwc/rc.xml`. labwc reads yours instead of the system's when you have one (or both, yours last,
+with `--merge-config`), so the script makes yours say "no" either way:
+- **No `rc.xml` of your own:** it writes one, starting from a copy of the system's, so the system's other settings
+  stay.
+- **In your `rc.xml`:** every `<touch>` element says `mouseEmulation="no"`. Only those change; a `<tablet>` and
+  everything else stay as they are.
+- **Each touchscreen the system's file names** gets a `"no"` element of its own, with its `mapToOutput`.
+- **One catch-all:** `<touch deviceName="" mouseEmulation="no"/>` covers every other touchscreen.
+- **The copy:** a file it changes is kept as it was in `~/.config/labwc/rc.xml.before-den-dash`, the first time.
+- **When it applies:** labwc reads the file when the desktop starts. To apply it at once, run `labwc --reconfigure`.
+
 An autostart entry adds to the desktop rather than replacing it. A `~/.config/labwc/autostart` file would replace
 the system's own, which also starts the panel and the screen configuration, so the script doesn't use one.
 
@@ -115,3 +129,20 @@ ssh -L 8080:127.0.0.1:8080 <user>@<device>
 Then open `http://127.0.0.1:8080/admin` on that computer and enter an admin code. To get one on the Pi, see
 [Getting an admin code](install.md#getting-an-admin-code) (`sudo den-dash-admin code` on the one-line install). Use
 that computer's browser, not the kiosk's: pair the screen from there (step 1).
+
+## 6. Troubleshooting
+
+**Touches reach the system but not the page.** You tap the board and nothing happens, though the panel registers the
+touch. Check whether labwc is emulating a mouse for the touchscreen:
+
+1. **See the touches arrive.** Install `libinput-tools` (`sudo apt install libinput-tools`), run
+   `sudo libinput debug-events` over SSH, and tap the panel. `TOUCH_DOWN` and `TOUCH_UP` lines mean the touchscreen
+   works.
+2. **Check whether the page gets them.** If those lines appear but a tap on a button on the board does nothing, look
+   at the touch line: `grep -n '<touch' ~/.config/labwc/rc.xml`.
+3. **Fix it.** If it says `mouseEmulation="yes"`, run `kiosk-setup.sh` again: it sets that to `"no"` and keeps a
+   copy. Or edit the line by hand. Then run `labwc --reconfigure`, or restart the desktop.
+4. **Check the fix.** Tap a button on the board, such as a scene's tab or a timer: it should answer at once.
+
+To undo it, put the copy back:
+`mv ~/.config/labwc/rc.xml.before-den-dash ~/.config/labwc/rc.xml`, then run `labwc --reconfigure`.
