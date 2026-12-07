@@ -14,9 +14,6 @@ checks all three.
   touch now draws its own keys while a field has focus, docked away from the field: letters for the assistant's box,
   digits for the PIN. The fields ask the system for no keyboard of its own; a real keyboard still types. The digit pad
   is a reusable piece (`Keys` in ui/src/keyboard.tsx) for any PIN pad on a display ([kiosk](docs/kiosk.md)).
-
-### Added
-
 - **Agents are told the household's date and time.** `discover`, and a `read` of the calendar or timers, carry `time`:
   the household's time zone and the local date, time, weekday and offset in it. The assistant's first message says the
   same in a sentence. Found in the field: an agent reading the calendar in the evening, west of UTC, took UTC's date as
@@ -29,6 +26,11 @@ checks all three.
 - A display's **Assistant** choice on **Settings → Displays** answers with a plain message, and changes nothing, when
   the cards it would write don't fit the display's layout (a chat card giving back a card that doesn't fit), instead
   of a server error.
+- **No scene rule moves a screen in use.** A rule took a scene back within ten seconds: the day board chosen at night
+  went back to the night clock while someone was typing to the assistant. Now no rule moves the screen until a minute
+  after its last use (a tap, a key, a reply still arriving), and a scene chosen by hand holds for five minutes after,
+  then the rules take over again; an idle board still goes on to the picture show. A chat card keeps its conversation and typed text when the
+  scene changes ([scene rules](docs/displays.md#scene-rules)).
 
 ## [0.1.0-beta.9] - 2026-12-06
 
