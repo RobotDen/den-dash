@@ -43,6 +43,9 @@ pub struct AppState {
     pub(crate) limits: crate::display_web::Limiter,
     /// Pictures served at /media: kept for a while, and fetched a few at a time.
     pub pictures: crate::media::Pictures,
+    /// The asks an assistant is answering now, by display: what its service actor may do and see
+    /// over MCP meanwhile is held to those displays' audiences (crate::assistant::Asks).
+    pub asks: crate::assistant::Asks,
     /// A fixed moment the cards are drawn at (`DEN_DASH_NOW`, for screenshots and demos of a
     /// sample); the real clock when unset.
     clock: Mutex<Option<jiff::Timestamp>>,
@@ -105,6 +108,7 @@ impl AppState {
             limits: Default::default(),
             setup_code_file: Mutex::new(None),
             pictures: Default::default(),
+            asks: Default::default(),
             clock: Mutex::new(None),
         })
     }

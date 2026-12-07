@@ -46,6 +46,12 @@ isn't granted is not listed, and calling it anyway is refused and logged.
 | `proposal` | What became of a proposal you made: `proposed`, `confirmed`, `declined` or `expired`. |
 | `lights_turn_on`, `tasks_add_item`, ... | One intent each (not the assistant's own `assistant.ask`: see [the assistant](assistant.md)): its name with `_` for `.`. Parameters as in [intents](intents.md), plus an optional `binding`. |
 
+**While an assistant answers on a display.** A service actor named as a display assistant's **Service actor**
+([the assistant](assistant.md)) is held, while it answers an ask on a display, to what that display's audience may do
+and see: `tools/list` and `discover` list only the intents the display's `audience.act` roles may also do, other
+intents are `denied` with the reason, and a binding the display's audience may not see is not shown. Outside an ask,
+nothing changes.
+
 **Where you are.** `discover`'s `context.place` comes from the presence capability: the place it gives for the agent
 itself (a robot a provider tracks), else for the person the token acts for. When neither is placed, it says so.
 

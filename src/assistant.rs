@@ -4,8 +4,7 @@
 //! - **One route**, `POST /api/v0/displays/{id}/assistant`, answered with server-sent events:
 //!   `delta` (a piece of the reply), `proposed` (a sensitive action the assistant proposed
 //!   during this turn), then `done`, or `error`.
-//! - **The same checks as a display's actions, but no PIN:** a paired screen, from this site (in safe
-//!   mode too: asking is not a tap that changes something), the
+//! - **The same checks as a display's actions:** a paired screen, from this site, not locked, the
 //!   intent `assistant.ask` granted to the display, and the assistant's binding one its audience
 //!   may see. Asking is everyday; it can't be made sensitive, since a proposal can't stream.
 //! - **Den Dash runs no model** (D18). An `openai-chat` binding (Hermes, D44) gets each turn over the
@@ -37,6 +36,59 @@ use tokio::sync::mpsc;
 
 /// The intent a display asks with.
 pub const ASK: &str = "assistant.ask";
+
+/// The asks being answered now: which service actor answers on which display. While one is open,
+/// that service actor's MCP calls are held to what the display's audience may do and see (the
+/// assistant acts with the display's audience, ruling 2026-12-07), on top of its own grants. Its
+/// calls outside any ask are as before. Hermes reaches the MCP server with one token for every
+/// conversation, so a call can't name its ask: every call made while any ask is open is held to
+/// every open ask's display, which errs on the side of doing less.
+#[derive(Default)]
+pub struct Asks {
+    open: std::sync::Mutex<Vec<(u64, String, String)>>,
+    next: std::sync::atomic::AtomicU64,
+}
+
+impl Asks {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(u64, String, String)>> {
+        self.open.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Open an ask: `agent` (a service actor's person id) answers on `display` until it is closed.
+    fn open(&self, agent: &str, display: &str) -> u64 {
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.lock()
+            .push((id, agent.to_string(), display.to_string()));
+        id
+    }
+
+    fn close(&self, id: u64) {
+        self.lock().retain(|(i, _, _)| *i != id);
+    }
+
+    /// The displays `agent` is answering on now, each once.
+    pub fn displays_for(&self, agent: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (_, a, d) in self.lock().iter() {
+            if a == agent && !out.contains(d) {
+                out.push(d.clone());
+            }
+        }
+        out
+    }
+}
+
+/// An open ask, closed when the turn ends however it ends.
+struct OpenAsk {
+    st: Arc<AppState>,
+    id: u64,
+}
+
+impl Drop for OpenAsk {
+    fn drop(&mut self) {
+        self.st.asks.close(self.id);
+    }
+}
 /// The longest message, in characters (the intent's `text` kind).
 pub const MAX_MESSAGE: usize = 500;
 /// How many earlier turns go with a message, and how long each may be.
@@ -121,8 +173,9 @@ async fn ask(
         )?;
         Ok(json_error(status, reason))
     };
-    // Asking never needs the PIN, in safe mode or not (ruling 2026-12-07): safe mode guards a
-    // direct tap that changes something on the board, not the conversation.
+    // Asking never needs the PIN, in safe mode or not (ruling 2026-12-07): safe mode protects a
+    // direct tap that changes something, and what the assistant does meanwhile is held to this
+    // display's audience (Asks).
     // Read only once the request may be made at all.
     let Ok(body) = serde_json::from_slice::<AskBody>(&raw) else {
         return deny(
@@ -181,6 +234,21 @@ async fn ask(
     let Some(source) = reg.integration(&b.provider).map(|i| i.entry.source) else {
         return deny(StatusCode::NOT_FOUND, "no assistant is connected");
     };
+    // The service actor the assistant acts as on the MCP server: what it does while it answers is
+    // held to this display's audience, so an assistant that reaches the house must name one.
+    let agent = setting(&b, "agent").filter(|a| {
+        st.store
+            .person(a)
+            .ok()
+            .flatten()
+            .is_some_and(|p| p.role == "service")
+    });
+    if source != IntegrationSource::Static && agent.is_none() {
+        return deny(
+            StatusCode::CONFLICT,
+            "the assistant's binding names no service actor: set it under Assistant on the settings page",
+        );
+    }
     let place = st
         .store
         .places()?
@@ -212,8 +280,13 @@ async fn ask(
         .map(|p| p.id)
         .collect();
 
+    let open = agent.map(|a| OpenAsk {
+        st: st.clone(),
+        id: st.asks.open(&a, &id),
+    });
     let (tx, rx) = mpsc::channel::<Bytes>(64);
     let turn = Turning {
+        open,
         st: st.clone(),
         view: d,
         display: id,
@@ -252,6 +325,9 @@ struct Context {
 
 /// One turn, carried out after the response has started.
 struct Turning {
+    /// The ask, open while the turn runs (dropped with it).
+    #[allow(dead_code)]
+    open: Option<OpenAsk>,
     st: Arc<AppState>,
     /// The display, for what its audience may see.
     view: crate::store::DisplayView,

@@ -10,8 +10,16 @@ checks all three.
 ### Changed
 
 - **Asking a display's assistant never needs the PIN**, in safe mode or not (ruling 2026-12-07). Safe mode still
-  guards a direct tap that changes something on the board. What the assistant does in answer is still its own service
-  actor's grants, so keep those to what anyone at its displays may do ([displays](docs/displays.md)).
+  guards a direct tap that changes something on the board ([displays](docs/displays.md)).
+
+### Security
+
+- **While an assistant answers on a display, it acts with that display's audience.** Before, an ask let the assistant
+  do anything its own service actor was granted, whoever stood at the display. Now, while a turn runs, the assistant's
+  MCP calls may do only what both its grants and the display's `audience.act` roles allow, and read only what the
+  display's audience may see; `tools/list` and `discover` list only those intents. Its calls outside an ask are as
+  before. An assistant binding must name its **Service actor**; without one, a display's question is refused
+  ([the assistant](docs/assistant.md)).
 
 ### Fixed
 
