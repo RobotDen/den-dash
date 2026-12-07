@@ -415,21 +415,46 @@ jobs:
             grep -q '^2' "$home/powersave"
             run | tee out.txt
             grep -q 'nothing to change' out.txt
-            # labwc's touchscreen mouse emulation: turned off on the <touch> element only, with a copy kept,
-            # and left alone on a second run. A <tablet>'s mouseEmulation and the rest stay as they were.
-            rc="$home/.config/labwc/rc.xml"; mkdir -p "$home/.config/labwc"
+            # labwc's touchscreen mouse emulation (DEN_DASH_KIOSK_SYSTEM_RC stands in for /etc/xdg/labwc/rc.xml).
+            # Each case ends with the user's rc.xml saying mouseEmulation="no" for the system's touchscreen
+            # and for every other, keeps a copy of a file it changed, and changes nothing on a second run.
+            sys="$RUNNER_TEMP/sys-rc-$shell.xml"
             printf '%s\n' '<?xml version="1.0"?>' '<openbox_config>' \
-              '<touch deviceName="Example Panel" mapToOutput="HDMI-A-1" mouseEmulation="yes"/>' \
-              '<tablet mapToOutput="HDMI-A-1" mouseEmulation="yes"/>' '</openbox_config>' > "$rc"
-            cp "$rc" rc-before.xml
-            run --dry-run > out.txt; grep -q 'would set mouseEmulation="no"' out.txt
-            cmp "$rc" rc-before.xml
-            run > out.txt; grep -q 'set mouseEmulation="no" on the touchscreen' out.txt
-            grep -q '<touch deviceName="Example Panel" mapToOutput="HDMI-A-1" mouseEmulation="no"/>' "$rc"
-            grep -q '<tablet mapToOutput="HDMI-A-1" mouseEmulation="yes"/>' "$rc"
-            cmp "$rc.before-den-dash" rc-before.xml
-            run | tee out.txt
-            grep -q 'touch is native already' out.txt && grep -q 'nothing to change' out.txt
+              '  <touch deviceName="Example Panel" mapToOutput="HDMI-A-1" mouseEmulation="yes"/>' \
+              '  <keyboard><default/></keyboard>' '</openbox_config>' > "$sys"
+            native() {
+              grep -q '<touch deviceName="Example Panel" mapToOutput="HDMI-A-1" mouseEmulation="no"/>' "$1"
+              grep -q '<touch deviceName="" mouseEmulation="no"/>' "$1"
+              if grep '<touch' "$1" | grep -q 'mouseEmulation="yes"'; then exit 1; fi
+            }
+            for case in none notouch yes; do
+              h="$RUNNER_TEMP/home-$shell-$case"; rc="$h/.config/labwc/rc.xml"; mkdir -p "$h"
+              t() { HOME="$h" PATH="$bin:$PATH" DEN_DASH_KIOSK_SYSTEM_RC="$sys" "$shell" packaging/kiosk-setup.sh --display kitchen-panel "$@"; }
+              case $case in
+                # A fresh install: no rc.xml of the user's own, and the system's emulates a mouse.
+                none) ;;
+                # The user's rc.xml has no <touch>, and the system's emulates (labwc --merge-config).
+                notouch) mkdir -p "$h/.config/labwc"
+                  printf '%s\n' '<?xml version="1.0"?>' '<labwc_config>' '  <theme><name>Example</name></theme>' '</labwc_config>' > "$rc" ;;
+                # The user's rc.xml emulates for its touchscreen, beside a tablet that must stay as it is.
+                yes) mkdir -p "$h/.config/labwc"
+                  printf '%s\n' '<?xml version="1.0"?>' '<openbox_config>' \
+                    '<touch deviceName="Example Panel" mapToOutput="HDMI-A-1" mouseEmulation="yes"/>' \
+                    '<tablet mapToOutput="HDMI-A-1" mouseEmulation="yes"/>' '</openbox_config>' > "$rc" ;;
+              esac
+              if [ -e "$rc" ]; then cp "$rc" rc-before.xml; fi
+              t --dry-run > out.txt; grep -q 'so that touch is native' out.txt
+              if [ -e rc-before.xml ]; then cmp "$rc" rc-before.xml; else test ! -e "$rc"; fi
+              t > out.txt; grep -q 'touch is native (mouseEmulation="no")' out.txt
+              native "$rc"
+              case $case in
+                none) grep -q '<keyboard><default/></keyboard>' "$rc"; test ! -e "$rc.before-den-dash" ;;
+                notouch) grep -q '<theme><name>Example</name></theme>' "$rc"; cmp "$rc.before-den-dash" rc-before.xml ;;
+                yes) grep -q '<tablet mapToOutput="HDMI-A-1" mouseEmulation="yes"/>' "$rc"; cmp "$rc.before-den-dash" rc-before.xml ;;
+              esac
+              t > out.txt; grep -q 'touch is native already' out.txt && grep -q 'nothing to change' out.txt
+              rm -f rc-before.xml
+            done
             # Refusals: a bad display id, a URL an Exec line can't hold as is, and running as root.
             if run --display 'x;y' 2>/dev/null; then exit 1; fi
             # shellcheck disable=SC2016 # the $ is meant literally: a URL the script must refuse

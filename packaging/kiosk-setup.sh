@@ -21,9 +21,10 @@ Usage: sh kiosk-setup.sh --display <display> [options]
 
 Starts Chromium full screen on Den Dash's page for one display whenever the desktop starts
 (an XDG autostart entry in ~/.config/autostart), with its own browser profile so the screen
-stays paired across restarts. Where ~/.config/labwc/rc.xml has labwc emulate a mouse for the
-touchscreen (mouseEmulation="yes", which can keep taps from reaching the page), it turns that
-off, keeping a copy of the file as it was.
+stays paired across restarts. It also makes touch native for labwc: ~/.config/labwc/rc.xml
+says mouseEmulation="no" for the touchscreens (labwc's mouse emulation can keep taps from
+reaching the page). Without a rc.xml of your own it starts from a copy of the system's;
+a file it changes is kept as it was in rc.xml.before-den-dash.
 
   --display ID   the display's id, as in Settings -> Displays (for /d/<display>)
   --url URL      where Den Dash answers; default http://127.0.0.1:8080 (on this machine)
@@ -117,40 +118,98 @@ else
 fi
 
 # --- touch ---------------------------------------------------------------------------------------------
-# With labwc's <touch ... mouseEmulation="yes"/>, which Raspberry Pi OS can write for a touchscreen,
-# taps on a kiosk panel reached libinput but not the page. Native touch (mouseEmulation="no", labwc's
-# own default) works. Only the <touch> elements are changed: a <tablet>'s mouseEmulation and every
-# other setting stay as they are.
+# With labwc's <touch ... mouseEmulation="yes"/>, taps on a kiosk panel reached libinput but not the page;
+# native touch (mouseEmulation="no") works. The yes can be in the user's ~/.config/labwc/rc.xml or in the
+# system's /etc/xdg/labwc/rc.xml. labwc reads the user's file instead of the system's when there is one,
+# or both, the user's last, with --merge-config. So the user's file is made to say "no" either way:
+#   - with no user rc.xml, it starts as a copy of the system's (so nothing else of it is lost), else empty;
+#   - every <touch> element in it says mouseEmulation="no" (only those: a <tablet> and the rest stay);
+#   - each touchscreen the system's file names gets a "no" of its own, for --merge-config;
+#   - and one <touch deviceName="" mouseEmulation="no"/> covers every other touchscreen.
 RC="$HOME/.config/labwc/rc.xml"
+# The system file's place; CI points it at a test file.
+RC_SYS=${DEN_DASH_KIOSK_SYSTEM_RC:-/etc/xdg/labwc/rc.xml}
 TOUCH_TAG='<touch[[:space:]/>]'
-EMULATED="mouseEmulation[[:space:]]*=[[:space:]]*[\"']yes[\"']"
-emulated() { grep "$TOUCH_TAG" "$1" 2>/dev/null | grep -q "$EMULATED"; }
+no_emulation() {
+  sed "/$TOUCH_TAG/s/mouseEmulation\([[:space:]]*=[[:space:]]*\)\([\"']\)yes\([\"']\)/mouseEmulation\1\2no\3/g"
+}
+# The deviceName of one <touch> line ("" when it names none).
+device_of() { printf '%s\n' "$1" | sed -n "s/.*deviceName[[:space:]]*=[[:space:]]*[\"']\([^\"']*\)[\"'].*/\1/p"; }
+# Whether file $2 has a <touch> element for device $1.
+has_touch() {
+  grep "$TOUCH_TAG" "$2" 2>/dev/null | while IFS= read -r line; do
+    [ "$(device_of "$line")" = "$1" ] && echo y
+  done | grep -q y
+}
+if grep -q '<touch[[:space:]]*$' "$RC" "$RC_SYS" 2>/dev/null; then
+  say "a labwc rc.xml has a <touch> element over several lines; check its mouseEmulation by hand (docs/kiosk.md)"
+fi
+want=$(mktemp) || die "can't make a temporary file"
+add=$(mktemp) || die "can't make a temporary file"
+trap 'rm -f "$want" "$want.2" "$add"' EXIT
 if [ -f "$RC" ]; then
-  if grep -q '<touch[[:space:]]*$' "$RC"; then
-    say "$RC has a <touch> element over several lines; check its mouseEmulation by hand (docs/kiosk.md)"
+  from="$RC"
+elif [ -f "$RC_SYS" ]; then
+  from="$RC_SYS"
+else
+  from=""
+fi
+if [ -n "$from" ]; then
+  no_emulation < "$from" > "$want"
+else
+  printf '%s\n' '<?xml version="1.0"?>' '<labwc_config>' '</labwc_config>' > "$want"
+fi
+if [ -f "$RC_SYS" ]; then
+  grep "$TOUCH_TAG" "$RC_SYS" | while IFS= read -r line; do
+    dev=$(device_of "$line")
+    if ! has_touch "$dev" "$want" && ! has_touch "$dev" "$add"; then
+      printf '%s\n' "$line" | sed 's/^[[:space:]]*//' | no_emulation >> "$add"
+    fi
+  done
+fi
+if ! has_touch "" "$want" && ! has_touch "" "$add"; then
+  printf '%s\n' '<touch deviceName="" mouseEmulation="no"/>' >> "$add"
+fi
+if [ -s "$add" ]; then
+  grep -Eq '</(labwc|openbox)_config>' "$want" ||
+    die "$from has no </labwc_config> or </openbox_config>; add <touch deviceName=\"\" mouseEmulation=\"no\"/> to it by hand"
+  ADD=$(cat "$add") awk '
+    !done && match($0, /<\/(labwc|openbox)_config>/) {
+      if (RSTART > 1) print substr($0, 1, RSTART - 1)
+      print ENVIRON["ADD"]; print substr($0, RSTART); done = 1; next
+    }
+    { print }' "$want" > "$want.2"
+  mv "$want.2" "$want"
+fi
+if [ -f "$RC" ] && cmp -s "$want" "$RC"; then
+  say "touch is native already in $RC (mouseEmulation=\"no\")"
+else
+  changed=1
+  if [ -f "$RC" ]; then
+    what="change $RC"
+  elif [ -n "$from" ]; then
+    what="write $RC (a copy of $from)"
+  else
+    what="write $RC"
   fi
-  if emulated "$RC"; then
-    changed=1
-    if [ "$DRY" = 1 ]; then
-      say "would set mouseEmulation=\"no\" on the touchscreen in $RC (now \"yes\"), keeping a copy"
-    else
+  if [ "$DRY" = 1 ]; then
+    say "would $what so that touch is native (mouseEmulation=\"no\")"
+  else
+    mkdir -p "$HOME/.config/labwc"
+    if [ -f "$RC" ]; then
       backup="$RC.before-den-dash"
       [ -e "$backup" ] || cp -p "$RC" "$backup"
-      tmp="$RC.tmp.$$"
-      sed "/$TOUCH_TAG/s/mouseEmulation\([[:space:]]*=[[:space:]]*\)\([\"']\)yes\([\"']\)/mouseEmulation\1\2no\3/g" "$RC" > "$tmp"
-      mv "$tmp" "$RC"
-      say "set mouseEmulation=\"no\" on the touchscreen in $RC (it was \"yes\"; a copy is in $backup)"
-      say "labwc reads it when the desktop starts; to apply it now: labwc --reconfigure"
+      what="$what (a copy of it as it was is in $backup)"
     fi
-  else
-    say "touch is native already in $RC (no touchscreen mouse emulation)"
+    tmp="$RC.tmp.$$"
+    cp "$want" "$tmp"
+    mv "$tmp" "$RC"
+    say "did $what: touch is native (mouseEmulation=\"no\")"
+    say "labwc reads it when the desktop starts; to apply it now: labwc --reconfigure"
   fi
-elif emulated /etc/xdg/labwc/rc.xml; then
-  say "the system's labwc config (/etc/xdg/labwc/rc.xml) emulates a mouse for touch, and this user has no rc.xml of"
-  say "  their own; to change it for this user: mkdir -p ~/.config/labwc && cp /etc/xdg/labwc/rc.xml ~/.config/labwc/, then run this again"
-else
-  say "touch is native already (no labwc touchscreen mouse emulation set)"
 fi
+rm -f "$want" "$want.2" "$add"
+trap - EXIT
 
 # --- Wi-Fi power save ---------------------------------------------------------------------------------
 if [ -n "$SSID" ]; then

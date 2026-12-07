@@ -51,16 +51,19 @@ chromium --kiosk --noerrdialogs --disable-infobars --no-first-run --password-sto
 - **`--url`:** when Den Dash runs on another machine, pass where it answers, for example
   `--url http://192.0.2.10:8080`.
 
-**Touch.** The script also makes the touchscreen's taps reach the page as touch. Raspberry Pi OS can set labwc to
-emulate a mouse for a touchscreen, with `mouseEmulation="yes"` on a `<touch>` line of `~/.config/labwc/rc.xml`. On
-a kiosk panel with a USB touchscreen, the taps then reached the system but not the page. With `mouseEmulation="no"`
-(labwc's own default), they work at once.
-- **What it changes:** where `~/.config/labwc/rc.xml` has `mouseEmulation="yes"` on a `<touch>` element, the script
-  sets it to `"no"`. It touches nothing else in the file; a `<tablet>`'s `mouseEmulation` stays as it is.
-- **The copy:** it keeps the file as it was in `~/.config/labwc/rc.xml.before-den-dash`, the first time only.
+**Touch.** The script also makes the touchscreen's taps reach the page as touch. labwc can emulate a mouse for a
+touchscreen (`mouseEmulation="yes"` on a `<touch>` element), and then a kiosk panel's taps reached the system but not
+the page; with `mouseEmulation="no"` they work at once. The setting can be in your own `~/.config/labwc/rc.xml` or in
+the system's `/etc/xdg/labwc/rc.xml`. labwc reads yours instead of the system's when you have one (or both, yours last,
+with `--merge-config`), so the script makes yours say "no" either way:
+- **No `rc.xml` of your own:** it writes one, starting from a copy of the system's, so the system's other settings
+  stay.
+- **In your `rc.xml`:** every `<touch>` element says `mouseEmulation="no"`. Only those change; a `<tablet>` and
+  everything else stay as they are.
+- **Each touchscreen the system's file names** gets a `"no"` element of its own, with its `mapToOutput`.
+- **One catch-all:** `<touch deviceName="" mouseEmulation="no"/>` covers every other touchscreen.
+- **The copy:** a file it changes is kept as it was in `~/.config/labwc/rc.xml.before-den-dash`, the first time.
 - **When it applies:** labwc reads the file when the desktop starts. To apply it at once, run `labwc --reconfigure`.
-- **When the user has no `rc.xml`:** if this user has none and the system's (`/etc/xdg/labwc/rc.xml`) emulates a
-  mouse, the script says how to make a copy of your own and doesn't change the system's.
 
 An autostart entry adds to the desktop rather than replacing it. A `~/.config/labwc/autostart` file would replace
 the system's own, which also starts the panel and the screen configuration, so the script doesn't use one.
