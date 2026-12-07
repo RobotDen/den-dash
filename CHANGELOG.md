@@ -9,6 +9,14 @@ checks all three.
 
 ### Added
 
+- **An on-screen keyboard on a touch screen.** A wall panel has no keyboard, and the system's (squeekboard) sat under
+  the full-screen kiosk browser, so nobody could type to the assistant or enter a PIN. A display whose screen takes
+  touch now draws its own keys while a field has focus, docked away from the field: letters for the assistant's box,
+  digits for the PIN. The fields ask the system for no keyboard of its own; a real keyboard still types. The digit pad
+  is a reusable piece (`Keys` in ui/src/keyboard.tsx) for any PIN pad on a display ([kiosk](docs/kiosk.md)).
+
+### Added
+
 - **Agents are told the household's date and time.** `discover`, and a `read` of the calendar or timers, carry `time`:
   the household's time zone and the local date, time, weekday and offset in it. The assistant's first message says the
   same in a sentence. Found in the field: an agent reading the calendar in the evening, west of UTC, took UTC's date as

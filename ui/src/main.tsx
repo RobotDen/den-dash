@@ -1,6 +1,7 @@
 import { render } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
+import { OnScreenKeyboard } from "./keyboard";
 import { afterAnswer, afterTouch, ruleQuery, type RuleAnswer, type Ruled } from "./rules";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
 import {
@@ -247,6 +248,7 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   };
 
   return (
+    <>
     <Display
       display={data.display}
       scene={data.scene}
@@ -259,6 +261,9 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       undo={undo}
       onUndo={onUndo}
     />
+    {/* A touch screen has no keyboard: the page draws its own while a field has focus. */}
+    {data.display.profile.input === "touch" && <OnScreenKeyboard />}
+    </>
   );
 }
 
