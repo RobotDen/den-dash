@@ -2047,7 +2047,7 @@ async fn a_workshops_own_chat_card_stays_and_changes_assistant() {
     let settings = get(&app, "/settings", Some(&format!("dd_admin={ADMIN}"))).await;
     assert!(
         settings.body.contains(
-            "Anyone who can ask on a display with its chat card can have it do what its grants allow, so keep its grants to what you'd let them do."
+            "While it answers on a display, it may do only what both its grants and that display's audience allow."
         ),
         "{}",
         settings.body

@@ -134,7 +134,7 @@ async fn handle(
     let result = match method {
         "initialize" => Ok(initialize(&params)),
         "ping" => Ok(json!({})),
-        "tools/list" => list_tools(&st.store, &actor).map(|tools| json!({ "tools": tools })),
+        "tools/list" => list_tools(&st, &actor).map(|tools| json!({ "tools": tools })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = match params.get("arguments") {
@@ -222,10 +222,13 @@ fn param_schema(kind: &str) -> Value {
 }
 
 /// The tools this actor may call: the three lookups, then every intent it is granted.
-pub fn list_tools(store: &Store, actor: &Actor) -> Result<Vec<Value>, StoreError> {
+pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError> {
+    let store = &st.store;
+    let displays = asking(st, actor)?;
     let mut granted = Vec::new();
     for i in agent_intents() {
-        if intent::allowed(store, actor, &i.name)? {
+        if intent::allowed(store, actor, &i.name)? && held_by_ask(st, &displays, &i.name)?.is_none()
+        {
             let sensitive = intent::is_sensitive(store, &i)?;
             granted.push((i, sensitive));
         }
@@ -374,13 +377,58 @@ fn reader_roles(store: &Store, actor: &Actor) -> Result<Vec<crate::fixture::Role
     Ok(out)
 }
 
+/// The displays this actor (an assistant's service actor) is answering an ask on right now, or
+/// `None` for one that has since gone. While there are any, what it may do and see is held to
+/// every one of those displays' audiences as well as to its own grants (crate::assistant::Asks).
+fn asking(
+    st: &AppState,
+    actor: &Actor,
+) -> Result<Vec<Option<crate::store::DisplayView>>, StoreError> {
+    let Actor::Service { person, .. } = actor else {
+        return Ok(Vec::new());
+    };
+    st.asks
+        .displays_for(person)
+        .iter()
+        .map(|d| st.store.display(d))
+        .collect()
+}
+
+/// Why an asking display doesn't let the assistant do `intent` now, if it doesn't: one the
+/// display's audience may not act with, or a display that has gone.
+fn held_by_ask(
+    st: &AppState,
+    displays: &[Option<crate::store::DisplayView>],
+    intent: &str,
+) -> Result<Option<String>, StoreError> {
+    for d in displays {
+        let Some(d) = d else {
+            return Ok(Some("the display it is answering on has gone".into()));
+        };
+        if !intent::allowed(&st.store, &Actor::Display(d.id.clone()), intent)? {
+            return Ok(Some(format!(
+                "while it answers on {}, the assistant may do only what that display's audience may",
+                d.name
+            )));
+        }
+    }
+    Ok(None)
+}
+
 /// Whether this actor may see a binding (D37): every reader role must be in its audience, or the
-/// capability's default audience. The same rule bounds what it may act on.
+/// capability's default audience; and while it answers an ask, every asking display's audience
+/// must be allowed to see it too. The same rule bounds what it may act on.
 fn may_see(
     st: &AppState,
     actor: &Actor,
     b: &crate::capability::Binding,
 ) -> Result<bool, StoreError> {
+    for d in asking(st, actor)? {
+        match d {
+            Some(d) if crate::web::audience_may_see(&st.store, &d, b)? => {}
+            _ => return Ok(false),
+        }
+    }
     let audience = match st.store.binding_audience(&b.id)? {
         Some(roles) => Some(roles),
         None => crate::web::default_audience(b.capability),
@@ -494,7 +542,7 @@ fn discover(st: &AppState, actor: &Actor) -> Result<Value, StoreError> {
             state.insert(cap.id().into(), v);
         }
     }
-    let tools: Vec<Value> = list_tools(&st.store, actor)?
+    let tools: Vec<Value> = list_tools(st, actor)?
         .into_iter()
         .filter_map(|t| {
             let meta = t.get("_meta")?;
@@ -617,6 +665,19 @@ fn call_tool(
         && !may_see(st, actor, &b)?
     {
         let reason = format!("{} is not shown to you", b.id);
+        st.store.log(
+            &actor.log_name(),
+            "intent.denied",
+            &i.name,
+            &json!({ "reason": reason }),
+        )?;
+        return Ok(Some(tool_result(
+            json!({ "status": "denied", "intent": i.name, "reason": reason }),
+            true,
+        )));
+    }
+    // While it answers an ask on a display, only what that display's audience may do.
+    if let Some(reason) = held_by_ask(st, &asking(st, actor)?, &i.name)? {
         st.store.log(
             &actor.log_name(),
             "intent.denied",

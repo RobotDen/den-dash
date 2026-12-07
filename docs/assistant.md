@@ -23,9 +23,11 @@ runs no model itself. It passes the conversation to an assistant on the house ne
    | Name, Greeting | What the card shows, and what the household calls the assistant. |
    | Persona | Added to what Den Dash tells the assistant at the start of each turn. |
    | Service actor | The id of the service actor whose token the assistant uses on Den Dash's [MCP server](mcp.md), like `house-helper`. |
-3. **Let it act.** Its grants are what anyone who can ask on its displays can have it do, so give them only what
-   you'd let everyone at those displays do. Give the service actor its grants on **Settings → Intents**, issue it a token on **Settings → Agents
-   and robots**, and give Hermes's MCP client Den Dash's `/mcp` address and that token ([the agent surface](mcp.md)).
+3. **Let it act.** Give the service actor its grants on **Settings → Intents**, issue it a token on **Settings →
+   Agents and robots**, and give Hermes's MCP client Den Dash's `/mcp` address and that token ([the agent
+   surface](mcp.md)). Its grants are the most it may ever do. While it answers on a display, it may do only what both
+   its grants and that display's audience allow (see step 4 below). The **Service actor** field is required: without
+   it, a display's question is refused, since what the assistant does couldn't be held to the display's audience.
 
 ## What happens in a turn
 
@@ -48,8 +50,24 @@ runs no model itself. It passes the conversation to an assistant on the house ne
 
    Den Dash gives it no tools.
 3. The reply streams back to the screen as server-sent events (`delta`, then `done`, or `error`).
-4. **Actions.** The assistant reaches Den Dash's MCP server with its own token while it answers. So its grants apply,
-   and anything sensitive (deletions; later locks, doors, money, messages outside the house) is only *proposed*. The
+4. **Actions.** The assistant reaches Den Dash's MCP server with its own token while it answers. While the turn runs,
+   what that token may do and read is held to the asking display's audience:
+   - **an intent** must be allowed by the service actor's grants *and* by the display's `audience.act` roles; any other
+     is refused (`denied`, with the display's name, and logged as `intent.denied`), and `tools/list` and `discover`
+     list only those;
+   - **a binding** must be one the display's audience may see as well as the service actor;
+   - **for as long as the answer lasts, and a while after:** Den Dash reads the assistant's answer to its end even if
+     the screen goes away, and keeps the hold 5 seconds after a normal end, or, after an error or a timeout, until 5
+     minutes from the question (at least a minute): the assistant may still be acting;
+   - **only on the service actor named in the binding:** Hermes must use that actor's own token. **Settings** says when
+     the binding names none, or when that actor has no active token;
+   - **one question at a time per display:** while one is being answered, another from the same display is refused
+     (`429`, "still answering") rather than starting a second model turn;
+   - the token is one for every conversation, so a call can't say which ask it serves: while several asks are being
+     answered, every call is held to all of their displays at once, the strictest. Calls made when no ask is being
+     answered (a voice assistant, a scheduled job) keep the service actor's own grants.
+
+   Anything sensitive (deletions; later locks, doors, money, messages outside the house) is only *proposed*. The
    card shows `proposed` events (the action, never its parameters) as waiting for an adult, who confirms or declines on
    **Settings → Intents**. The display never confirms anything.
    - **Which proposals:** those the service actor named in the binding made while this turn ran. The assistant uses one
