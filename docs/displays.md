@@ -45,6 +45,12 @@ Hermes profile for the house, another for the workshop, say).
 - **The day board** gets a chat card in its photo's place on the board (3 by 4 cells); the picture show still shows
   the photos, and nothing else on the board moves. Choosing no chat card again puts the photo card back as it was.
 - **The lab's Workshop** has a chat card of its own: the choice says which assistant it talks to.
+- **In the card**, the box and **Send** stay at its bottom however long the conversation gets; the turns above them
+  scroll, the newest at the bottom, followed as a reply arrives unless you've scrolled up to read. A reply is shown
+  without the blank lines some assistants start or end it with.
+- **A small chat card opens while in use:** a tap on it opens a day board's card over the right of the board, as tall
+  as the screen, with the on-screen keys over its top while you type. It goes back to its cell a minute after its
+  last use (a tap, a key, a reply arriving), or on **Done**. A card already that large (the Workshop's) stays as it is.
 - **The command center** keeps no place for one and stays read-only; so does the **picture frame**, which acts for
   nobody.
 

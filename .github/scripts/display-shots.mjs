@@ -92,6 +92,64 @@ if (process.env.SHOT_GLANCE) {
     process.exitCode = 1;
   }
 }
+// SHOT_CHAT=N: on the last scene drawn (a paired screen's board with a chat card), ask N questions,
+// then check the card both open (in use) and back in its cell: the box, Send and the newest turn all
+// on screen and on top, nothing cut off, and the card back in its cell once closed. Pictures of both.
+const chat = {};
+if (process.env.SHOT_CHAT) {
+  const ev = async (expression) => (await s("Runtime.evaluate", { returnByValue: true, awaitPromise: true, expression })).result.result.value;
+  const ASK = (q) => `(async () => {
+    const i = document.querySelector('.v-chat-input');
+    if (!i) return 'no chat card';
+    i.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    i.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${JSON.stringify(q)});
+    i.dispatchEvent(new Event('input', { bubbles: true }));
+    i.form.requestSubmit();
+    for (let t = 0; t < 100; t++) { await new Promise((r) => setTimeout(r, 100)); if (!document.querySelector('.v-chat-input').disabled) return 'ok'; }
+    return 'no reply in 10 s';
+  })()`;
+  // Each of the box, Send and the newest turn: inside the screen and the card, and the topmost thing
+  // at its middle (not under another card, the keys, or cut off by the card's edge).
+  const SEEN = `JSON.stringify((() => {
+    const card = document.querySelector('.v-chat').closest('.card');
+    const c = card.getBoundingClientRect();
+    const keys = document.querySelector('.dd-osk');
+    const k = keys ? keys.getBoundingClientRect() : null;
+    const one = (e) => { if (!e) return { found: false }; const r = e.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const top = document.elementFromPoint(x, y); const underKeys = !!k && y >= k.top && y <= k.bottom; return { found: true, box: Math.round(r.width) + 'x' + Math.round(r.height) + '@' + Math.round(r.left) + ',' + Math.round(r.top), inCard: r.top >= c.top - 1 && r.bottom <= c.bottom + 1, onTop: !underKeys && (top === e || e.contains(top)) }; };
+    const turns = [...document.querySelectorAll('.v-chat-turn')];
+    const list = document.querySelector('.v-chat-turns');
+    return { open: card.classList.contains('card-open'), card: Math.round(c.width) + 'x' + Math.round(c.height), turns: turns.length, scrolls: list.scrollHeight > list.clientHeight, input: one(document.querySelector('.v-chat-input')), send: one(document.querySelector('.v-chat-send')), newest: one(turns[turns.length - 1]), keys: k ? Math.round(k.top) + '-' + Math.round(k.bottom) : null, over: card.scrollHeight > card.clientHeight + 1 };
+  })())`;
+  const asked = [];
+  for (let q = 1; q <= Number(process.env.SHOT_CHAT); q++) asked.push(await ev(ASK("Question " + q + ": what is on the board today?")));
+  chat.asked = asked;
+  await new Promise((r) => setTimeout(r, 500));
+  chat.open = JSON.parse(await ev(SEEN));
+  writeFileSync(outdir + "/" + display + "-chat-open.png", Buffer.from((await s("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
+  await ev("(() => { const b = document.querySelector('.v-chat-close'); if (b) b.click(); })()");
+  await new Promise((r) => setTimeout(r, 500));
+  chat.cell = JSON.parse(await ev(SEEN));
+  writeFileSync(outdir + "/" + display + "-chat-cell.png", Buffer.from((await s("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
+  console.log("chat " + JSON.stringify(chat));
+  const fails = [];
+  if (asked.some((a) => a !== "ok")) fails.push("asking: " + asked.join(", "));
+  if (!chat.open.open) fails.push("the card didn't open while in use");
+  if (chat.cell.open) fails.push("the card didn't go back to its cell on Done");
+  if (!chat.cell.scrolls) fails.push("the conversation doesn't overflow its cell, so this checks nothing: ask more");
+  // Open, the keys dock over the card while the box has focus: the box and Send must stay clear of them.
+  for (const [state, r] of [["open", chat.open], ["cell", chat.cell]]) {
+    for (const part of ["input", "send", "newest"]) {
+      const p = r[part];
+      if (!p.found || !p.inCard || !p.onTop) fails.push(state + ": " + part + " isn't in view " + JSON.stringify(p));
+    }
+    if (r.over) fails.push(state + ": the card's content is cut off");
+  }
+  if (fails.length) {
+    console.error("the chat card hides what it needs: " + fails.join("; "));
+    process.exitCode = 1;
+  }
+}
 ws.close();
 // The board must fit its screen: nothing to scroll, no card whose content is cut off, and every
 // touch target (a button, link or form field) at least 48 px each way, the size a finger needs

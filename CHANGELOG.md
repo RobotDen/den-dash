@@ -7,6 +7,16 @@ checks all three.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A chat card keeps its box and Send in view.** After a few exchanges the conversation grew past a day board's
+  chat card and pushed the box and **Send** out of it, with nothing to scroll, so nobody could answer until the page
+  reloaded. Now the box and **Send** stay at the card's bottom and the turns above them scroll, following the newest
+  unless you've scrolled up; a proposal's PIN pad scrolls itself into view. A small chat card opens over the right of
+  the board while in use and goes back to its cell a minute after, or on **Done**. A reply is shown without the blank
+  lines it may start or end with, and holding a finger on one no longer selects it
+  ([displays](docs/displays.md)).
+
 ## [0.1.0-beta.11] - 2026-12-07
 
 The assistant on a display, made safe to leave on a shared screen: while it answers it acts with that display's

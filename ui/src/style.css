@@ -329,7 +329,43 @@ html.dd-app .card-photo .v-image.v-contain {
 }
 
 /* The chat card (D18): the latest turns at the bottom, the box below them. The conversation is the
- * one place a card scrolls, inside itself, so a long reply can be read; the board still doesn't. */
+ * one place a card scrolls, inside itself, so a long reply can be read; the board still doesn't.
+ * The card is a column whose conversation takes what the title leaves, so the box and Send stay at
+ * its bottom however long the conversation gets. */
+html.dd-app .card:has(> .v-stack > .v-chat) {
+  display: flex;
+  flex-direction: column;
+}
+html.dd-app .card:has(> .v-stack > .v-chat) > .v-stack {
+  flex: 1;
+  min-height: 0;
+}
+html.dd-app .card:has(> .v-stack > .v-chat) > .v-stack > :not(.v-chat) {
+  flex: none;
+}
+/* In use, a small chat card (a day board's cell) opens over the board, on the right, as tall as the
+ * screen; a minute after its last use, or on Done, it goes back. The on-screen keys dock over it. */
+html.dd-app .card.card-open {
+  position: fixed;
+  z-index: 40;
+  top: var(--dd-gap);
+  bottom: var(--dd-gap);
+  right: var(--dd-gap);
+  width: min(60vw, 72rem);
+  box-shadow: 0 0 2rem rgb(0 0 0 / 40%);
+}
+html.dd-app .v-chat-close {
+  align-self: flex-end;
+  flex: none;
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 1rem;
+  font: inherit;
+  color: var(--dd-text);
+  background: var(--dd-surface);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+}
 html.dd-app .v-chat {
   display: flex;
   flex-direction: column;
@@ -345,7 +381,10 @@ html.dd-app .v-chat-turns {
   flex-direction: column;
   gap: 0.4em;
   font-size: clamp(0.95rem, 5cqmin, 1.4rem);
-  user-select: text;
+  overscroll-behavior: contain;
+  /* A touch held on a reply selected it, which looked like a highlighted bubble: nothing here is
+   * copied on a wall panel. */
+  user-select: none;
 }
 html.dd-app .v-chat-turn {
   margin: 0;
@@ -372,6 +411,7 @@ html.dd-app .v-chat-error {
 }
 html.dd-app .v-chat-form {
   display: flex;
+  flex: none;
   gap: var(--dd-gap);
 }
 html.dd-app .v-chat-input,
