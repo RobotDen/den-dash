@@ -239,9 +239,11 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 CI draws the day board's scenes at 1920x860 in a headless browser. It can't hear the chime or wait for the evening,
 so check these on a real panel and record them here. Name the screen by model and size, never the house.
 
-| Date | Den Dash | Screen | Night scene from 21:00, back at 06:00 | Chime when a timer is done | Picture show when idle, back on a touch | Notes |
-|---|---|---|---|---|---|---|
-| 2026-12-05 | 0.1.0-beta.7 | Raspberry Pi 5 kiosk, day board at 1920x860 | not checked yet | not checked yet | not checked yet | After the service restarted, the picture show kept the old Immich error until the kiosk's browser was restarted; a fix is in progress. 0.1.0-beta.6 made the night scene dark (#88). |
+| Date | Den Dash | Screen | Night scene from 21:00, back at 06:00 | Chime when a timer is done | Picture show when idle, back on a touch | Typing on the panel (PIN and assistant) | Notes |
+|---|---|---|---|---|---|---|---|
+| 2026-12-05 | 0.1.0-beta.7 | Raspberry Pi 5 kiosk, day board at 1920x860 | not checked yet | not checked yet | not checked yet | not checked yet | After the service restarted, the picture show kept the old Immich error until the kiosk's browser was restarted; a fix is in progress. 0.1.0-beta.6 made the night scene dark (#88). |
 
 For the night scene, the household's time zone must be set (**Settings → Time zone**), or the machine's must be right.
-For the chime, start a short timer and leave the screen alone.
+For the chime, start a short timer and leave the screen alone. For typing, follow the three checks at the end of
+[the kiosk recipe](kiosk.md#6-troubleshooting): the PIN with the digit pad, a question to the assistant with the
+letters, and no system keyboard at any point.

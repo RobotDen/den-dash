@@ -7,6 +7,20 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **An on-screen keyboard on a touch screen.** A wall panel has no keyboard, and the system's (squeekboard) sat under
+  the full-screen kiosk browser, so nobody could type to the assistant or enter a PIN. A display whose screen takes
+  touch now draws its own keys while a field has focus, docked away from the field: letters for the assistant's box,
+  digits for the PIN. The fields ask the system for no keyboard of its own; a real keyboard still types. The digit pad
+  is a reusable piece (`Keys` in ui/src/keyboard.tsx) for any PIN pad on a display ([kiosk](docs/kiosk.md)).
+- **Agents are told the household's date and time.** `discover`, and a `read` of the calendar or timers, carry `time`:
+  the household's time zone and the local date, time, weekday and offset in it. The assistant's first message says the
+  same in a sentence. Found in the field: an agent reading the calendar in the evening, west of UTC, took UTC's date as
+  today and placed tomorrow's event on today. docs/mcp.md now says how to read dates and times: a timed event's offset,
+  an all-day event's dates in the household's zone, and its end the day after
+  ([dates and times](docs/mcp.md#dates-and-times)).
+
 ### Changed
 
 - **Asking a display's assistant never needs the PIN**, in safe mode or not (ruling 2026-12-07). Safe mode still
@@ -31,18 +45,6 @@ checks all three.
   changes only `<touch>` elements and adds a catch-all, keeps a copy of a file it changes, and changes nothing on a
   second run. docs/kiosk.md has a troubleshooting step: see the touches with
   `libinput debug-events`, then check the touch line.
-
-### Added
-
-- **Agents are told the household's date and time.** `discover`, and a `read` of the calendar or timers, carry `time`:
-  the household's time zone and the local date, time, weekday and offset in it. The assistant's first message says the
-  same in a sentence. Found in the field: an agent reading the calendar in the evening, west of UTC, took UTC's date as
-  today and placed tomorrow's event on today. docs/mcp.md now says how to read dates and times: a timed event's offset,
-  an all-day event's dates in the household's zone, and its end the day after
-  ([dates and times](docs/mcp.md#dates-and-times)).
-
-### Fixed
-
 - A display's **Assistant** choice on **Settings → Displays** answers with a plain message, and changes nothing, when
   the cards it would write don't fit the display's layout (a chat card giving back a card that doesn't fit), instead
   of a server error.
