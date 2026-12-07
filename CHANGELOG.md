@@ -7,6 +7,30 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.11] - 2026-12-07
+
+The assistant on a display, made safe to leave on a shared screen: while it answers it acts with that display's
+audience, its sensitive proposals can be confirmed right there with the display's PIN, and what someone typed is
+forgotten after five quiet minutes. Also serde_json 1.0.157, for two RustSec advisories.
+
+**Upgrading from 0.1.0-beta.10.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.11` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.11` image or chart. **The database schema goes from version 8 to 9**
+on the first start (the display a proposal was asked for on). 0.1.0-beta.10 refuses the upgraded database, and an
+export from this version, so going back means restoring the export you took first. Screens reload by themselves after
+the upgrade.
+
+- **An assistant binding must name its Service actor.** On **Settings**, edit each assistant binding: its **Service
+  actor** is the agent Hermes acts as on Den Dash's MCP server. Without one, a display's questions are refused. That
+  actor also needs a token that isn't revoked (**Settings → Agents and robots**): without one, the assistant answers
+  but can't act on Den Dash. Settings warns when either is missing.
+- **While it answers on a display, the assistant acts with that display's audience**, not only its own grants (this
+  replaces 0.1.0-beta.10's note that an ask could do whatever the assistant's own grants allowed). A display asks one
+  question at a time.
+- **Confirming a sensitive ask on the screen needs the display's PIN.** Set a **Safe-mode PIN** on **Settings →
+  Displays** for the displays where that should work. Without one, the proposal waits for an adult on **Settings**,
+  as before.
+
 ### Added
 
 - **Confirm the assistant's sensitive proposal on the display that asked, with its PIN** (ruling 2026-12-07). The chat
