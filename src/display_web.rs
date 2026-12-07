@@ -317,9 +317,11 @@ pub fn access(
     };
     Ok(match st.store.device(&token)? {
         Some(d) if d.display == display => {
-            // So Settings can tell this screen from the display's others.
-            st.store
-                .saw_device(&token, screen_kind(headers).as_deref())?;
+            // So Settings can tell this screen from the display's others. Bookkeeping only: a
+            // failed write never fails the screen's request.
+            if let Err(e) = st.store.saw_device(&token, screen_kind(headers).as_deref()) {
+                tracing::debug!("display {}: last seen not written: {e}", d.display);
+            }
             Some(Access::Device {
                 token,
                 unlocked: d.unlocked,
