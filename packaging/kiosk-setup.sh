@@ -1,6 +1,7 @@
 #!/bin/sh
 # Den Dash kiosk setup for Raspberry Pi OS with the desktop (labwc): Chromium starts full screen on one
-# display's page when the desktop starts, and Wi-Fi power save can be turned off for a connection.
+# display's page when the desktop starts, touch reaches the page as touch (labwc's mouse emulation
+# off), and Wi-Fi power save can be turned off for a connection.
 # POSIX sh; run it with `sh kiosk-setup.sh`, as the desktop user (not root). It prints every change,
 # changes nothing with --dry-run, and running it again changes nothing that is already right.
 #
@@ -20,7 +21,9 @@ Usage: sh kiosk-setup.sh --display <display> [options]
 
 Starts Chromium full screen on Den Dash's page for one display whenever the desktop starts
 (an XDG autostart entry in ~/.config/autostart), with its own browser profile so the screen
-stays paired across restarts.
+stays paired across restarts. Where ~/.config/labwc/rc.xml has labwc emulate a mouse for the
+touchscreen (mouseEmulation="yes", which can keep taps from reaching the page), it turns that
+off, keeping a copy of the file as it was.
 
   --display ID   the display's id, as in Settings -> Displays (for /d/<display>)
   --url URL      where Den Dash answers; default http://127.0.0.1:8080 (on this machine)
@@ -111,6 +114,42 @@ else
     mv "$tmp" "$ENTRY"
     say "$did $ENTRY: Chromium starts full screen on $PAGE when the desktop starts"
   fi
+fi
+
+# --- touch ---------------------------------------------------------------------------------------------
+# With labwc's <touch ... mouseEmulation="yes"/>, which Raspberry Pi OS can write for a touchscreen,
+# taps on a kiosk panel reached libinput but not the page. Native touch (mouseEmulation="no", labwc's
+# own default) works. Only the <touch> elements are changed: a <tablet>'s mouseEmulation and every
+# other setting stay as they are.
+RC="$HOME/.config/labwc/rc.xml"
+TOUCH_TAG='<touch[[:space:]/>]'
+EMULATED="mouseEmulation[[:space:]]*=[[:space:]]*[\"']yes[\"']"
+emulated() { grep "$TOUCH_TAG" "$1" 2>/dev/null | grep -q "$EMULATED"; }
+if [ -f "$RC" ]; then
+  if grep -q '<touch[[:space:]]*$' "$RC"; then
+    say "$RC has a <touch> element over several lines; check its mouseEmulation by hand (docs/kiosk.md)"
+  fi
+  if emulated "$RC"; then
+    changed=1
+    if [ "$DRY" = 1 ]; then
+      say "would set mouseEmulation=\"no\" on the touchscreen in $RC (now \"yes\"), keeping a copy"
+    else
+      backup="$RC.before-den-dash"
+      [ -e "$backup" ] || cp -p "$RC" "$backup"
+      tmp="$RC.tmp.$$"
+      sed "/$TOUCH_TAG/s/mouseEmulation\([[:space:]]*=[[:space:]]*\)\([\"']\)yes\([\"']\)/mouseEmulation\1\2no\3/g" "$RC" > "$tmp"
+      mv "$tmp" "$RC"
+      say "set mouseEmulation=\"no\" on the touchscreen in $RC (it was \"yes\"; a copy is in $backup)"
+      say "labwc reads it when the desktop starts; to apply it now: labwc --reconfigure"
+    fi
+  else
+    say "touch is native already in $RC (no touchscreen mouse emulation)"
+  fi
+elif emulated /etc/xdg/labwc/rc.xml; then
+  say "the system's labwc config (/etc/xdg/labwc/rc.xml) emulates a mouse for touch, and this user has no rc.xml of"
+  say "  their own; to change it for this user: mkdir -p ~/.config/labwc && cp /etc/xdg/labwc/rc.xml ~/.config/labwc/, then run this again"
+else
+  say "touch is native already (no labwc touchscreen mouse emulation set)"
 fi
 
 # --- Wi-Fi power save ---------------------------------------------------------------------------------

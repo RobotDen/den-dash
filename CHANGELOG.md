@@ -7,6 +7,14 @@ checks all three.
 
 ## [Unreleased]
 
+### Fixed
+
+- A kiosk panel's taps reach the page. On Raspberry Pi OS with labwc and a USB touchscreen, labwc was set to emulate a
+  mouse for touch (`mouseEmulation="yes"` in `~/.config/labwc/rc.xml`), and the taps reached the system but not
+  Chromium. `kiosk-setup.sh` now sets that to `"no"` on the `<touch>` element only, keeping a copy of the file as
+  it was, and changes nothing on a second run. docs/kiosk.md has a troubleshooting step: see the touches with
+  `libinput debug-events`, then check the touch line.
+
 ### Added
 
 - **Agents are told the household's date and time.** `discover`, and a `read` of the calendar or timers, carry `time`:

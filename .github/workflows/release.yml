@@ -415,6 +415,21 @@ jobs:
             grep -q '^2' "$home/powersave"
             run | tee out.txt
             grep -q 'nothing to change' out.txt
+            # labwc's touchscreen mouse emulation: turned off on the <touch> element only, with a copy kept,
+            # and left alone on a second run. A <tablet>'s mouseEmulation and the rest stay as they were.
+            rc="$home/.config/labwc/rc.xml"; mkdir -p "$home/.config/labwc"
+            printf '%s\n' '<?xml version="1.0"?>' '<openbox_config>' \
+              '<touch deviceName="Example Panel" mapToOutput="HDMI-A-1" mouseEmulation="yes"/>' \
+              '<tablet mapToOutput="HDMI-A-1" mouseEmulation="yes"/>' '</openbox_config>' > "$rc"
+            cp "$rc" rc-before.xml
+            run --dry-run > out.txt; grep -q 'would set mouseEmulation="no"' out.txt
+            cmp "$rc" rc-before.xml
+            run > out.txt; grep -q 'set mouseEmulation="no" on the touchscreen' out.txt
+            grep -q '<touch deviceName="Example Panel" mapToOutput="HDMI-A-1" mouseEmulation="no"/>' "$rc"
+            grep -q '<tablet mapToOutput="HDMI-A-1" mouseEmulation="yes"/>' "$rc"
+            cmp "$rc.before-den-dash" rc-before.xml
+            run | tee out.txt
+            grep -q 'touch is native already' out.txt && grep -q 'nothing to change' out.txt
             # Refusals: a bad display id, a URL an Exec line can't hold as is, and running as root.
             if run --display 'x;y' 2>/dev/null; then exit 1; fi
             # shellcheck disable=SC2016 # the $ is meant literally: a URL the script must refuse
@@ -422,7 +437,9 @@ jobs:
               if run --url "$url" --dry-run 2>/dev/null; then echo "accepted $url"; exit 1; fi
             done
             # A host and port, with a path, as a desktop entry takes it.
-            run --url 'http://192.0.2.10:8080/' --dry-run | grep -q 'http://192.0.2.10:8080/d/kitchen-panel'
+            # Into a file first: `| grep -q` can end the pipe while the script still writes (SIGPIPE under pipefail).
+            run --url 'http://192.0.2.10:8080/' --dry-run > out.txt
+            grep -q 'http://192.0.2.10:8080/d/kitchen-panel' out.txt
           done
           if sudo sh packaging/kiosk-setup.sh --display kitchen-panel --dry-run 2>err.txt; then exit 1; fi
           grep -q 'not root' err.txt
