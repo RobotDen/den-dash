@@ -9,6 +9,15 @@ checks all three.
 
 ### Fixed
 
+- **One question no longer leaves two identical proposals waiting.** Found in the field on 0.1.0-beta.11: the
+  assistant retried a sensitive call, and Settings showed the same removal twice. A proposal the same proposer has
+  already waiting (the same intent, arguments and asking display, not decided or expired) isn't made again: the
+  answer is that one's id, and over MCP `already_waiting` says so ([the agent surface](docs/mcp.md)).
+- When an agent names a task list that doesn't exist, the event log says so in fixed words; the lists there are go to
+  the agent only.
+
+### Fixed
+
 - **An agent names a task list as it reads it.** Found in the field on 0.1.0-beta.11: adding to "Reminders" failed
   with "Home Assistant has no todo Reminders", though `read` showed that list by that name (its id is
   `todo.reminders`), and the assistant gave up after three tries. The tasks tools now take a list by the name `read`

@@ -100,7 +100,7 @@ name) and `den-dash/sensitive`.
 | `status` | `isError` | Meaning |
 |---|---|---|
 | `executed` | false | Carried out; `result` is the provider's answer. |
-| `proposed` | false | Sensitive: **proposed, awaiting confirmation**. Nothing has happened. `proposal` is its id; check it with the `proposal` tool. |
+| `proposed` | false | Sensitive: **proposed, awaiting confirmation**. Nothing has happened. `proposal` is its id; check it with the `proposal` tool. The same proposal asked for again while it waits (same intent, arguments and display) isn't made twice: the answer is that one's id, with `already_waiting` true. |
 | `denied` | true | Not granted, a bad parameter or an unknown binding; `reason` says which. |
 | `failed` | true | Allowed, but the provider failed. |
 

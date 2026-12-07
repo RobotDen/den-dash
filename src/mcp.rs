@@ -780,11 +780,12 @@ fn call_tool(
     if i.capability == Some(Capability::Tasks)
         && let Err(reason) = resolve_task_list(st, actor, binding.as_deref(), &mut args)?
     {
+        // The log gets a fixed reason; the lists there are go to the agent only.
         st.store.log(
             &actor.log_name(),
             "intent.denied",
             &i.name,
-            &json!({ "reason": reason }),
+            &json!({ "reason": "no such task list, or none named" }),
         )?;
         return Ok(Some(tool_result(
             json!({ "status": "denied", "intent": i.name, "reason": reason }),
@@ -805,7 +806,13 @@ fn call_tool(
         )));
     }
     let reg = st.registry()?;
-    let outcome = intent::request(
+    // Asked for while it answered one display's question: that display may confirm it with its
+    // PIN. With several asks open, nobody can say whose it is: Settings only.
+    let display = match asking(st, actor)?.as_slice() {
+        [Some(d)] => Some(d.id.clone()),
+        _ => None,
+    };
+    let outcome = intent::request_on(
         &st.store,
         &reg,
         st.executor.as_ref(),
@@ -815,24 +822,36 @@ fn call_tool(
             binding: binding.as_deref(),
             params: args,
         },
+        display.as_deref(),
     )?;
     Ok(Some(match outcome {
         Outcome::Executed { result } => tool_result(
             json!({ "status": "executed", "intent": i.name, "result": result }),
             false,
         ),
-        Outcome::Proposed { id, expires_at } => {
-            // Asked for while it answered one display's question: that display may confirm it
-            // with its PIN. With several asks open, nobody can say whose it is: Settings only.
-            if let [Some(d)] = asking(st, actor)?.as_slice() {
-                st.store.set_proposal_display(&id, &d.id)?;
+        Outcome::Proposed {
+            id,
+            expires_at,
+            already,
+        } => {
+            // The same one, asked for again while answering a display: that turn shows it too.
+            if already && let (Some(d), Actor::Service { person, .. }) = (display.as_deref(), actor)
+            {
+                st.asks.asked_again(person, d, &id);
             }
             tool_result(
                 json!({
                     "status": "proposed",
-                    "message": "proposed, awaiting confirmation: an adult confirms or declines it in Den \
+                    "already_waiting": already,
+                    "message": if already {
+                        "already proposed, and still waiting: this is that same proposal. Don't propose it \
+                         again; an adult confirms or declines it in Den Dash's settings, or confirms it with \
+                         the PIN on the display it was asked for on"
+                    } else {
+                        "proposed, awaiting confirmation: an adult confirms or declines it in Den \
                         Dash's settings, or confirms it with the PIN on the display it was asked for on; \
-                        nothing happens until then",
+                        nothing happens until then"
+                    },
                     "intent": i.name,
                     "proposal": id,
                     "expires_at": expires_at,
