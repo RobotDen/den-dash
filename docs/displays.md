@@ -216,7 +216,13 @@ back = "touch"                 # or "clear": back once `when` no longer holds
   which hold.
 - The first rule that holds and would show another scene moves the screen there.
 - A touch that brings a screen back from a `back = "touch"` scene does nothing else.
-- Choosing a scene by hand clears the rule.
+- Choosing a scene by hand clears the rule, and that scene holds while the screen is in use and for five minutes after
+  its last use: a tap, a key, or an assistant's reply still arriving. Then the rules take over again, so the day
+  board chosen at night goes back to the night clock, and an idle board still goes on to the picture show, five
+  minutes being the picture show's own wait. The five minutes are the same on every display.
+- A chat card keeps its conversation and typed text when the scene changes: back on a scene with the same assistant,
+  it is as it was, a reply still arriving included. It's forgotten after five quiet minutes, as before, or when the
+  page reloads.
 - A rule that can't be evaluated never holds.
 - A display has at most 16 rules.
 

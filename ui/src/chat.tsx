@@ -1,9 +1,14 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
+import { noteUse } from "./rules";
 
 // The chat card's conversation (D18): a box to type in, the reply as it streams, and any action the
 // assistant proposed, waiting for an adult. The screen keeps the conversation (the portal keeps
 // none of it) and forgets it after a few quiet minutes, since a shared screen has many people in
 // front of it. Every string is rendered as text.
+//
+// The conversation lives outside the card, one per assistant on this page, so it outlasts the card:
+// a scene rule that moves the screen away and back (or a second chat card for the same assistant
+// on another scene) finds the typed text, the turns and a reply still arriving as they were.
 
 /** One turn as the screen keeps it and sends it back with the next message. */
 export interface Turn {
@@ -66,25 +71,59 @@ export function historyFor(turns: Turn[]): Turn[] {
     .map((t) => ({ role: t.role, text: t.text.slice(0, MAX_TURN) }));
 }
 
-export function Chat({ name, binding }: { name: string; binding: string }) {
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [proposed, setProposed] = useState<Proposed[]>([]);
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const forget = useRef<ReturnType<typeof setTimeout> | null>(null);
+/** What a chat card shows, kept for the page's life (and forgotten after FORGET_MS quiet). */
+export interface ChatState {
+  turns: Turn[];
+  proposed: Proposed[];
+  draft: string;
+  busy: boolean;
+  error: string | null;
+}
 
-  const quietTimer = () => {
-    if (forget.current) clearTimeout(forget.current);
-    forget.current = setTimeout(() => {
-      setTurns([]);
-      setProposed([]);
-      setError(null);
-    }, FORGET_MS);
-  };
-  useEffect(() => () => {
-    if (forget.current) clearTimeout(forget.current);
-  }, []);
+/** One assistant's conversation on this page, whichever card shows it. */
+export class ChatSession {
+  state: ChatState = { turns: [], proposed: [], draft: "", busy: false, error: null };
+  private listeners = new Set<() => void>();
+  private forget: ReturnType<typeof setTimeout> | null = null;
+
+  /** Change the state and tell the cards showing it. */
+  set(change: Partial<ChatState> | ((s: ChatState) => Partial<ChatState>)): void {
+    const c = typeof change === "function" ? change(this.state) : change;
+    this.state = { ...this.state, ...c };
+    for (const l of this.listeners) l();
+  }
+
+  subscribe(l: () => void): () => void {
+    this.listeners.add(l);
+    return () => {
+      this.listeners.delete(l);
+    };
+  }
+
+  /** Forget the conversation (not the typed text) after FORGET_MS without a turn. */
+  quiet(): void {
+    if (this.forget) clearTimeout(this.forget);
+    this.forget = setTimeout(() => this.set({ turns: [], proposed: [], error: null }), FORGET_MS);
+  }
+}
+
+const sessions = new Map<string, ChatSession>();
+
+/** The conversation with one assistant (by binding; "" is the default one) on this page. */
+export function chatSession(binding: string): ChatSession {
+  let s = sessions.get(binding);
+  if (!s) {
+    s = new ChatSession();
+    sessions.set(binding, s);
+  }
+  return s;
+}
+
+export function Chat({ name, binding }: { name: string; binding: string }) {
+  const session = chatSession(binding);
+  const [, redraw] = useState(0);
+  useEffect(() => session.subscribe(() => redraw((n) => n + 1)), [session]);
+  const { turns, proposed, draft, busy, error } = session.state;
 
   const send = async (e: Event) => {
     e.preventDefault();
@@ -92,15 +131,21 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
     const id = displayId();
     if (!message || busy || id === null) return;
     const history = historyFor(turns);
-    setDraft("");
-    setError(null);
-    setBusy(true);
-    setTurns([...turns, { role: "user", text: message }, { role: "assistant", text: "" }]);
-    const add = (text: string) =>
-      setTurns((ts) => {
-        const last = ts[ts.length - 1];
-        return [...ts.slice(0, -1), { role: "assistant", text: last.text + text }];
+    session.set({
+      draft: "",
+      error: null,
+      busy: true,
+      turns: [...turns, { role: "user", text: message }, { role: "assistant", text: "" }],
+    });
+    noteUse();
+    const add = (text: string) => {
+      // A reply still arriving is the screen in use: no scene rule moves it, and it isn't idle.
+      noteUse();
+      session.set((s) => {
+        const last = s.turns[s.turns.length - 1];
+        return { turns: [...s.turns.slice(0, -1), { role: "assistant", text: last.text + text }] };
       });
+    };
     try {
       const r = await fetch(`/api/v0/displays/${encodeURIComponent(id)}/assistant`, {
         method: "POST",
@@ -121,15 +166,21 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
           const d = JSON.parse(ev.data);
           if (ev.event === "delta" && typeof d.text === "string") add(d.text);
           else if (ev.event === "proposed")
-            setProposed((ps) => [...ps, { id: String(d.id), intent: String(d.intent), message: String(d.message) }]);
-          else if (ev.event === "error") setError(String(d.message));
+            session.set((s) => ({
+              proposed: [
+                ...s.proposed,
+                { id: String(d.id), intent: String(d.intent), message: String(d.message) },
+              ],
+            }));
+          else if (ev.event === "error") session.set({ error: String(d.message) });
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "the assistant can't be reached");
+      session.set({ error: err instanceof Error ? err.message : "the assistant can't be reached" });
     } finally {
-      setBusy(false);
-      quietTimer();
+      session.set({ busy: false });
+      noteUse();
+      session.quiet();
     }
   };
 
@@ -156,7 +207,7 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
           placeholder={`Ask ${name}`}
           value={draft}
           disabled={busy}
-          onInput={(e) => setDraft((e.target as HTMLInputElement).value)}
+          onInput={(e) => session.set({ draft: (e.target as HTMLInputElement).value })}
         />
         <button class="v-chat-send" type="submit" disabled={busy || draft.trim() === ""}>
           Send

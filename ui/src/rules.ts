@@ -22,8 +22,32 @@ export interface Move {
   ruled: Ruled | null;
 }
 
-/** Decide from an answer, given the scene showing and the rule that put it there, if any. */
-export function afterAnswer(current: string, ruled: Ruled | null, a: RuleAnswer): Move | null {
+/** How long a scene chosen by hand holds after the screen was last used: a tap, a key, or an
+ * assistant's reply still arriving. The same as the day board's picture show wait, so an idle
+ * board goes on to the picture show (or the night clock) when it would have anyway. */
+export const HOLD_MS = 5 * 60_000;
+
+/** Whether a scene chosen by hand still holds against the rules: chosen by hand (`pickedByHand`)
+ * and used within HOLD_MS of `now`. */
+export function holding(pickedByHand: boolean, lastUse: number, now: number): boolean {
+  return pickedByHand && now - lastUse < HOLD_MS;
+}
+
+/** The screen is in use: anything that isn't a tap or a key says so here (an assistant's reply
+ * arriving), so the hold and `idle_seconds` count it. */
+export const screenUse = new EventTarget();
+export function noteUse(): void {
+  screenUse.dispatchEvent(new Event("use"));
+}
+
+/** Decide from an answer, given the scene showing, the rule that put it there (if any), and
+ * whether a scene chosen by hand still holds (no rule moves it then). */
+export function afterAnswer(
+  current: string,
+  ruled: Ruled | null,
+  a: RuleAnswer,
+  held = false,
+): Move | null {
   if (ruled) {
     // Back once the rule that brought us here stops holding, for back = "clear".
     if (ruled.back === "clear" && !a.holds[ruled.rule]) {
@@ -31,6 +55,7 @@ export function afterAnswer(current: string, ruled: Ruled | null, a: RuleAnswer)
     }
     return null;
   }
+  if (held) return null;
   if (a.show && a.show.scene !== current) {
     return {
       scene: a.show.scene,

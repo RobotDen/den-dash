@@ -15,8 +15,8 @@ import {
   retryDue,
   undoOffer,
 } from "./view";
-import { EventSplitter, MAX_HISTORY, historyFor } from "./chat";
-import { afterAnswer, afterTouch, ruleQuery } from "./rules";
+import { Chat, EventSplitter, MAX_HISTORY, chatSession, historyFor } from "./chat";
+import { HOLD_MS, afterAnswer, afterTouch, holding, ruleQuery } from "./rules";
 import { ServerWatch, UP_MS, act, afterRefresh, backoff, type Seen, type WatchEvent } from "./server";
 
 const html = (v: View) => renderToString(<ViewNode view={v} />);
@@ -295,6 +295,32 @@ describe("a tap's answer", () => {
   });
 });
 
+describe("a chat card across scene changes", () => {
+  it("finds its typed text, turns and a reply still arriving after the card is drawn again", () => {
+    const s = chatSession("house-helper");
+    s.set({
+      draft: "and some eggs",
+      busy: true,
+      turns: [
+        { role: "user", text: "add milk to the groceries" },
+        { role: "assistant", text: "Added milk" },
+      ],
+    });
+    // The scene changed away and back: the card is a new one, drawn from the same conversation.
+    const again = renderToString(<Chat name="House helper" binding="house-helper" />);
+    expect(again).toContain('value="and some eggs"');
+    expect(again).toContain("add milk to the groceries");
+    expect(again).toContain("Added milk");
+    // The reply is still arriving: the box waits for it.
+    expect(again).toMatch(/<input[^>]*disabled/);
+    // Another assistant's card has its own conversation.
+    const other = renderToString(<Chat name="Workshop" binding="workshop-helper" />);
+    expect(other).not.toContain("add milk");
+    expect(other).not.toContain("and some eggs");
+    expect(chatSession("house-helper")).toBe(s);
+  });
+});
+
 describe("scene rules", () => {
   const show = { rule: 0, scene: "pictures", back: "touch" as const };
 
@@ -334,6 +360,42 @@ describe("scene rules", () => {
       ruled: null,
     });
     expect(afterTouch(ruled)).toBeNull();
+  });
+
+  it("leaves a scene chosen by hand while it holds, and moves once the hold ends", () => {
+    const night = { rule: 0, scene: "night", back: "clear" as const };
+    const t0 = 1_000_000;
+    // Chosen by hand at t0, then used (typing) a minute later.
+    const lastUse = t0 + 60_000;
+    expect(holding(true, lastUse, lastUse + 10_000)).toBe(true);
+    expect(afterAnswer("board", null, { holds: [true], show: night }, true)).toBeNull();
+    // Still holding just before HOLD_MS after the last use; not at HOLD_MS.
+    expect(holding(true, lastUse, lastUse + HOLD_MS - 1)).toBe(true);
+    expect(holding(true, lastUse, lastUse + HOLD_MS)).toBe(false);
+    // Once it ends, the rules take over again, remembering the chosen scene.
+    expect(afterAnswer("board", null, { holds: [true], show: night }, false)).toEqual({
+      scene: "night",
+      ruled: { rule: 0, from: "board", back: "clear" },
+    });
+    // A scene no one chose by hand doesn't hold, however recently the screen was used.
+    expect(holding(false, lastUse, lastUse + 1)).toBe(false);
+  });
+
+  it("holds for as long as the picture show waits, so idle still leads to the picture show", () => {
+    expect(HOLD_MS).toBe(300_000);
+    const pictures = { rule: 1, scene: "pictures", back: "touch" as const };
+    const lastUse = 5_000_000;
+    const now = lastUse + 300_000;
+    expect(afterAnswer("board", null, { holds: [false, true], show: pictures }, holding(true, lastUse, now)))
+      .toEqual({ scene: "pictures", ruled: { rule: 1, from: "board", back: "touch" } });
+  });
+
+  it("keeps no hold on a rule's way back", () => {
+    const ruled = { rule: 0, from: "board", back: "clear" as const };
+    expect(afterAnswer("night", ruled, { holds: [false], show: null }, true)).toEqual({
+      scene: "board",
+      ruled: null,
+    });
   });
 
   it("reports idle seconds and the screen's local time", () => {
