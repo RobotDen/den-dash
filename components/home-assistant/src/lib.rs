@@ -741,8 +741,15 @@ impl State {
                     "text": text,
                     "done": it.get("status").and_then(Value::as_str) == Some("completed"),
                 });
-                if let Some(d) = it.get("due").and_then(Value::as_str).and_then(date_part) {
-                    t["due"] = d.into();
+                // A due time as it is (with its offset); else the day.
+                match it.get("due").and_then(Value::as_str) {
+                    Some(d) if moment(d) => t["due"] = d.into(),
+                    Some(d) => {
+                        if let Some(day) = date_part(d) {
+                            t["due"] = day.into();
+                        }
+                    }
+                    None => {}
                 }
                 items.push(t);
             }
@@ -834,12 +841,19 @@ impl State {
                 known(need("scene")?, "scene")?,
                 json!({}),
             ),
-            "tasks.add_item" => (
-                "todo",
-                "add_item",
-                known(need("list")?, "todo")?,
-                json!({ "item": need("text")? }),
-            ),
+            "tasks.add_item" => {
+                let mut data = json!({ "item": need("text")? });
+                // A due day, or a due time (Den Dash sends a time with the household's offset).
+                match p.get("due").and_then(Value::as_str) {
+                    None => {}
+                    Some(d) if d.len() == 10 && date_part(d).is_some() => {
+                        data["due_date"] = d.into()
+                    }
+                    Some(d) if moment(d) => data["due_datetime"] = d.into(),
+                    Some(_) => return Err("due is a day (YYYY-MM-DD) or a time (RFC 3339)".into()),
+                }
+                ("todo", "add_item", known(need("list")?, "todo")?, data)
+            }
             "tasks.complete_item" => (
                 "todo",
                 "update_item",
@@ -942,6 +956,44 @@ fn sensor_kind(dom: &str, class: &str) -> Option<&'static str> {
 }
 
 /// `YYYY-MM-DD` from a date or an RFC 3339 time.
+/// Whether `s` is a moment with its offset, as RFC 3339 writes one: `2026-12-07T21:30:00-07:00`,
+/// seconds and their fraction optional, `Z` for UTC. (Den Dash checks it again.)
+fn moment(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 17 || date_part(s).is_none() || b[10] != b'T' {
+        return false;
+    }
+    let digits =
+        |r: std::ops::Range<usize>| b.get(r).is_some_and(|x| x.iter().all(u8::is_ascii_digit));
+    if !(digits(11..13) && b[13] == b':' && digits(14..16)) {
+        return false;
+    }
+    let mut i = 16;
+    if b.get(i) == Some(&b':') {
+        if !digits(i + 1..i + 3) {
+            return false;
+        }
+        i += 3;
+        if b.get(i) == Some(&b'.') {
+            i += 1;
+            let start = i;
+            while b.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+            if i == start {
+                return false;
+            }
+        }
+    }
+    match &b[i..] {
+        [b'Z'] => true,
+        [s, h1, h2, b':', m1, m2] if (*s == b'+' || *s == b'-') => {
+            [h1, h2, m1, m2].iter().all(|c| c.is_ascii_digit())
+        }
+        _ => false,
+    }
+}
+
 fn date_part(s: &str) -> Option<String> {
     let d = s.get(..10)?;
     let b = d.as_bytes();

@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Reminders: a to-do item with a due time.** `tasks.add_item` takes an optional `due`: a day, or a time in the
+  household's zone (`2026-12-07T21:30`) or with its own offset. So "remind me in an hour" is an item due at that time.
+  Home Assistant gets it as the to-do item's due date or due time, a due time read back from Home Assistant keeps its
+  time, and the Tasks card shows the time beside the day ([the agent surface](docs/mcp.md)).
+
 ### Fixed
 
 - **An agent names a task list as it reads it.** Found in the field on 0.1.0-beta.11: adding to "Reminders" failed

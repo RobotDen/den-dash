@@ -450,10 +450,17 @@ fn check_params(
         }
     }
     for (p, kind) in &i.params {
-        let v = params
-            .get(p)
-            .ok_or_else(|| format!("{} needs {p}", i.name))?;
-        let ok = match kind.as_str() {
+        // A kind ending in "?" may be left out.
+        let (kind, optional) = match kind.strip_suffix('?') {
+            Some(k) => (k, true),
+            None => (kind.as_str(), false),
+        };
+        let v = match params.get(p) {
+            Some(v) => v,
+            None if optional => continue,
+            None => return Err(format!("{} needs {p}", i.name)),
+        };
+        let ok = match kind {
             "id" => v
                 .as_str()
                 .is_some_and(|s| !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control)),
@@ -463,11 +470,68 @@ fn check_params(
             "number" => v.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0),
             "0-100" => v.as_u64().is_some_and(|n| n <= 100),
             "integer" => v.as_i64().is_some_and(crate::pack::ledger::amount_ok),
+            "when" => v.as_str().is_some_and(|s| when(s).is_some()),
             _ => false,
         };
         if !ok {
             return Err(format!("{}: {p} must be {kind}", i.name));
         }
+    }
+    Ok(())
+}
+
+/// A `when` parameter, read: a day (`2026-12-07`), a moment with its offset (RFC 3339), or a
+/// time of day with no offset (`2026-12-07T21:30`, seconds optional), which is the household's.
+#[derive(Debug, PartialEq)]
+enum When {
+    Day(jiff::civil::Date),
+    Moment(jiff::Timestamp),
+    Local(jiff::civil::DateTime),
+}
+
+fn when(s: &str) -> Option<When> {
+    let s = s.trim();
+    if s.len() == 10 {
+        return s.parse::<jiff::civil::Date>().ok().map(When::Day);
+    }
+    // A time is written with a T (2026-12-07T21:30), as discover's time and RFC 3339 write it.
+    if s.as_bytes().get(10) != Some(&b'T') {
+        return None;
+    }
+    if let Ok(t) = s.parse::<jiff::Timestamp>() {
+        return Some(When::Moment(t));
+    }
+    // A civil time only: no offset and no zone name in brackets.
+    if s.contains('[') || s.ends_with('Z') || s.get(10..).is_none_or(|t| t.contains(['+', '-'])) {
+        return None;
+    }
+    s.parse::<jiff::civil::DateTime>().ok().map(When::Local)
+}
+
+/// `when` parameters as providers get them: a day as `YYYY-MM-DD`, anything with a time as an
+/// RFC 3339 moment with the household's offset (a time given without one is the household's).
+fn normalize_params(
+    store: &Store,
+    i: &Intent,
+    params: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), StoreError> {
+    for (p, kind) in &i.params {
+        if kind.trim_end_matches('?') != "when" {
+            continue;
+        }
+        let Some(w) = params.get(p).and_then(|v| v.as_str()).and_then(when) else {
+            continue;
+        };
+        let tz = crate::zone::household(store)?.tz;
+        let out = match w {
+            When::Day(d) => d.to_string(),
+            When::Moment(t) => t.to_zoned(tz).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+            When::Local(dt) => match dt.to_zoned(tz) {
+                Ok(z) => z.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+                Err(_) => continue,
+            },
+        };
+        params.insert(p.clone(), out.into());
     }
     Ok(())
 }
@@ -504,6 +568,8 @@ pub fn request(
     if let Err(e) = check_params(&i, &r.params) {
         return deny(e);
     }
+    let mut params = r.params.clone();
+    normalize_params(store, &i, &mut params)?;
     let binding = match binding_for(store, &i, r.binding)? {
         Ok(b) => b,
         Err(e) => return deny(e),
@@ -514,22 +580,13 @@ pub fn request(
             &id,
             &i.name,
             binding.as_ref().map(|b| b.id.as_str()),
-            &r.params,
+            &params,
             &who,
             PROPOSAL_TTL_SECS,
         )?;
         return Ok(Outcome::Proposed { id, expires_at });
     }
-    run(
-        store,
-        reg,
-        exec,
-        &who,
-        &i,
-        binding.as_ref(),
-        &r.params,
-        None,
-    )
+    run(store, reg, exec, &who, &i, binding.as_ref(), &params, None)
 }
 
 fn binding_for(
@@ -831,6 +888,47 @@ pub fn decide(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_due_is_a_day_or_a_time_and_a_time_with_no_offset_is_the_household_s() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_time_zone(Some("America/Denver"), "test").unwrap();
+        let i = find("tasks.add_item").unwrap();
+        let p = |due: Option<&str>| {
+            let mut m = serde_json::Map::new();
+            m.insert("list".into(), "reminders".into());
+            m.insert("text".into(), "call".into());
+            if let Some(d) = due {
+                m.insert("due".into(), d.into());
+            }
+            m
+        };
+        // Optional.
+        assert!(check_params(&i, &p(None)).is_ok());
+        for bad in [
+            "tomorrow",
+            "2026-13-01",
+            "2026-12-07T25:00",
+            "2026-12-07 21:30",
+            "2026-12-07T21:30[UTC]",
+        ] {
+            assert!(check_params(&i, &p(Some(bad))).is_err(), "{bad}");
+        }
+        for (given, sent) in [
+            ("2026-12-08", "2026-12-08"),
+            // The household's time: 21:30 in Denver in December is UTC-7.
+            ("2026-12-07T21:30", "2026-12-07T21:30:00-07:00"),
+            ("2026-12-07T21:30:15", "2026-12-07T21:30:15-07:00"),
+            // A moment keeps its instant, said in the household's offset.
+            ("2026-12-08T04:30:00Z", "2026-12-07T21:30:00-07:00"),
+            ("2026-12-07T23:30:00-05:00", "2026-12-07T21:30:00-07:00"),
+        ] {
+            let mut m = p(Some(given));
+            assert!(check_params(&i, &m).is_ok(), "{given}");
+            normalize_params(&store, &i, &mut m).unwrap();
+            assert_eq!(m["due"], sent, "{given}");
+        }
+    }
 
     #[test]
     fn a_proposal_is_said_in_den_dash_s_words_and_known_by_its_digest() {

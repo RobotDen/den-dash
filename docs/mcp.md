@@ -91,6 +91,12 @@ take `list` as the list's name as `read` shows it, in any case (`"reminders"` fo
 missing `list` with several lists, is `denied` with the lists there are, as `Name (id)`, so one more try can get it
 right.
 
+**Reminders.** `tasks_add_item` takes an optional `due`: a day (`2026-12-08`), or a time. A time with no offset
+(`2026-12-07T21:30`) is the household's, as `discover`'s `time` gives it, so "remind me in an hour" is `time.now`
+plus an hour, written without the offset. A time with an offset (RFC 3339) is taken as it says. Den Dash passes it on
+with the household's offset (Home Assistant's `due_date` or `due_datetime`), and the Tasks card shows it with the
+time.
+
 **What each intent tool says (D39).** Its description names the related tools of the same capability and the read
 tool, says when not to call it, and says whether it is sensitive. `_meta` carries `den-dash/intent` (the intent's
 name) and `den-dash/sensitive`.

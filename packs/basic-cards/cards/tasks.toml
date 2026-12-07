@@ -1,7 +1,8 @@
 # A to-do list's open items. From whichever tasks binding the card is bound to (the default, or
 # settings.binding), and the list settings.list names (every list when unset).
 # settings: binding (optional); list = a list id (optional); title (optional); max_items (optional);
-# assignee = only the items of this person (optional, one card per person). Each item says who does it
+# assignee = only the items of this person (optional, one card per person); hour_cycle for a due
+# time ("12h", else 24-hour). Each item says who does it
 # (by name, when the assignee is one of the household's people), and a late one is marked. "Done"
 # ticks it off (tasks.complete_item), on a display whose audience may, once safe mode is unlocked.
 [view]
@@ -17,8 +18,10 @@ children = [
       { type = "text", text = "{{ item.text }}" },
       { type = "badge", tone = "accent", when = "has(item.assignee_name) && !has(settings.assignee)", text = "{{ item.assignee_name }}" },
       { type = "badge", tone = "accent", when = "has(item.assignee) && !has(item.assignee_name) && !has(settings.assignee)", text = "{{ item.assignee }}" },
-      { type = "badge", tone = "warning", when = "has(item.overdue) && item.overdue", text = "late: {{ item.due | date \"short\" }}" },
-      { type = "badge", when = "has(item.due) && !(has(item.overdue) && item.overdue)", text = "{{ item.due | date \"short\" }}" },
+      { type = "badge", tone = "warning", when = "has(item.overdue) && item.overdue && !item.due.contains(\"T\")", text = "late: {{ item.due | date \"short\" }}" },
+      { type = "badge", tone = "warning", when = "has(item.overdue) && item.overdue && item.due.contains(\"T\")", text = "late: {{ item.due | date \"short\" }}, {{ item.due | time settings.hour_cycle }}" },
+      { type = "badge", when = "has(item.due) && !(has(item.overdue) && item.overdue) && !item.due.contains(\"T\")", text = "{{ item.due | date \"short\" }}" },
+      { type = "badge", when = "has(item.due) && !(has(item.overdue) && item.overdue) && item.due.contains(\"T\")", text = "{{ item.due | date \"short\" }}, {{ item.due | time settings.hour_cycle }}" },
       { type = "button", when = "has(item.list)", text = "Done", intent = "tasks.complete_item", binding = "{{ source.binding }}", params = { list = "{{ item.list }}", item = "{{ item.id }}" } },
     ] } },
   ] } },
