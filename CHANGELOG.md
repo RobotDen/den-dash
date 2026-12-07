@@ -18,6 +18,16 @@ it is.
   display also shows its id and whether its PIN is set, in safe mode or not. A screen paired before this shows as
   "not seen since this was recorded" until it next loads ([displays](docs/displays.md#pairing-a-screen)).
 
+### Fixed
+
+- **An agent names a task list as it reads it.** Found in the field on 0.1.0-beta.11: adding to "Reminders" failed
+  with "Home Assistant has no todo Reminders", though `read` showed that list by that name (its id is
+  `todo.reminders`), and the assistant gave up after three tries. The tasks tools now take a list by the name `read`
+  shows, in any case, or by its id; with only one list it may be left out; and a name that matches nothing is refused
+  with the lists there are, so one more try is enough ([the agent surface](docs/mcp.md)).
+- The sensitive tools' descriptions, and the MCP server's instructions, said only Settings could confirm a proposal.
+  Since 0.1.0-beta.11 the display an assistant was answering may confirm it with its PIN too; they say so now.
+
 ## [0.1.0-beta.11] - 2026-12-07
 
 The assistant on a display, made safe to leave on a shared screen: while it answers it acts with that display's
