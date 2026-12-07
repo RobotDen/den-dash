@@ -30,9 +30,6 @@ checks all three.
   changes only `<touch>` elements and adds a catch-all, keeps a copy of a file it changes, and changes nothing on a
   second run. docs/kiosk.md has a troubleshooting step: see the touches with
   `libinput debug-events`, then check the touch line.
-
-### Fixed
-
 - A display's **Assistant** choice on **Settings → Displays** answers with a plain message, and changes nothing, when
   the cards it would write don't fit the display's layout (a chat card giving back a card that doesn't fit), instead
   of a server error.
