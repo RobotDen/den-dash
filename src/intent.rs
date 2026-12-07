@@ -447,8 +447,13 @@ pub enum Outcome {
     Executed { result: serde_json::Value },
     /// Carried out, but the provider failed.
     Failed { error: String },
-    /// Sensitive: waiting for an adult to confirm proposal `id`.
-    Proposed { id: String, expires_at: i64 },
+    /// Sensitive: waiting for an adult to confirm proposal `id`; `already` when that same
+    /// proposal was waiting already (nothing new was made).
+    Proposed {
+        id: String,
+        expires_at: i64,
+        already: bool,
+    },
     /// Not allowed, or not valid.
     Denied { reason: String },
 }
@@ -503,6 +508,18 @@ pub fn request(
     exec: &dyn Executor,
     r: Request<'_>,
 ) -> Result<Outcome, StoreError> {
+    request_on(store, reg, exec, r, None)
+}
+
+/// As `request`, for an assistant answering `display`'s question: a proposal it makes is that
+/// display's (it may be confirmed there with the display's PIN).
+pub fn request_on(
+    store: &Store,
+    reg: &Registry,
+    exec: &dyn Executor,
+    r: Request<'_>,
+    display: Option<&str>,
+) -> Result<Outcome, StoreError> {
     let who = r.actor.log_name();
     let deny = |reason: String| -> Result<Outcome, StoreError> {
         store.log(
@@ -533,16 +550,21 @@ pub fn request(
         Err(e) => return deny(e),
     };
     if is_sensitive(store, &i)? {
-        let id = crate::settings::new_token()[..32].to_string();
-        let expires_at = store.add_proposal(
-            &id,
+        // The same one already waiting (an assistant retrying): that one, not a copy.
+        let (id, expires_at, already) = store.add_proposal_once(
+            &crate::settings::new_token()[..32],
             &i.name,
             binding.as_ref().map(|b| b.id.as_str()),
             &r.params,
             &who,
             PROPOSAL_TTL_SECS,
+            display,
         )?;
-        return Ok(Outcome::Proposed { id, expires_at });
+        return Ok(Outcome::Proposed {
+            id,
+            expires_at,
+            already,
+        });
     }
     run(
         store,

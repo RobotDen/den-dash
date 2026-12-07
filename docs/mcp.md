@@ -87,6 +87,12 @@ UTC, UTC's date is already tomorrow.
 Known separately: an iCal binding writes its timed events in its own `time_zone` setting, UTC unless set, not in the
 household's zone. The times are still right (each carries its offset); only their offset differs.
 
+**Task lists.** The tasks tools (`tasks_add_item`, `tasks_complete_item`, `tasks_reopen_item`, `tasks_remove_item`)
+take `list` as the list's name as `read` shows it, in any case (`"reminders"` for "Reminders"), or as its id
+(`todo.reminders`). When the household has only one list, `list` may be left out. A name that matches nothing, or a
+missing `list` with several lists, is `denied` with the lists there are, as `Name (id)`, so one more try can get it
+right.
+
 **What each intent tool says (D39).** Its description names the related tools of the same capability and the read
 tool, says when not to call it, and says whether it is sensitive. `_meta` carries `den-dash/intent` (the intent's
 name) and `den-dash/sensitive`.
@@ -96,7 +102,7 @@ name) and `den-dash/sensitive`.
 | `status` | `isError` | Meaning |
 |---|---|---|
 | `executed` | false | Carried out; `result` is the provider's answer. |
-| `proposed` | false | Sensitive: **proposed, awaiting confirmation**. Nothing has happened. `proposal` is its id; check it with the `proposal` tool. |
+| `proposed` | false | Sensitive: **proposed, awaiting confirmation**. Nothing has happened. `proposal` is its id; check it with the `proposal` tool. The same proposal asked for again while it waits (same intent, arguments and display) isn't made twice: the answer is that one's id, with `already_waiting` true. |
 | `denied` | true | Not granted, a bad parameter or an unknown binding; `reason` says which. |
 | `failed` | true | Allowed, but the provider failed. |
 

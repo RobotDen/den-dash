@@ -12,10 +12,27 @@ checks all three.
 - Timers Den Dash keeps itself: `timers.start` with a name and a number of seconds always works, with or without a
   timers provider bound. Found on the 0.1.0-beta.11 field run, where "set a timer" failed because Home Assistant can
   only start a timer helper made there beforehand. Den Dash's timers are kept in the database (so they end on time
-  across a restart), shown on the Timers card beside the bound provider's (Home Assistant's still show, pause and
-  cancel, and a start naming one of them, in any case, still starts it there), and chimed by the screen when done; a done timer stays 15 minutes. `timers.pause` and `timers.cancel` act
-  on Den Dash's own by id. An agent reads and sets them with nothing bound. 1 second to 24 hours, at most 20 at once
+  across a restart), shown on the Timers card beside the bound provider's, and chimed by the screen when done; a done
+  timer stays 15 minutes. Home Assistant's timers still show, pause and cancel, and a start naming one of them (in any
+  case) still starts it there. `timers.pause` and `timers.cancel` act on Den Dash's own by id. An agent reads and sets
+  them with nothing bound. 1 second to 24 hours, at most 20 at once
   ([timers](docs/capabilities.md#timers-den-dash-keeps)).
+
+### Fixed
+
+- **One question no longer leaves two identical proposals waiting.** Found in the field on 0.1.0-beta.11: the
+  assistant retried a sensitive call, and Settings showed the same removal twice. A proposal the same proposer has
+  already waiting (the same intent, arguments and asking display, not decided or expired) isn't made again: the
+  answer is that one's id, and over MCP `already_waiting` says so ([the agent surface](docs/mcp.md)).
+- When an agent names a task list that doesn't exist, the event log says so in fixed words; the lists there are go to
+  the agent only.
+- **An agent names a task list as it reads it.** Found in the field on 0.1.0-beta.11: adding to "Reminders" failed
+  with "Home Assistant has no todo Reminders", though `read` showed that list by that name (its id is
+  `todo.reminders`), and the assistant gave up after three tries. The tasks tools now take a list by the name `read`
+  shows, in any case, or by its id; with only one list it may be left out; and a name that matches nothing is refused
+  with the lists there are, so one more try is enough ([the agent surface](docs/mcp.md)).
+- The sensitive tools' descriptions, and the MCP server's instructions, said only Settings could confirm a proposal.
+  Since 0.1.0-beta.11 the display an assistant was answering may confirm it with its PIN too; they say so now.
 
 ## [0.1.0-beta.11] - 2026-12-07
 
