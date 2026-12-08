@@ -48,6 +48,8 @@ export interface DisplayInfo {
   locked: boolean;
   /** A paired screen, which acts as the display; false for the admin's preview. */
   acts?: boolean;
+  /** On the admin's preview only: why this browser can't be one of the display's screens. */
+  preview_note?: string;
   /** Scene rules (D34): the server evaluates them; the screen moves itself. */
   rules: { when: string; show: string; back: "touch" | "clear" }[];
   /** The household's time zone (an IANA name): scene time rules use its local time. */

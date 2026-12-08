@@ -25,6 +25,13 @@ checks all three.
 - **An open chat card's Done is always in reach.** While someone typed, the on-screen keys docked over the top of the
   open card and covered **Done**, so closing it took **hide** first. **Done** is now beside **Send**, in the row the
   keys never cover ([displays](docs/displays.md)).
+- **The admin's browser says why it can't be a screen.** A phone signed in to Settings and opened on a display showed
+  the admin's preview, dropped the code it was shown without a word, and the code then came back "wrong, used or
+  expired"; its chat card failed with "not paired". Now the preview says "This browser is signed in to Settings, so
+  it shows a preview and can't be one of this display's screens. To use this device as a screen, open this page in a
+  private window or another browser.", its chat card says the same and sends nothing, and a code dropped that way is
+  refused on **Displays** with that reason for ten minutes. A dropped code still never pairs
+  ([displays](docs/displays.md#pairing-a-screen)).
 
 ## [0.1.0-beta.12] - 2026-12-07
 
