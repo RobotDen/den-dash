@@ -7,8 +7,7 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 10 to 12** on the first start: the timers Den Dash keeps (11), and a display's
-ear (12).
+**The database schema goes from version 11 to 12** on the first start: a display's ear.
 
 ### Added
 
@@ -18,6 +17,27 @@ ear (12).
   satellite that hears for it. A scene's JSON says what that satellite is doing (`voice`), and each change reaches the
   display's event stream as it happens, once, so the board can show when it is listening
   ([a display's ear](docs/displays.md#voice-a-displays-ear)).
+
+## [0.1.0-beta.13] - 2026-12-08
+
+Timers Den Dash keeps itself, reminders with a due time, and the third field round on the kiosk panel: the safe-mode
+unlock on the on-screen digit pad with no "Save password?", a chat card's proposal under its turn saying what became of
+it, Done beside Send, and the admin's own browser told why it can't be a screen.
+
+**Upgrading from 0.1.0-beta.12.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.13` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.13` image or chart. **The database schema goes from version 10 to
+11** on the first start (the timers Den Dash keeps). 0.1.0-beta.12 refuses the upgraded database, and an export from
+this version, so going back means restoring the export you took first. Screens reload by themselves after the upgrade.
+
+- **On a kiosk, run `kiosk-setup.sh` from this release again** (`--dry-run` first). It turns Chromium's password
+  manager off with a managed policy, written with `sudo` (it may ask for your password once), so the panel never offers
+  to save a PIN. Restart the desktop after, so Chromium reads the policy ([kiosk](docs/kiosk.md)).
+- **"Set a timer for ten minutes" works with nothing set up in Home Assistant:** Den Dash keeps such timers itself and
+  shows them on the Timers card beside Home Assistant's. A timer helper made in Home Assistant still starts there when
+  a timer names it.
+
+### Added
 
 - Timers Den Dash keeps itself: `timers.start` with a name and a number of seconds always works, with or without a
   timers provider bound. Found on the 0.1.0-beta.11 field run, where "set a timer" failed because Home Assistant can
