@@ -331,9 +331,22 @@ CREATE TABLE timers (
 );
 "#;
 
-/// Version 12: a display's ear (D46): the voice satellite that hears for it, as a `voice`
-/// binding and the satellite's id in that binding's data. At most one per display.
+/// Version 12: voice keys (D46). A voice system (a satellite's conversation agent) reaches a
+/// display's assistant with a key that names that display. Kept by hash; revoked keys stay listed.
 const SCHEMA_V12: &str = r#"
+CREATE TABLE voice_keys (
+    id         TEXT PRIMARY KEY,
+    display    TEXT NOT NULL,
+    key_hash   TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_used  INTEGER,
+    revoked_at INTEGER
+);
+"#;
+
+/// Version 13: a display's ear (D46): the voice satellite that hears for it, as a `voice`
+/// binding and the satellite's id in that binding's data. At most one per display.
+const SCHEMA_V13: &str = r#"
 CREATE TABLE display_ears (
     display   TEXT PRIMARY KEY,
     binding   TEXT NOT NULL,
@@ -341,9 +354,9 @@ CREATE TABLE display_ears (
 );
 "#;
 
-const MIGRATIONS: [&str; 12] = [
+const MIGRATIONS: [&str; 13] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
-    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12,
+    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -1434,6 +1447,89 @@ impl Store {
         Ok(())
     }
 
+    // --- voice keys (D46) -----------------------------------------------------------------------------
+
+    /// Make a voice key for `display` (D46): `key` is shown once and only its hash is kept.
+    pub fn add_voice_key(&self, id: &str, display: &str, key: &str, actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let known: Option<String> = tx
+            .query_row("SELECT id FROM displays WHERE id = ?1", [display], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if known.is_none() {
+            return Err(StoreError::Invalid(format!("no display {display}")));
+        }
+        tx.execute(
+            "INSERT INTO voice_keys (id, display, key_hash, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, display, sha256_hex(key), now_unix()],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "voice_key.made",
+            display,
+            &serde_json::json!({ "key": id }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The key `key` stands for, if any (revoked or not; the caller says which is which).
+    pub fn voice_key(&self, key: &str) -> Result<Option<VoiceKey>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, display, created_at, last_used, revoked_at FROM voice_keys WHERE key_hash = ?1",
+                [sha256_hex(key)],
+                voice_key_row,
+            )
+            .optional()?)
+    }
+
+    /// A display's voice keys, newest first.
+    pub fn voice_keys(&self, display: &str) -> Result<Vec<VoiceKey>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, display, created_at, last_used, revoked_at FROM voice_keys WHERE display = ?1 \
+             ORDER BY created_at DESC, rowid DESC",
+        )?;
+        let rows = stmt.query_map([display], voice_key_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Note a key's use: at most once a minute.
+    pub fn used_voice_key(&self, id: &str) -> Result<()> {
+        let now = now_unix();
+        self.conn().execute(
+            "UPDATE voice_keys SET last_used = ?2 WHERE id = ?1 AND (last_used IS NULL OR last_used <= ?2 - 60)",
+            params![id, now],
+        )?;
+        Ok(())
+    }
+
+    /// Revoke display `display`'s key `id`: it stops working at once. Whether it was live.
+    pub fn revoke_voice_key(&self, display: &str, id: &str, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE voice_keys SET revoked_at = ?3 WHERE id = ?1 AND display = ?2 AND revoked_at IS NULL",
+            params![id, display, now_unix()],
+        )?;
+        if n == 1 {
+            log_event(
+                &tx,
+                actor,
+                "voice_key.revoked",
+                display,
+                &serde_json::json!({ "key": id }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(n == 1)
+    }
+
     // --- service-actor tokens (D17, D18) ----------------------------------------------------------
 
     /// Issue a token for service actor `person`, acting for `for_person` when given. Only the hash
@@ -2242,6 +2338,26 @@ fn binding_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Binding>> {
             secret_keys: serde_json::from_str(&r.get::<_, String>(6)?)?,
         })
     })())
+}
+
+/// A display's voice key (D46), as Settings lists it: never the key itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceKey {
+    pub id: String,
+    pub display: String,
+    pub created_at: i64,
+    pub last_used: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+fn voice_key_row(r: &rusqlite::Row) -> rusqlite::Result<VoiceKey> {
+    Ok(VoiceKey {
+        id: r.get(0)?,
+        display: r.get(1)?,
+        created_at: r.get(2)?,
+        last_used: r.get(3)?,
+        revoked_at: r.get(4)?,
+    })
 }
 
 /// A token a service actor presents (the token itself is never stored).

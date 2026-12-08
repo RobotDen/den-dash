@@ -7,16 +7,34 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 11 to 12** on the first start: a display's ear.
+**The database schema goes from version 11 to 13** on the first start: displays' voice keys (12), and a display's
+ear (13).
 
 ### Added
 
+- **Voice through a display (D46).** A voice system asks a display's assistant at `POST /v1/chat/completions`, in the
+  OpenAI chat-completions shape (streamed or not), with a voice key made for that display on **Settings → Displays**:
+  shown once, kept by hash, revocable, its last use shown. The turn runs exactly as one asked on the display's chat
+  card (its assistant binding, the display's audience and grants, one question at a time, the same limits), and the
+  assistant is told it is a spoken turn, to answer in a sentence or two. A sensitive proposal it makes belongs to that
+  display, whose screens show its PIN pad, and the spoken reply says to confirm it on that screen. The display's
+  screens see the turn as it happens on a new events stream, `GET /api/v0/displays/<id>/events`
+  ([voice](docs/assistant.md#voice-d19), [proxy](docs/reverse-proxy.md)).
 - **A display's ear** (D46): a `voice` capability for voice satellites, what each is doing (idle, listening,
   processing, responding, or unavailable), with Home Assistant's `assist_satellite` entities as its first provider,
   pushed over the connection Den Dash already holds. On **Settings → Displays**, each display's **Voice** chooses the
   satellite that hears for it. A scene's JSON says what that satellite is doing (`voice`), and each change reaches the
   display's event stream as it happens, once, so the board can show when it is listening
   ([a display's ear](docs/displays.md#voice-a-displays-ear)).
+
+### Security
+
+- The voice endpoint is a new credential on a LAN-reachable path. A voice key answers only for its display; what the
+  caller sends is treated as conversation only (its `system`, `developer` and `tool` messages and any `tools` are
+  dropped); a revoked key stops at once and its use is logged as `voice.refused`; a request from a browser on another
+  site is refused; and the log keeps sizes, never words. The display events stream checks its screen or admin again
+  before every event and keep-alive, so a forgotten screen or a signed-out admin stops hearing at once, and a display
+  may have at most 16 streams open.
 
 ## [0.1.0-beta.13] - 2026-12-08
 

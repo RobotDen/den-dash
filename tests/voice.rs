@@ -240,6 +240,47 @@ async fn a_display_s_ear_is_chosen_shown_and_followed_live() {
         json!({ "satellite": "Kitchen voice", "state": "idle" })
     );
 
+    // The display's event stream says it on connect, and each change as it comes.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v0/displays/kitchen-panel/events")
+                .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut events = res.into_body();
+    let mut heard = String::new();
+    let mut hear_until = async |want: &str, heard: &mut String| {
+        while !heard.contains(want) {
+            let frame = tokio::time::timeout(Duration::from_secs(5), events.frame())
+                .await
+                .unwrap_or_else(|_| panic!("no {want} on the stream: {heard}"))
+                .unwrap()
+                .unwrap();
+            if let Ok(d) = frame.into_data() {
+                heard.push_str(&String::from_utf8_lossy(&d));
+            }
+        }
+    };
+    hear_until(
+        "event: voice_state\ndata: {\"satellite\":\"Kitchen voice\",\"state\":\"idle\"}",
+        &mut heard,
+    )
+    .await;
+    states.send("listening".into()).unwrap();
+    hear_until(
+        "event: voice_state\ndata: {\"satellite\":\"Kitchen voice\",\"state\":\"listening\"}",
+        &mut heard,
+    )
+    .await;
+    assert_eq!(next_change(&mut rx).await, "kitchen-panel");
+    states.send("idle".into()).unwrap();
+    assert_eq!(next_change(&mut rx).await, "kitchen-panel");
+
     // Each change in Home Assistant arrives as it happens, once.
     for s in ["listening", "processing", "responding", "idle"] {
         states.send(s.into()).unwrap();

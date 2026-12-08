@@ -48,6 +48,8 @@ pub struct AppState {
     /// The asks an assistant is answering now, by display: what its service actor may do and see
     /// over MCP meanwhile is held to those displays' audiences (crate::assistant::Asks).
     pub asks: crate::assistant::Asks,
+    /// What each display's screens should hear at once (crate::display_events).
+    pub display_events: crate::display_events::DisplayEvents,
     /// A fixed moment the cards are drawn at (`DEN_DASH_NOW`, for screenshots and demos of a
     /// sample); the real clock when unset.
     clock: Mutex<Option<jiff::Timestamp>>,
@@ -114,6 +116,7 @@ impl AppState {
             setup_code_file: Mutex::new(None),
             pictures: Default::default(),
             asks: Default::default(),
+            display_events: Default::default(),
             clock: Mutex::new(None),
             voice: Default::default(),
         })
@@ -242,6 +245,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::ledger_web::routes())
         .merge(crate::mcp::routes())
         .merge(crate::assistant::routes())
+        .merge(crate::display_events::routes())
         .merge(crate::agents_web::routes())
         .merge(crate::push::routes())
         .with_state(state)

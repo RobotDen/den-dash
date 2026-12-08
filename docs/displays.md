@@ -176,6 +176,10 @@ A display shows only to the screens paired with it, and to the signed-in admin (
 - **Clear waiting codes** drops a display's waiting codes, if screens nobody will pair have filled its five places.
   Paired screens stay paired, and a screen still showing a code asks for a new one. This also drops a code an
   admin has entered but whose screen hasn't picked it up yet, so that screen pairs again.
+- **Voice keys.** Under each display, **Voice** makes a key a voice system uses to ask that display's assistant
+  (D46): shown once, kept by hash, listed with when it was made and last used, and revoked with **Revoke**. A spoken
+  question then shows on the display's screens, and a proposal it makes waits for that display's PIN
+  ([voice](assistant.md#voice-d19)).
 
 ## Safe mode
 
@@ -215,7 +219,9 @@ room. The display then shows what the satellite is doing while someone speaks to
 - **What the display gets.** A scene's JSON carries `voice`, `{"satellite": "Kitchen voice", "state": "listening"}`,
   when the display has an ear, for the first draw. The state is `idle`, `listening`, `processing`, `responding`, or
   `unavailable` when the provider can't say (the satellite is off, or the link to the provider is down: a satellite
-  never reads as listening on old data). Changes reach the display's event stream as they happen, once each.
+  never reads as listening on old data). The display's event stream (`GET /api/v0/displays/<id>/events`) sends
+  `voice_state` with the same fields once when a screen connects, and again on each change, once each
+  ([the assistant](assistant.md)).
 - **What it is not.** Choosing an ear doesn't route what is said there through Den Dash; it shows the satellite's state.
 
 ## What a display may show

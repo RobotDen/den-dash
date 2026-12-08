@@ -6,7 +6,8 @@
 //! - [`state_for_display`]: what a display's ear is doing now, for the first draw (the scene's
 //!   `voice`) and for the display's event stream.
 //! - [`crate::web::AppState::voice_changes`]: the ids of displays whose ear's state changed, as it
-//!   happens. A connection's component call says when its voice data changes, or its link drops
+//!   happens. Each change is also published as `voice_state` on the display's event stream
+//!   (crate::display_events), which sends the state once when a screen connects too. A connection's component call says when its voice data changes, or its link drops
 //!   (`Integrations::voice_ticks`), and so does choosing an ear on Settings; a watcher then works
 //!   out which displays now read differently, and sends only those.
 
@@ -74,6 +75,16 @@ pub fn satellites(st: &AppState, b: &Binding) -> Result<Option<Vec<Satellite>>, 
     })
 }
 
+/// A `voice_state` event's data on a display's event stream (crate::display_events): the ear's
+/// satellite and state, or `{"satellite": null, "state": "unavailable"}` when it has no ear (any
+/// more), which a screen shows as nothing, as it does unavailable.
+pub fn event_data(v: Option<&VoiceState>) -> serde_json::Value {
+    match v {
+        Some(v) => serde_json::json!({ "satellite": v.satellite, "state": v.state }),
+        None => serde_json::json!({ "satellite": null, "state": SatelliteState::Unavailable.id() }),
+    }
+}
+
 /// Who hears of ear changes, and what each display's ear last read.
 pub struct Hub {
     tx: broadcast::Sender<String>,
@@ -104,6 +115,9 @@ fn sweep(st: &AppState) -> Result<(), StoreError> {
     for d in displays {
         let now = state_for_display(st, &d)?;
         if last.get(&d) != Some(&now) {
+            // The display's screens hear it at once (nobody listening: nothing happens).
+            st.display_events
+                .publish(&d, "voice_state", &event_data(now.as_ref()));
             last.insert(d.clone(), now);
             // Nobody listening is fine: the next subscriber reads the state itself.
             let _ = st.voice.tx.send(d);
