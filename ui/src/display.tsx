@@ -56,6 +56,13 @@ export function Display({
           ) : (
             stale && <span class="badge v-warning">not updated</span>
           )}
+          {/* The admin's browser previews the display: why it can't be one of its screens. In the
+              bar's free space, so the board below keeps the size a screen gets. */}
+          {display.preview_note && (
+            <span class="dd-preview-note" role="status">
+              {display.preview_note}
+            </span>
+          )}
           <span class="dd-scenes">
             {display.scenes.map((s) => (
               <button
@@ -70,12 +77,6 @@ export function Display({
             ))}
           </span>
         </nav>
-        {/* The admin's browser previews the display: why it can't be one of its screens. */}
-        {display.preview_note && (
-          <p class="dd-preview-note" role="status">
-            {display.preview_note}
-          </p>
-        )}
         <WaitingNotice waiting={display.waiting ?? []} />
         {undo && onUndo && act?.enabled && <UndoBar undo={undo} onUndo={onUndo} />}
         <main

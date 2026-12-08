@@ -461,11 +461,31 @@ html.dd-app .v-chat-send {
 }
 
 /* Proposals waiting for an adult (D44): one line under the bar on adults-only displays; no buttons. */
-/* On the admin's preview: why this browser can't be one of the display's screens. */
-.dd-preview-note {
-  margin: 0;
+/* On the admin's preview: why this browser can't be one of the display's screens, in the bar's
+ * free space (two lines at most), so the board keeps the size a screen gets. A narrow screen (a
+ * phone) gives it a line of its own under the name. */
+.dd-bar .dd-preview-note {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: normal;
   color: var(--dd-muted);
-  font-size: clamp(0.8rem, 1.6vh, 1rem);
+  font-size: clamp(0.7rem, 1.5vmin, 0.9rem);
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+@media (max-width: 700px) {
+  .dd-bar:has(.dd-preview-note) {
+    flex-wrap: wrap;
+  }
+  .dd-bar .dd-preview-note {
+    order: 1;
+    flex-basis: 100%;
+    display: block;
+  }
 }
 
 .dd-waiting {
