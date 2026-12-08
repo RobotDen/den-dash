@@ -957,3 +957,102 @@ async fn an_agent_sets_and_reads_a_timer_with_nothing_bound() {
     let lights = call(&app, &token, "read", json!({ "capability": "lights" })).await;
     assert_eq!(lights["isError"], true, "{lights}");
 }
+
+/// An executor that keeps each intent's due, as the provider would get it.
+#[derive(Default, Clone)]
+struct Dues(Arc<Mutex<Vec<Value>>>);
+
+impl Executor for Dues {
+    fn execute(
+        &self,
+        _: &Registry,
+        _: Option<&Binding>,
+        _: &Intent,
+        params: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .push(params.get("due").cloned().unwrap_or(Value::Null));
+        Ok(json!({ "ok": true }))
+    }
+}
+
+#[tokio::test]
+async fn a_reminder_is_an_item_with_a_due_time_in_the_household_s_zone() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    settings::bind_samples(&store, "test").unwrap();
+    store.set_time_zone(Some("America/Denver"), "test").unwrap();
+    let dues = Dues::default();
+    let st = web::AppState::with_executor(store, None, None, Box::new(dues.clone()));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["tasks.*".to_string()], "test")
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+
+    // The tool offers a due, and doesn't require it.
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let tool = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "tasks_add_item")
+        .unwrap()
+        .clone();
+    assert!(
+        tool["inputSchema"]["properties"]["due"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("household")
+    );
+    assert!(
+        !tool["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("due"))
+    );
+
+    // "Remind me at half past nine": a time with no offset is the household's.
+    let r = call(
+        &app,
+        &token,
+        "tasks_add_item",
+        json!({ "list": "groceries", "text": "Call the plumber", "due": "2026-12-07T21:30" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    // Without one, as before; with a bad one, refused, saying what it takes.
+    let r = call(
+        &app,
+        &token,
+        "tasks_add_item",
+        json!({ "list": "groceries", "text": "Rice" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    let r = call(
+        &app,
+        &token,
+        "tasks_add_item",
+        json!({ "list": "groceries", "text": "Rice", "due": "in an hour" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    assert!(
+        r["structuredContent"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("due"),
+        "{r}"
+    );
+    assert_eq!(
+        *dues.0.lock().unwrap(),
+        vec![json!("2026-12-07T21:30:00-07:00"), Value::Null]
+    );
+}

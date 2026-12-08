@@ -187,6 +187,7 @@ fn loaded() -> Session {
         "todo.shopping",
         json!({ "items": [
             { "uid": "a1", "summary": "Oat milk", "status": "needs_action", "due": "2026-12-05" },
+            { "uid": "a4", "summary": "Call", "status": "needs_action", "due": "2026-12-05T18:30:00+00:00" },
             { "uid": "a2", "summary": "Apples", "status": "completed" },
             { "uid": "a3", "summary": "  ", "status": "needs_action" },
         ]}),
@@ -289,6 +290,7 @@ fn the_first_round_becomes_every_capability() {
         d["tasks"],
         json!({ "lists": [{ "id": "todo.shopping", "name": "Shopping", "items": [
             { "id": "a1", "text": "Oat milk", "done": false, "due": "2026-12-05" },
+            { "id": "a4", "text": "Call", "done": false, "due": "2026-12-05T18:30:00+00:00" },
             { "id": "a2", "text": "Apples", "done": true },
         ]}]})
     );
@@ -395,7 +397,31 @@ fn intents_become_service_calls() {
         "tasks.add_item",
         json!({ "list": "todo.shopping", "text": "Rice" }),
     );
-    assert_eq!(f.unwrap()["service_data"]["item"], "Rice");
+    let f = f.unwrap();
+    assert_eq!(f["service_data"]["item"], "Rice");
+    assert!(
+        f["service_data"].get("due_date").is_none()
+            && f["service_data"].get("due_datetime").is_none()
+    );
+    // A reminder: due a day, or at a time (Den Dash sends the household's offset).
+    let (_, f) = act(
+        "tasks.add_item",
+        json!({ "list": "todo.shopping", "text": "Bins", "due": "2026-12-08" }),
+    );
+    assert_eq!(f.unwrap()["service_data"]["due_date"], "2026-12-08");
+    let (_, f) = act(
+        "tasks.add_item",
+        json!({ "list": "todo.shopping", "text": "Call", "due": "2026-12-07T21:30:00-07:00" }),
+    );
+    assert_eq!(
+        f.unwrap()["service_data"]["due_datetime"],
+        "2026-12-07T21:30:00-07:00"
+    );
+    let (out, f) = act(
+        "tasks.add_item",
+        json!({ "list": "todo.shopping", "text": "Call", "due": "soon" }),
+    );
+    assert!(f.is_none(), "{out}");
 
     let (_, f) = act(
         "tasks.complete_item",

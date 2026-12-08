@@ -132,7 +132,12 @@ const LIGHT_ACTIONS: &[Action] = &[
 ];
 
 const TASK_ACTIONS: &[Action] = &[
-    Action::new("add_item", &[("list", "id"), ("text", "text")], false),
+    // An optional due: a day, or a time (in the household's zone when it carries no offset).
+    Action::new(
+        "add_item",
+        &[("list", "id"), ("text", "text"), ("due", "when?")],
+        false,
+    ),
     Action::new("complete_item", &[("list", "id"), ("item", "id")], false),
     // Undo a completion: the item is open again.
     Action::new("reopen_item", &[("list", "id"), ("item", "id")], false),
