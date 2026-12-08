@@ -7,8 +7,24 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 10 to 11** on the first start: the timers Den Dash keeps.
+
+### Added
+
+- Timers Den Dash keeps itself: `timers.start` with a name and a number of seconds always works, with or without a
+  timers provider bound. Found on the 0.1.0-beta.11 field run, where "set a timer" failed because Home Assistant can
+  only start a timer helper made there beforehand. Den Dash's timers are kept in the database (so they end on time
+  across a restart), shown on the Timers card beside the bound provider's, and chimed by the screen when done; a done
+  timer stays 15 minutes. Home Assistant's timers still show, pause and cancel, and a start naming one of them (in any
+  case) still starts it there. `timers.pause` and `timers.cancel` act on Den Dash's own by id. An agent reads and sets
+  them with nothing bound. 1 second to 24 hours, at most 20 at once
+  ([timers](docs/capabilities.md#timers-den-dash-keeps)).
+
 ### Fixed
 
+- **An open chat card's Done is always in reach.** While someone typed, the on-screen keys docked over the top of the
+  open card and covered **Done**, so closing it took **hide** first. **Done** is now beside **Send**, in the row the
+  keys never cover ([displays](docs/displays.md)).
 - **The admin's browser says why it can't be a screen.** A phone signed in to Settings and opened on a display showed
   the admin's preview, dropped the code it was shown without a word, and the code then came back "wrong, used or
   expired"; its chat card failed with "not paired". Now the preview says "This browser is signed in to Settings, so

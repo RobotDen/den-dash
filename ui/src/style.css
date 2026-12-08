@@ -355,7 +355,10 @@ html.dd-app .card.card-open {
   box-shadow: 0 0 2rem rgb(0 0 0 / 40%);
 }
 html.dd-app .v-chat-close {
-  align-self: flex-end;
+  display: none;
+}
+html.dd-app .card-open .v-chat-close {
+  display: block;
   flex: none;
   min-height: 48px;
   min-width: 48px;

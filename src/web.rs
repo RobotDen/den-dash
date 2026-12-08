@@ -680,7 +680,7 @@ pub(crate) struct ShownCard<'a> {
 
 /// Whether a card asks for a capability that nothing is bound to (no binding named by its settings
 /// and no default one), and would only say "No ... is connected". A picture show isn't: with nothing
-/// to show it shows the time.
+/// to show it shows the time. Nor is a timers card: Den Dash's own timers need no binding.
 fn unbound(store: &Store, reg: &Registry, card: &fixture::Card) -> Result<bool, StoreError> {
     let Some(c) = reg.card(&card.kind) else {
         return Ok(false);
@@ -689,6 +689,10 @@ fn unbound(store: &Store, reg: &Registry, card: &fixture::Card) -> Result<bool, 
         return Ok(false);
     };
     if card.settings.get("show").and_then(|v| v.as_str()) == Some("slideshow") {
+        return Ok(false);
+    }
+    // Den Dash keeps timers itself (crate::timers): a timers card always has something to show.
+    if cap == Capability::Timers {
         return Ok(false);
     }
     let bound = match card.settings.get("binding").and_then(|v| v.as_str()) {
@@ -842,7 +846,7 @@ fn card_view(
         }
         DataSource::Capability(cap) => {
             let today = now.to_zoned(tz.clone()).date();
-            match capability_data(store, reg, ints, cap, &card.settings, display, today)? {
+            match capability_data(store, reg, ints, cap, &card.settings, display, today, now)? {
                 // What day it is, worked out here once: ended events, today, overdue (crate::today).
                 Some(mut d) => {
                     let names = match cap {
@@ -911,6 +915,7 @@ fn keep_usable(
 /// capability's default binding, under the capability's id; `source` says where it came from. With
 /// no binding, or a provider that can't answer, the data is null and the card shows its empty
 /// state.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn capability_data(
     store: &Store,
     reg: &Registry,
@@ -919,6 +924,7 @@ pub(crate) fn capability_data(
     settings: &serde_json::Value,
     display: Option<&DisplayView>,
     today: jiff::civil::Date,
+    now: jiff::Timestamp,
 ) -> Result<Option<serde_json::Value>, StoreError> {
     let binding = match settings.get("binding").and_then(|v| v.as_str()) {
         Some(id) => store.binding(id)?.filter(|b| b.capability == cap),
@@ -963,6 +969,10 @@ pub(crate) fn capability_data(
             }
         },
     };
+    let (mut data, mut source) = (data, source);
+    if cap == Capability::Timers {
+        crate::timers::merge_into(store, now, &mut data, &mut source)?;
+    }
     let mut out = serde_json::Map::new();
     out.insert(cap.id().into(), data);
     out.insert("source".into(), source);
