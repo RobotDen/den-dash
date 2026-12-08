@@ -82,6 +82,9 @@ runs no model itself. It passes the conversation to an assistant on the house ne
      Intents** for its 15 minutes.
    - **A display with no PIN** shows the proposal, with no pad, and says how to fix that: "This screen has no PIN, so
      confirm it in Settings, or set a PIN for *its name* on Settings → Displays".
+   - **On the card,** each proposal sits under the reply it came with, however many turns follow. Once confirmed
+     there, its badge says **done**, or **didn't work** with the reason in the provider's own words (one line, at
+     most 300 characters), and the PIN button goes. It is forgotten with the conversation.
    - **Several displays asking at once:** a proposal made then can't be told apart, so it waits for Settings only.
      With one display asking, any proposal the same service actor makes meanwhile (from another of its conversations,
      a voice one say) counts as that display's: its words show there, and the display's PIN may confirm it. The words
@@ -96,9 +99,9 @@ runs no model itself. It passes the conversation to an assistant on the house ne
    - **Nothing** if the binding's service actor isn't a person with role `service`.
 
 **Nothing of the conversation is kept by Den Dash.** The screen holds it, and forgets it, with any text typed but never
-sent, after five quiet minutes (no turn and no typing), since many people use a shared screen. The event log records `assistant.asked`, then `assistant.replied` or
-`assistant.failed`, with the display, the binding, sizes and the number of proposals, never the words. A failure is
-reported with a fixed message, never the assistant's address.
+sent, after five quiet minutes (no turn and no typing), since many people use a shared screen. The event log records
+`assistant.asked`, then `assistant.replied` or `assistant.failed`, with the display, the binding, sizes and the number
+of proposals, never the words. A failure is reported with a fixed message, never the assistant's address.
 
 **Limits:**
 - 30 seconds for the reply to start;

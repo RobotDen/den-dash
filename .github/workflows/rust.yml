@@ -266,6 +266,9 @@ jobs:
             ${{ runner.temp }}/portrait-shots/*.png
             ${{ runner.temp }}/panorama-shots/*.png
           if-no-files-found: error
+      # The chat card's proposal pictures (SHOT_CHAT_STATES) are drawn by the UI's own components.
+      - run: npm ci --no-audit --no-fund
+        working-directory: ui
       # The day board with the assistant chosen: a chat card in the photo's place, fitting with nothing
       # pushed off; the night scene and the picture show as they were. Then the board drawn dark.
       - name: The day board with the assistant
@@ -275,7 +278,7 @@ jobs:
             bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/assistant-dark-shots"
           # A paired screen asks the sample assistant six questions: the card opens over the board while
           # in use and goes back to its cell, with the box, Send and the newest turn in view in both.
-          SHOT_SCREEN=1 SHOT_SCENES=board SHOT_GLANCE='' SHOT_CHAT=6 SHOT_CHAT_KEYS=1 \
+          SHOT_SCREEN=1 SHOT_SCENES=board SHOT_GLANCE='' SHOT_CHAT=6 SHOT_CHAT_KEYS=1 SHOT_CHAT_STATES=1 \
             bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/assistant-chat-shots"
         env:
           CHROME: google-chrome

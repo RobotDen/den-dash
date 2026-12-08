@@ -358,6 +358,32 @@ html.dd-app .card:has(> .v-stack > .v-chat) > .v-stack > :not(.v-chat) {
 }
 /* In use, a small chat card (a day board's cell) opens over the board, on the right, as tall as the
  * screen; a minute after its last use, or on Done, it goes back. The on-screen keys dock over it. */
+/* Opening and going back are short transitions, not jumps: the open card slides in from the right
+ * and fades up; back in its cell, it fades in. Nothing moves for someone who asks for less motion. */
+@keyframes dd-chat-open {
+  from {
+    opacity: 0;
+    transform: translateX(3rem);
+  }
+}
+@keyframes dd-chat-back {
+  from {
+    opacity: 0.2;
+    transform: scale(0.98);
+  }
+}
+html.dd-app .card.card-open {
+  animation: dd-chat-open 180ms ease-out;
+}
+html.dd-app .card.card-back {
+  animation: dd-chat-back 220ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  html.dd-app .card.card-open,
+  html.dd-app .card.card-back {
+    animation: none;
+  }
+}
 html.dd-app .card.card-open {
   position: fixed;
   z-index: 40;
@@ -608,6 +634,12 @@ html.dd-app .v-chat-confirm {
   background: var(--dd-accent);
   color: var(--dd-on-accent);
   border-color: var(--dd-accent);
+}
+/* Why a confirmed proposal didn't work, in the provider's words. */
+html.dd-app .v-chat-reason {
+  margin: 0;
+  color: var(--dd-text);
+  font-size: clamp(0.85rem, 4.5cqmin, 1.2rem);
 }
 html.dd-app .v-chat-pin {
   display: flex;

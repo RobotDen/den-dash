@@ -1,4 +1,4 @@
-import { createContext } from "preact";
+import { Fragment, createContext } from "preact";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Keys } from "./keyboard";
 import { IN_USE_MS, noteUse } from "./rules";
@@ -37,6 +37,10 @@ export interface Proposed {
   expiresAt: number;
   /** What became of a confirmation on this screen, if one was tried. */
   outcome?: "confirmed" | "failed";
+  /** Why it didn't work, in the words the provider gave (a failed confirmation). */
+  reason?: string;
+  /** The turn it was made in (its index in the conversation): it is shown under that turn. */
+  turn?: number;
 }
 
 /** The longest PIN the pad takes (the portal's own limit). */
@@ -59,7 +63,8 @@ export function ProposalPin({
   useLayoutEffect(() => {
     if (open) pad.current?.scrollIntoView?.({ block: "nearest" });
   }, [open]);
-  if (p.outcome === "confirmed") return <span class="v-chat-done">confirmed</span>;
+  // Confirmed, or tried and failed: nothing more to confirm here (ProposalView says what came of it).
+  if (p.outcome) return null;
   if (!open)
     return (
       <button type="button" class="v-chat-confirm" onClick={() => setOpen(true)}>
@@ -99,6 +104,49 @@ export function ProposalPin({
         Cancel: leave it waiting in Settings
       </button>
       {error && <p class="v-chat-error">{error}</p>}
+    </div>
+  );
+}
+
+/** The longest reason shown for a confirmation that didn't work. */
+const MAX_REASON = 300;
+
+/** A provider's error as shown: one line, trimmed, at most MAX_REASON characters. */
+export function reasonText(error: unknown): string {
+  const s = typeof error === "string" ? error.replace(/\s+/g, " ").trim() : "";
+  if (!s) return "the provider gave no reason";
+  return s.length > MAX_REASON ? s.slice(0, MAX_REASON - 1) + "…" : s;
+}
+
+/** A proposal's badge: waiting, done, or didn't work. */
+export function proposalBadge(p: Pick<Proposed, "outcome">): { text: string; tone: "warning" | "accent" } {
+  if (p.outcome === "confirmed") return { text: "done", tone: "accent" };
+  if (p.outcome === "failed") return { text: "didn't work", tone: "warning" };
+  return { text: "proposed", tone: "warning" };
+}
+
+/** One proposal under the turn that made it: Den Dash's words, what came of it, and, while it
+ * waits, the PIN pad (on the display that asked) or where it waits. */
+export function ProposalView({
+  p,
+  onConfirm,
+}: {
+  p: Proposed;
+  onConfirm: (pin: string) => Promise<string | null>;
+}) {
+  const badge = proposalBadge(p);
+  return (
+    <div class={`v-chat-proposed${p.outcome ? " v-chat-proposed-" + p.outcome : ""}`}>
+      <p>
+        <span class={`v-badge v-${badge.tone}`}>{badge.text}</span> {p.words}
+      </p>
+      {p.outcome === "failed" ? (
+        <p class="v-chat-reason">{p.reason ?? "the provider gave no reason"}</p>
+      ) : p.outcome ? null : p.pin ? (
+        <ProposalPin p={p} onConfirm={onConfirm} />
+      ) : (
+        <p class="v-caption">{p.message}</p>
+      )}
     </div>
   );
 }
@@ -264,6 +312,12 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
       small.current = wantsRoom(r, { width: innerWidth, height: innerHeight });
     }
     const opened = open && small.current === true;
+    // Going back to its cell eases in there rather than jumping (card-back, a short fade and slide).
+    const was = card.classList.contains("card-open");
+    if (was && !opened) {
+      card.classList.add("card-back");
+      setTimeout(() => card.classList.remove("card-back"), 300);
+    }
     card.classList.toggle("card-open", opened);
     // Open, it starts where the board does, so the bar above it (its scenes, safe mode) stays in view.
     const grid = card.closest(".grid");
@@ -358,6 +412,8 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
                   digest: typeof d.digest === "string" ? d.digest : "",
                   pin: d.pin === true,
                   expiresAt: Number(d.expires_at) || 0,
+                  // Shown under this turn's reply, however many turns come after.
+                  turn: s.turns.length - 1,
                 },
               ],
             }));
@@ -395,12 +451,17 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
     if (!r) return "Den Dash can't be reached";
     const j = await r.json().catch(() => null);
     if (r.ok || r.status === 502) {
+      // Confirmed: it ran, or it ran and the provider refused (its reason is shown with it).
       session.set((s) => ({
         proposed: s.proposed.map((q) =>
-          q.id === p.id ? { ...q, outcome: r.ok ? "confirmed" : "failed" } : q,
+          q.id === p.id
+            ? r.ok
+              ? { ...q, outcome: "confirmed" }
+              : { ...q, outcome: "failed", reason: reasonText(j && j.error) }
+            : q,
         ),
       }));
-      return r.ok ? null : "confirmed, but it didn't work";
+      return null;
     }
     return (j && typeof j.error === "string" && j.error) || `refused (${r.status})`;
   };
@@ -417,25 +478,27 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
           // yet is "…" while it arrives, and no bubble at all after.
           const text = t.role === "assistant" ? tidy(t.text) : t.text;
           const waiting = busy && i === turns.length - 1;
-          if (!text && !waiting) return null;
+          const under = shown.filter((p) => p.turn === i);
+          if (!text && !waiting && under.length === 0) return null;
           return (
-            <p key={i} class={`v-chat-turn v-chat-${t.role === "user" ? "user" : "assistant"}`}>
-              {text || "…"}
-            </p>
+            <Fragment key={i}>
+              {(text || waiting) && (
+                <p class={`v-chat-turn v-chat-${t.role === "user" ? "user" : "assistant"}`}>
+                  {text || "…"}
+                </p>
+              )}
+              {under.map((p) => (
+                <ProposalView key={p.id} p={p} onConfirm={(pin) => confirmHere(p, pin)} />
+              ))}
+            </Fragment>
           );
         })}
-        {shown.map((p) => (
-          <div key={p.id} class="v-chat-proposed">
-            <p>
-              <span class="v-badge v-warning">proposed</span> {p.words}
-            </p>
-            {p.pin ? (
-              <ProposalPin p={p} onConfirm={(pin) => confirmHere(p, pin)} />
-            ) : (
-              <p class="v-caption">{p.outcome === "confirmed" ? "confirmed" : p.message}</p>
-            )}
-          </div>
-        ))}
+        {/* One with no turn of its own (from before turns were noted): after the conversation. */}
+        {shown
+          .filter((p) => p.turn === undefined || p.turn < 0 || p.turn >= turns.length)
+          .map((p) => (
+            <ProposalView key={p.id} p={p} onConfirm={(pin) => confirmHere(p, pin)} />
+          ))}
         {error && <p class="v-chat-error">{error}</p>}
         {preview && <p class="v-chat-error v-chat-preview">{preview}</p>}
       </div>
