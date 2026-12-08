@@ -1,4 +1,5 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
+import { Keys } from "./keyboard";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
 import { Act, ViewNode } from "./view";
 import { PreviewNote } from "./chat";
@@ -167,8 +168,13 @@ export function cssIdent(kind: string): string {
   return kind.replace(/[^A-Za-z0-9_-]/g, "-");
 }
 
-/** Safe mode (D37): read-only until a person unlocks the screen with the display's PIN. */
-function SafeMode({
+/** The longest display PIN (4 to 12 digits). */
+const MAX_PIN = 12;
+
+/** Safe mode (D37): read-only until a person unlocks the screen with the display's PIN. The PIN is
+ * entered on the page's own digit pad, with no text field: a wall panel has no keyboard, and with
+ * no password field, no browser offers to save the PIN. A real keyboard's digits work too. */
+export function SafeMode({
   locked,
   onUnlock,
   onLock,
@@ -180,6 +186,46 @@ function SafeMode({
   const [open, setOpen] = useState(false);
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const cancel = () => {
+    setOpen(false);
+    setPin("");
+    setError(null);
+    setBusy(false);
+  };
+  const submit = async () => {
+    if (busy || !onUnlock || pin.length < 4) return;
+    setBusy(true);
+    let err: string | null;
+    try {
+      err = await onUnlock(pin);
+    } catch {
+      // The request never got an answer (the network dropped): say so, and keep the pad usable.
+      err = "couldn't reach Den Dash: try again";
+    } finally {
+      setBusy(false);
+    }
+    setPin("");
+    setError(err);
+    if (!err) setOpen(false);
+  };
+  const type = (d: string) => setPin((v) => (v.length < MAX_PIN ? v + d : v));
+  const back = () => setPin((v) => v.slice(0, -1));
+  // A real keyboard, when there is one: digits, Backspace, Enter, Escape.
+  useEffect(() => {
+    if (!open || !locked) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/^[0-9]$/.test(e.key)) type(e.key);
+      else if (e.key === "Backspace") back();
+      else if (e.key === "Enter") submit();
+      else if (e.key === "Escape") cancel();
+      else return;
+      e.preventDefault();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
   if (!locked) {
     return (
       <button type="button" class="dd-lock" onClick={() => onLock?.()}>
@@ -194,38 +240,35 @@ function SafeMode({
       </button>
     );
   }
+  return <UnlockPad pin={pin} error={error} onKey={type} onBack={back} onEnter={submit} onCancel={cancel} />;
+}
+
+/** The unlock pad itself: dots for the digits entered, the digit keys, Cancel. No text field. */
+export function UnlockPad({
+  pin,
+  error,
+  onKey,
+  onBack,
+  onEnter,
+  onCancel,
+}: {
+  pin: string;
+  error: string | null;
+  onKey: (d: string) => void;
+  onBack: () => void;
+  onEnter: () => void;
+  onCancel: () => void;
+}) {
   return (
-    <form
-      class="dd-unlock"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const err = await onUnlock(pin);
-        setPin("");
-        setError(err);
-        if (!err) setOpen(false);
-      }}
-    >
-      <input
-        type="password"
-        inputMode="numeric"
-        autoComplete="off"
-        aria-label="PIN"
-        placeholder="PIN"
-        value={pin}
-        onInput={(e) => setPin((e.target as HTMLInputElement).value)}
-      />
-      <button type="submit">Unlock</button>
-      <button
-        type="button"
-        onClick={() => {
-          setOpen(false);
-          setPin("");
-          setError(null);
-        }}
-      >
+    <div class="dd-unlock" role="dialog" aria-label="Unlock with the PIN" data-dd-keys="off">
+      <p class="dd-unlock-dots" aria-label="PIN entered">
+        {pin.length ? "\u2022".repeat(pin.length) : "PIN"}
+      </p>
+      <Keys layout="digits" enterLabel="Unlock" onKey={onKey} onBack={onBack} onEnter={onEnter} />
+      <button type="button" class="dd-unlock-cancel" onClick={onCancel}>
         Cancel
       </button>
       {error && <span class="badge v-warning">{error}</span>}
-    </form>
+    </div>
   );
 }

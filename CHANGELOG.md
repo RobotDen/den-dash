@@ -26,6 +26,10 @@ checks all three.
 
 ### Fixed
 
+- **No "Save password?" over the board.** After a PIN on the kiosk panel, Chromium offered to save it, and its bubble
+  covered the board. Safe mode is now unlocked on the page's own digit pad, with no password field, so no browser
+  offers to save it; a real keyboard's digits still work. `kiosk-setup.sh` also turns Chromium's password manager off
+  with a managed policy (written with `sudo`), so a household screen never offers to save a PIN ([kiosk](docs/kiosk.md)).
 - **A chat card's proposal stays with its turn and says what became of it.** Found on the panel on 0.1.0-beta.12: a
   proposal sat at the bottom of the conversation forever, below later turns; after it was confirmed it still said
   "proposed", with its PIN button; and when the provider refused it, the card said only "confirmed, but it didn't
