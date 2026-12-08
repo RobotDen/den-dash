@@ -798,9 +798,14 @@ impl State {
     fn voice(&self) -> Value {
         let mut satellites = Vec::new();
         for id in sorted(self.entity_ids("assist_satellite")) {
-            let state = match self.entities[&id].get("state").and_then(Value::as_str) {
-                Some(s @ ("idle" | "listening" | "processing" | "responding")) => s,
-                _ => "unavailable",
+            let ha = self.entities[&id]
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let state = if matches!(ha, "idle" | "listening" | "processing" | "responding") {
+                ha
+            } else {
+                "unavailable"
             };
             satellites.push(json!({ "id": id, "name": self.name(&id), "state": state }));
         }
