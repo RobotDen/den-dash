@@ -7,6 +7,19 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 10 to 11** on the first start: the timers Den Dash keeps.
+
+### Added
+
+- Timers Den Dash keeps itself: `timers.start` with a name and a number of seconds always works, with or without a
+  timers provider bound. Found on the 0.1.0-beta.11 field run, where "set a timer" failed because Home Assistant can
+  only start a timer helper made there beforehand. Den Dash's timers are kept in the database (so they end on time
+  across a restart), shown on the Timers card beside the bound provider's, and chimed by the screen when done; a done
+  timer stays 15 minutes. Home Assistant's timers still show, pause and cancel, and a start naming one of them (in any
+  case) still starts it there. `timers.pause` and `timers.cancel` act on Den Dash's own by id. An agent reads and sets
+  them with nothing bound. 1 second to 24 hours, at most 20 at once
+  ([timers](docs/capabilities.md#timers-den-dash-keeps)).
+
 ### Fixed
 
 - **An open chat card's Done is always in reach.** While someone typed, the on-screen keys docked over the top of the
