@@ -78,7 +78,7 @@ const noChat = {
       y: 0,
       w: 6,
       h: 3,
-      view: { type: "display", text: "09:30" },
+      view: { type: "text", style: "title", text: "09:30 Saturday" },
     },
   ],
 } as unknown as Scene;
