@@ -19,6 +19,10 @@ checks all three.
   case) still starts it there. `timers.pause` and `timers.cancel` act on Den Dash's own by id. An agent reads and sets
   them with nothing bound. 1 second to 24 hours, at most 20 at once
   ([timers](docs/capabilities.md#timers-den-dash-keeps)).
+- **Reminders: a to-do item with a due time.** `tasks.add_item` takes an optional `due`: a day, or a time in the
+  household's zone (`2026-12-07T21:30`) or with its own offset. So "remind me in an hour" is an item due at that time.
+  Home Assistant gets it as the to-do item's due date or due time, a due time read back from Home Assistant keeps its
+  time, and the Tasks card shows the time beside the day ([the agent surface](docs/mcp.md)).
 
 ### Fixed
 

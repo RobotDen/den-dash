@@ -119,8 +119,11 @@ impl Data {
                     )?;
                     for i in &l.items {
                         text("item text", &i.text)?;
-                        if let Some(d) = &i.due {
-                            date("due", d)?;
+                        // A day, or a time (an item due at a time: a reminder).
+                        if let Some(d) = &i.due
+                            && date("due", d).is_err()
+                        {
+                            instant("due", d)?;
                         }
                     }
                 }

@@ -466,3 +466,56 @@ fn every_light_scene_list_and_timer_action_is_pinned_to_what_it_names() {
         );
     }
 }
+
+#[test]
+fn a_reminder_s_due_passes_the_manifest_and_nothing_else_does() {
+    // The frames the component sends for tasks.add_item, checked as the host checks them against
+    // the shipped manifest's closed patterns.
+    let reg = Registry::builtin_only();
+    let entry = &reg.integration("home-assistant/hub").unwrap().entry;
+    let patterns = &entry.connection.as_ref().unwrap().on_act["tasks.add_item"];
+    let params = |due: Option<&str>| {
+        let mut p = serde_json::Map::new();
+        p.insert("list".into(), "todo.shopping".into());
+        p.insert("text".into(), "Call".into());
+        if let Some(d) = due {
+            p.insert("due".into(), d.into());
+        }
+        p
+    };
+    let frame = |data: Value| {
+        json!({ "type": "call_service", "domain": "todo", "service": "add_item",
+            "target": { "entity_id": "todo.shopping" }, "service_data": data })
+        .to_string()
+    };
+    let ok = |f: String, p| {
+        den_dash::pack::integration::allowed_action_frame(&f, patterns, &p).is_some()
+    };
+    assert!(ok(frame(json!({ "item": "Call" })), params(None)));
+    assert!(ok(
+        frame(json!({ "item": "Call", "due_date": "2026-12-08" })),
+        params(Some("2026-12-08"))
+    ));
+    let at = "2026-12-07T21:30:00-07:00";
+    assert!(ok(
+        frame(json!({ "item": "Call", "due_datetime": at })),
+        params(Some(at))
+    ));
+    // Not the due the intent named, or both at once, or another field: refused.
+    assert!(!ok(
+        frame(json!({ "item": "Call", "due_datetime": at })),
+        params(Some("2026-12-09T08:00:00-07:00"))
+    ));
+    assert!(!ok(
+        frame(json!({ "item": "Call", "due_date": "2026-12-08", "due_datetime": at })),
+        params(Some(at))
+    ));
+    assert!(!ok(
+        frame(json!({ "item": "Call", "description": "x" })),
+        params(None)
+    ));
+    assert!(!ok(
+        frame(json!({ "item": "Call", "due_datetime": at })),
+        params(None)
+    ));
+}

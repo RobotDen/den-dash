@@ -208,7 +208,11 @@ fn agent_intents() -> Vec<Intent> {
 }
 
 fn param_schema(kind: &str) -> Value {
-    match kind {
+    match kind.trim_end_matches('?') {
+        "when" => json!({
+            "type": "string", "minLength": 10, "maxLength": 40,
+            "description": "A day (2026-12-07), or a time: with no offset (2026-12-07T21:30) it is the household's time, as discover's time gives it; with one (RFC 3339) as it says.",
+        }),
         "id" => json!({ "type": "string", "minLength": 1, "maxLength": 200 }),
         "text" => json!({ "type": "string", "minLength": 1, "maxLength": 500 }),
         "number" => json!({ "type": "number", "minimum": 0 }),
@@ -320,8 +324,8 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
         let required: Vec<&str> = i
             .params
             .iter()
+            .filter(|(p, kind)| !kind.ends_with('?') && !task_list(p))
             .map(|(p, _)| p.as_str())
-            .filter(|p| !task_list(p))
             .collect();
         let what = if *sensitive {
             "Sensitive: this only proposes it. Nothing happens until an adult confirms it in Den Dash's \

@@ -15,7 +15,7 @@ name = "Home Assistant"
 provides = ["weather", "lights", "sensors", "presence", "tasks", "timers"]
 source = "component"
 component = "home-assistant.wasm"
-component_sha256 = "7cbf05a6e9a512411f7626b959e8d25c5a13fe091e783485608a594cd1fb87d6"
+component_sha256 = "79e5dbbdf15c278a59c5a4e25ab8d8410e29b99620803720e43a00112cc485d0"
 
 # The connection the host holds. On events the component may send only these read-only requests;
 # service calls that change anything go out only through actions, behind intents (D44), and each
@@ -39,12 +39,13 @@ on_events = [
 # on the entity (and item) the action names: {params.<name>} must equal that parameter. Action
 # patterns are closed, so every field a frame carries is named here; nothing else can ride along.
 # timers.start finds its timer by name, so the timer it starts is {any}; its duration is pinned.
+# tasks.add_item sends a due day (due_date) or a due time (due_datetime) only as the intent's due.
 [integrations.connection.on_act]
 "lights.turn_on" = [{ type = "call_service", domain = "light", service = "turn_on", "target.entity_id" = "{params.light}" }]
 "lights.turn_off" = [{ type = "call_service", domain = "light", service = "turn_off", "target.entity_id" = "{params.light}" }]
 "lights.set_brightness" = [{ type = "call_service", domain = "light", service = "turn_on", "target.entity_id" = "{params.light}", "service_data.brightness_pct" = "{params.brightness}" }]
 "lights.activate_scene" = [{ type = "call_service", domain = "scene", service = "turn_on", "target.entity_id" = "{params.scene}" }]
-"tasks.add_item" = [{ type = "call_service", domain = "todo", service = "add_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.text}" }]
+"tasks.add_item" = [{ type = "call_service", domain = "todo", service = "add_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.text}" }, { type = "call_service", domain = "todo", service = "add_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.text}", "service_data.due_date" = "{params.due}" }, { type = "call_service", domain = "todo", service = "add_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.text}", "service_data.due_datetime" = "{params.due}" }]
 "tasks.complete_item" = [{ type = "call_service", domain = "todo", service = "update_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}", "service_data.status" = "completed" }]
 "tasks.reopen_item" = [{ type = "call_service", domain = "todo", service = "update_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}", "service_data.status" = "needs_action" }]
 "tasks.remove_item" = [{ type = "call_service", domain = "todo", service = "remove_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}" }]

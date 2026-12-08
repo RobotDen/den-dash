@@ -584,3 +584,24 @@ fn a_photo_shows_whole_unless_the_card_asks_for_cover() {
         assert_eq!(pictures(&v), [(src.clone(), "cover".to_string())]);
     }
 }
+
+#[test]
+fn a_task_due_at_a_time_shows_the_time() {
+    let tasks = json!({ "lists": [{ "id": "reminders", "name": "Reminders", "items": [
+        { "id": "r1", "text": "Call the plumber", "due": "2026-12-07T21:30:00+00:00" },
+        { "id": "r2", "text": "Bins", "due": "2026-12-08" },
+    ]}]});
+    let t = texts(&render(
+        "tasks",
+        json!({}),
+        json!({ "tasks": tasks, "source": connected() }),
+    ));
+    assert!(t.contains("Mon 7 Dec, 21:30"), "{t}");
+    assert!(t.contains("Tue 8 Dec") && !t.contains("Tue 8 Dec,"), "{t}");
+    let t = texts(&render(
+        "tasks",
+        json!({ "hour_cycle": "12h" }),
+        json!({ "tasks": tasks, "source": connected() }),
+    ));
+    assert!(t.contains("Mon 7 Dec, 9:30 PM"), "{t}");
+}
