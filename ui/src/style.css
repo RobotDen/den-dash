@@ -460,7 +460,6 @@ html.dd-app .v-chat-send {
   cursor: pointer;
 }
 
-/* Proposals waiting for an adult (D44): one line under the bar on adults-only displays; no buttons. */
 /* On the admin's preview: why this browser can't be one of the display's screens, in the bar's
  * free space (two lines at most), so the board keeps the size a screen gets. A narrow screen (a
  * phone) gives it a line of its own under the name. */
@@ -488,6 +487,7 @@ html.dd-app .v-chat-send {
   }
 }
 
+/* Proposals waiting for an adult (D44): one line under the bar on adults-only displays; no buttons. */
 .dd-waiting {
   margin: 0;
   color: var(--dd-text);
