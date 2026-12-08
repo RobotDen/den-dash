@@ -20,6 +20,12 @@ checks all three.
   them with nothing bound. 1 second to 24 hours, at most 20 at once
   ([timers](docs/capabilities.md#timers-den-dash-keeps)).
 
+### Fixed
+
+- **An open chat card's Done is always in reach.** While someone typed, the on-screen keys docked over the top of the
+  open card and covered **Done**, so closing it took **hide** first. **Done** is now beside **Send**, in the row the
+  keys never cover ([displays](docs/displays.md)).
+
 ## [0.1.0-beta.12] - 2026-12-07
 
 The second field round with the assistant on the kitchen panel: a chat card that keeps its box in view and opens
