@@ -22,6 +22,13 @@ checks all three.
 
 ### Fixed
 
+- **A chat card's proposal stays with its turn and says what became of it.** Found on the panel on 0.1.0-beta.12: a
+  proposal sat at the bottom of the conversation forever, below later turns; after it was confirmed it still said
+  "proposed", with its PIN button; and when the provider refused it, the card said only "confirmed, but it didn't
+  work". Now each proposal is shown under the reply it came with, its badge says **done** or **didn't work** once
+  confirmed, with no PIN button, and a failure shows the provider's reason in its own words. It is forgotten with the
+  conversation. Opening and closing a chat card are now a short transition rather than a jump, and the open card
+  never covers the bar ([the assistant](docs/assistant.md)).
 - **An open chat card's Done is always in reach.** While someone typed, the on-screen keys docked over the top of the
   open card and covered **Done**, so closing it took **hide** first. **Done** is now beside **Send**, in the row the
   keys never cover ([displays](docs/displays.md)).

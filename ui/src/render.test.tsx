@@ -26,6 +26,9 @@ import {
   FORGET_MS,
   MAX_HISTORY,
   ProposalPin,
+  ProposalView,
+  proposalBadge,
+  reasonText,
   chatSession,
   historyFor,
 } from "./chat";
@@ -1023,9 +1026,65 @@ describe("a proposal confirmed on the display", () => {
     expect(html).toContain("Confirm with the PIN");
     expect(html).not.toContain("dd-keys");
   });
-  it("says confirmed once it is", () => {
-    const html = renderToString(<ProposalPin p={{ ...p, outcome: "confirmed" }} onConfirm={async () => null} />);
-    expect(html).toContain("confirmed");
+  it("says done once it is, with no PIN button", () => {
+    const html = renderToString(<ProposalView p={{ ...p, outcome: "confirmed" }} onConfirm={async () => null} />);
+    expect(html).toContain('<span class="v-badge v-accent">done</span>');
+    expect(html).not.toContain(">proposed<");
     expect(html).not.toContain("Confirm with the PIN");
+  });
+  it("says it didn't work, and why, in the provider's words", () => {
+    const failed = { ...p, outcome: "failed" as const, reason: reasonText("Home Assistant has no todo list \u201cErrands\u201d") };
+    const html = renderToString(<ProposalView p={failed} onConfirm={async () => null} />);
+    expect(html.replace(/&#39;/g, "'")).toContain('<span class="v-badge v-warning">didn\'t work</span>');
+    expect(html).toContain("Home Assistant has no todo list \u201cErrands\u201d");
+    expect(html).not.toContain("Confirm with the PIN");
+  });
+  it("keeps a waiting one as it was: proposed, with the PIN", () => {
+    const html = renderToString(<ProposalView p={p} onConfirm={async () => null} />);
+    expect(html).toContain('<span class="v-badge v-warning">proposed</span>');
+    expect(html).toContain("Confirm with the PIN");
+  });
+  it("shows a provider's reason on one line, short, and something when it gave none", () => {
+    expect(reasonText("  entity\n  not found  ")).toBe("entity not found");
+    expect(reasonText("x".repeat(500)).length).toBe(300);
+    expect(reasonText(undefined)).toBe("the provider gave no reason");
+    expect(proposalBadge({})).toEqual({ text: "proposed", tone: "warning" });
+  });
+});
+
+describe("a proposal under the turn that made it", () => {
+  it("stays under its turn while later turns come after it", () => {
+    const s = chatSession("order-helper");
+    s.set({
+      busy: false,
+      turns: [
+        { role: "user", text: "remove the oats" },
+        { role: "assistant", text: "I've asked to remove them." },
+        { role: "user", text: "and what's for dinner?" },
+        { role: "assistant", text: "Lasagne." },
+      ],
+      proposed: [
+        { id: "p9", intent: "tasks.remove_item", message: "waiting", words: "Remove item (tasks): oats", digest: "d", pin: false, expiresAt: 0, turn: 1 },
+      ],
+    });
+    const out = renderToString(<Chat name="Helper" binding="order-helper" />).replace(/&#39;/g, "'");
+    const reply = out.indexOf("I've asked to remove them.");
+    const proposal = out.indexOf("Remove item (tasks): oats");
+    const next = out.indexOf("and what's for dinner?");
+    expect(reply).toBeGreaterThan(-1);
+    expect(proposal).toBeGreaterThan(reply);
+    expect(next).toBeGreaterThan(proposal);
+  });
+  it("goes with the conversation after five quiet minutes, confirmed or not", () => {
+    vi.useFakeTimers();
+    try {
+      const s = new ChatSession();
+      s.set({ turns: [{ role: "assistant", text: "ok" }], proposed: [{ id: "p", intent: "i", message: "", words: "w", digest: "", pin: false, expiresAt: 0, turn: 0, outcome: "confirmed" }] });
+      s.quiet();
+      vi.advanceTimersByTime(FORGET_MS);
+      expect(s.state.proposed).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

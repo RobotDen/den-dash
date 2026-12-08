@@ -72,3 +72,10 @@ if [ -z "$up" ]; then
 fi
 # shellcheck disable=SC2086 # the scenes are words
 SHOT_COOKIE=$AS node .github/scripts/display-shots.mjs http://127.0.0.1:$PORT "$AS_VALUE" "$DISPLAY_ID" "$OUT" $SCENES
+# SHOT_CHAT_STATES=1: a chat card's proposal states (under its turn, confirmed, failed with its reason),
+# drawn by the real components with this server's style sheets (ui/ needs its packages: npm ci).
+if [ -n "$SHOT_CHAT_STATES" ]; then
+  mkdir -p "$D/states"
+  (cd ui && SHOT_HTML="$D/states" SHOT_BASE="http://127.0.0.1:$PORT" npx vitest run src/chat-states.test.tsx)
+  node .github/scripts/chat-states.mjs "$D/states" "$OUT"
+fi
