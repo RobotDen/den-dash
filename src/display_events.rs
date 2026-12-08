@@ -37,14 +37,13 @@ impl DisplayEvents {
     /// Tell `display`'s screens: `event` with `data` (JSON). Nobody listening: nothing happens.
     pub fn publish(&self, display: &str, event: &str, data: &Value) {
         let mut buses = self.lock();
-        if let Some(tx) = buses.get(display) {
-            if tx
+        if let Some(tx) = buses.get(display)
+            && tx
                 .send(Bytes::from(format!("event: {event}\ndata: {data}\n\n")))
                 .is_err()
-            {
-                // Every screen has gone: drop the bus.
-                buses.remove(display);
-            }
+        {
+            // Every screen has gone: drop the bus.
+            buses.remove(display);
         }
     }
 

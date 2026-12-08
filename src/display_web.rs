@@ -237,6 +237,11 @@ pub fn routes() -> Router<Arc<AppState>> {
             post(scene_dim_submit),
         )
         .route("/settings/displays/{id}/assistant", post(assistant_submit))
+        .route("/settings/displays/{id}/voice-keys", post(voice_key_make))
+        .route(
+            "/settings/displays/{id}/voice-keys/{key}/revoke",
+            post(voice_key_revoke),
+        )
         .route("/api/v0/displays/{id}/unlock", post(unlock))
         .route(
             "/api/v0/displays/{id}/proposals/{proposal}/confirm",
@@ -714,6 +719,71 @@ fn screens_html(display: &str, screens: &[crate::store::Screen]) -> String {
 }
 
 fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, StoreError> {
+    displays_html_with(st, notice, None)
+}
+
+/// A display's voice keys (D46): each listed by its id, never the key, with a Revoke button while
+/// it works; `shown` is a key just made, shown this once.
+fn voice_keys_html(display: &str, keys: &[crate::store::VoiceKey], shown: Option<&str>) -> String {
+    let now = crate::store::now_unix();
+    let d = esc(display);
+    let mut out = String::from(
+        "<h3>Voice</h3><p class=\"muted\">A voice key lets a voice satellite's conversation agent \
+         ask this display's assistant (<code>POST /v1/chat/completions</code>). A proposal it \
+         makes waits on this display.</p>",
+    );
+    if let Some(k) = shown {
+        let _ = write!(
+            out,
+            "<p class=\"voice-key-new\">New voice key, shown only this once: <code>{}</code></p>",
+            esc(k)
+        );
+    }
+    if !keys.is_empty() {
+        out.push_str("<ul class=\"voice-keys\">");
+        for k in keys {
+            let used = match k.last_used {
+                Some(t) => format!("last used {}", ago(now - t)),
+                None => "never used".into(),
+            };
+            match k.revoked_at {
+                Some(t) => {
+                    let _ = write!(
+                        out,
+                        "<li class=\"muted\">Key <code>{id}</code> · made {made} · {used} · revoked {rev}</li>",
+                        id = esc(&k.id),
+                        made = ago(now - k.created_at),
+                        rev = ago(now - t),
+                    );
+                }
+                None => {
+                    let _ = write!(
+                        out,
+                        "<li>Key <code>{id}</code> · made {made} · {used} \
+                         <form class=\"inline\" method=\"post\" action=\"/settings/displays/{d}/voice-keys/{id}/revoke\">\
+                         <button type=\"submit\">Revoke</button></form></li>",
+                        id = esc(&k.id),
+                        made = ago(now - k.created_at),
+                    );
+                }
+            }
+        }
+        out.push_str("</ul>");
+    }
+    let _ = write!(
+        out,
+        "<form method=\"post\" action=\"/settings/displays/{d}/voice-keys\">\
+         <button type=\"submit\">Make a voice key</button></form>"
+    );
+    out
+}
+
+/// The Displays page; `shown` is (display, key) right after a voice key was made.
+fn displays_html_with(
+    st: &AppState,
+    notice: Option<(&str, &str)>,
+    shown: Option<(&str, &str)>,
+) -> Result<String, StoreError> {
     let reg = st.registry()?;
     // While a code is accepted but its screen hasn't picked it up, the page checks again every
     // few seconds (and stops once it has).
@@ -837,6 +907,11 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
                 ""
             },
         );
+        body.push_str(&voice_keys_html(
+            &d.id,
+            &st.store.voice_keys(&d.id)?,
+            shown.filter(|(sd, _)| *sd == d.id).map(|(_, k)| k),
+        ));
         // Its assistant: a chat card to place, change or drop, where the display has one or a
         // template keeps a place for one (the day board's photo), when there's an assistant.
         let chats: Vec<&crate::fixture::Card> = d
@@ -1732,6 +1807,50 @@ async fn pin_submit(
         .map_err(|e| AppError(StoreError::Invalid(e)))?;
     st.store.set_display_pin(&id, Some(&phc), "admin")?;
     Ok(Html(displays_html(&st, Some(("muted", "PIN set.")))?).into_response())
+}
+
+/// Make a voice key for a display (D46). The page that shows it once may not be cached.
+async fn voice_key_make(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    if st.store.display(&id)?.is_none() {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    let key_id = crate::settings::new_token()[..12].to_string();
+    let key = crate::assistant::new_voice_key();
+    st.store.add_voice_key(&key_id, &id, &key, "admin")?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(displays_html_with(
+            &st,
+            Some((
+                "muted",
+                "Voice key made: copy it into the voice satellite's settings now.",
+            )),
+            Some((&id, &key)),
+        )?),
+    )
+        .into_response())
+}
+
+/// Revoke a display's voice key: it stops working at once.
+async fn voice_key_revoke(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, key)): Path<(String, String)>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    if !st.store.revoke_voice_key(&id, &key, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such working voice key\n").into_response());
+    }
+    Ok(Html(displays_html(&st, Some(("muted", "Voice key revoked.")))?).into_response())
 }
 
 // --- on the screen: unlock, lock, act ---------------------------------------------------------------

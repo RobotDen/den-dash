@@ -1437,7 +1437,7 @@ impl Store {
         Ok(())
     }
 
-    // --- service-actor tokens (D17, D18) ----------------------------------------------------------
+    // --- voice keys (D46) -----------------------------------------------------------------------------
 
     /// Make a voice key for `display` (D46): `key` is shown once and only its hash is kept.
     pub fn add_voice_key(&self, id: &str, display: &str, key: &str, actor: &str) -> Result<()> {
@@ -1519,6 +1519,8 @@ impl Store {
         tx.commit()?;
         Ok(n == 1)
     }
+
+    // --- service-actor tokens (D17, D18) ----------------------------------------------------------
 
     /// Issue a token for service actor `person`, acting for `for_person` when given. Only the hash
     /// of `token` is kept. Both must be people on this install, `person` a service actor.
@@ -2252,7 +2254,6 @@ fn binding_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Binding>> {
     })())
 }
 
-/// A token a service actor presents (the token itself is never stored).
 /// A display's voice key (D46), as Settings lists it: never the key itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceKey {
@@ -2273,6 +2274,7 @@ fn voice_key_row(r: &rusqlite::Row) -> rusqlite::Result<VoiceKey> {
     })
 }
 
+/// A token a service actor presents (the token itself is never stored).
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentToken {
     pub id: String,

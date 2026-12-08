@@ -1229,6 +1229,7 @@ mod tests {
             place: "Kitchen".into(),
             audience: vec!["adult".into(), "child".into()],
             time: "It is now Saturday 5 December 2026, 19:30.".into(),
+            spoken: false,
         };
         let h = [Turn {
             role: "user".into(),
@@ -1237,6 +1238,21 @@ mod tests {
         let v = request_body(&b, &c, &h, "add milk", "kitchen-panel");
         assert_eq!(v["stream"], true);
         let sys = v["messages"][0]["content"].as_str().unwrap();
+        assert!(!sys.contains("spoken turn"), "{sys}");
+        // A spoken turn (D46) asks for a short answer that reads well aloud.
+        let spoken = Context {
+            display: c.display.clone(),
+            place: c.place.clone(),
+            audience: c.audience.clone(),
+            time: c.time.clone(),
+            spoken: true,
+        };
+        let v2 = request_body(&b, &spoken, &h, "add milk", "kitchen-panel");
+        let said = v2["messages"][0]["content"].as_str().unwrap();
+        assert!(
+            said.contains("spoken turn") && said.contains("no lists, no markdown"),
+            "{said}"
+        );
         assert!(
             sys.contains("You are Pat")
                 && sys.contains("Kitchen panel")
