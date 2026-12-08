@@ -1394,14 +1394,9 @@ async fn an_unbound_board_shows_one_set_up_card_and_the_admin_sees_what_is_missi
         1,
         "{on_screen:?}"
     );
-    for gone in [
-        "weather",
-        "agenda",
-        "dinner",
-        "groceries",
-        "timers",
-        "now-playing",
-    ] {
+    // The timers stay: Den Dash keeps timers itself, so they work with nothing bound.
+    assert!(on_screen.contains(&"timers".to_string()), "{on_screen:?}");
+    for gone in ["weather", "agenda", "dinner", "groceries", "now-playing"] {
         assert!(
             !on_screen.contains(&gone.to_string()),
             "{gone} on {on_screen:?}"
@@ -2151,6 +2146,113 @@ async fn a_locked_day_board_may_ask_the_assistant() {
             .iter()
             .any(|g| *g == "assistant.ask" || *g == "assistant.*" || *g == "*")
     );
+}
+
+/// "Set a timer for ten minutes": `timers.start` with a name and seconds starts a timer Den Dash
+/// keeps itself, beside the bound provider's (the sample's here). The Timers card shows it with
+/// when it ends; once its time has passed it is done and carries the chime's key, so a screen with
+/// sound chimes. Paused, it keeps what it had left; cancelled, it's gone.
+#[tokio::test]
+async fn a_timer_by_duration_runs_on_den_dash_shows_and_chimes_when_done() {
+    let (st, app) = household();
+    let start = jiff::Timestamp::now();
+    st.fix_clock(start);
+    let device = pair(&app, "kitchen-panel").await;
+    admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    let act = |intent: &'static str, params: serde_json::Value| {
+        let (app, device) = (app.clone(), device.clone());
+        async move {
+            let r = screen_json(
+                &app,
+                "/api/v0/displays/kitchen-panel/intents",
+                &device,
+                serde_json::json!({ "intent": intent, "params": params }),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{intent}: {}", r.body);
+            let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+            assert_eq!(v["status"], "executed", "{intent}: {}", r.body);
+            v["result"].clone()
+        }
+    };
+    let board = || {
+        let (app, device) = (app.clone(), device.clone());
+        async move {
+            let r = get(
+                &app,
+                "/api/v0/displays/kitchen-panel/scenes/day-board",
+                Some(&format!("dd_display={device}")),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+            serde_json::from_str::<serde_json::Value>(&r.body).unwrap()
+        }
+    };
+
+    let started = act(
+        "timers.start",
+        serde_json::json!({ "name": "Pasta water", "seconds": 600 }),
+    )
+    .await;
+    let id = started["timer"]["id"].as_str().unwrap().to_string();
+    assert!(id.starts_with("den-dash-timer-"), "{started}");
+    assert_eq!(started["timer"]["state"], "running", "{started}");
+    assert_eq!(started["timer"]["duration_seconds"], 600, "{started}");
+
+    // On the card, beside the bound provider's timers, running, with no chime yet.
+    let chime = format!("\"key\":\"timer:{id}\"");
+    let scene = board().await;
+    let t = texts_of(&scene, "timers");
+    assert!(t.contains("Pasta water") && t.contains("ends "), "{t}");
+    assert!(
+        t.contains("Bread proving"),
+        "the provider's timers stay: {t}"
+    );
+    assert!(!scene.to_string().contains(&chime), "{scene}");
+
+    // Its time passes (the card is drawn just after it ends): done, with the chime's key.
+    let ends: jiff::Timestamp = started["timer"]["ends_at"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    st.fix_clock(ends + jiff::SignedDuration::from_secs(1));
+    let scene = board().await;
+    let card = scene["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "timers")
+        .unwrap()
+        .to_string();
+    assert!(card.contains(&chime), "{card}");
+    assert!(
+        texts_of(&scene, "timers").contains("Pasta water | done"),
+        "{scene}"
+    );
+
+    // Another, paused: it keeps what it had left; then cancelled, it's gone.
+    st.fix_clock(start);
+    let tea = act(
+        "timers.start",
+        serde_json::json!({ "name": "Tea", "seconds": 240 }),
+    )
+    .await;
+    let tea_id = tea["timer"]["id"].as_str().unwrap().to_string();
+    let paused = act("timers.pause", serde_json::json!({ "timer": tea_id })).await;
+    assert_eq!(paused["timer"]["state"], "paused", "{paused}");
+    let left = paused["timer"]["remaining_seconds"].as_i64().unwrap();
+    assert!((230..=240).contains(&left), "{paused}");
+    assert!(texts_of(&board().await, "timers").contains("Tea | paused"));
+    act("timers.cancel", serde_json::json!({ "timer": tea_id })).await;
+    assert!(!texts_of(&board().await, "timers").contains("Tea"));
 }
 
 /// Pair a screen as `pair` does, from a browser that says it is `ua`.

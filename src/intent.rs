@@ -352,6 +352,13 @@ pub trait Executor: Send + Sync {
         intent: &Intent,
         params: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<serde_json::Value, String>;
+
+    /// Whether the bound provider has a timer called `name` (or with that id), in any case:
+    /// `timers.start` then starts it there, as it did before Den Dash kept timers itself
+    /// (crate::timers). None by default.
+    fn has_timer(&self, _reg: &Registry, _binding: &Binding, _name: &str) -> bool {
+        false
+    }
 }
 
 /// The executor the server uses: capability intents go to the binding's provider. Component
@@ -412,6 +419,23 @@ impl Executor for Providers {
             }
             Some(_) => Err(format!("{} takes no actions", b.provider)),
         }
+    }
+
+    /// Only a provider that acts (a component's) can start its own timer, so only its timers
+    /// count; a static sample's never do.
+    fn has_timer(&self, reg: &Registry, b: &Binding, name: &str) -> bool {
+        let acts = reg
+            .integration(&b.provider)
+            .is_some_and(|i| i.entry.source == crate::pack::IntegrationSource::Component);
+        if !acts {
+            return false;
+        }
+        let name = name.trim();
+        matches!(
+            self.integrations.read(b).and_then(|r| r.data),
+            Some(crate::capability::Data::Timers(t))
+                if t.timers.iter().any(|x| x.id == name || x.name.trim().eq_ignore_ascii_case(name))
+        )
     }
 }
 
@@ -596,7 +620,7 @@ pub fn request_on(
     if let Err(e) = normalize_params(store, &i, &mut params)? {
         return deny(e);
     }
-    let binding = match binding_for(store, &i, r.binding)? {
+    let binding = match binding_for(store, &i, r.binding, &params)? {
         Ok(b) => b,
         Err(e) => return deny(e),
     };
@@ -624,6 +648,7 @@ fn binding_for(
     store: &Store,
     i: &Intent,
     named: Option<&str>,
+    params: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Result<Option<Binding>, String>, StoreError> {
     let Some(cap) = i.capability else {
         return Ok(Ok(None));
@@ -634,6 +659,9 @@ fn binding_for(
     };
     Ok(match b {
         Some(b) => Ok(Some(b)),
+        // Den Dash keeps timers itself (crate::timers): one starts, pauses and cancels with no
+        // provider bound. A provider's timer still needs its binding.
+        None if named.is_none() && crate::timers::runs_here(&i.name, params) => Ok(None),
         None => Err(format!("no {cap} binding to carry out {}", i.name)),
     })
 }
@@ -649,8 +677,19 @@ fn run(
     params: &serde_json::Map<String, serde_json::Value>,
     proposal: Option<&str>,
 ) -> Result<Outcome, StoreError> {
+    // A Den Dash timer is started, paused and cancelled here, not by the bound provider; but a
+    // start naming a timer the provider already has goes there, as before.
+    let provider_has = |b: &Binding| {
+        let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        exec.has_timer(reg, b, name)
+    };
+    let timer_here = crate::timers::runs_here(&i.name, params)
+        && !(i.name == crate::timers::START && binding.is_some_and(provider_has));
+    let binding = if timer_here { None } else { binding };
     let result = if core_runs(&i.name) {
         crate::ledger::execute(store, reg, &i.name, params, proposal, who)
+    } else if timer_here {
+        crate::timers::execute(store, &i.name, params, who)
     } else {
         exec.execute(reg, binding, i, params)
     };
@@ -832,7 +871,9 @@ pub fn confirm_on_display(
         Some(id) => store.binding(id)?,
         None => None,
     };
-    if i.capability.is_some() && binding.is_none() {
+    // A Den Dash timer needs no binding (crate::timers).
+    if i.capability.is_some() && binding.is_none() && !crate::timers::runs_here(&i.name, &p.params)
+    {
         return refuse("the proposal's binding is gone");
     }
     let Some(p) = store.claim_proposal(proposal, true, &who)? else {
@@ -892,7 +933,11 @@ pub fn decide(
         Some(id) => store.binding(id)?,
         None => None,
     };
-    if confirm && i.capability.is_some() && binding.is_none() {
+    // A Den Dash timer needs no binding (crate::timers).
+    let core_timer = waiting
+        .as_ref()
+        .is_some_and(|p| crate::timers::runs_here(&i.name, &p.params));
+    if confirm && i.capability.is_some() && binding.is_none() && !core_timer {
         return refuse("the proposal's binding is gone");
     }
     // Claimed atomically: a proposal is decided once, and only while it is waiting.
