@@ -217,14 +217,17 @@ trap - EXIT
 # password?" bubble covered the board. Den Dash's pages have no password field any more, and a managed
 # policy turns the password manager off as well. It applies to Chromium on this machine, from its next
 # start; the file needs root, so it is written with sudo (asked for once).
+# Chromium reads /etc/chromium/policies/managed; a "chromium-browser" build may read
+# /etc/chromium-browser/policies/managed instead, so for that one both get the file.
 case "$BROWSER" in
-  *chromium-browser) POLICY_DEFAULT=/etc/chromium-browser/policies/managed ;;
-  *) POLICY_DEFAULT=/etc/chromium/policies/managed ;;
+  *chromium-browser) POLICY_DIRS="/etc/chromium/policies/managed /etc/chromium-browser/policies/managed" ;;
+  *) POLICY_DIRS=/etc/chromium/policies/managed ;;
 esac
 # CI points this at a test directory.
-POLICY_DIR=${DEN_DASH_KIOSK_POLICY_DIR:-$POLICY_DEFAULT}
-POLICY="$POLICY_DIR/den-dash-kiosk.json"
+if [ -n "${DEN_DASH_KIOSK_POLICY_DIR:-}" ]; then POLICY_DIRS=$DEN_DASH_KIOSK_POLICY_DIR; fi
 POLICY_WANT='{ "PasswordManagerEnabled": false }'
+for POLICY_DIR in $POLICY_DIRS; do
+POLICY="$POLICY_DIR/den-dash-kiosk.json"
 if [ -f "$POLICY" ] && [ "$(cat "$POLICY")" = "$POLICY_WANT" ]; then
   say "Chromium's password manager is already off: $POLICY"
 else
@@ -243,6 +246,7 @@ else
     say "  sudo mkdir -p $POLICY_DIR && echo '$POLICY_WANT' | sudo tee $POLICY"
   fi
 fi
+done
 
 # --- Wi-Fi power save ---------------------------------------------------------------------------------
 if [ -n "$SSID" ]; then

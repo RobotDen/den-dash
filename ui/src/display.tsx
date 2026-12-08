@@ -181,12 +181,20 @@ export function SafeMode({
     setOpen(false);
     setPin("");
     setError(null);
+    setBusy(false);
   };
   const submit = async () => {
     if (busy || !onUnlock || pin.length < 4) return;
     setBusy(true);
-    const err = await onUnlock(pin);
-    setBusy(false);
+    let err: string | null;
+    try {
+      err = await onUnlock(pin);
+    } catch {
+      // The request never got an answer (the network dropped): say so, and keep the pad usable.
+      err = "couldn't reach Den Dash: try again";
+    } finally {
+      setBusy(false);
+    }
     setPin("");
     setError(err);
     if (!err) setOpen(false);

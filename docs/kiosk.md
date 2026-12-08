@@ -76,7 +76,7 @@ plugged in, types as usual.
 
 **No "Save password?".** A household screen never offers to save a PIN. The unlock pad has no password field, so the
 browser has nothing to save, and `kiosk-setup.sh` also turns Chromium's password manager off with a managed policy:
-`/etc/chromium/policies/managed/den-dash-kiosk.json` (`/etc/chromium-browser/...` for `chromium-browser`) holding
+`/etc/chromium/policies/managed/den-dash-kiosk.json` (and the same under `/etc/chromium-browser/policies/managed` for a `chromium-browser` build, which may read either) holding
 `{ "PasswordManagerEnabled": false }`. The file needs root, so the script writes it with `sudo`, which may ask for your
 password once, and says what to run if it can't. It applies to Chromium on that machine from its next start.
 
