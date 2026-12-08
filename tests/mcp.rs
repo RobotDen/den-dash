@@ -892,6 +892,38 @@ async fn a_sensitive_tool_says_the_asking_display_may_confirm_it_too() {
     );
 }
 
+#[tokio::test]
+async fn an_agent_that_proposes_the_same_thing_twice_gets_the_first_one_back() {
+    let (app, st, _) = app();
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["tasks.*".to_string()], "test")
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+    let remove = json!({ "list": "groceries", "item": "g1" });
+    let first = call(&app, &token, "tasks_remove_item", remove.clone()).await;
+    let first = &first["structuredContent"];
+    assert_eq!(first["status"], "proposed", "{first}");
+    assert_eq!(first["already_waiting"], false);
+    let again = call(&app, &token, "tasks_remove_item", remove).await;
+    let again = &again["structuredContent"];
+    assert_eq!(again["status"], "proposed", "{again}");
+    assert_eq!(again["already_waiting"], true);
+    assert_eq!(again["proposal"], first["proposal"]);
+    assert!(
+        again["message"]
+            .as_str()
+            .unwrap()
+            .contains("Don't propose it again")
+    );
+    assert_eq!(st.store.waiting_proposals().unwrap().len(), 1);
+    assert!(
+        events(&st)
+            .iter()
+            .any(|(_, act, _)| act == "intent.already_proposed")
+    );
+}
+
 /// An executor that keeps each intent's due, as the provider would get it.
 #[derive(Default, Clone)]
 struct Dues(Arc<Mutex<Vec<Value>>>);

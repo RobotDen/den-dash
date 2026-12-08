@@ -64,6 +64,9 @@ struct OpenEntry {
     /// The display's question is still being answered: no other from it until then. Once the
     /// answer has ended, the hold on the agent may linger (see `OpenAsk`) with the display free.
     answering: bool,
+    /// Proposals made before this ask that the agent asked for again while answering it (the
+    /// same one still waiting): the turn shows them as its own.
+    again: Vec<String>,
 }
 
 impl Asks {
@@ -85,8 +88,31 @@ impl Asks {
             agent: agent.map(str::to_string),
             display: display.to_string(),
             answering: true,
+            again: Vec::new(),
         });
         Some(id)
+    }
+
+    /// `agent`, answering `display`, asked again for proposal `proposal`, already waiting.
+    pub fn asked_again(&self, agent: &str, display: &str, proposal: &str) {
+        for e in self
+            .lock()
+            .iter_mut()
+            .filter(|e| e.answering && e.display == display && e.agent.as_deref() == Some(agent))
+        {
+            if !e.again.iter().any(|p| p == proposal) {
+                e.again.push(proposal.to_string());
+            }
+        }
+    }
+
+    /// The proposals asked for again during ask `id`.
+    fn again(&self, id: u64) -> Vec<String> {
+        self.lock()
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.again.clone())
+            .unwrap_or_default()
     }
 
     /// The answer has ended: the display may ask again; the hold on the agent stays until `close`.
@@ -480,10 +506,14 @@ impl Turning {
                                 "words": words,
                                 "digest": intent::proposal_digest(p),
                                 "pin": here && has_pin,
-                                "message": if here && has_pin {
-                                    "waiting: enter this display's PIN to confirm it here, or an adult confirms or declines it in Settings"
-                                } else {
-                                    "waiting for an adult to confirm or decline in Settings"
+                                "message": match (here, has_pin) {
+                                    (true, true) => "waiting: enter this display's PIN to confirm it here, or an adult confirms or declines it in Settings".to_string(),
+                                    // Asked here, but nothing to confirm it with here: say how to fix that.
+                                    (true, false) => format!(
+                                        "This screen has no PIN, so confirm it in Settings, or set a PIN for {} on Settings → Displays",
+                                        self.context.display
+                                    ),
+                                    _ => "waiting for an adult to confirm or decline in Settings".to_string(),
                                 },
                             }),
                         ))
@@ -528,9 +558,16 @@ impl Turning {
                 .see
                 .iter()
                 .all(|r| *r == crate::fixture::Role::Adult);
+        let again = self
+            .open
+            .as_ref()
+            .map(|o| self.st.asks.again(o.id))
+            .unwrap_or_default();
         let mut out = Vec::new();
         for p in store.waiting_proposals()? {
-            if self.before.contains(&p.id) || !p.proposed_by.starts_with(&prefix) {
+            if (self.before.contains(&p.id) && !again.contains(&p.id))
+                || !p.proposed_by.starts_with(&prefix)
+            {
                 continue;
             }
             let shown = match &p.binding {

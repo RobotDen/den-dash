@@ -1,6 +1,6 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Keys } from "./keyboard";
-import { noteUse } from "./rules";
+import { IN_USE_MS, noteUse } from "./rules";
 
 // The chat card's conversation (D18): a box to type in, the reply as it streams, and any action the
 // assistant proposed, waiting for an adult. The screen keeps the conversation (the portal keeps
@@ -49,6 +49,11 @@ export function ProposalPin({
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The pad never hides below the card's edge: opened, it scrolls itself into the conversation's view.
+  const pad = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (open) pad.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open]);
   if (p.outcome === "confirmed") return <span class="v-chat-done">confirmed</span>;
   if (!open)
     return (
@@ -66,7 +71,7 @@ export function ProposalPin({
     if (!err) setOpen(false);
   };
   return (
-    <div class="v-chat-pin" data-dd-keys="off">
+    <div class="v-chat-pin" data-dd-keys="off" ref={pad}>
       <p class="v-chat-pin-dots" aria-label="PIN entered">
         {pin.length ? "\u2022".repeat(pin.length) : "PIN"}
       </p>
@@ -149,11 +154,14 @@ export interface ChatState {
   draft: string;
   busy: boolean;
   error: string | null;
+  /** When the card was last used (a tap on it, typing, a reply arriving): it stays open until
+   * IN_USE_MS after. 0 when it was closed. */
+  used: number;
 }
 
 /** One assistant's conversation on this page, whichever card shows it. */
 export class ChatSession {
-  state: ChatState = { turns: [], proposed: [], draft: "", busy: false, error: null };
+  state: ChatState = { turns: [], proposed: [], draft: "", busy: false, error: null, used: 0 };
   private listeners = new Set<() => void>();
   private forget: ReturnType<typeof setTimeout> | null = null;
 
@@ -188,12 +196,32 @@ export class ChatSession {
 
   /** The text typed so far; typing counts as a quiet conversation's activity. */
   type(draft: string): void {
-    this.set({ draft });
+    this.set({ draft, used: Date.now() });
     if (!this.state.busy) this.quiet();
   }
 }
 
 const sessions = new Map<string, ChatSession>();
+
+/** A reply as shown and kept: without the blank lines and spaces some assistants start or end with. */
+export function tidy(text: string): string {
+  return text.trim();
+}
+
+/** Whether the card is open (drawn larger, over the board): while a reply arrives, and until
+ * IN_USE_MS after it was last used. */
+export function chatOpen(used: number, now: number, busy: boolean): boolean {
+  return busy || (used > 0 && now - used < IN_USE_MS);
+}
+
+/** Whether a card this size needs the room an open card takes: less than half the screen's height
+ * or 40% of its width (a day board's cell, not the workshop's whole board). */
+export function wantsRoom(
+  card: { width: number; height: number },
+  view: { width: number; height: number },
+): boolean {
+  return card.height < view.height * 0.5 || card.width < view.width * 0.4;
+}
 
 /** The conversation with one assistant (by binding; "" is the default one) on this page. */
 export function chatSession(binding: string): ChatSession {
@@ -209,21 +237,75 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
   const session = chatSession(binding);
   const [, redraw] = useState(0);
   useEffect(() => session.subscribe(() => redraw((n) => n + 1)), [session]);
-  const { turns, proposed, draft, busy, error } = session.state;
+  const { turns, proposed, draft, busy, error, used } = session.state;
+
+  // Open while in use: on a small card (a day board's cell) the card is drawn larger, over the
+  // board, and goes back to its cell a minute after its last use (IN_USE_MS, as the scene rules).
+  const root = useRef<HTMLDivElement>(null);
+  const small = useRef<boolean | null>(null);
+  const open = chatOpen(used, Date.now(), busy);
+  useEffect(() => {
+    if (!open || busy) return;
+    const t = setTimeout(() => redraw((n) => n + 1), Math.max(0, used + IN_USE_MS - Date.now()) + 50);
+    return () => clearTimeout(t);
+  }, [open, busy, used]);
+  useLayoutEffect(() => {
+    const card = root.current?.closest(".card");
+    if (!card) return;
+    if (!card.classList.contains("card-open")) {
+      // Measured in its cell: an open card's box is the open size.
+      const r = card.getBoundingClientRect();
+      small.current = wantsRoom(r, { width: innerWidth, height: innerHeight });
+    }
+    const opened = open && small.current === true;
+    card.classList.toggle("card-open", opened);
+    // Open, it starts where the board does, so the bar above it (its scenes, safe mode) stays in view.
+    const grid = card.closest(".grid");
+    (card as HTMLElement).style.top = opened && grid ? `${Math.round(grid.getBoundingClientRect().top)}px` : "";
+  });
+  useEffect(
+    () => () => {
+      const card = root.current?.closest(".card") as HTMLElement | null | undefined;
+      card?.classList.remove("card-open");
+      if (card) card.style.top = "";
+    },
+    [],
+  );
+  const use = () => session.set({ used: Date.now() });
+  const close = () => {
+    session.set({ used: 0 });
+    const f = document.activeElement;
+    if (f instanceof HTMLElement && root.current?.contains(f)) f.blur();
+  };
+
+  // The newest turn at the bottom, followed as it arrives, unless someone scrolled up to read.
+  const list = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    const l = list.current;
+    if (l && follow.current) l.scrollTop = l.scrollHeight;
+  });
+  const onScroll = () => {
+    const l = list.current;
+    if (l) follow.current = l.scrollTop + l.clientHeight >= l.scrollHeight - 24;
+  };
 
   const send = async (e: Event) => {
     e.preventDefault();
-    const message = draft.trim();
+    // Read now, not from the last drawing: a key and Enter can come before the card is drawn again.
+    const message = session.state.draft.trim();
     const id = displayId();
-    if (!message || busy || id === null) return;
-    const history = historyFor(turns);
+    if (!message || session.state.busy || id === null) return;
+    const history = historyFor(session.state.turns);
     // An earlier turn's quiet timer must not forget this one while its reply arrives.
     session.awake();
+    follow.current = true;
     session.set({
       draft: "",
       error: null,
+      used: Date.now(),
       busy: true,
-      turns: [...turns, { role: "user", text: message }, { role: "assistant", text: "" }],
+      turns: [...session.state.turns, { role: "user", text: message }, { role: "assistant", text: "" }],
     });
     noteUse();
     const add = (text: string) => {
@@ -231,7 +313,10 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
       noteUse();
       session.set((s) => {
         const last = s.turns[s.turns.length - 1];
-        return { turns: [...s.turns.slice(0, -1), { role: "assistant", text: last.text + text }] };
+        return {
+          used: Date.now(),
+          turns: [...s.turns.slice(0, -1), { role: "assistant", text: last.text + text }],
+        };
       });
     };
     try {
@@ -255,8 +340,9 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
           if (ev.event === "delta" && typeof d.text === "string") add(d.text);
           else if (ev.event === "proposed")
             session.set((s) => ({
+              // A proposal asked for again (the same one, still waiting) replaces the one shown.
               proposed: [
-                ...s.proposed,
+                ...s.proposed.filter((q) => q.id !== String(d.id)),
                 {
                   id: String(d.id),
                   intent: String(d.intent),
@@ -274,7 +360,12 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
     } catch (err) {
       session.set({ error: err instanceof Error ? err.message : "the assistant can't be reached" });
     } finally {
-      session.set({ busy: false });
+      // Kept tidy, as shown: the next turn sends it back without the blank lines.
+      session.set((s) => ({
+        busy: false,
+        used: Date.now(),
+        turns: s.turns.map((t) => (t.role === "assistant" ? { ...t, text: tidy(t.text) } : t)),
+      }));
       noteUse();
       session.quiet();
     }
@@ -312,13 +403,25 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
   const shown = proposed.filter((p) => p.outcome || !p.expiresAt || p.expiresAt > now);
 
   return (
-    <div class="v-chat">
-      <div class="v-chat-turns" aria-live="polite">
-        {turns.map((t, i) => (
-          <p key={i} class={`v-chat-turn v-chat-${t.role === "user" ? "user" : "assistant"}`}>
-            {t.text || (busy && i === turns.length - 1 ? "…" : "")}
-          </p>
-        ))}
+    <div class={open ? "v-chat v-chat-open" : "v-chat"} ref={root} onPointerDownCapture={use}>
+      {open && small.current && (
+        <button type="button" class="v-chat-close" onClick={close}>
+          Done
+        </button>
+      )}
+      <div class="v-chat-turns" aria-live="polite" ref={list} onScroll={onScroll}>
+        {turns.map((t, i) => {
+          // A reply is shown without its leading and trailing blank lines; one with nothing to show
+          // yet is "…" while it arrives, and no bubble at all after.
+          const text = t.role === "assistant" ? tidy(t.text) : t.text;
+          const waiting = busy && i === turns.length - 1;
+          if (!text && !waiting) return null;
+          return (
+            <p key={i} class={`v-chat-turn v-chat-${t.role === "user" ? "user" : "assistant"}`}>
+              {text || "…"}
+            </p>
+          );
+        })}
         {shown.map((p) => (
           <div key={p.id} class="v-chat-proposed">
             <p>

@@ -130,7 +130,7 @@ async fn a_paired_screen_with_an_admin_is_set_up_too() {
             .unwrap()
     );
     assert!(
-        s.claim_pairing("kitchen-panel", "request-1", "device-token-1")
+        s.claim_pairing("kitchen-panel", "request-1", "device-token-1", None)
             .unwrap()
     );
     assert!(steps(&landing(&app, None).await).is_empty());

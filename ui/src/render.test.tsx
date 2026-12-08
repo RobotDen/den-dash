@@ -18,6 +18,9 @@ import {
 import {
   Chat,
   ChatSession,
+  chatOpen,
+  tidy,
+  wantsRoom,
   EventSplitter,
   FORGET_MS,
   MAX_HISTORY,
@@ -362,6 +365,71 @@ describe("a quiet chat on a shared screen", () => {
     vi.advanceTimersByTime(FORGET_MS * 2);
     expect(s.state.turns.length).toBe(2);
     expect(s.state.draft).toBe("next");
+  });
+});
+
+describe("a chat card that fits its cell", () => {
+  it("shows a reply without its leading and trailing blank lines", () => {
+    expect(tidy("\n\n  Added oats to the groceries.\n\n")).toBe("Added oats to the groceries.");
+    const s = chatSession("tidy-helper");
+    s.set({
+      busy: false,
+      turns: [
+        { role: "user", text: "add oats" },
+        { role: "assistant", text: "\n\nAdded oats.\n" },
+      ],
+    });
+    const out = renderToString(<Chat name="Helper" binding="tidy-helper" />);
+    expect(out).toContain(">Added oats.</p>");
+  });
+
+  it("shows no bubble of only blank lines: '…' while the reply arrives, nothing after", () => {
+    const s = chatSession("blank-helper");
+    s.set({ busy: true, turns: [{ role: "user", text: "hi" }, { role: "assistant", text: "\n\n" }] });
+    expect(renderToString(<Chat name="Helper" binding="blank-helper" />)).toContain(">…</p>");
+    s.set({ busy: false });
+    const after = renderToString(<Chat name="Helper" binding="blank-helper" />);
+    expect(after).not.toContain("v-chat-assistant");
+  });
+
+  it("keeps the box and Send below a long conversation, outside the part that scrolls", () => {
+    const s = chatSession("long-helper");
+    s.set({
+      busy: false,
+      turns: Array.from({ length: 12 }, (_, i) => ({
+        role: i % 2 ? ("assistant" as const) : ("user" as const),
+        text: "turn " + i,
+      })),
+    });
+    const out = renderToString(<Chat name="Helper" binding="long-helper" />);
+    // The turns are one scrolling list; the form comes after it, never inside it.
+    const list = out.indexOf('class="v-chat-turns"');
+    const form = out.indexOf('class="v-chat-form"');
+    expect(list).toBeGreaterThan(-1);
+    expect(form).toBeGreaterThan(out.lastIndexOf("turn 11"));
+    expect(out.slice(list, form)).not.toContain("v-chat-input");
+  });
+
+  it("opens while in use and goes back a minute after its last use", () => {
+    const t = 10_000_000;
+    expect(chatOpen(0, t, false)).toBe(false);
+    expect(chatOpen(t, t + 1000, false)).toBe(true);
+    expect(chatOpen(t, t + IN_USE_MS - 1, false)).toBe(true);
+    expect(chatOpen(t, t + IN_USE_MS, false)).toBe(false);
+    // A reply still arriving keeps it open, however long ago the question was.
+    expect(chatOpen(t, t + 10 * IN_USE_MS, true)).toBe(true);
+    const s = chatSession("open-helper");
+    s.set({ used: Date.now() });
+    expect(renderToString(<Chat name="Helper" binding="open-helper" />)).toContain('class="v-chat v-chat-open"');
+    s.set({ used: 0 });
+    expect(renderToString(<Chat name="Helper" binding="open-helper" />)).toContain('class="v-chat"');
+  });
+
+  it("opens larger only from a small card: a day board's cell, not the workshop's board", () => {
+    const view = { width: 1920, height: 860 };
+    expect(wantsRoom({ width: 470, height: 255 }, view)).toBe(true);
+    expect(wantsRoom({ width: 470, height: 520 }, view)).toBe(true);
+    expect(wantsRoom({ width: 1420, height: 780 }, view)).toBe(false);
   });
 });
 

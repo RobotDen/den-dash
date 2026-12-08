@@ -519,3 +519,86 @@ fn a_proposal_whose_binding_is_gone_keeps_waiting() {
     let o = intent::decide(&s, &reg, &exec, &person("rowan"), &id, true).unwrap();
     assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
 }
+
+#[test]
+fn the_same_proposal_waits_once_and_a_retry_gets_its_id() {
+    let s = household();
+    let exec = Recorder::default();
+    s.set_grants("role:child", &["tasks.*".into()], "admin")
+        .unwrap();
+    let remove = || json!({ "list": "groceries", "item": "g1" });
+    let Outcome::Proposed {
+        id: first,
+        already: false,
+        ..
+    } = ask(&s, &exec, &person("juniper"), "tasks.remove_item", remove())
+    else {
+        panic!("a deletion must be proposed");
+    };
+    // The same request again (an assistant retrying): that same proposal, said to be waiting.
+    let Outcome::Proposed { id, already, .. } =
+        ask(&s, &exec, &person("juniper"), "tasks.remove_item", remove())
+    else {
+        panic!("still a proposal");
+    };
+    assert_eq!((id.as_str(), already), (first.as_str(), true));
+    assert_eq!(s.waiting_proposals().unwrap().len(), 1);
+    // Other arguments, or another proposer, are other proposals.
+    let other = ask(
+        &s,
+        &exec,
+        &person("juniper"),
+        "tasks.remove_item",
+        json!({ "list": "groceries", "item": "g2" }),
+    );
+    assert!(
+        matches!(other, Outcome::Proposed { already: false, .. }),
+        "{other:?}"
+    );
+    let pip = ask(&s, &exec, &person("pip"), "tasks.remove_item", remove());
+    assert!(
+        matches!(pip, Outcome::Proposed { already: false, .. }),
+        "{pip:?}"
+    );
+    assert_eq!(s.waiting_proposals().unwrap().len(), 3);
+    // Asked for on a display, it is that display's, and not the same as one asked for elsewhere.
+    let reg = Registry::builtin_only();
+    let on = |display: Option<&str>| {
+        intent::request_on(
+            &s,
+            &reg,
+            &exec,
+            Request {
+                actor: &person("juniper"),
+                intent: "tasks.remove_item",
+                binding: None,
+                params: params(remove()),
+            },
+            display,
+        )
+        .unwrap()
+    };
+    let Outcome::Proposed {
+        id: kitchen,
+        already: false,
+        ..
+    } = on(Some("kitchen-panel"))
+    else {
+        panic!("another display's is another proposal");
+    };
+    assert_eq!(
+        s.proposal_display(&kitchen).unwrap().as_deref(),
+        Some("kitchen-panel")
+    );
+    assert!(
+        matches!(on(Some("kitchen-panel")), Outcome::Proposed { ref id, already: true, .. } if *id == kitchen)
+    );
+    // Once decided, it no longer counts: the same request is a new proposal.
+    let o = intent::decide(&s, &reg, &exec, &Actor::Admin, &first, false).unwrap();
+    assert!(matches!(o, Outcome::Denied { .. }), "{o:?}");
+    let again = ask(&s, &exec, &person("juniper"), "tasks.remove_item", remove());
+    assert!(
+        matches!(&again, Outcome::Proposed { id, already: false, .. } if *id != first),
+        "{again:?}"
+    );
+}

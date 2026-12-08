@@ -1414,7 +1414,13 @@ async fn a_display_with_no_pin_says_to_confirm_in_settings() {
         .map(|(_, d)| d)
         .expect("a proposal");
     assert_eq!(p["pin"], false, "{p}");
-    assert!(p["message"].as_str().unwrap().contains("Settings"), "{p}");
+    // Asked here, with no PIN to confirm it with here: the card says how to fix that, naming this
+    // display, rather than only that an adult must confirm it.
+    assert_eq!(
+        p["message"],
+        "This screen has no PIN, so confirm it in Settings, or set a PIN for Kitchen panel on Settings → Displays",
+        "{p}"
+    );
     let r = confirm(
         &app,
         &device,
