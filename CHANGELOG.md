@@ -26,6 +26,10 @@ checks all three.
 
 ### Fixed
 
+- **No "Save password?" over the board.** After a PIN on the kiosk panel, Chromium offered to save it, and its bubble
+  covered the board. Safe mode is now unlocked on the page's own digit pad, with no password field, so no browser
+  offers to save it; a real keyboard's digits still work. `kiosk-setup.sh` also turns Chromium's password manager off
+  with a managed policy (written with `sudo`), so a household screen never offers to save a PIN ([kiosk](docs/kiosk.md)).
 - **An open chat card's Done is always in reach.** While someone typed, the on-screen keys docked over the top of the
   open card and covered **Done**, so closing it took **hide** first. **Done** is now beside **Send**, in the row the
   keys never cover ([displays](docs/displays.md)).

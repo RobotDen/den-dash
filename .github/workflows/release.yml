@@ -402,17 +402,21 @@ jobs:
           esac
           EOF
             chmod +x "$bin/chromium" "$bin/nmcli"
-            run() { HOME="$home" PATH="$bin:$PATH" "$shell" packaging/kiosk-setup.sh --display kitchen-panel --ssid example-ssid "$@"; }
+            pol="$RUNNER_TEMP/policies-$shell"
+            run() { HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$pol" "$shell" packaging/kiosk-setup.sh --display kitchen-panel --ssid example-ssid "$@"; }
             entry="$home/.config/autostart/den-dash-kiosk.desktop"
             run --dry-run | tee out.txt
             grep -q 'would write' out.txt && grep -q 'would turn Wi-Fi power save off' out.txt
-            test ! -e "$entry" && test ! -e "$home/powersave"
+            test ! -e "$entry" && test ! -e "$home/powersave" && test ! -e "$pol"
+            grep -q "would write $pol/den-dash-kiosk.json" out.txt
             run | tee out.txt
             grep -q '/d/kitchen-panel' "$entry"
             desktop-file-validate "$entry"
             grep -q 'user-data-dir=' "$entry"
             if grep -q -- '--incognito' "$entry"; then exit 1; fi
             grep -q '^2' "$home/powersave"
+            # A household screen never offers to save a PIN: Chromium's password manager is off by policy.
+            test "$(cat "$pol/den-dash-kiosk.json")" = '{ "PasswordManagerEnabled": false }'
             run | tee out.txt
             grep -q 'nothing to change' out.txt
             # labwc's touchscreen mouse emulation (DEN_DASH_KIOSK_SYSTEM_RC stands in for /etc/xdg/labwc/rc.xml).
@@ -429,7 +433,7 @@ jobs:
             }
             for case in none notouch yes; do
               h="$RUNNER_TEMP/home-$shell-$case"; rc="$h/.config/labwc/rc.xml"; mkdir -p "$h"
-              t() { HOME="$h" PATH="$bin:$PATH" DEN_DASH_KIOSK_SYSTEM_RC="$sys" "$shell" packaging/kiosk-setup.sh --display kitchen-panel "$@"; }
+              t() { HOME="$h" PATH="$bin:$PATH" DEN_DASH_KIOSK_SYSTEM_RC="$sys" DEN_DASH_KIOSK_POLICY_DIR="$pol" "$shell" packaging/kiosk-setup.sh --display kitchen-panel "$@"; }
               case $case in
                 # A fresh install: no rc.xml of the user's own, and the system's emulates a mouse.
                 none) ;;

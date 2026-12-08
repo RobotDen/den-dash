@@ -238,8 +238,7 @@ html.dd-app .v-button:disabled {
 
 /* Safe mode (D37): the lock is a large target; the PIN form fits in the bar. */
 .dd-lock,
-.dd-unlock button,
-.dd-unlock input {
+.dd-unlock-cancel {
   min-height: 48px;
   min-width: 48px;
   font: inherit;
@@ -250,15 +249,29 @@ html.dd-app .v-button:disabled {
   padding: 0 0.75em;
 }
 
+/* The unlock pad: the page's own digit keys over the board, below the bar, never a text field (so
+   no browser offers to save the PIN). */
 .dd-unlock {
+  position: fixed;
+  z-index: 45;
+  top: 4.5rem;
+  right: var(--dd-gap);
   display: flex;
-  gap: var(--dd-gap);
+  flex-direction: column;
+  gap: 0.4rem;
   align-items: center;
+  padding: var(--dd-gap);
+  background: var(--dd-surface);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+  box-shadow: 0 0 1.5rem rgb(0 0 0 / 35%);
 }
 
-.dd-unlock input {
-  width: 8ch;
-  text-align: center;
+.dd-unlock-dots {
+  margin: 0;
+  font-size: 1.6rem;
+  letter-spacing: 0.3em;
+  min-height: 2rem;
 }
 
 /* Pictures (from the portal's /media route only): fill the card's space, never scroll. */
