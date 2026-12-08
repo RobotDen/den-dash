@@ -461,6 +461,13 @@ html.dd-app .v-chat-send {
 }
 
 /* Proposals waiting for an adult (D44): one line under the bar on adults-only displays; no buttons. */
+/* On the admin's preview: why this browser can't be one of the display's screens. */
+.dd-preview-note {
+  margin: 0;
+  color: var(--dd-muted);
+  font-size: clamp(0.8rem, 1.6vh, 1rem);
+}
+
 .dd-waiting {
   margin: 0;
   color: var(--dd-text);

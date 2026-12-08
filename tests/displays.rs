@@ -1134,6 +1134,91 @@ async fn the_admin_opening_a_display_drops_a_code_its_browser_still_holds() {
     assert_eq!(st.store.waiting_pairings("hall-glance").unwrap(), 1);
 }
 
+/// The words the admin's browser gets about why it can't be a screen.
+const ADMIN_BROWSER: &str = "This browser is signed in to Settings, so it shows a preview and can't be one of this display's screens. To use this device as a screen, open this page in a private window or another browser.";
+
+#[tokio::test]
+async fn the_admins_preview_says_why_it_cannot_be_a_screen() {
+    let (_, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    // On the page the server draws, and in what the board script reads.
+    let page = get(&app, "/d/kitchen-panel", Some(&admin)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    let escaped = ADMIN_BROWSER.replace('\'', "&#39;");
+    assert!(
+        page.body.contains(&escaped) || page.body.contains(ADMIN_BROWSER),
+        "{}",
+        page.body
+    );
+    let info = get(&app, "/api/v0/displays/kitchen-panel", Some(&admin)).await;
+    let v: serde_json::Value = serde_json::from_str(&info.body).unwrap();
+    assert_eq!(v["preview_note"], ADMIN_BROWSER);
+    // A paired screen is one of the display's screens: nothing of the kind.
+    let device = pair(&app, "kitchen-panel").await;
+    let screen = format!("dd_display={device}");
+    let page = get(&app, "/d/kitchen-panel", Some(&screen)).await;
+    assert!(
+        !page.body.contains("signed in to Settings"),
+        "{}",
+        page.body
+    );
+    let info = get(&app, "/api/v0/displays/kitchen-panel", Some(&screen)).await;
+    let v: serde_json::Value = serde_json::from_str(&info.body).unwrap();
+    assert!(v.get("preview_note").is_none(), "{v}");
+}
+
+#[tokio::test]
+async fn a_code_dropped_as_the_admins_says_why_and_never_pairs() {
+    let (st, app) = household();
+    // The admin's own browser (a phone signed in to Settings, say) opens the display and is shown
+    // a code; opened again as the admin, the code is dropped.
+    let first = get(&app, "/d/kitchen-panel", None).await;
+    let pairing = first.cookie("dd_pairing").unwrap();
+    let code = pairing.split_once('.').unwrap().1.to_string();
+    get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_admin={ADMIN}; dd_pairing={pairing}")),
+    )
+    .await;
+    assert_eq!(st.store.waiting_pairings("kitchen-panel").unwrap(), 0);
+
+    // Entered on Displays: refused, saying why, not "wrong, used or expired".
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        &format!("code={code}"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.body.contains("That code was dropped."), "{}", r.body);
+    assert!(
+        r.body
+            .contains("signed in to Settings, so it shows a preview"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("wrong, used or expired"), "{}", r.body);
+    // And it never pairs: the browser that held it gets no device token.
+    let after = get(
+        &app,
+        "/d/kitchen-panel",
+        Some(&format!("dd_pairing={pairing}")),
+    )
+    .await;
+    assert!(after.cookie("dd_display").is_none());
+    assert_eq!(st.store.paired_devices("kitchen-panel").unwrap(), 0);
+
+    // Any other wrong code still gets the usual words.
+    let wrong = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/pair",
+        "code=AAAAA-BBBBB",
+    )
+    .await;
+    assert!(wrong.body.contains("That code is wrong, used or expired."));
+}
+
 #[tokio::test]
 async fn an_expired_code_on_a_display_with_a_screen_is_not_reported_as_paired() {
     let (st, app) = household();

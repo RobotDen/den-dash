@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
 import { Act, ViewNode } from "./view";
+import { PreviewNote } from "./chat";
 
 // A display: its name and scene switcher on one bar, then the scene's grid filling the rest of
 // the screen. Touch-first: the scene buttons are large targets, nothing depends on hover, and
@@ -41,6 +42,7 @@ export function Display({
   const act = onAct ? { tap: onAct, enabled: display.acts === true && !display.locked } : null;
   return (
     <Act.Provider value={act}>
+      <PreviewNote.Provider value={display.preview_note ?? null}>
       <div class={scene.dim ? "dd-display dd-dim" : "dd-display"}>
         <nav class="dd-bar">
           <strong class="dd-name">{display.name}</strong>
@@ -68,6 +70,12 @@ export function Display({
             ))}
           </span>
         </nav>
+        {/* The admin's browser previews the display: why it can't be one of its screens. */}
+        {display.preview_note && (
+          <p class="dd-preview-note" role="status">
+            {display.preview_note}
+          </p>
+        )}
         <WaitingNotice waiting={display.waiting ?? []} />
         {undo && onUndo && act?.enabled && <UndoBar undo={undo} onUndo={onUndo} />}
         <main
@@ -100,6 +108,7 @@ export function Display({
           ))}
         </main>
       </div>
+      </PreviewNote.Provider>
     </Act.Provider>
   );
 }

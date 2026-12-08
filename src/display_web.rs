@@ -423,6 +423,52 @@ pub fn not_paired() -> Response {
 
 // --- pairing --------------------------------------------------------------------------------------
 
+/// Why the admin's own browser can't be a screen: said on its preview of a display, on the chat card
+/// there, and on Displays when a code it was shown is entered.
+pub const ADMIN_BROWSER_NOTE: &str = "This browser is signed in to Settings, so it shows a preview and \
+     can't be one of this display's screens. To use this device as a screen, open this page in a \
+     private window or another browser.";
+
+/// How long a code dropped because the admin's browser held it is recognised.
+const DROPPED_SECS: i64 = 10 * 60;
+
+/// Pairing codes dropped because the admin's own browser held them, kept briefly (DROPPED_SECS)
+/// and only to say why such a code is refused when it is entered. Hashes only, in memory; nothing
+/// here ever approves or pairs anything.
+#[derive(Default)]
+pub struct DroppedCodes(std::sync::Mutex<Vec<(String, i64)>>);
+
+impl DroppedCodes {
+    fn hash(code: &str) -> String {
+        use sha2::Digest;
+        format!(
+            "{:x}",
+            sha2::Sha256::digest(normalize_code(code).as_bytes())
+        )
+    }
+
+    /// Remember that `code` was dropped at `now` (Unix seconds).
+    pub fn add(&self, code: &str, now: i64) {
+        let mut v = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        v.retain(|(_, t)| now - t < DROPPED_SECS);
+        // A bound, so a flood of sign-ins can't grow it: the oldest go first.
+        if v.len() >= 64 {
+            v.remove(0);
+        }
+        v.push((Self::hash(code), now));
+    }
+
+    /// Whether `code` was dropped within DROPPED_SECS of `now`.
+    pub fn contains(&self, code: &str, now: i64) -> bool {
+        let want = Self::hash(code);
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|(h, t)| now - t < DROPPED_SECS && *h == want)
+    }
+}
+
 /// The pairing code this browser holds, if any: its pairing token and the code.
 fn held_pairing(headers: &HeaderMap) -> Option<(String, String)> {
     cookie_value(headers, PAIRING_COOKIE).and_then(|v| {
@@ -445,11 +491,14 @@ fn clear_pairing_cookie(headers: &HeaderMap) -> [String; 2] {
 /// opened a display with it): drop its code, so it doesn't sit on the Displays page waiting for
 /// a screen that will never come. Returns the cookies to clear, if there was one.
 pub fn drop_admin_pairing(st: &AppState, headers: &HeaderMap) -> Result<Vec<String>, StoreError> {
-    let Some((req, _)) = held_pairing(headers) else {
+    let Some((req, code)) = held_pairing(headers) else {
         return Ok(Vec::new());
     };
     if st.store.drop_pairing_request(&req, "admin")? {
         tracing::info!("dropped the pairing code the admin's browser held");
+        // Recognised for a while, so entering it on Displays says why it is refused.
+        st.dropped_codes
+            .add(&code, jiff::Timestamp::now().as_second());
     }
     Ok(clear_pairing_cookie(headers).into())
 }
@@ -1402,12 +1451,18 @@ async fn pair_submit(
     if code.len() > 32 || !st.store.approve_pairing(&id, &code, "admin")? {
         drop(attempt);
         tracing::warn!("display {id}: a pairing code was refused");
+        // A code the admin's own browser was shown, and dropped for that: say why.
+        let msg = if st
+            .dropped_codes
+            .contains(&code, jiff::Timestamp::now().as_second())
+        {
+            format!("That code was dropped. {ADMIN_BROWSER_NOTE}")
+        } else {
+            "That code is wrong, used or expired.".to_string()
+        };
         return Ok((
             StatusCode::FORBIDDEN,
-            Html(displays_html(
-                &st,
-                Some(("error", "That code is wrong, used or expired.")),
-            )?),
+            Html(displays_html(&st, Some(("error", &msg)))?),
         )
             .into_response());
     }
@@ -2326,5 +2381,32 @@ mod tests {
         assert!(!verify_pin("2468", "not a hash"));
         assert!(pin_ok("0000") && pin_ok("123456789012"));
         assert!(!pin_ok("123") && !pin_ok("12a4") && !pin_ok("1234567890123"));
+    }
+}
+
+#[cfg(test)]
+mod dropped_codes_tests {
+    use super::DroppedCodes;
+
+    #[test]
+    fn a_dropped_code_is_recognised_briefly_and_by_its_code_only() {
+        let d = DroppedCodes::default();
+        d.add("ABCDE-FGHIJ", 1_000);
+        // Entered in any case and with any separators, as a code is.
+        assert!(d.contains("abcde fghij", 1_000 + 60));
+        assert!(!d.contains("ABCDE-FGHIK", 1_000 + 60));
+        // Forgotten after ten minutes.
+        assert!(d.contains("ABCDEFGHIJ", 1_000 + 599));
+        assert!(!d.contains("ABCDEFGHIJ", 1_000 + 600));
+    }
+
+    #[test]
+    fn it_keeps_at_most_64_codes() {
+        let d = DroppedCodes::default();
+        for i in 0..70 {
+            d.add(&format!("CODE{i:06}"), 1_000);
+        }
+        assert!(!d.contains("CODE000000", 1_000));
+        assert!(d.contains("CODE000069", 1_000));
     }
 }

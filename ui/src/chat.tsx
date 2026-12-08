@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { createContext } from "preact";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Keys } from "./keyboard";
 import { IN_USE_MS, noteUse } from "./rules";
 
@@ -10,6 +11,10 @@ import { IN_USE_MS, noteUse } from "./rules";
 // The conversation lives outside the card, one per assistant on this page, so it outlasts the card:
 // a scene rule that moves the screen away and back (or a second chat card for the same assistant
 // on another scene) finds the typed text, the turns and a reply still arriving as they were.
+
+/** On the admin's preview: why this browser can't be one of the display's screens (the server's
+ * words). A chat card there says so and sends nothing: only a paired screen may ask. */
+export const PreviewNote = createContext<string | null>(null);
 
 /** One turn as the screen keeps it and sends it back with the next message. */
 export interface Turn {
@@ -238,6 +243,7 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
   const [, redraw] = useState(0);
   useEffect(() => session.subscribe(() => redraw((n) => n + 1)), [session]);
   const { turns, proposed, draft, busy, error, used } = session.state;
+  const preview = useContext(PreviewNote);
 
   // Open while in use: on a small card (a day board's cell) the card is drawn larger, over the
   // board, and goes back to its cell a minute after its last use (IN_USE_MS, as the scene rules).
@@ -295,7 +301,8 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
     // Read now, not from the last drawing: a key and Enter can come before the card is drawn again.
     const message = session.state.draft.trim();
     const id = displayId();
-    if (!message || session.state.busy || id === null) return;
+    // The admin's preview can't ask: only a paired screen may. The card says why (below).
+    if (preview || !message || session.state.busy || id === null) return;
     const history = historyFor(session.state.turns);
     // An earlier turn's quiet timer must not forget this one while its reply arrives.
     session.awake();
@@ -435,6 +442,7 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
           </div>
         ))}
         {error && <p class="v-chat-error">{error}</p>}
+        {preview && <p class="v-chat-error v-chat-preview">{preview}</p>}
       </div>
       <form class="v-chat-form" onSubmit={send}>
         <input
@@ -443,10 +451,10 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
           maxLength={MAX_MESSAGE}
           placeholder={`Ask ${name}`}
           value={draft}
-          disabled={busy}
+          disabled={busy || preview !== null}
           onInput={(e) => session.type((e.target as HTMLInputElement).value)}
         />
-        <button class="v-chat-send" type="submit" disabled={busy || draft.trim() === ""}>
+        <button class="v-chat-send" type="submit" disabled={busy || preview !== null || draft.trim() === ""}>
           Send
         </button>
       </form>

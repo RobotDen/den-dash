@@ -164,6 +164,12 @@ A display shows only to the screens paired with it, and to the signed-in admin (
   `/d/<id>`) and whether its PIN is set, in safe mode or not.
 - **Forget this screen** unpairs that one screen: its cookie stops working, and that browser shows a new code.
   **Forget its paired screens** unpairs every screen of a display.
+- **A browser signed in to Settings can't be a screen.** It shows the display as a preview, and says so at the top:
+  "This browser is signed in to Settings, so it shows a preview and can't be one of this display's screens. To use
+  this device as a screen, open this page in a private window or another browser." A chat card there says the same
+  and sends nothing. If such a browser was shown a code, the code is dropped (as above); entered on **Displays** in
+  the next ten minutes, it is refused with that reason rather than "wrong, used or expired". A dropped code never
+  pairs: the reason is all that is kept, and only for those ten minutes.
 - **Clear waiting codes** drops a display's waiting codes, if screens nobody will pair have filled its five places.
   Paired screens stay paired, and a screen still showing a code asks for a new one. This also drops a code an
   admin has entered but whose screen hasn't picked it up yet, so that screen pairs again.
