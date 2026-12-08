@@ -30,5 +30,6 @@ pub mod store;
 pub mod timers;
 pub mod today;
 pub mod ui;
+pub mod voice;
 pub mod web;
 pub mod zone;

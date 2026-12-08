@@ -95,3 +95,9 @@ players = [
 [assistant]
 name = "House helper"
 greeting = "Ask me to add to a list, start a timer or turn on a light."
+
+# A voice satellite in the kitchen, idle (D46): a display's ear on a sample install.
+[voice]
+satellites = [
+  { id = "kitchen-voice", name = "Kitchen voice", state = "idle" },
+]

@@ -2,7 +2,7 @@ format = "den-dash/pack@0"
 id = "home-assistant"
 name = "Home Assistant"
 version = "0.1.0"
-description = "Weather, lights and scenes, sensors, who is home, to-do lists and timers from a Home Assistant on the house network, kept up to date live."
+description = "Weather, lights and scenes, sensors, who is home, to-do lists, timers and voice satellites from a Home Assistant on the house network, kept up to date live."
 license = "Apache-2.0"
 
 # A component integration (D3) that holds a connection: the portal keeps one WebSocket to the
@@ -12,10 +12,10 @@ license = "Apache-2.0"
 [[integrations]]
 id = "hub"
 name = "Home Assistant"
-provides = ["weather", "lights", "sensors", "presence", "tasks", "timers"]
+provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "voice"]
 source = "component"
 component = "home-assistant.wasm"
-component_sha256 = "79e5dbbdf15c278a59c5a4e25ab8d8410e29b99620803720e43a00112cc485d0"
+component_sha256 = "a40a5068636fb56bceb9e1998e50d17491216ab255dcfe7eb0a478dceccdba09"
 
 # The connection the host holds. On events the component may send only these read-only requests;
 # service calls that change anything go out only through actions, behind intents (D44), and each

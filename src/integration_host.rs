@@ -400,6 +400,8 @@ pub struct Integrations {
     socket_timing: crate::integration_socket::Timing,
     /// Held connections, by [`socket_key`]: bindings with the same provider and settings share one.
     sockets: Mutex<HashMap<String, Held>>,
+    /// Bumped whenever a connection's voice data changes, or its link drops (crate::voice).
+    voice_tick: Arc<tokio::sync::watch::Sender<u64>>,
     /// Polling and connected bindings, by id, until they first show something (see
     /// [`STILL_WAITING`]).
     waiting: Mutex<HashMap<String, Waiting>>,
@@ -457,6 +459,7 @@ impl Integrations {
             resolver: Arc::new(egress::SystemResolver),
             socket_timing: Default::default(),
             sockets: Mutex::default(),
+            voice_tick: Arc::new(tokio::sync::watch::channel(0).0),
             waiting: Mutex::default(),
             logged: Mutex::default(),
             still_waiting: STILL_WAITING_AFTER,
@@ -482,6 +485,7 @@ impl Integrations {
             resolver: Arc::new(egress::SystemResolver),
             socket_timing: Default::default(),
             sockets: Mutex::default(),
+            voice_tick: Arc::new(tokio::sync::watch::channel(0).0),
             waiting: Mutex::default(),
             logged: Mutex::default(),
             still_waiting: STILL_WAITING_AFTER,
@@ -590,6 +594,18 @@ impl Integrations {
 
     fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<String, Waiting>> {
         self.waiting.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Watch for changes to what the voice satellites are doing (crate::voice): the value is a
+    /// counter, bumped on each change.
+    pub fn voice_ticks(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.voice_tick.subscribe()
+    }
+
+    /// Say that something about voice changed (a display's ear chosen on Settings, say), so its
+    /// watchers look again.
+    pub fn voice_tick(&self) {
+        self.voice_tick.send_modify(|n| *n = n.wrapping_add(1));
     }
 
     fn sockets(&self) -> std::sync::MutexGuard<'_, HashMap<String, Held>> {
@@ -1340,6 +1356,7 @@ impl Integrations {
                         visible_settings(entry, b, &self.household_zone()),
                         self.resolver.clone(),
                         self.socket_timing,
+                        self.voice_tick.clone(),
                     )),
                     retry: None,
                 },

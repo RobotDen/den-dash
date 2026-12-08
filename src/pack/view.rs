@@ -49,6 +49,7 @@ pub const ROOTS: &[&str] = &[
     "media_player",
     "status",
     "assistant",
+    "voice",
 ];
 
 // --- the template file, as written ------------------------------------------------------------

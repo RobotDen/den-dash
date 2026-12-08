@@ -7,9 +7,17 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 10 to 11** on the first start: the timers Den Dash keeps.
+**The database schema goes from version 10 to 12** on the first start: the timers Den Dash keeps (11), and a display's
+ear (12).
 
 ### Added
+
+- **A display's ear** (D46): a `voice` capability for voice satellites, what each is doing (idle, listening,
+  processing, responding, or unavailable), with Home Assistant's `assist_satellite` entities as its first provider,
+  pushed over the connection Den Dash already holds. On **Settings → Displays**, each display's **Voice** chooses the
+  satellite that hears for it. A scene's JSON says what that satellite is doing (`voice`), and each change reaches the
+  display's event stream as it happens, once, so the board can show when it is listening
+  ([a display's ear](docs/displays.md#voice-a-displays-ear)).
 
 - Timers Den Dash keeps itself: `timers.start` with a name and a number of seconds always works, with or without a
   timers provider bound. Found on the 0.1.0-beta.11 field run, where "set a timer" failed because Home Assistant can
