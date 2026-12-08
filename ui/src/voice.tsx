@@ -100,7 +100,13 @@ export function applyVoiceEvent(event: string, d: Data, now = Date.now(), fallba
     if (!id || turns.has(id)) return null;
     const binding = typeof d.binding === "string" ? d.binding : fallback;
     const s = chatSession(binding);
-    s.awake();
+    // Forgotten after FORGET_MS without another word of it, as a backstop: if the stream drops
+    // mid-turn, its end never comes, and the shared screen must not keep the conversation.
+    // Each piece of the reply pushes it back (below).
+    s.quiet();
+    // The page's own note of turns is pruned as it goes: the conversations themselves are
+    // forgotten by their sessions.
+    for (const [k, v] of turns) if (now - v.seenAt > PRUNE_MS) turns.delete(k);
     s.set((st) => ({
       used: now,
       turns: [
@@ -126,6 +132,7 @@ export function applyVoiceEvent(event: string, d: Data, now = Date.now(), fallba
     }));
   if (event === "voice_delta") {
     edit((text) => ({ text: text + str(d.text), pending: true }));
+    s.quiet();
   } else if (event === "voice_done") {
     edit(() => ({ text: tidy(str(d.reply)), pending: false }));
     t.done = true;
@@ -146,12 +153,39 @@ export function applyVoiceEvent(event: string, d: Data, now = Date.now(), fallba
       turn: assistantIndex(s, vid),
     };
     s.set((st) => ({ used: now, proposed: [...st.proposed.filter((q) => q.id !== p.id), p] }));
+    s.quiet();
   } else {
     return null;
   }
   noteUse();
   t.seenAt = now;
   return t;
+}
+
+/** How long the page keeps its note of a voice turn: well past its conversation's forgetting. */
+const PRUNE_MS = 30 * 60_000;
+
+/** The stream dropped (a server restart, Wi-Fi): it reconnects by itself, but replays nothing, so
+ * a voice turn still arriving will never end. Mark each such turn failed, with `message`, and let
+ * its conversation be forgotten as any other. Returns the turns it ended. */
+export function dropPendingVoice(message = "the connection dropped", now = Date.now()): VoiceTurn[] {
+  const ended: VoiceTurn[] = [];
+  for (const t of turns.values()) {
+    if (t.done) continue;
+    const s = chatSession(t.binding);
+    s.set((st) => ({
+      turns: st.turns.map((x) =>
+        x.vid === t.id && x.role === "assistant" && x.pending
+          ? { ...x, text: x.text ? tidy(x.text) : message, pending: false, failed: !x.text }
+          : x,
+      ),
+    }));
+    s.quiet();
+    t.done = true;
+    t.seenAt = now;
+    ended.push(t);
+  }
+  return ended;
 }
 
 /** Whether a voice turn's overlay still shows at `now`: for OVERLAY_MS after its last event, and

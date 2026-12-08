@@ -2,7 +2,14 @@ import { render } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
 import { OnScreenKeyboard } from "./keyboard";
-import { type VoiceInfo, type VoiceTurn, VoiceOverlay, applyVoiceEvent, chatBindings } from "./voice";
+import {
+  type VoiceInfo,
+  type VoiceTurn,
+  VoiceOverlay,
+  applyVoiceEvent,
+  chatBindings,
+  dropPendingVoice,
+} from "./voice";
 import {
   afterAnswer,
   afterTouch,
@@ -283,6 +290,12 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       }
     };
     es.addEventListener("voice_state", onState);
+    // A drop: a voice turn still arriving will never end (nothing is replayed), so it is ended here.
+    const onDrop = () => {
+      const ended = dropPendingVoice();
+      if (ended.length) setVoiceTurn({ ...ended[ended.length - 1] });
+    };
+    es.addEventListener("error", onDrop);
     // EventSource reconnects by itself after a drop; the server replays nothing, so a turn spoken
     // meanwhile is simply not shown.
     return () => es.close();

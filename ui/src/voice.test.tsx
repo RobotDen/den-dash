@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
-import { Chat, chatSession } from "./chat";
+import { Chat, FORGET_MS, chatSession } from "./chat";
 import {
   OVERLAY_MS,
   VoiceIndicator,
   VoiceOverlay,
   applyVoiceEvent,
   chatBindings,
+  dropPendingVoice,
   indicatorFor,
   latestVoiceTurn,
   overlayShows,
@@ -101,6 +102,34 @@ describe("a voice turn on the display (D46)", () => {
     expect(sceneShows(scene("card-b"), "card-b")).toBe(true);
     expect(sceneShows(scene("card-b"), "other")).toBe(false);
     expect(sceneShows(scene(), "")).toBe(false);
+  });
+});
+
+describe("a voice turn whose end never comes", () => {
+  it("is forgotten with its conversation after five quiet minutes, and each word pushes that back", () => {
+    vi.useFakeTimers();
+    applyVoiceEvent("voice_started", { id: "q1", heard: "my bank details are", binding: "quiet" });
+    const s = chatSession("quiet");
+    vi.advanceTimersByTime(FORGET_MS - 1000);
+    applyVoiceEvent("voice_delta", { id: "q1", text: "I can't" });
+    vi.advanceTimersByTime(FORGET_MS - 1000);
+    expect(s.state.turns.length).toBe(2);
+    // Then the stream drops: no done, no error, ever.
+    vi.advanceTimersByTime(1000);
+    expect(s.state.turns).toEqual([]);
+  });
+
+  it("is ended when the stream drops, so it doesn't wait on screen with its '…'", () => {
+    applyVoiceEvent("voice_started", { id: "q2", heard: "what's on today", binding: "drop" });
+    applyVoiceEvent("voice_started", { id: "q3", heard: "and tomorrow", binding: "drop2" });
+    applyVoiceEvent("voice_delta", { id: "q3", text: "Tomorrow you" });
+    const ended = dropPendingVoice();
+    expect(ended.map((t) => t.id).sort()).toEqual(["q2", "q3"]);
+    expect(chatSession("drop").state.turns.slice(-1)[0]).toMatchObject({ text: "the connection dropped", pending: false, failed: true });
+    // What had arrived stays, as it was.
+    expect(chatSession("drop2").state.turns.slice(-1)[0]).toMatchObject({ text: "Tomorrow you", pending: false });
+    // A turn already done is left alone.
+    expect(dropPendingVoice()).toEqual([]);
   });
 });
 
