@@ -735,7 +735,8 @@ fn voice_keys_html(display: &str, keys: &[crate::store::VoiceKey], shown: Option
     if let Some(k) = shown {
         let _ = write!(
             out,
-            "<p class=\"voice-key-new\">New voice key, shown only this once: <code>{}</code></p>",
+            "<p class=\"voice-key-new\">New voice key, shown only this once: <code>{}</code><br>\
+             <span class=\"muted\">Reloading this page makes another key: revoke any you don't use.</span></p>",
             esc(k)
         );
     }

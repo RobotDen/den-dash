@@ -154,7 +154,9 @@ with its PIN." (or, for a display with no PIN, that an adult can confirm it in D
 - `proposed`: the same fields as the chat card's, with `turn`, the voice turn's `id`.
 
 Nothing is replayed: a screen that connects later hears only what happens from then on. A comment line every 15
-seconds keeps a quiet stream open through proxies.
+seconds keeps a quiet stream open through proxies. Who opened the stream is checked again before every event and
+every comment line: a screen forgotten or unpaired on Settings, or an admin who has signed out, stops hearing at once,
+and the stream ends. A display may have at most 16 streams open; one more gets `429`.
 
 **The log** records `voice_key.made` and `voice_key.revoked`, `voice.refused` for a revoked key, and the turn's
 `assistant.asked` (with `"voice": true`) and `assistant.replied` as the display's, with sizes, never the words.

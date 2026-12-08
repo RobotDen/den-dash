@@ -25,7 +25,9 @@ checks all three.
 - The voice endpoint is a new credential on a LAN-reachable path. A voice key answers only for its display; what the
   caller sends is treated as conversation only (its `system`, `developer` and `tool` messages and any `tools` are
   dropped); a revoked key stops at once and its use is logged as `voice.refused`; a request from a browser on another
-  site is refused; and the log keeps sizes, never words.
+  site is refused; and the log keeps sizes, never words. The display events stream checks its screen or admin again
+  before every event and keep-alive, so a forgotten screen or a signed-out admin stops hearing at once, and a display
+  may have at most 16 streams open.
 
 ## [0.1.0-beta.13] - 2026-12-08
 

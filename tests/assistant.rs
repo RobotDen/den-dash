@@ -1956,3 +1956,48 @@ async fn only_a_displays_screens_and_the_admin_hear_its_events() {
         .unwrap();
     assert_eq!(&first[..], b": connected\n\n");
 }
+
+#[tokio::test]
+async fn a_forgotten_screen_or_a_signed_out_admin_stops_hearing_at_once() {
+    let (st, app) = household();
+    let device = locked_kitchen_screen(&app).await;
+    let mut screen = listen(&app, "kitchen-panel", &format!("dd_display={device}")).await;
+    st.display_events.publish(
+        "kitchen-panel",
+        "voice_started",
+        &json!({ "id": "a", "heard": "first" }),
+    );
+    assert_eq!(heard_until(&mut screen, "voice_started").await.len(), 1);
+    // Forgotten on Settings: the next event is not sent, and the stream ends.
+    let n = st.store.screens("kitchen-panel").unwrap()[0].id;
+    let r = admin_form(
+        &app,
+        &format!("/settings/displays/kitchen-panel/screens/{n}/forget"),
+        "",
+    )
+    .await;
+    assert!(
+        r.status.is_success() || r.status.is_redirection(),
+        "{} {}",
+        r.status,
+        r.body
+    );
+    st.display_events.publish(
+        "kitchen-panel",
+        "voice_started",
+        &json!({ "id": "b", "heard": "secret" }),
+    );
+    let end = tokio::time::timeout(std::time::Duration::from_secs(2), screen.recv()).await;
+    assert!(matches!(end, Ok(None)), "{end:?}");
+
+    // The admin's preview, once signed out, the same.
+    let mut admin = listen(&app, "kitchen-panel", ADMIN_COOKIE).await;
+    st.store.end_admin_session(ADMIN).unwrap();
+    st.display_events.publish(
+        "kitchen-panel",
+        "voice_started",
+        &json!({ "id": "c", "heard": "secret" }),
+    );
+    let end = tokio::time::timeout(std::time::Duration::from_secs(2), admin.recv()).await;
+    assert!(matches!(end, Ok(None)), "{end:?}");
+}
