@@ -7,8 +7,7 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 9 to 11** on the first start: when each paired screen was last seen, and what
-it is (10), and the timers Den Dash keeps (11).
+**The database schema goes from version 10 to 11** on the first start: the timers Den Dash keeps.
 
 ### Added
 
@@ -20,6 +19,26 @@ it is (10), and the timers Den Dash keeps (11).
   case) still starts it there. `timers.pause` and `timers.cancel` act on Den Dash's own by id. An agent reads and sets
   them with nothing bound. 1 second to 24 hours, at most 20 at once
   ([timers](docs/capabilities.md#timers-den-dash-keeps)).
+
+## [0.1.0-beta.12] - 2026-12-07
+
+The second field round with the assistant on the kitchen panel: a chat card that keeps its box in view and opens
+larger while in use, one proposal for one question, an agent that finds a task list by the name it reads, and
+Settings → Displays telling a display's paired screens apart.
+
+**Upgrading from 0.1.0-beta.11.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.12` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.12` image or chart. **The database schema goes from version 9 to
+10** on the first start (when each paired screen was last seen, and what it is). 0.1.0-beta.11 refuses the upgraded
+database, and an export from this version, so going back means restoring the export you took first. Screens reload by
+themselves after the upgrade.
+
+- **A day board's chat card opens larger while in use**, over the right of the board, and goes back to its cell a
+  minute after its last use, or on **Done**.
+- **Set the PIN on the display you confirm on.** **Settings → Displays** now shows each display's id, whether its PIN
+  is set, and its paired screens, each with what it is and when it was last seen. A sensitive proposal asked for on a
+  display without a PIN says so there and names the display; set its **Safe-mode PIN** to confirm on that screen. A
+  screen paired before this upgrade shows as "not seen since this was recorded" until it next loads.
 
 ### Changed
 
@@ -44,6 +63,16 @@ it is (10), and the timers Den Dash keeps (11).
   with the lists there are, so one more try is enough ([the agent surface](docs/mcp.md)).
 - The sensitive tools' descriptions, and the MCP server's instructions, said only Settings could confirm a proposal.
   Since 0.1.0-beta.11 the display an assistant was answering may confirm it with its PIN too; they say so now.
+- **A chat card keeps its box and Send in view.** After a few exchanges the conversation grew past a day board's
+  chat card and pushed the box and **Send** out of it, with nothing to scroll, so nobody could answer until the page
+  reloaded. Now the box and **Send** stay at the card's bottom and the turns above them scroll, following the newest
+  unless you've scrolled up; a proposal's PIN pad scrolls itself into view. A small chat card opens over the right of
+  the board while in use and goes back to its cell a minute after, or on **Done**. A reply is shown without the blank
+  lines it may start or end with, and holding a finger on one no longer selects it
+  ([displays](docs/displays.md)).
+- **A proposal asked for on a display without a PIN says how to fix that:** "This screen has no PIN, so confirm it in
+  Settings, or set a PIN for *the display* on Settings → Displays", with the display's own name, instead of only that
+  an adult must confirm it in Settings ([the assistant](docs/assistant.md)).
 
 ## [0.1.0-beta.11] - 2026-12-07
 

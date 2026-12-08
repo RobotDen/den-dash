@@ -273,6 +273,10 @@ jobs:
           bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/assistant-shots"
           SHOT_DIM=board SHOT_SCENES=board SHOT_GLANCE='' \
             bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/assistant-dark-shots"
+          # A paired screen asks the sample assistant six questions: the card opens over the board while
+          # in use and goes back to its cell, with the box, Send and the newest turn in view in both.
+          SHOT_SCREEN=1 SHOT_SCENES=board SHOT_GLANCE='' SHOT_CHAT=6 SHOT_CHAT_KEYS=1 \
+            bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/assistant-chat-shots"
         env:
           CHROME: google-chrome
           SHOT_GLANCE: "1"
@@ -285,6 +289,7 @@ jobs:
           path: |
             ${{ runner.temp }}/assistant-shots/*.png
             ${{ runner.temp }}/assistant-dark-shots/*.png
+            ${{ runner.temp }}/assistant-chat-shots/*.png
           if-no-files-found: error
       # The same board before anything is connected, as a paired screen draws it: no empty cards,
       # one calm card that says what to do.

@@ -80,7 +80,8 @@ runs no model itself. It passes the conversation to an assistant on the house ne
      with it. Wrong PINs count with the display's unlocking (5 in 10 minutes, then a pause). The intent must also be
      one the display's audience may act with. **Cancel**, or letting it be, leaves it waiting on **Settings →
      Intents** for its 15 minutes.
-   - **A display with no PIN** shows the proposal with "confirm in Settings", and no pad.
+   - **A display with no PIN** shows the proposal, with no pad, and says how to fix that: "This screen has no PIN, so
+     confirm it in Settings, or set a PIN for *its name* on Settings → Displays".
    - **Several displays asking at once:** a proposal made then can't be told apart, so it waits for Settings only.
      With one display asking, any proposal the same service actor makes meanwhile (from another of its conversations,
      a voice one say) counts as that display's: its words show there, and the display's PIN may confirm it. The words
