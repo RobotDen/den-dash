@@ -270,9 +270,25 @@ async fn a_display_s_ear_is_chosen_shown_and_followed_live() {
     states.send("idle".into()).unwrap();
     assert_eq!(next_change(&mut rx).await, "kitchen-panel");
 
-    // The link drops: unavailable, said once, until it is back.
+    // The link drops: unavailable, said once; and when it is back, that is heard too.
     drop_now.notify_waiters();
+    // (It may already be back by now: the fake answers again within 50 ms.)
     assert_eq!(next_change(&mut rx).await, "kitchen-panel");
+    loop {
+        assert_eq!(
+            next_change(&mut rx).await,
+            "kitchen-panel",
+            "the reconnect is heard"
+        );
+        if den_dash::voice::state_for_display(&st, "kitchen-panel")
+            .unwrap()
+            .unwrap()
+            .state
+            == "idle"
+        {
+            break;
+        }
+    }
 
     // Only a satellite listed may be chosen; none clears it, and watchers hear of that too.
     let (status, _) = admin_form(

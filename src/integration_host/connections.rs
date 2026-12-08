@@ -544,7 +544,7 @@ impl Shared {
         }
         // What a voice satellite is doing changes many times a minute: watchers hear of it
         // (crate::voice) only when it does change.
-        let voice_changed = out
+        let mut voice_changed = out
             .data
             .get(&Capability::Voice)
             .is_some_and(|v| inner.data.get(&Capability::Voice) != Some(v));
@@ -552,11 +552,16 @@ impl Shared {
             inner.data.extend(out.data);
             inner.updated = Some(now_rfc3339());
         }
-        if voice_changed {
-            self.voice_tick.send_modify(|n| *n = n.wrapping_add(1));
+        // So is an error set or cleared with the same voice data: a satellite reads unavailable
+        // while its connection fails, and comes back when it stops.
+        if record_error && inner.error != out.error && inner.data.contains_key(&Capability::Voice) {
+            voice_changed = true;
         }
         if record_error {
             inner.error = out.error.clone();
+        }
+        if voice_changed {
+            self.voice_tick.send_modify(|n| *n = n.wrapping_add(1));
         }
         Outcome {
             send: out.send,
@@ -575,7 +580,12 @@ impl Handler for ComponentHandler {
                 let mut inner = self.0.lock();
                 inner.open = true;
                 inner.opened_at = Some(std::time::Instant::now());
+                // Back after a drop: a satellite it holds reads again, so watchers look.
+                let had_voice = inner.data.contains_key(&Capability::Voice);
                 drop(inner);
+                if had_voice {
+                    self.0.voice_tick.send_modify(|n| *n = n.wrapping_add(1));
+                }
                 json!({ "op": "open" })
             }
             Event::Message(text) => json!({ "op": "message", "text": text }),

@@ -1261,7 +1261,6 @@ fn assistant_slots(reg: &crate::pack::Registry) -> Vec<crate::pack::display::Ass
         .collect()
 }
 
-/// The household's assistant bindings, the default first.
 /// Every satellite a display's ear may be (D46): each `voice` binding's, as its provider gives
 /// them now, as (binding, satellite id, "binding label: satellite name").
 fn voice_choices(st: &AppState) -> Result<Vec<(String, String, String)>, StoreError> {
@@ -1384,6 +1383,7 @@ async fn voice_submit(
     Ok(Html(displays_html(&st, Some(("muted", said)))?).into_response())
 }
 
+/// The household's assistant bindings, the default first.
 fn assistant_bindings(
     st: &AppState,
 ) -> Result<Vec<crate::capability::provider::Binding>, StoreError> {
