@@ -18,6 +18,7 @@ import {
 import {
   Chat,
   ChatSession,
+  PreviewNote,
   chatOpen,
   tidy,
   wantsRoom,
@@ -445,6 +446,34 @@ describe("a chat card that fits its cell", () => {
     expect(wantsRoom({ width: 470, height: 255 }, view)).toBe(true);
     expect(wantsRoom({ width: 470, height: 520 }, view)).toBe(true);
     expect(wantsRoom({ width: 1420, height: 780 }, view)).toBe(false);
+  });
+});
+
+describe("the admin's preview", () => {
+  const note = "This browser is signed in to Settings, so it shows a preview and can't be one of this display's screens.";
+  it("says on the board why this browser can't be a screen, and nothing on a screen", () => {
+    const base = { stale: false, onScene: () => {} };
+    const scene = { scene: "s", name: "S", grid: { columns: 1, rows: 1 }, cards: [] } as unknown as Scene;
+    const shown = { id: "d", name: "D", home_scene: "s", safe_mode: false, locked: false, rules: [], profile: { width: 1, height: 1, orientation: "landscape", input: "touch" }, scenes: [] } as unknown as DisplayInfo;
+    const preview = renderToString(<Display display={{ ...shown, preview_note: note }} scene={scene} {...base} />);
+    expect(preview).toContain('class="dd-preview-note"');
+    expect(preview).toContain("signed in to Settings");
+    const screen = renderToString(<Display display={{ ...shown, acts: true }} scene={scene} {...base} />);
+    expect(screen).not.toContain("dd-preview-note");
+  });
+
+  it("has the chat card say why it can't send, with the box and Send disabled", () => {
+    const out = renderToString(
+      <PreviewNote.Provider value={note}>
+        <Chat name="Helper" binding="preview-helper" />
+      </PreviewNote.Provider>,
+    );
+    expect(out).toContain("signed in to Settings");
+    expect(out).toMatch(/<input[^>]*disabled/);
+    expect(out).toMatch(/<button class="v-chat-send"[^>]*disabled/);
+    // On a screen: nothing of the kind.
+    const screen = renderToString(<Chat name="Helper" binding="preview-helper" />);
+    expect(screen).not.toContain("signed in to Settings");
   });
 });
 

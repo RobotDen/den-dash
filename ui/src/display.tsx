@@ -2,6 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { Keys } from "./keyboard";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
 import { Act, ViewNode } from "./view";
+import { PreviewNote } from "./chat";
 
 // A display: its name and scene switcher on one bar, then the scene's grid filling the rest of
 // the screen. Touch-first: the scene buttons are large targets, nothing depends on hover, and
@@ -42,6 +43,7 @@ export function Display({
   const act = onAct ? { tap: onAct, enabled: display.acts === true && !display.locked } : null;
   return (
     <Act.Provider value={act}>
+      <PreviewNote.Provider value={display.preview_note ?? null}>
       <div class={scene.dim ? "dd-display dd-dim" : "dd-display"}>
         <nav class="dd-bar">
           <strong class="dd-name">{display.name}</strong>
@@ -54,6 +56,13 @@ export function Display({
             </span>
           ) : (
             stale && <span class="badge v-warning">not updated</span>
+          )}
+          {/* The admin's browser previews the display: why it can't be one of its screens. In the
+              bar's free space, so the board below keeps the size a screen gets. */}
+          {display.preview_note && (
+            <span class="dd-preview-note" role="status">
+              {display.preview_note}
+            </span>
           )}
           <span class="dd-scenes">
             {display.scenes.map((s) => (
@@ -101,6 +110,7 @@ export function Display({
           ))}
         </main>
       </div>
+      </PreviewNote.Provider>
     </Act.Provider>
   );
 }

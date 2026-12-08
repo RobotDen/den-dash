@@ -41,6 +41,8 @@ pub struct AppState {
     pub integrations: Arc<crate::integration_host::Integrations>,
     /// Wrong pairing codes and PINs, per display (D32, D37).
     pub(crate) limits: crate::display_web::Limiter,
+    /// Pairing codes dropped because the admin's browser held them, recognised for a while.
+    pub(crate) dropped_codes: crate::display_web::DroppedCodes,
     /// Pictures served at /media: kept for a while, and fetched a few at a time.
     pub pictures: crate::media::Pictures,
     /// The asks an assistant is answering now, by display: what its service actor may do and see
@@ -106,6 +108,7 @@ impl AppState {
             executor,
             integrations,
             limits: Default::default(),
+            dropped_codes: Default::default(),
             setup_code_file: Mutex::new(None),
             pictures: Default::default(),
             asks: Default::default(),
@@ -540,7 +543,7 @@ async fn display_page(
         )
             .into_response());
     };
-    let body = render_scene(
+    let mut body = render_scene(
         &st.store,
         &reg,
         &st.integrations,
@@ -550,6 +553,16 @@ async fn display_page(
         st.now(),
         matches!(access, crate::display_web::Access::Device { .. }),
     )?;
+    // The admin's browser previews the display: say so, and why it can't be one of its screens.
+    if matches!(access, crate::display_web::Access::Admin) {
+        body.insert_str(
+            0,
+            &format!(
+                "<p class=\"dd-preview-note\">{}</p>",
+                esc(crate::display_web::ADMIN_BROWSER_NOTE)
+            ),
+        );
+    }
     let mut res =
         ui::with_display_csp(Html(display_doc(&d.name, &body, scene.layout.dim)).into_response());
     if let crate::display_web::Access::Device { token, .. } = &access
@@ -1235,6 +1248,10 @@ async fn api_display(
     v["locked"] = access.locked(&d).into();
     // Only a paired screen acts as the display; the admin's browser previews it.
     v["acts"] = matches!(access, crate::display_web::Access::Device { .. }).into();
+    // The admin's preview says why this browser can't be one of the display's screens.
+    if matches!(access, crate::display_web::Access::Admin) {
+        v["preview_note"] = crate::display_web::ADMIN_BROWSER_NOTE.into();
+    }
     v["rules"] = st
         .store
         .display_rules(&id)?
