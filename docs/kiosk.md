@@ -66,12 +66,19 @@ with `--merge-config`), so the script makes yours say "no" either way:
 - **When it applies:** labwc reads the file when the desktop starts. To apply it at once, run `labwc --reconfigure`.
 
 **Typing.** A wall panel has no keyboard, so a display whose screen takes touch (`input = "touch"` in its profile, as
-the day board's does) draws its own. Tap the assistant's box, or the PIN field after **safe mode: read-only**, and keys
-dock at the top or the bottom of the screen, away from the field: letters for the assistant (with **123** for digits and
-punctuation, **Send**, and **hide**), digits for the PIN (with **OK**). The fields ask the system for no keyboard of its
+the day board's does) draws its own. Tap the assistant's box, and keys dock at the top or the bottom of the screen,
+away from it: letters, with **123** for digits and punctuation, **Send**, and **hide**. Tap **safe mode: read-only**,
+and a digit pad opens below the bar to enter the PIN, with **Unlock** and **Cancel**: there is no PIN field to type
+into. The fields ask the system for no keyboard of its
 own, so an on-screen keyboard such as squeekboard doesn't pop up too. A full-screen kiosk browser covers that one
 anyway, and whether it shows at all depends on the browser's and the compositor's settings. A real keyboard, when one is
 plugged in, types as usual.
+
+**No "Save password?".** A household screen never offers to save a PIN. The unlock pad has no password field, so the
+browser has nothing to save, and `kiosk-setup.sh` also turns Chromium's password manager off with a managed policy:
+`/etc/chromium/policies/managed/den-dash-kiosk.json` (`/etc/chromium-browser/...` for `chromium-browser`) holding
+`{ "PasswordManagerEnabled": false }`. The file needs root, so the script writes it with `sudo`, which may ask for your
+password once, and says what to run if it can't. It applies to Chromium on that machine from its next start.
 
 An autostart entry adds to the desktop rather than replacing it. A `~/.config/labwc/autostart` file would replace
 the system's own, which also starts the panel and the screen configuration, so the script doesn't use one.
@@ -160,9 +167,13 @@ screen within a moment, and typing on them fills the box. If none appear, check 
 `input = "touch"` (the day board's template does). If a system keyboard appears instead, or under the board, the page
 is from before the on-screen keyboard: upgrade, and the screen reloads by itself.
 
+**"Save password?" over the board.** The page is from before the unlock pad, or Chromium's password manager is
+still on: upgrade (the screen reloads by itself), run `kiosk-setup.sh` again, and restart the desktop so Chromium reads
+the policy. `chrome://policy` in a normal Chromium window on the Pi lists `PasswordManagerEnabled` as `false`.
+
 **After upgrading, on the panel, check:**
-1. **The PIN.** Tap **safe mode: read-only**, then the PIN field. A digit pad appears; enter the PIN and tap **OK**. The
-   board unlocks.
+1. **The PIN.** Tap **safe mode: read-only**. A digit pad opens below the bar; enter the PIN and tap **Unlock**. The
+   board unlocks, and no "Save password?" bubble appears.
 2. **The assistant.** Tap the assistant's box. Letters appear away from the box. Type a short question, tap **Send**,
    and the reply streams in. Then tap **hide**: the keys go.
 3. **No second keyboard.** No system keyboard shows over or under the board at any point.

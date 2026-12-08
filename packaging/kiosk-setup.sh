@@ -24,7 +24,8 @@ Starts Chromium full screen on Den Dash's page for one display whenever the desk
 stays paired across restarts. It also makes touch native for labwc: ~/.config/labwc/rc.xml
 says mouseEmulation="no" for the touchscreens (labwc's mouse emulation can keep taps from
 reaching the page). Without a rc.xml of your own it starts from a copy of the system's;
-a file it changes is kept as it was in rc.xml.before-den-dash.
+a file it changes is kept as it was in rc.xml.before-den-dash. And it turns Chromium's password
+manager off (a managed policy, written with sudo), so the screen never offers to save a PIN.
 
   --display ID   the display's id, as in Settings -> Displays (for /d/<display>)
   --url URL      where Den Dash answers; default http://127.0.0.1:8080 (on this machine)
@@ -210,6 +211,38 @@ else
 fi
 rm -f "$want" "$want.2" "$add"
 trap - EXIT
+
+# --- Chromium's password manager ---------------------------------------------------------------------
+# A household screen never offers to save a PIN: after an unlock on the panel, Chromium's "Save
+# password?" bubble covered the board. Den Dash's pages have no password field any more, and a managed
+# policy turns the password manager off as well. It applies to Chromium on this machine, from its next
+# start; the file needs root, so it is written with sudo (asked for once).
+case "$BROWSER" in
+  *chromium-browser) POLICY_DEFAULT=/etc/chromium-browser/policies/managed ;;
+  *) POLICY_DEFAULT=/etc/chromium/policies/managed ;;
+esac
+# CI points this at a test directory.
+POLICY_DIR=${DEN_DASH_KIOSK_POLICY_DIR:-$POLICY_DEFAULT}
+POLICY="$POLICY_DIR/den-dash-kiosk.json"
+POLICY_WANT='{ "PasswordManagerEnabled": false }'
+if [ -f "$POLICY" ] && [ "$(cat "$POLICY")" = "$POLICY_WANT" ]; then
+  say "Chromium's password manager is already off: $POLICY"
+else
+  changed=1
+  if [ "$DRY" = 1 ]; then
+    say "would write $POLICY, turning Chromium's password manager off (with sudo if it needs root)"
+  elif { mkdir -p "$POLICY_DIR" 2>/dev/null && printf '%s\n' "$POLICY_WANT" > "$POLICY.tmp.$$" 2>/dev/null &&
+         mv "$POLICY.tmp.$$" "$POLICY"; }; then
+    say "wrote $POLICY: Chromium's password manager is off from its next start"
+  elif command -v sudo >/dev/null 2>&1 && sudo mkdir -p "$POLICY_DIR" &&
+       printf '%s\n' "$POLICY_WANT" | sudo tee "$POLICY" >/dev/null && sudo chmod 0644 "$POLICY"; then
+    say "wrote $POLICY (with sudo): Chromium's password manager is off from its next start"
+  else
+    rm -f "$POLICY.tmp.$$" 2>/dev/null || true
+    say "couldn't write $POLICY; to turn Chromium's password manager off, run:"
+    say "  sudo mkdir -p $POLICY_DIR && echo '$POLICY_WANT' | sudo tee $POLICY"
+  fi
+fi
 
 # --- Wi-Fi power save ---------------------------------------------------------------------------------
 if [ -n "$SSID" ]; then

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
-import { Display, WaitingNotice, cssIdent, positive } from "./display";
+import { Display, UnlockPad, WaitingNotice, cssIdent, positive } from "./display";
 import { visibleCount } from "./fit";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer, View } from "./types";
 import {
@@ -998,5 +998,31 @@ describe("a proposal confirmed on the display", () => {
     const html = renderToString(<ProposalPin p={{ ...p, outcome: "confirmed" }} onConfirm={async () => null} />);
     expect(html).toContain("confirmed");
     expect(html).not.toContain("Confirm with the PIN");
+  });
+});
+
+describe("the safe-mode unlock pad", () => {
+  const noop = () => {};
+  it("is the digit keys, with no text field a browser could offer to save", () => {
+    const out = renderToString(
+      <UnlockPad pin="1234" error={null} onKey={noop} onBack={noop} onEnter={noop} onCancel={noop} />,
+    );
+    expect(out).not.toContain("<input");
+    expect(out).not.toContain("password");
+    expect(out).not.toContain("<form");
+    // The digits entered show as dots, never as digits.
+    expect(out).toContain("\u2022\u2022\u2022\u2022");
+    for (const d of "0123456789") expect(out).toContain(">" + d + "</button>");
+    expect(out).toContain(">Unlock</button>");
+    expect(out).toContain(">Cancel</button>");
+    expect((out.match(/<button/g) ?? []).length).toBe(13);
+  });
+
+  it("says PIN before a digit, and shows an error", () => {
+    const out = renderToString(
+      <UnlockPad pin="" error="wrong PIN" onKey={noop} onBack={noop} onEnter={noop} onCancel={noop} />,
+    );
+    expect(out).toContain(">PIN</p>");
+    expect(out).toContain("wrong PIN");
   });
 });
