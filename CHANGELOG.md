@@ -11,6 +11,11 @@ checks all three.
 
 ### Added
 
+- **Spoken turns on the display (D46).** When a display's voice satellite is its ear, what it hears and the reply
+  show on the display's chat card, marked with a mic, and the card opens as for a typed turn; a proposal the turn
+  made shows under it with the display's PIN pad. On a scene with no chat card, the exchange shows over the board for
+  ten seconds (or while its proposal waits). The bar shows when the satellite listens, thinks or speaks
+  ([displays](docs/displays.md)).
 - Timers Den Dash keeps itself: `timers.start` with a name and a number of seconds always works, with or without a
   timers provider bound. Found on the 0.1.0-beta.11 field run, where "set a timer" failed because Home Assistant can
   only start a timer helper made there beforehand. Den Dash's timers are kept in the database (so they end on time
