@@ -206,6 +206,24 @@ audience; see **An assistant on a display** under [Starting a display](#starting
   it ([the assistant](assistant.md)). Wrong PINs there count with unlocking. A display whose audience is adults alone shows, under its bar, what an agent or robot has proposed and is
   waiting (the action, the agent and who it acts for; never the parameters), with "Confirm or decline in Settings".
 
+## Voice: a display's ear
+
+A display can have an ear (D46): a voice satellite that hears for it, such as a Home Assistant voice device in the same
+room. The display then shows what the satellite is doing while someone speaks to it.
+
+- **Choosing it.** Bind **Voice satellites** to a provider that has them (Home Assistant: its `assist_satellite`
+  entities) on **Settings**. Then, on **Settings → Displays**, each display has a **Voice** choice listing every
+  satellite those bindings report now, as "binding label: satellite name", and **None**. Save it; it's written to the
+  event log. A satellite its provider doesn't list right now stays chosen, marked "not answering now", and can't be
+  chosen afresh until it is listed.
+- **What the display gets.** A scene's JSON carries `voice`, `{"satellite": "Kitchen voice", "state": "listening"}`,
+  when the display has an ear, for the first draw. The state is `idle`, `listening`, `processing`, `responding`, or
+  `unavailable` when the provider can't say (the satellite is off, or the link to the provider is down: a satellite
+  never reads as listening on old data). The display's event stream (`GET /api/v0/displays/<id>/events`) sends
+  `voice_state` with the same fields once when a screen connects, and again on each change, once each
+  ([the assistant](assistant.md)).
+- **What it is not.** Choosing an ear doesn't route what is said there through Den Dash; it shows the satellite's state.
+
 ## What a display may show
 
 A display's `audience.see` is who may be standing in front of it. Every binding has an audience too: the roles that

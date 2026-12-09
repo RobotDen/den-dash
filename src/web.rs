@@ -53,6 +53,8 @@ pub struct AppState {
     /// A fixed moment the cards are drawn at (`DEN_DASH_NOW`, for screenshots and demos of a
     /// sample); the real clock when unset.
     clock: Mutex<Option<jiff::Timestamp>>,
+    /// Who hears when a display's ear changes (crate::voice).
+    pub(crate) voice: crate::voice::Hub,
 }
 
 impl AppState {
@@ -116,6 +118,7 @@ impl AppState {
             asks: Default::default(),
             display_events: Default::default(),
             clock: Mutex::new(None),
+            voice: Default::default(),
         })
     }
 
@@ -1315,7 +1318,7 @@ async fn api_scene(
         }
         cards.push(card);
     }
-    Ok(Json(serde_json::json!({
+    let mut out = serde_json::json!({
         "display": d.id,
         "scene": s.id,
         "name": s.name,
@@ -1323,8 +1326,13 @@ async fn api_scene(
         "dim": s.layout.dim,
         "theme": { "id": reg.theme_id(), "tokens": reg.theme().resolved() },
         "cards": cards,
-    }))
-    .into_response())
+    });
+    // What this display's ear is doing, for the first draw; the event stream keeps it current
+    // (crate::voice). Absent when it has none.
+    if let Some(v) = crate::voice::state_for_display(&st, &d.id)? {
+        out["voice"] = serde_json::json!({ "satellite": v.satellite, "state": v.state });
+    }
+    Ok(Json(out).into_response())
 }
 
 /// The packs in use: built in and installed, what each provides, and the theme.

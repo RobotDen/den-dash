@@ -344,9 +344,19 @@ CREATE TABLE voice_keys (
 );
 "#;
 
-const MIGRATIONS: [&str; 12] = [
+/// Version 13: a display's ear (D46): the voice satellite that hears for it, as a `voice`
+/// binding and the satellite's id in that binding's data. At most one per display.
+const SCHEMA_V13: &str = r#"
+CREATE TABLE display_ears (
+    display   TEXT PRIMARY KEY,
+    binding   TEXT NOT NULL,
+    satellite TEXT NOT NULL
+);
+"#;
+
+const MIGRATIONS: [&str; 13] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
-    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12,
+    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -1991,6 +2001,82 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    // --- a display's ear (D46) ---------------------------------------------------------------
+
+    /// Make `ear` (a `voice` binding and a satellite id in its data) the display's ear, or, with
+    /// `None`, give it none. Whether the display exists.
+    pub fn set_display_ear(
+        &self,
+        display: &str,
+        ear: Option<(&str, &str)>,
+        actor: &str,
+    ) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let exists: bool = tx
+            .query_row(
+                "SELECT 1 FROM displays WHERE id = ?1",
+                [display],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !exists {
+            return Ok(false);
+        }
+        match ear {
+            Some((binding, satellite)) => {
+                tx.execute(
+                    "INSERT INTO display_ears (display, binding, satellite) VALUES (?1, ?2, ?3) \
+                     ON CONFLICT (display) DO UPDATE SET binding = ?2, satellite = ?3",
+                    params![display, binding, satellite],
+                )?;
+                log_event(
+                    &tx,
+                    actor,
+                    "display.ear_set",
+                    display,
+                    &serde_json::json!({ "binding": binding, "satellite": satellite }),
+                )?;
+            }
+            None => {
+                if tx.execute("DELETE FROM display_ears WHERE display = ?1", [display])? > 0 {
+                    log_event(
+                        &tx,
+                        actor,
+                        "display.ear_removed",
+                        display,
+                        &serde_json::json!({}),
+                    )?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// A display's ear: its `voice` binding and the satellite's id, if it has one.
+    pub fn display_ear(&self, display: &str) -> Result<Option<(String, String)>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT binding, satellite FROM display_ears WHERE display = ?1",
+                [display],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// Every display that has an ear.
+    pub fn display_ears(&self) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut st = conn.prepare("SELECT display FROM display_ears ORDER BY display")?;
+        let out = st
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(out)
     }
 
     // --- safe mode (D37) ----------------------------------------------------------------------

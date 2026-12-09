@@ -38,6 +38,7 @@ asked for again whenever their entity changes.
 | Presence | `person.*` entities: home, away (with the zone's name when in one other than home) or unknown. |
 | Tasks | `todo.*` lists and their items, with due dates; completed items are done. |
 | Timers | `timer.*` entities: running (with when it ends), paused (with the time left), or done when idle. |
+| Voice satellites | `assist_satellite.*` entities: idle, listening, processing or responding, as Home Assistant says; anything else (unavailable, unknown) is unavailable. Changes arrive as they happen, over the same connection. |
 
 Each item carries its area when Home Assistant knows it, from the entity or its device.
 

@@ -157,6 +157,12 @@ fn states() -> Value {
             "heat",
             json!({ "friendly_name": "Lounge" })
         ),
+        state(
+            "assist_satellite.kitchen",
+            "idle",
+            json!({ "friendly_name": "Kitchen voice" })
+        ),
+        state("assist_satellite.porch", "unavailable", json!({})),
     ])
 }
 
@@ -663,4 +669,24 @@ fn frames_that_arrive_together_are_handled_in_order_in_one_call() {
         .clone();
     assert_eq!(kitchen["on"], true, "the last frame wins");
     assert!(out["error"].as_str().unwrap().contains("not JSON"));
+}
+
+#[test]
+fn a_voice_satellite_s_state_follows_home_assistant() {
+    let mut s = loaded();
+    assert_eq!(
+        s.data["voice"],
+        json!({ "satellites": [
+            { "id": "assist_satellite.kitchen", "name": "Kitchen voice", "state": "idle" },
+            { "id": "assist_satellite.porch", "name": "porch", "state": "unavailable" },
+        ]})
+    );
+    for st in ["listening", "processing", "responding", "idle", "unknown"] {
+        s.message(json!({ "type": "event", "event": { "event_type": "state_changed", "data": {
+            "entity_id": "assist_satellite.kitchen",
+            "new_state": state("assist_satellite.kitchen", st, json!({ "friendly_name": "Kitchen voice" })),
+        }}}));
+        let want = if st == "unknown" { "unavailable" } else { st };
+        assert_eq!(s.data["voice"]["satellites"][0]["state"], want, "{st}");
+    }
 }

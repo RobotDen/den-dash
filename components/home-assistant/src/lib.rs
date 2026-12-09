@@ -21,8 +21,8 @@ use serde_json::{Map, Value, json};
 mod component;
 
 /// The capabilities this integration provides.
-pub const PROVIDES: [&str; 6] = [
-    "weather", "lights", "sensors", "presence", "tasks", "timers",
+pub const PROVIDES: [&str; 7] = [
+    "weather", "lights", "sensors", "presence", "tasks", "timers", "voice",
 ];
 
 /// Handle one call. Never panics on bad input: anything unexpected comes back as `error`.
@@ -169,6 +169,7 @@ const DOMAINS: &[&str] = &[
     "person",
     "todo",
     "timer",
+    "assist_satellite",
 ];
 
 impl State {
@@ -540,6 +541,7 @@ impl State {
             "presence" => Some(self.presence()),
             "tasks" => Some(self.tasks()),
             "timers" => Some(self.timers(now)),
+            "voice" => Some(self.voice()),
             _ => None,
         }
     }
@@ -789,6 +791,25 @@ impl State {
             timers.push(t);
         }
         json!({ "timers": timers })
+    }
+
+    /// Voice satellites (`assist_satellite.*`): what each is doing. Home Assistant's own four
+    /// states pass through; anything else (unavailable, unknown) is `unavailable`.
+    fn voice(&self) -> Value {
+        let mut satellites = Vec::new();
+        for id in sorted(self.entity_ids("assist_satellite")) {
+            let ha = self.entities[&id]
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let state = if matches!(ha, "idle" | "listening" | "processing" | "responding") {
+                ha
+            } else {
+                "unavailable"
+            };
+            satellites.push(json!({ "id": id, "name": self.name(&id), "state": state }));
+        }
+        json!({ "satellites": satellites })
     }
 
     // --- actions -----------------------------------------------------------------------------

@@ -7,7 +7,8 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 11 to 12** on the first start: displays' voice keys.
+**The database schema goes from version 11 to 13** on the first start: displays' voice keys (12), and a display's
+ear (13).
 
 ### Added
 
@@ -19,6 +20,12 @@ checks all three.
   display, whose screens show its PIN pad, and the spoken reply says to confirm it on that screen. The display's
   screens see the turn as it happens on a new events stream, `GET /api/v0/displays/<id>/events`
   ([voice](docs/assistant.md#voice-d19), [proxy](docs/reverse-proxy.md)).
+- **A display's ear** (D46): a `voice` capability for voice satellites, what each is doing (idle, listening,
+  processing, responding, or unavailable), with Home Assistant's `assist_satellite` entities as its first provider,
+  pushed over the connection Den Dash already holds. On **Settings → Displays**, each display's **Voice** chooses the
+  satellite that hears for it. A scene's JSON says what that satellite is doing (`voice`), and each change reaches the
+  display's event stream as it happens, once, so the board can show when it is listening
+  ([a display's ear](docs/displays.md#voice-a-displays-ear)).
 
 ### Fixed
 

@@ -156,7 +156,13 @@ with its PIN." (or, for a display with no PIN, that an adult can confirm it in D
 - `voice_done` `{id, reply}`, or `voice_error` `{id, message}`;
 - `proposed`: the same fields as the chat card's, with `turn`, the voice turn's `id`.
 
-Nothing is replayed: a screen that connects later hears only what happens from then on. A comment line every 15
+What the display's ear is doing comes on the same stream ([a display's ear](displays.md#voice-a-displays-ear)):
+- `voice_state` `{satellite, state}`: once when a screen connects, if the display has an ear, and on each change.
+  `state` is `idle`, `listening`, `processing`, `responding` or `unavailable`; when the ear is removed, `satellite` is
+  null and `state` is `unavailable`.
+
+Apart from that first `voice_state`, nothing is replayed: a screen that connects later hears only what happens from
+then on. A comment line every 15
 seconds keeps a quiet stream open through proxies. Who opened the stream is checked again before every event and
 every comment line: a screen forgotten or unpaired on Settings, or an admin who has signed out, stops hearing at once,
 and the stream ends. A display may have at most 16 streams open; one more gets `429`.

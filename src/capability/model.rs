@@ -25,6 +25,7 @@ pub enum Data {
     MediaPlayer(MediaPlayer),
     Status(Status),
     Assistant(Assistant),
+    Voice(Voice),
 }
 
 impl Data {
@@ -45,6 +46,7 @@ impl Data {
             Capability::MediaPlayer => Data::MediaPlayer(typed(value)?),
             Capability::Status => Data::Status(typed(value)?),
             Capability::Assistant => Data::Assistant(typed(value)?),
+            Capability::Voice => Data::Voice(typed(value)?),
         };
         data.check().map_err(|e| format!("{cap}: {e}"))?;
         Ok(data)
@@ -53,6 +55,16 @@ impl Data {
     fn check(&self) -> Result<(), String> {
         match self {
             Data::Assistant(a) => text("assistant name", &a.name),
+            Data::Voice(v) => {
+                if v.satellites.len() > 50 {
+                    return Err("at most 50 satellites".into());
+                }
+                unique("satellite", v.satellites.iter().map(|x| &x.id))?;
+                for x in &v.satellites {
+                    text("satellite name", &x.name)?;
+                }
+                Ok(())
+            }
             Data::Weather(w) => {
                 text("location", &w.location)?;
                 for d in &w.forecast {
@@ -521,6 +533,46 @@ pub struct Timer {
     pub remaining_seconds: Option<u64>,
 }
 
+/// Voice satellites (D46): each one's state, as its provider reports it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Voice {
+    #[serde(default)]
+    pub satellites: Vec<Satellite>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Satellite {
+    pub id: String,
+    pub name: String,
+    pub state: SatelliteState,
+}
+
+/// What a satellite is doing. `Unavailable`: its provider can't say (the device is off, or
+/// gone).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SatelliteState {
+    Idle,
+    Listening,
+    Processing,
+    Responding,
+    Unavailable,
+}
+
+impl SatelliteState {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Listening => "listening",
+            Self::Processing => "processing",
+            Self::Responding => "responding",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Calendar {
@@ -772,6 +824,23 @@ mod tests {
             Capability::Timers,
             json!({ "timers": [{ "id": "t", "name": "Pasta", "state": "running", "duration_seconds": 600 }] }),
             "ends_at",
+        );
+        bad(
+            Capability::Voice,
+            json!({ "satellites": [{ "id": "s", "name": "A", "state": "idle" }, { "id": "s", "name": "B", "state": "idle" }] }),
+            "appears twice",
+        );
+        bad(
+            Capability::Voice,
+            json!({ "satellites": [{ "id": "s", "name": "A", "state": "shouting" }] }),
+            "unknown variant",
+        );
+        assert!(
+            Data::parse(
+                Capability::Voice,
+                json!({ "satellites": [{ "id": "assist_satellite.kitchen", "name": "Kitchen", "state": "listening" }] })
+            )
+            .is_ok()
         );
         bad(
             Capability::Sensors,

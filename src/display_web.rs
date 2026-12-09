@@ -232,6 +232,7 @@ pub fn routes() -> Router<Arc<AppState>> {
             post(clear_codes_submit),
         )
         .route("/settings/displays/{id}/pin", post(pin_submit))
+        .route("/settings/displays/{id}/voice", post(voice_submit))
         .route(
             "/settings/displays/{id}/scenes/{scene}/dim",
             post(scene_dim_submit),
@@ -827,6 +828,7 @@ fn displays_html_with(
         body.push_str("<p><button type=\"submit\">Create</button></p></form></section>");
     }
     let assistants = assistant_bindings(st)?;
+    let voices = voice_choices(st)?;
     for s in st.store.displays()? {
         let Some(d) = st.store.display(&s.id)? else {
             continue;
@@ -908,6 +910,7 @@ fn displays_html_with(
                 ""
             },
         );
+        body.push_str(&voice_html(st, &d.id, &voices)?);
         body.push_str(&voice_keys_html(
             &d.id,
             &st.store.voice_keys(&d.id)?,
@@ -1332,6 +1335,128 @@ fn assistant_slots(reg: &crate::pack::Registry) -> Vec<crate::pack::display::Ass
         .into_iter()
         .filter_map(|(_, t)| t.template.assistant.clone())
         .collect()
+}
+
+/// Every satellite a display's ear may be (D46): each `voice` binding's, as its provider gives
+/// them now, as (binding, satellite id, "binding label: satellite name").
+fn voice_choices(st: &AppState) -> Result<Vec<(String, String, String)>, StoreError> {
+    let mut out = Vec::new();
+    for b in st.store.bindings()? {
+        if b.capability != crate::capability::Capability::Voice {
+            continue;
+        }
+        for s in crate::voice::satellites(st, &b)?.unwrap_or_default() {
+            let label = format!("{}: {}", b.label, s.name);
+            out.push((b.id.clone(), s.id, label));
+        }
+    }
+    Ok(out)
+}
+
+/// A display's Voice row (D46): which satellite is its ear, and what it is doing now.
+fn voice_html(
+    st: &AppState,
+    display: &str,
+    choices: &[(String, String, String)],
+) -> Result<String, StoreError> {
+    let ear = st.store.display_ear(display)?;
+    let now = crate::voice::state_for_display(st, display)?;
+    let mut out = String::new();
+    let id = esc(display);
+    if choices.is_empty() && ear.is_none() {
+        out.push_str(
+            "<p class=\"muted\">Voice: no satellites to choose from. Bind <strong>Voice \
+             satellites</strong> to a provider that has them (Home Assistant's voice satellites) \
+             to give this display an ear.</p>",
+        );
+        return Ok(out);
+    }
+    let _ = write!(
+        out,
+        "<form method=\"post\" action=\"/settings/displays/{id}/voice\"><label>Voice: the \
+         satellite that hears for this display <select name=\"ear\"><option value=\"\">None</option>"
+    );
+    let mut listed = false;
+    for (b, s, label) in choices {
+        let chosen = ear.as_ref().is_some_and(|(eb, es)| eb == b && es == s);
+        listed |= chosen;
+        let _ = write!(
+            out,
+            "<option value=\"{}|{}\"{}>{}</option>",
+            esc(b),
+            esc(s),
+            if chosen { " selected" } else { "" },
+            esc(label),
+        );
+    }
+    // Its ear, while its provider doesn't list it now: kept, and shown as such.
+    if let (Some((b, s)), false) = (&ear, listed) {
+        let _ = write!(
+            out,
+            "<option value=\"{}|{}\" selected>{} (not answering now)</option>",
+            esc(b),
+            esc(s),
+            esc(s),
+        );
+    }
+    out.push_str("</select></label> <button type=\"submit\">Save</button>");
+    if let Some(v) = now {
+        let _ = write!(
+            out,
+            " <span class=\"muted\">{}: {}</span>",
+            esc(&v.satellite),
+            v.state
+        );
+    }
+    out.push_str("</form>");
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct VoiceForm {
+    #[serde(default)]
+    ear: String,
+}
+
+/// Choose a display's ear, or none.
+async fn voice_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<VoiceForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    if st.store.display(&id)?.is_none() {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    let said = if form.ear.is_empty() {
+        st.store.set_display_ear(&id, None, "admin")?;
+        "This display has no ear now."
+    } else {
+        // Only a satellite a voice binding lists now.
+        let known = form.ear.split_once('|').filter(|(b, s)| {
+            voice_choices(&st)
+                .map(|c| c.iter().any(|(cb, cs, _)| cb == b && cs == s))
+                .unwrap_or(false)
+        });
+        let Some((b, s)) = known else {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Html(displays_html(
+                    &st,
+                    Some(("error", "Choose one of the satellites listed.")),
+                )?),
+            )
+                .into_response());
+        };
+        st.store.set_display_ear(&id, Some((b, s)), "admin")?;
+        "Voice set."
+    };
+    // The display's event stream hears of it.
+    st.integrations.voice_tick();
+    Ok(Html(displays_html(&st, Some(("muted", said)))?).into_response())
 }
 
 /// The household's assistant bindings, the default first.
