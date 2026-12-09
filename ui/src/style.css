@@ -653,3 +653,77 @@ html.dd-app .v-chat-pin-dots {
   letter-spacing: 0.3em;
   min-height: 2rem;
 }
+
+/* Voice through a display (D46). A spoken turn is marked with a small mic. */
+html.dd-app .v-chat-mic {
+  vertical-align: -0.15em;
+  margin-right: 0.35em;
+  opacity: 0.8;
+}
+
+/* The ear's state in the bar: listening, thinking or speaking; nothing while idle. */
+.dd-voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0.2em 0.7em;
+  border-radius: 999px;
+  border: 1px solid var(--dd-border);
+  background: var(--dd-surface);
+  color: var(--dd-text);
+}
+.dd-voice-listening {
+  background: var(--dd-accent);
+  color: var(--dd-on-accent);
+  border-color: var(--dd-accent);
+  animation: dd-voice-pulse 1.4s ease-in-out infinite;
+}
+@keyframes dd-voice-pulse {
+  50% {
+    opacity: 0.75;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dd-voice-listening {
+    animation: none;
+  }
+}
+
+/* A spoken exchange over a scene with no chat card for it: bottom right, over the board, for a few
+ * seconds (or while a proposal it made waits for the PIN). */
+html.dd-app .dd-voice-overlay {
+  position: fixed;
+  z-index: 45;
+  right: var(--dd-gap);
+  bottom: var(--dd-gap);
+  width: min(40vw, 40rem);
+  max-height: calc(100vh - 6rem);
+  overflow-y: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  padding: var(--dd-padding);
+  background: var(--dd-surface);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+  box-shadow: 0 0 2rem rgb(0 0 0 / 40%);
+  font-size: clamp(1rem, 2.2vh, 1.4rem);
+  animation: dd-chat-open 180ms ease-out;
+}
+html.dd-app .dd-voice-close {
+  align-self: flex-end;
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 1rem;
+  font: inherit;
+  color: var(--dd-text);
+  background: var(--dd-surface);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+}
+@media (prefers-reduced-motion: reduce) {
+  html.dd-app .dd-voice-overlay {
+    animation: none;
+  }
+}

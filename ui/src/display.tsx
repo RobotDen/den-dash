@@ -3,6 +3,7 @@ import { Keys } from "./keyboard";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
 import { Act, ViewNode } from "./view";
 import { PreviewNote } from "./chat";
+import { type VoiceInfo, VoiceIndicator } from "./voice";
 
 // A display: its name and scene switcher on one bar, then the scene's grid filling the rest of
 // the screen. Touch-first: the scene buttons are large targets, nothing depends on hover, and
@@ -24,6 +25,8 @@ export interface DisplayProps {
   /** A tick just made here, that may still be undone. */
   undo?: UndoOffer | null;
   onUndo?: (u: UndoOffer) => Promise<ActNote>;
+  /** The display's ear (D46), when it has one: the bar says while it listens, thinks or speaks. */
+  voice?: VoiceInfo | null;
 }
 
 export function Display({
@@ -37,6 +40,7 @@ export function Display({
   onAct,
   undo,
   onUndo,
+  voice,
 }: DisplayProps) {
   // A paired screen acts, once unlocked in safe mode (D37); locked, or in the admin's preview, the
   // buttons show but can't be pressed.
@@ -57,6 +61,7 @@ export function Display({
           ) : (
             stale && <span class="badge v-warning">not updated</span>
           )}
+          <VoiceIndicator voice={voice} />
           {/* The admin's browser previews the display: why it can't be one of its screens. In the
               bar's free space, so the board below keeps the size a screen gets. */}
           {display.preview_note && (

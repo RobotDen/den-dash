@@ -52,6 +52,12 @@ Hermes profile for the house, another for the workshop, say).
   as the screen, with the on-screen keys over its top while you type. It goes back to its cell a minute after its
   last use (a tap, a key, a reply arriving), or on **Done**, beside **Send**, where the keys never cover it. A card
   already that large (the Workshop's) stays as it is.
+- **Spoken turns (D46).** When the display has a voice satellite as its ear, what it hears and the reply show on the
+  chat card for that assistant, each marked with a small mic, and the card opens as for a typed turn. A proposal
+  the spoken turn made shows under it, with the PIN pad on this display. On a scene with no chat card for it, the
+  exchange shows over the board, bottom right, for ten seconds after its last word (or while a proposal it made
+  waits for the PIN), and goes with a tap on **Close**. Spoken turns are kept and forgotten as typed ones are. While
+  the satellite listens, thinks or speaks, the bar says so; idle or unavailable, it says nothing.
 - **The command center** keeps no place for one and stays read-only; so does the **picture frame**, which acts for
   nobody.
 

@@ -54,6 +54,38 @@ for (const [state, w] of Object.entries(want)) {
   if (w.reason && !(r.reason && r.reason.inCard && r.reason.onTop && /oats/.test(r.reasonText || ""))) bad("the reason isn't shown " + JSON.stringify(r.reason));
   if (r.over) bad("the card's content is cut off");
 }
+// Voice through the display (D46): a spoken turn on the card (marked with a mic), the overlay on a
+// scene with no chat card (in view, on top, clear of the bar), and the ear's indicator in the bar.
+const VOICE = `JSON.stringify((() => {
+  const bar = document.querySelector('.dd-bar').getBoundingClientRect();
+  const on = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { box: Math.round(r.width) + 'x' + Math.round(r.height) + '@' + Math.round(r.left) + ',' + Math.round(r.top), inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth, onTop: top === e || e.contains(top), belowBar: r.top >= bar.bottom - 1, text: e.textContent.trim().slice(0, 60) }; };
+  const voiced = [...document.querySelectorAll('.v-chat-voice')];
+  return {
+    spoken: voiced.map(on),
+    mics: document.querySelectorAll('.v-chat-voice .v-chat-mic').length,
+    overlay: on(document.querySelector('.dd-voice-overlay')),
+    indicator: on(document.querySelector('.dd-voice')),
+  };
+})())`;
+for (const state of ["voice-card", "voice-overlay", "voice-listening"]) {
+  await s("Page.navigate", { url: "file://" + pages + "/" + state + ".html" });
+  await new Promise((r) => setTimeout(r, 1500));
+  const r = JSON.parse((await s("Runtime.evaluate", { returnByValue: true, expression: VOICE })).result.result.value);
+  report[state] = r;
+  writeFileSync(outdir + "/" + state + ".png", Buffer.from((await s("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
+  const bad = (why) => fails.push(state + ": " + why);
+  if (state === "voice-card") {
+    if (r.spoken.length < 2 || r.spoken.some((x) => !x.inView || !x.onTop)) bad("the spoken turns aren't in view on the card " + JSON.stringify(r.spoken));
+    if (r.mics !== r.spoken.length) bad("a spoken turn has no mic");
+  }
+  if (state === "voice-overlay") {
+    if (!r.overlay || !r.overlay.inView || !r.overlay.onTop || !r.overlay.belowBar) bad("the overlay isn't in view, on top and clear of the bar " + JSON.stringify(r.overlay));
+    if (!r.overlay || !/set a timer/.test(r.overlay.text)) bad("the overlay doesn't show what was heard");
+  }
+  if (state === "voice-listening") {
+    if (!r.indicator || !r.indicator.inView || !r.indicator.onTop || !/listening/.test(r.indicator.text)) bad("the indicator isn't shown " + JSON.stringify(r.indicator));
+  }
+}
 console.log("chat states " + JSON.stringify(report));
 ws.close();
 if (fails.length) {
