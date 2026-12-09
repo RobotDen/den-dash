@@ -18,6 +18,12 @@ checks all three.
   blank lines through, so a voice system's answer began with `\n\n`. Leading whitespace is now left out of the reply
   (a streamed piece that is only that is not sent), for both stream modes and on the display's screens; what follows
   is kept as it came ([voice](docs/assistant.md#voice-d19)).
+- **An agent names a media player as it reads it.** Found in the field on 0.1.0-beta.15: "set the volume to 40%",
+  said to the kitchen panel, failed three times with "That player isn't on the Music Assistant server now", because
+  the assistant passed the player's name; the panel's own player has an id of zeros, which it took for a placeholder.
+  The media tools now take a player by its id or by the name `read` shows, in any case. A name that matches nothing,
+  or more than one player, is refused with the players to choose from, so one more try is enough
+  ([the agent surface](docs/mcp.md)).
 - **The picture show moves on.** Found on 0.1.0-beta.16: a picture show showed the same photo all day, since the photo
   card only ever showed the first picture its source listed (with Immich, today's "on this day" memories). Now it
   shows each picture in turn, the next every 30 seconds (a photo card on a board every 2 minutes; a card's
