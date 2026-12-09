@@ -332,6 +332,55 @@ fn now_playing() {
 }
 
 #[test]
+fn music() {
+    // The sample library as tiles, on the first speaker listed when the card names none.
+    assert_eq!(
+        texts(&on("music", "media_player", json!({}))),
+        "Music | On Kitchen speaker | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
+    );
+    // The speaker the card names (the panel's own, usually).
+    let v = on(
+        "music",
+        "media_player",
+        json!({ "player": "living-room-tv" }),
+    );
+    assert_eq!(
+        texts(&v),
+        "Music | On Living room | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
+    );
+    let json = serde_json::to_value(&v).unwrap();
+    let tile = &json["children"][2]["items"][1]["children"][0];
+    assert_eq!(tile["intent"], "media_player.play_item");
+    assert_eq!(tile["binding"], "sample");
+    assert_eq!(
+        tile["params"],
+        json!({ "player": "living-room-tv", "item": "library://radio/1" })
+    );
+    // A speaker that isn't there: no tiles that would fail.
+    assert_eq!(
+        texts(&on("music", "media_player", json!({ "player": "garage" }))),
+        "Music | The speaker this card plays on isn't there now."
+    );
+    // Nothing in the library, or no speakers.
+    let empty = |players: Value| {
+        texts(&render(
+            "music",
+            json!({}),
+            json!({ "media_player": { "players": players }, "source": connected() }),
+        ))
+    };
+    assert_eq!(
+        empty(json!([{ "id": "tv", "name": "TV", "state": "off" }])),
+        "Music | On TV | Nothing to play yet: add playlists or stations to the music library."
+    );
+    assert_eq!(empty(json!([])), "Music | No speakers yet.");
+    assert_eq!(
+        unbound("music", "media_player", json!({})),
+        "Music | No music is connected."
+    );
+}
+
+#[test]
 fn photo() {
     // The sample's photos have no picture the portal serves: the empty state.
     assert_eq!(texts(&on("photo", "photos", json!({}))), "No pictures yet.");

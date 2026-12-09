@@ -11,7 +11,7 @@ template ships in a pack, like a theme or a card. Two are built in:
 
 | Template | What it is |
 |---|---|
-| Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, what's counted down to, what's for dinner, the groceries, the chores with who does each, everyone's coins, the timers, now playing and a picture. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers, drawn dark and dim. |
+| Day board | For a 1920x860 wall panel (it fills the screen with nothing to scroll): the time and date, the weather, the calendar, what's counted down to, what's for dinner, the groceries, the chores with who does each, everyone's coins, the timers, now playing and a picture; a **Music** scene to choose what plays. After five idle minutes, a full-screen picture show until someone touches it; from 21:00 to 06:00, a quiet clock with the timers, drawn dark and dim. |
 | Picture frame | Pictures all day. From 22:00 to 07:00 it shows a big clock. |
 | Command center | For a lab's 1920x1080 wall screen, read-only: Kubernetes, Proxmox, the GPUs, the job queue, sensors, cameras and alerts; an incident scene with the runbook and the experiment log. From the [lab pack](lab.md). |
 

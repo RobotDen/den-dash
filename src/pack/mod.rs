@@ -419,6 +419,7 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
             "cards/countdown.toml",
             "cards/timers.toml",
             "cards/now-playing.toml",
+            "cards/music.toml",
             "cards/photo.toml",
             "cards/chat.toml"
         ]

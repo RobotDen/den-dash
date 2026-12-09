@@ -236,6 +236,34 @@ html.dd-app .v-button:disabled {
   opacity: 0.6;
 }
 
+/* The Music card (D47): its library as tiles, as many as fit, then "+N more". */
+html.dd-app .card-music .v-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9em, 1fr));
+  gap: var(--dd-gap);
+  padding: 0;
+  list-style: none;
+}
+html.dd-app .card-music .v-list > li {
+  margin: 0;
+}
+html.dd-app .card-music .v-list > li[hidden] {
+  display: none;
+}
+html.dd-app .card-music .v-list > .v-more {
+  grid-column: 1 / -1;
+  margin-left: 0;
+}
+html.dd-app .card-music .v-act,
+html.dd-app .card-music .v-button {
+  width: 100%;
+}
+html.dd-app .card-music .v-button {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Safe mode (D37): the lock is a large target; the PIN form fits in the bar. */
 .dd-lock,
 .dd-unlock-cancel {
