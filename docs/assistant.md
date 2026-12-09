@@ -63,8 +63,13 @@ runs no model itself. It passes the conversation to an assistant on the house ne
      the binding names none, or when that actor has no active token;
    - **one question at a time per display:** while one is being answered, another from the same display is refused
      (`429`, "still answering") rather than starting a second model turn;
-   - the token is one for every conversation, so a call can't say which ask it serves: while several asks are being
-     answered, every call is held to all of their displays at once, the strictest. Calls made when no ask is being
+   - **one display at a time per assistant:** while the assistant's service actor answers one display, a question
+     from another display that uses the same service actor is refused too (`429`, "the assistant is answering on
+     Kitchen panel: ask again in a moment"). The token is one for every conversation, so a call can't say which ask it
+     serves; answering one display at a time means a proposal made meanwhile belongs to that display, and its PIN pad
+     shows there. Two assistants with their own service actors answer side by side;
+   - while asks overlap anyway (a new question while an earlier one's hold still lingers), every call is held to all
+     of their displays at once, the strictest, and a proposal made then is confirmed in **Settings**. Calls made when no ask is being
      answered (a voice assistant, a scheduled job) keep the service actor's own grants.
 
    Anything sensitive (deletions; later locks, doors, money, messages outside the house) is only *proposed*. The
@@ -131,8 +136,8 @@ the OpenAI chat-completions shape most of them can already speak to.
 **What Den Dash does with a voice turn.** It runs exactly as a question asked on the display's chat card:
 - the chat card's assistant binding (or the default one), as the display: `assistant.ask` must be granted to the
   display's act roles, the assistant acts with the display's audience, and the limits above apply;
-- one question at a time per display: while the display's assistant is answering, another question, typed or spoken,
-  gets `429`;
+- one question at a time per display, and one display at a time per assistant: while the display's assistant, or
+  the same assistant on another display, is answering, another question, typed or spoken, gets `429`;
 - the assistant is told the display's name and that this is a spoken turn: one or two short sentences, with no lists
   and no markdown.
 

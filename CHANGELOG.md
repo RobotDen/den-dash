@@ -7,6 +7,15 @@ checks all three.
 
 ## [Unreleased]
 
+### Changed
+
+- **An assistant answers one display at a time, so its proposal has one home** (D46). While an assistant's service
+  actor answers a question on one display, a question from another display using the same service actor, typed or
+  spoken, gets `429` ("the assistant is answering on Kitchen panel: ask again in a moment"). Hermes calls Den Dash
+  with one token for every conversation, so a proposal can't say which turn it came from; before, a proposal made while
+  two displays' turns overlapped belonged to neither, and only Settings could confirm it. Now it belongs to the display
+  being answered, and its PIN pad shows there ([the assistant](docs/assistant.md)).
+
 ### Added
 
 - **The assistant's timings in the log.** `assistant.replied` and `assistant.failed` now carry `first_ms` (from the

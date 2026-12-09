@@ -2022,3 +2022,96 @@ async fn a_forgotten_screen_or_a_signed_out_admin_stops_hearing_at_once() {
     let end = tokio::time::timeout(std::time::Duration::from_secs(2), admin.recv()).await;
     assert!(matches!(end, Ok(None)), "{end:?}");
 }
+
+/// The household with the hallway glance able to ask too (by its adults and children), so two
+/// displays can ask the same assistant.
+fn two_asking_displays() -> (Arc<AppState>, Router) {
+    let store = Store::open_in_memory().unwrap();
+    let fx = samples::SAMPLE_HOUSEHOLD.replacen(
+        "see = [\"adult\", \"child\", \"guest\"]\nact = []",
+        "see = [\"adult\", \"child\", \"guest\"]\nact = [\"adult\", \"child\"]",
+        1,
+    );
+    assert_ne!(fx, samples::SAMPLE_HOUSEHOLD);
+    store
+        .install_fixture(&fixture::parse(&fx).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let ints = Integrations::inert().with_resolver(Arc::new(Loopback));
+    let st = AppState::with_integrations(
+        store,
+        None,
+        None,
+        Box::new(den_dash::intent::Providers::default()),
+        Arc::new(ints),
+    );
+    let app = web::router(st.clone());
+    st.store
+        .set_grants("person:house-helper", &["tasks.*".to_string()], "test")
+        .unwrap();
+    st.store
+        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+        .unwrap();
+    (st, app)
+}
+
+#[tokio::test]
+async fn an_assistant_answers_one_display_at_a_time_so_its_proposal_has_one_home() {
+    let (st, app) = two_asking_displays();
+    // A Hermes that proposes while it answers, slowly.
+    let port = stepped_hermes(
+        app.clone(),
+        vec![
+            Step::Wait(400),
+            Step::Call(
+                "tasks_remove_item",
+                json!({ "list": "groceries", "item": "g1" }),
+            ),
+            Step::Delta("Done."),
+            Step::Done,
+        ],
+        Arc::new(Mutex::new(Vec::new())),
+    )
+    .await;
+    bind_hermes(&st, port);
+    let device = kitchen_screen(&app).await; // PIN 2468
+    let hall_key = voice_key(&app, "hall-glance").await;
+    let kitchen = {
+        let (app, device) = (app.clone(), device.clone());
+        tokio::spawn(
+            async move { ask(&app, &device, json!({ "message": "remove the milk" })).await },
+        )
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    // While it answers the kitchen panel, a spoken question to the hallway waits its turn.
+    let r = voice(
+        &app,
+        Some(&hall_key),
+        json!({ "messages": [{ "role": "user", "content": "and the eggs" }] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("answering on Kitchen panel"),
+        "{v}"
+    );
+    // The kitchen's proposal is the kitchen's: its PIN pad shows there.
+    let k = kitchen.await.unwrap();
+    let p = k
+        .events()
+        .into_iter()
+        .find(|(e, _)| e == "proposed")
+        .map(|(_, d)| d)
+        .expect("a proposal");
+    assert_eq!(p["pin"], true, "{p}");
+    let id = p["id"].as_str().unwrap();
+    assert_eq!(
+        st.store.proposal_display(id).unwrap().as_deref(),
+        Some("kitchen-panel")
+    );
+}
