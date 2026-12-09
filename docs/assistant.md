@@ -70,7 +70,10 @@ runs no model itself. It passes the conversation to an assistant on the house ne
      shows there. To let displays talk at the same time, see **Displays in parallel** below;
    - while asks overlap anyway (a new question while an earlier one's hold still lingers), every call is held to all
      of their displays at once, the strictest, and a proposal made then is confirmed in **Settings**. Calls made when
-     no ask is being answered (a voice assistant, a scheduled job) keep the service actor's own grants.
+     no ask is being answered (a voice assistant, a scheduled job) keep the service actor's own grants. One residue of
+     going by time: a call that arrives more than 5 seconds after an answer ended normally, while the same assistant
+     already answers another display, counts as that display's. Hermes makes its tool calls before it finishes its
+     answer, so this needs a call that lags its own answer.
 
    **Displays in parallel.** One service actor answers one display at a time. For two displays that should talk to
    the assistant at the same moment (the kitchen and a bedroom, say), give the second its own assistant:
