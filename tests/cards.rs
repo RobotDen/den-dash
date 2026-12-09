@@ -305,7 +305,23 @@ fn now_playing() {
     let t = texts(&on("now-playing", "media_player", json!({})));
     assert_eq!(
         t,
-        "Now playing | ♪ | Rainy Day Waltz | The Sample Quartet | playing | Kitchen speaker"
+        "Now playing | ♪ | Rainy Day Waltz | The Sample Quartet | playing | Kitchen speaker | [◀◀] | [❚❚] | [▶▶] | [−] | 30% | [+]"
+    );
+    // Paused: play instead of pause. No volume known: no volume buttons.
+    let mut paused = sample("media_player");
+    paused["players"][0]["state"] = json!("paused");
+    paused["players"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("volume");
+    let t = texts(&render(
+        "now-playing",
+        json!({}),
+        json!({ "media_player": paused, "source": connected() }),
+    ));
+    assert!(
+        t.ends_with("paused | Kitchen speaker | [◀◀] | [▶] | [▶▶]"),
+        "{t}"
     );
     // Album art, when the provider serves it through the portal.
     let mut players = sample("media_player");

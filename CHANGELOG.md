@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Buttons on Now playing** (D47): back, play or pause, next, and the volume a step of 10 quieter or louder, for the
+  player the card shows, through the existing `media_player` intents. Templates gain two formatters, `add n` and
+  `clamp lo hi` ([templates](docs/templates.md)), and a button's parameter that its intent takes as a number is
+  sent as one ([music assistant](docs/music-assistant.md)).
+
 ## [0.1.0-beta.16] - 2026-12-09
 
 Den Dash stops promptly: a stop or restart ends the screens' event streams at once and takes a few seconds, not

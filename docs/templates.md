@@ -42,6 +42,8 @@ An argument is one of:
 | `truncate n` | at most `n` characters, then an ellipsis |
 | `default "text"` | the text, when the value is missing or empty |
 | `count` | the length of a list |
+| `add n` | a number plus `n` (which may be negative): `{{ item.volume | add 10 }}` |
+| `clamp lo hi` | a number held between `lo` and `hi`: `{{ item.volume | add 10 | clamp 0 100 }}` |
 
 That is the whole set. Den Dash refuses an unknown formatter, or a known one given the wrong number of arguments,
 when it loads the pack.

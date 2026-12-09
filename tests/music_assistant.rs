@@ -276,6 +276,71 @@ async fn music_assistant_lists_players_updates_live_acts_and_reconnects() {
         cmd["args"],
         json!({ "player_id": "kitchen", "volume_level": 40 })
     );
+    // Now playing's buttons, drawn from this data, ask for exactly these commands: pause (it is
+    // playing), back, next, and the volume a step either way, as a number the intent takes.
+    let card = reg.card("now-playing").expect("the Now playing card");
+    let view = serde_json::to_value(card.template.render(&json!({
+        "media_player": v,
+        "source": { "connected": true, "binding": "music" },
+        "settings": {},
+    })))
+    .unwrap();
+    let mut buttons = Vec::new();
+    fn walk(v: &Value, out: &mut Vec<Value>) {
+        if v["type"] == "button" {
+            out.push(v.clone());
+        }
+        for k in ["children", "items"] {
+            if let Some(a) = v[k].as_array() {
+                a.iter().for_each(|c| walk(c, out));
+            }
+        }
+    }
+    walk(&view, &mut buttons);
+    let asks: Vec<(String, Value)> = buttons
+        .iter()
+        .map(|b| {
+            (
+                b["intent"].as_str().unwrap().to_string(),
+                b["params"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        asks,
+        vec![
+            (
+                "media_player.previous".into(),
+                json!({ "player": "kitchen" })
+            ),
+            ("media_player.pause".into(), json!({ "player": "kitchen" })),
+            ("media_player.next".into(), json!({ "player": "kitchen" })),
+            (
+                "media_player.set_volume".into(),
+                json!({ "player": "kitchen", "volume": 20 })
+            ),
+            (
+                "media_player.set_volume".into(),
+                json!({ "player": "kitchen", "volume": 40 })
+            ),
+        ],
+        "{view}"
+    );
+    assert!(buttons.iter().all(|b| b["binding"] == "music"));
+    // Louder: the command carries the number.
+    let louder = buttons[4]["params"].as_object().unwrap().clone();
+    ints.act(&b, "media_player.set_volume", &louder).unwrap();
+    let cmd = next_frame(&mut fake).await;
+    assert_eq!(cmd["command"], "players/cmd/volume_set");
+    assert_eq!(
+        cmd["args"],
+        json!({ "player_id": "kitchen", "volume_level": 40 })
+    );
+    // Pause: the player's own command.
+    let pause = buttons[1]["params"].as_object().unwrap().clone();
+    ints.act(&b, "media_player.pause", &pause).unwrap();
+    assert_eq!(next_frame(&mut fake).await["command"], "players/cmd/pause");
+
     // A player the server never listed is refused by the component, said plainly with what to
     // do; nothing is sent.
     params.insert("player".into(), "nobody".into());

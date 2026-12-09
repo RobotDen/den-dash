@@ -335,6 +335,8 @@ enum FormatterKind {
     Default,
     Count,
     Duration,
+    Add,
+    Clamp,
 }
 
 impl FormatterKind {
@@ -348,6 +350,8 @@ impl FormatterKind {
         ("default", FormatterKind::Default, 1, 1),
         ("count", FormatterKind::Count, 0, 0),
         ("duration", FormatterKind::Duration, 0, 0),
+        ("add", FormatterKind::Add, 1, 1),
+        ("clamp", FormatterKind::Clamp, 2, 2),
     ];
 }
 
@@ -859,7 +863,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                 .filter(|b| !b.is_empty()),
             params: params
                 .iter()
-                .map(|(k, p)| (k.clone(), Value::String(interp(p, scope))))
+                .map(|(k, p)| (k.clone(), button_param(intent, k, interp(p, scope))))
                 .collect(),
         },
         Node::Image { src, alt, fit, .. } => View::Image {
@@ -1066,7 +1070,65 @@ fn apply(f: &Formatter, v: Value, scope: &Scope) -> Value {
             Value::Array(a) => Value::from(a.len()),
             _ => Value::from(0),
         },
+        // A number plus another (a step, such as a volume button's 10 or -10); whole numbers
+        // stay whole. Missing or not a number: missing.
+        FormatterKind::Add => {
+            let (Some(a), Some(b)) = (v.as_f64(), args[0].as_f64()) else {
+                return Value::Null;
+            };
+            whole_or(a + b)
+        }
+        // A number held between two others (a volume between 0 and 100).
+        FormatterKind::Clamp => {
+            let (Some(n), Some(lo), Some(hi)) = (v.as_f64(), args[0].as_f64(), args[1].as_f64())
+            else {
+                return Value::Null;
+            };
+            if lo > hi {
+                return Value::Null;
+            }
+            whole_or(n.clamp(lo, hi))
+        }
     }
+}
+
+/// A finite number as a JSON value: an integer when it is whole, else as it is.
+fn whole_or(n: f64) -> Value {
+    if !n.is_finite() {
+        return Value::Null;
+    }
+    if n.fract() == 0.0 && n.abs() < 9.0e15 {
+        Value::from(n as i64)
+    } else {
+        Value::from(n)
+    }
+}
+
+/// A button's parameter as the intent takes it: a number for a number kind ("0-100", "number",
+/// "integer") when the text reads as one, so a button can set a volume; else the text. The intent
+/// checks it either way.
+fn button_param(intent: &str, key: &str, text: String) -> Value {
+    let kind = crate::intent::find(intent)
+        .and_then(|i| {
+            i.params
+                .iter()
+                .find(|(p, _)| p == key)
+                .map(|(_, k)| k.clone())
+        })
+        .unwrap_or_default();
+    let kind = kind.strip_suffix('?').unwrap_or(&kind);
+    if matches!(kind, "0-100" | "number" | "integer") {
+        let t = text.trim();
+        if let Ok(n) = t.parse::<i64>() {
+            return Value::from(n);
+        }
+        if let Ok(n) = t.parse::<f64>()
+            && n.is_finite()
+        {
+            return Value::from(n);
+        }
+    }
+    Value::String(text)
 }
 
 #[cfg(test)]
@@ -1216,6 +1278,56 @@ text = "{{ settings.d | date \"short\" }}; {{ settings.t | date \"weekday\" }}; 
                 ]},
             ]})
         );
+    }
+
+    #[test]
+    fn add_and_clamp_step_a_number_and_hold_it_in_range() {
+        let tpl = t(r#"
+[view]
+type = "text"
+text = "{{ settings.v | add -10 | clamp 0 100 }} {{ settings.v | add 10 | clamp 0 100 }} {{ settings.w | add 1.5 }} {{ settings.none | add 1 | default \"-\" }}"
+"#);
+        let View::Text { text, .. } = tpl.render(&json!({ "settings": { "v": 95, "w": 2 } }))
+        else {
+            panic!()
+        };
+        assert_eq!(text, "85 100 3.5 -");
+        let View::Text { text, .. } = tpl.render(&json!({ "settings": { "v": 4, "w": "x" } }))
+        else {
+            panic!()
+        };
+        assert_eq!(text, "0 14  -");
+        assert!(
+            err("[view]\ntype = \"text\"\ntext = \"{{ settings.v | add }}\"\n").contains("takes")
+        );
+        assert!(
+            err("[view]\ntype = \"text\"\ntext = \"{{ settings.v | clamp 1 }}\"\n")
+                .contains("takes")
+        );
+    }
+
+    #[test]
+    fn a_button_sends_a_number_where_its_intent_takes_one() {
+        let tpl = t(r#"
+[view]
+type = "button"
+text = "+"
+intent = "media_player.set_volume"
+params = { player = "{{ settings.id }}", volume = "{{ settings.volume | add 10 | clamp 0 100 }}" }
+"#);
+        let View::Button { params, .. } =
+            tpl.render(&json!({ "settings": { "id": "42", "volume": 35 } }))
+        else {
+            panic!()
+        };
+        // An id stays text, even when it looks like a number; the volume is a number.
+        assert_eq!(params["player"], json!("42"));
+        assert_eq!(params["volume"], json!(45));
+        // Text that isn't a number stays text, and the intent refuses it.
+        let View::Button { params, .. } = tpl.render(&json!({ "settings": { "id": "k" } })) else {
+            panic!()
+        };
+        assert_eq!(params["volume"], json!(""));
     }
 
     #[test]
