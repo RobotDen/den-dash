@@ -157,7 +157,8 @@ with its PIN." (or, for a display with no PIN, that an adult can confirm it in D
 - `proposed`: the same fields as the chat card's, with `turn`, the voice turn's `id`.
 
 What the display's ear is doing comes on the same stream ([a display's ear](displays.md#voice-a-displays-ear)):
-- `voice_state` `{satellite, state}`: once when a screen connects, if the display has an ear, and on each change.
+- `voice_state` `{satellite, state}`: once when a screen connects, if the display has an ear, and on each change;
+  never the same state twice in a row on one stream.
   `state` is `idle`, `listening`, `processing`, `responding` or `unavailable`; when the ear is removed, `satellite` is
   null and `state` is `unavailable`.
 

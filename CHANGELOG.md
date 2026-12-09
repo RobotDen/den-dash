@@ -29,6 +29,9 @@ ear (13).
 
 ### Fixed
 
+- **A screen hears its ear's state once on connect.** Found in the end-to-end check of the screen side: right after
+  an ear was set, a newly connected screen got `voice_state` twice, both idle. A display's event stream now leaves
+  out a `voice_state` that is the same as the last one it sent ([the assistant](docs/assistant.md)).
 - **The assistant guide says how to try again after a confirmation didn't work:** ask the assistant again; the screen
   doesn't retry it ([the assistant](docs/assistant.md)).
 

@@ -271,12 +271,28 @@ async fn a_display_s_ear_is_chosen_shown_and_followed_live() {
         &mut heard,
     )
     .await;
+    // The same state published again (the watcher catching up on the change the stream already
+    // sent on connect) isn't sent twice: each state is said once.
+    st.display_events.publish(
+        "kitchen-panel",
+        "voice_state",
+        &den_dash::voice::event_data(
+            den_dash::voice::state_for_display(&st, "kitchen-panel")
+                .unwrap()
+                .as_ref(),
+        ),
+    );
     states.send("listening".into()).unwrap();
     hear_until(
         "event: voice_state\ndata: {\"satellite\":\"Kitchen voice\",\"state\":\"listening\"}",
         &mut heard,
     )
     .await;
+    assert_eq!(
+        heard.matches("\"state\":\"idle\"").count(),
+        1,
+        "idle said once: {heard}"
+    );
     assert_eq!(next_change(&mut rx).await, "kitchen-panel");
     states.send("idle".into()).unwrap();
     assert_eq!(next_change(&mut rx).await, "kitchen-panel");
