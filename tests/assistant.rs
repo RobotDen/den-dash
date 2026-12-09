@@ -2128,3 +2128,110 @@ async fn an_assistant_answers_one_display_at_a_time_so_its_proposal_has_one_home
         Some("kitchen-panel")
     );
 }
+
+async fn models(app: &Router, key: Option<&str>, origin: Option<&str>) -> Res {
+    let mut r = Request::get("/v1/models").header(header::HOST, "den.example");
+    if let Some(k) = key {
+        r = r.header(header::AUTHORIZATION, format!("Bearer {k}"));
+    }
+    if let Some(o) = origin {
+        r = r.header(header::ORIGIN, o);
+    }
+    send(app, r.body(Body::empty()).unwrap()).await
+}
+
+#[tokio::test]
+async fn a_voice_system_lists_den_dash_s_one_model_with_its_key() {
+    let (st, app) = household();
+    let key = voice_key(&app, "kitchen-panel").await;
+    // The OpenAI list shape, one model.
+    let r = models(&app, Some(&key), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["object"], "list");
+    let data = v["data"].as_array().unwrap();
+    assert_eq!(data.len(), 1, "{v}");
+    assert_eq!(data[0]["id"], "den-dash");
+    assert_eq!(data[0]["object"], "model");
+    assert_eq!(data[0]["owned_by"], "den-dash");
+    assert!(data[0]["created"].as_i64().unwrap() > 0, "{v}");
+    // No key, a made-up one, another kind of token: 401, in the OpenAI shape.
+    for k in [
+        None,
+        Some(AGENT_TOKEN),
+        Some("dd_voice_an-invented-key-for-this-test-only"),
+    ] {
+        let r = models(&app, k, None).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{k:?}: {}", r.body);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(v["error"]["type"], "invalid_api_key");
+    }
+    // A page on another site, through a browser: refused, even with the key.
+    let r = models(&app, Some(&key), Some("https://elsewhere.example")).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    // Revoked: refused at once, and logged.
+    let id = st.store.voice_keys("kitchen-panel").unwrap()[0].id.clone();
+    let r = admin_form(
+        &app,
+        &format!("/settings/displays/kitchen-panel/voice-keys/{id}/revoke"),
+        "",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = models(&app, Some(&key), None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.body);
+    assert!(r.body.contains("revoked"), "{}", r.body);
+    assert!(
+        actions(&st)
+            .iter()
+            .any(|(_, act, _)| act == "voice.refused")
+    );
+}
+
+#[tokio::test]
+async fn home_assistant_s_validation_requests_are_answered() {
+    let (_st, app) = household();
+    let key = voice_key(&app, "kitchen-panel").await;
+    // Exactly what Home Assistant's llama.cpp conversation integration sends to check a model:
+    // a system message, a question, one tool and a tiny max_tokens, without and then with streaming.
+    let check = |stream: bool| {
+        json!({
+            "model": "den-dash",
+            "messages": [
+                { "role": "system", "content": "You are a helpful assistant." },
+                { "role": "user", "content": "What is the capital of France?" },
+            ],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "test_function",
+                    "description": "A test function",
+                    "parameters": { "type": "object", "properties": {} },
+                },
+            }],
+            "max_tokens": 3,
+            "stream": stream,
+        })
+    };
+    let r = voice(&app, Some(&key), check(false)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["object"], "chat.completion");
+    assert_eq!(v["model"], "den-dash");
+    assert_eq!(v["choices"][0]["finish_reason"], "stop");
+    assert!(
+        spoken(&r).contains("What is the capital of France?"),
+        "{}",
+        r.body
+    );
+    let r = voice(&app, Some(&key), check(true)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.headers[header::CONTENT_TYPE], "text/event-stream");
+    assert!(
+        spoken(&r).contains("What is the capital of France?"),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains(r#""finish_reason":"stop""#), "{}", r.body);
+    assert!(r.body.trim_end().ends_with("data: [DONE]"), "{}", r.body);
+}

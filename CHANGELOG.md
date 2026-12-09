@@ -31,6 +31,12 @@ checks all three.
 - **A screen hears its ear's state once on connect.** Found in the end-to-end check of the screen side: right after
   an ear was set, a newly connected screen got `voice_state` twice, both idle. A display's event stream now leaves
   out a `voice_state` that is the same as the last one it sent ([the assistant](docs/assistant.md)).
+- **Home Assistant's llama.cpp integration can add Den Dash as a conversation agent.** Found on 0.1.0-beta.14: it lists
+  the models before it talks (`GET /v1/models`), and Den Dash answered 404, so Home Assistant said "Connection
+  validation failed". Den Dash now lists one model, `den-dash`, to a voice key (the same key, refusals and log as
+  `/v1/chat/completions`), and the two questions Home Assistant asks to check the model (with a tool and
+  `max_tokens`, streamed and not) are answered. The voice guide says how to set the integration up
+  ([voice](docs/assistant.md#voice-d19)).
 
 ## [0.1.0-beta.14] - 2026-12-09
 
