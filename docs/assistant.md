@@ -85,6 +85,9 @@ runs no model itself. It passes the conversation to an assistant on the house ne
    - **On the card,** each proposal sits under the reply it came with, however many turns follow. Once confirmed
      there, its badge says **done**, or **didn't work** with the reason in the provider's own words (one line, at
      most 300 characters), and the PIN button goes. It is forgotten with the conversation.
+   - **To try again after "didn't work",** ask the assistant again: the screen doesn't retry a confirmation, and the
+     proposal that didn't work isn't confirmed a second time. The new request makes a new proposal, with its own PIN
+     pad.
    - **Several displays asking at once:** a proposal made then can't be told apart, so it waits for Settings only.
      With one display asking, any proposal the same service actor makes meanwhile (from another of its conversations,
      a voice one say) counts as that display's: its words show there, and the display's PIN may confirm it. The words

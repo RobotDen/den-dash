@@ -20,6 +20,11 @@ checks all three.
   screens see the turn as it happens on a new events stream, `GET /api/v0/displays/<id>/events`
   ([voice](docs/assistant.md#voice-d19), [proxy](docs/reverse-proxy.md)).
 
+### Fixed
+
+- **The assistant guide says how to try again after a confirmation didn't work:** ask the assistant again; the screen
+  doesn't retry it ([the assistant](docs/assistant.md)).
+
 ### Security
 
 - The voice endpoint is a new credential on a LAN-reachable path. A voice key answers only for its display; what the
