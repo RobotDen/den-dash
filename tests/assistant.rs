@@ -212,6 +212,24 @@ async fn the_sample_assistant_answers_a_paired_screen() {
     // The log says that a turn happened, never what was said.
     let all = serde_json::to_string(&st.store.recent_events(200).unwrap()).unwrap();
     assert!(!all.contains("hello there"));
+    // With its timings: to the first piece of the reply, and to its end, in milliseconds.
+    let d = logged(&st, "assistant.replied");
+    let (first, total) = (d["first_ms"].as_u64(), d["total_ms"].as_u64());
+    assert!(first.is_some() && total.is_some(), "{d}");
+    assert!(first <= total, "{d}");
+    assert!(!d.to_string().contains("hello"), "{d}");
+}
+
+/// The detail of the last event `action` logged.
+fn logged(st: &AppState, action: &str) -> Value {
+    st.store
+        .ledger_events(1000)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|e| e.action == action)
+        .unwrap_or_else(|| panic!("no {action} logged"))
+        .detail
 }
 
 /// A mock Hermes: one HTTP/1.1 request in (recorded), and while it answers, a proposal through Den
@@ -509,6 +527,9 @@ async fn an_unreachable_assistant_is_an_error_event_without_its_address() {
             .iter()
             .any(|(_, act, _)| act == "assistant.failed")
     );
+    // Nothing of the reply came, so no time to its first piece; the time to the failure is kept.
+    let d = logged(&st, "assistant.failed");
+    assert!(d["first_ms"].is_null() && d["total_ms"].is_u64(), "{d}");
 }
 
 #[tokio::test]

@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **The assistant's timings in the log.** `assistant.replied` and `assistant.failed` now carry `first_ms` (from the
+  question to the first piece of the reply, `null` when none came) and `total_ms` (to its end), for typed and spoken
+  turns alike: numbers only, never words. So the time a voice turn's extra hop adds can be read off the log
+  ([the assistant](docs/assistant.md)).
+
 ### Fixed
 
 - **A screen hears its ear's state once on connect.** Found in the end-to-end check of the screen side: right after
