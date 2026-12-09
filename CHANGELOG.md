@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **The assistant's timings in the log.** `assistant.replied` and `assistant.failed` now carry `first_ms` (from the
+  question to the first piece of the reply, `null` when none came) and `total_ms` (to its end), for typed and spoken
+  turns alike: numbers only, never words. So the time a voice turn's extra hop adds can be read off the log
+  ([the assistant](docs/assistant.md)).
+
 ## [0.1.0-beta.14] - 2026-12-09
 
 Voice through a display: a voice system asks a display's assistant with a voice key at `/v1/chat/completions`, a

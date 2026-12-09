@@ -855,6 +855,8 @@ fn start_turn(
         message: message.to_string(),
         history: req.history,
         before,
+        started: std::time::Instant::now(),
+        first: std::sync::OnceLock::new(),
     };
     tokio::spawn(async move { turn.run(tx).await });
     Ok(Ok(Started {
@@ -890,9 +892,27 @@ struct Turning {
     history: Vec<Turn>,
     /// The proposals already waiting when the turn began.
     before: Vec<String>,
+    /// When the question was put, and when the first piece of the reply came: for the log's
+    /// timings (`first_ms`, `total_ms`), never anything that was said.
+    started: std::time::Instant,
+    first: std::sync::OnceLock<std::time::Instant>,
 }
 
 impl Turning {
+    /// The turn's timings for the log, in milliseconds: to the first piece of the reply (`null`
+    /// when none came) and to its end.
+    fn timings(&self) -> (Option<u128>, u128) {
+        (
+            self.first.get().map(|t| (*t - self.started).as_millis()),
+            self.started.elapsed().as_millis(),
+        )
+    }
+
+    /// Note that a piece of the reply has come (only the first one counts).
+    fn piece(&self) {
+        let _ = self.first.set(std::time::Instant::now());
+    }
+
     async fn run(mut self, tx: mpsc::Sender<Bytes>) {
         let who = format!("display:{}", self.display);
         let result = tokio::time::timeout(TURN, self.reply(&tx))
@@ -939,20 +959,27 @@ impl Turning {
                         ))
                         .await;
                 }
+                let (first_ms, total_ms) = self.timings();
                 let _ = store.log(
                     &who,
                     "assistant.replied",
                     &self.binding.id,
-                    &json!({ "characters": characters, "proposed": proposed.len() }),
+                    &json!({
+                        "characters": characters,
+                        "proposed": proposed.len(),
+                        "first_ms": first_ms,
+                        "total_ms": total_ms,
+                    }),
                 );
                 let _ = tx.send(sse("done", &json!({}))).await;
             }
             Err(reason) => {
+                let (first_ms, total_ms) = self.timings();
                 let _ = store.log(
                     &who,
                     "assistant.failed",
                     &self.binding.id,
-                    &json!({ "reason": reason }),
+                    &json!({ "reason": reason, "first_ms": first_ms, "total_ms": total_ms }),
                 );
                 let _ = tx.send(sse("error", &json!({ "message": reason }))).await;
             }
@@ -1014,6 +1041,7 @@ impl Turning {
                     self.message
                 );
                 for piece in text.split_inclusive(' ') {
+                    self.piece();
                     let _ = tx.send(sse("delta", &json!({ "text": piece }))).await;
                 }
                 Ok(text.chars().count())
@@ -1075,6 +1103,7 @@ impl Turning {
                     && !text.is_empty()
                 {
                     characters += text.chars().count();
+                    self.piece();
                     if !gone
                         && tx
                             .send(sse("delta", &json!({ "text": text })))
