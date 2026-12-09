@@ -15,7 +15,9 @@ export type View =
       binding?: string;
       params: Record<string, string>;
     }
-  | { type: "list"; items: View[] };
+  | { type: "list"; items: View[] }
+  /** One item at a time, the next every `every_secs` seconds (0: stays on the first). */
+  | { type: "slides"; every_secs: number; items: View[] };
 
 /** What a button asks for: POST /api/v0/displays/{display}/intents. */
 export interface ActRequest {
