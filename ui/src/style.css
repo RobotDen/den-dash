@@ -294,6 +294,38 @@ html.dd-app .v-button:disabled {
   background: transparent;
 }
 
+/* A picture show (slides): one item at a time, the next fading in over the last, in the same place. */
+.v-slides {
+  display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.v-slides > .v-slide {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.v-slide-in {
+  animation: v-fade-in 600ms ease-in-out both;
+}
+.v-slide-was .v-caption {
+  visibility: hidden;
+}
+@keyframes v-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v-slide-in {
+    animation: none;
+  }
+}
+
 /* A photo card is its picture: the picture fills the card's content box exactly, whatever the list
  * around it does, so it is sized by the card and never by its own proportions (which would make a
  * portrait taller than the card, and cut). Its caption sits over the foot of it, on a dark band. */

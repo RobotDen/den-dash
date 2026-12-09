@@ -67,7 +67,9 @@ fn texts(v: &View) -> String {
             View::Chime { key } => out.push(format!("[chime {key}]")),
             View::Chat { name, binding } => out.push(format!("[chat {name} via {binding}]")),
             View::Button { text, .. } => out.push(format!("[{text}]")),
-            View::List { items } => items.iter().for_each(|c| walk(c, out)),
+            View::List { items } | View::Slides { items, .. } => {
+                items.iter().for_each(|c| walk(c, out))
+            }
         }
     }
     walk(v, &mut out);

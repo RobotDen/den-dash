@@ -7,6 +7,16 @@ checks all three.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The picture show moves on.** Found on 0.1.0-beta.16: a picture show showed the same photo all day, since the photo
+  card only ever showed the first picture its source listed (with Immich, today's "on this day" memories). Now it
+  shows each picture in turn, the next every 30 seconds (a photo card on a board every 2 minutes; a card's
+  `every_secs` setting changes it, `0` keeps one picture). The next picture is loaded before it shows, so the screen
+  is never blank, and fades in over the last one, at once where the screen asks for reduced motion. A new list from
+  the source carries on from the picture showing rather than the first ([displays](docs/displays.md)). Templates
+  can show any list this way with `rotate` ([packs](docs/packs.md)).
+
 ## [0.1.0-beta.16] - 2026-12-09
 
 Den Dash stops promptly: a stop or restart ends the screens' event streams at once and takes a few seconds, not
