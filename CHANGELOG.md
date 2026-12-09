@@ -7,6 +7,24 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.17] - 2026-12-09
+
+Fixes from the field: the picture show moves on to the next photo, a spoken reply starts at its first word, an agent
+can name a media player as it reads it, and the one-line install stops warning about its data directory on every
+start.
+
+**Upgrading from 0.1.0-beta.16.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.17` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.17` image or chart. The database schema is unchanged (version 13).
+Screens reload by themselves after the upgrade.
+
+- **On the one-line install, run the installer again** (as above) rather than replacing only the binary: it writes
+  the unit and `den-dash-admin` with the data directory's mode (`StateDirectoryMode=0700`), so the start no longer
+  logs "made /var/lib/den-dash private".
+- **The picture show now moves on** every 30 seconds, and a photo card on a board every 2 minutes. To keep one
+  picture, or to change the pace, set the card's `every_secs` (`0` stays on one picture)
+  ([displays](docs/displays.md)).
+
 ### Fixed
 
 - **No "made /var/lib/den-dash private (755 -> 700)" warning on every start** of the one-line install. Found on
