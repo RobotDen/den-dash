@@ -1,5 +1,6 @@
 //! What happens on a display that its screens should hear at once (D46): a voice turn as it
-//! goes, a proposal it made, and later the voice satellite's state. One server-sent-events stream
+//! goes, a proposal it made, and what its ear (crate::voice) is doing: `voice_state` once on
+//! connect when the display has an ear, and on each change. One server-sent-events stream
 //! per screen, `GET /api/v0/displays/{id}/events`, for a paired screen of that display or the
 //! signed-in admin previewing it. Nothing is kept or replayed: a screen that connects later hears
 //! only what happens from then on (its first paint comes from the scene).
@@ -83,7 +84,17 @@ async fn events(
         )
             .into_response());
     };
-    let first = Bytes::from_static(b": connected\n\n");
+    // What its ear is doing now, then each change as it happens (the voice watcher publishes
+    // them; it runs once anyone listens).
+    let _ = st.voice_changes();
+    let voice = crate::voice::state_for_display(&st, &id)?;
+    let first = match voice {
+        Some(v) => Bytes::from(format!(
+            ": connected\n\nevent: voice_state\ndata: {}\n\n",
+            crate::voice::event_data(Some(&v))
+        )),
+        None => Bytes::from_static(b": connected\n\n"),
+    };
     // The stream may stay open all day: whoever opened it must still be let in (a screen not
     // forgotten, an admin still signed in) before each event and each keep-alive, or it ends.
     let still = move || matches!(access(&st, &headers, &id), Ok(Some(_)));

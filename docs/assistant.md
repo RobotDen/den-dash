@@ -85,6 +85,9 @@ runs no model itself. It passes the conversation to an assistant on the house ne
    - **On the card,** each proposal sits under the reply it came with, however many turns follow. Once confirmed
      there, its badge says **done**, or **didn't work** with the reason in the provider's own words (one line, at
      most 300 characters), and the PIN button goes. It is forgotten with the conversation.
+   - **To try again after "didn't work",** ask the assistant again: the screen doesn't retry a confirmation, and the
+     proposal that didn't work isn't confirmed a second time. The new request makes a new proposal, with its own PIN
+     pad.
    - **Several displays asking at once:** a proposal made then can't be told apart, so it waits for Settings only.
      With one display asking, any proposal the same service actor makes meanwhile (from another of its conversations,
      a voice one say) counts as that display's: its words show there, and the display's PIN may confirm it. The words
@@ -153,7 +156,13 @@ with its PIN." (or, for a display with no PIN, that an adult can confirm it in D
 - `voice_done` `{id, reply}`, or `voice_error` `{id, message}`;
 - `proposed`: the same fields as the chat card's, with `turn`, the voice turn's `id`.
 
-Nothing is replayed: a screen that connects later hears only what happens from then on. A comment line every 15
+What the display's ear is doing comes on the same stream ([a display's ear](displays.md#voice-a-displays-ear)):
+- `voice_state` `{satellite, state}`: once when a screen connects, if the display has an ear, and on each change.
+  `state` is `idle`, `listening`, `processing`, `responding` or `unavailable`; when the ear is removed, `satellite` is
+  null and `state` is `unavailable`.
+
+Apart from that first `voice_state`, nothing is replayed: a screen that connects later hears only what happens from
+then on. A comment line every 15
 seconds keeps a quiet stream open through proxies. Who opened the stream is checked again before every event and
 every comment line: a screen forgotten or unpaired on Settings, or an admin who has signed out, stops hearing at once,
 and the stream ends. A display may have at most 16 streams open; one more gets `429`.

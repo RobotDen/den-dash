@@ -103,6 +103,8 @@ pub(super) struct Shared {
     /// Where pictures the component names may be fetched: the connection's address and the
     /// manifest's media prefix. `None` when the manifest declares no media.
     media: Option<(LocalEndpoint, String)>,
+    /// Bumped when this connection's voice data changes, or the link drops (crate::voice).
+    voice_tick: Arc<tokio::sync::watch::Sender<u64>>,
 }
 
 #[derive(Default)]
@@ -136,6 +138,7 @@ impl Socket {
         visible: Value,
         resolver: Arc<dyn Resolve>,
         timing: Timing,
+        voice_tick: Arc<tokio::sync::watch::Sender<u64>>,
     ) -> Self {
         let media = media_prefix.and_then(|prefix| {
             let address = settings.get(&conn.setting).and_then(Value::as_str)?;
@@ -154,6 +157,7 @@ impl Socket {
             inner: Mutex::default(),
             first_answer: timing.first_answer,
             media,
+            voice_tick,
         });
         let handler = Arc::new(ComponentHandler(shared.clone()));
         let started = match conn.kind {
@@ -538,12 +542,26 @@ impl Shared {
                 None => HashMap::new(),
             };
         }
+        // What a voice satellite is doing changes many times a minute: watchers hear of it
+        // (crate::voice) only when it does change.
+        let mut voice_changed = out
+            .data
+            .get(&Capability::Voice)
+            .is_some_and(|v| inner.data.get(&Capability::Voice) != Some(v));
         if !out.data.is_empty() {
             inner.data.extend(out.data);
             inner.updated = Some(now_rfc3339());
         }
+        // So is an error set or cleared with the same voice data: a satellite reads unavailable
+        // while its connection fails, and comes back when it stops.
+        if record_error && inner.error != out.error && inner.data.contains_key(&Capability::Voice) {
+            voice_changed = true;
+        }
         if record_error {
             inner.error = out.error.clone();
+        }
+        if voice_changed {
+            self.voice_tick.send_modify(|n| *n = n.wrapping_add(1));
         }
         Outcome {
             send: out.send,
@@ -562,7 +580,12 @@ impl Handler for ComponentHandler {
                 let mut inner = self.0.lock();
                 inner.open = true;
                 inner.opened_at = Some(std::time::Instant::now());
+                // Back after a drop: a satellite it holds reads again, so watchers look.
+                let had_voice = inner.data.contains_key(&Capability::Voice);
                 drop(inner);
+                if had_voice {
+                    self.0.voice_tick.send_modify(|n| *n = n.wrapping_add(1));
+                }
                 json!({ "op": "open" })
             }
             Event::Message(text) => json!({ "op": "message", "text": text }),
@@ -571,7 +594,12 @@ impl Handler for ComponentHandler {
                 let mut inner = self.0.lock();
                 inner.open = false;
                 inner.opened_at = None;
+                // A satellite whose link is down reads unavailable: say so to watchers.
+                let had_voice = inner.data.contains_key(&Capability::Voice);
                 drop(inner);
+                if had_voice {
+                    self.0.voice_tick.send_modify(|n| *n = n.wrapping_add(1));
+                }
                 json!({ "op": "closed", "reason": reason })
             }
         };

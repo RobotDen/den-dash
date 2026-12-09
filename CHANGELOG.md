@@ -17,14 +17,14 @@ with no chat card, and the ear's indicator in the bar.
 **Upgrading from 0.1.0-beta.13.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
 `den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.14` and the same `--listen` (it
 restarts the service), or move to the `0.1.0-beta.14` image or chart. **The database schema goes from version 11 to
-13** on the first start: displays' voice keys (12), and a display's ear (13). 0.1.0-beta.13 refuses the upgraded database, and
-an export from this version, so going back means restoring the export you took first. Screens reload by themselves
-after the upgrade.
+13** on the first start: displays' voice keys (12), and a display's ear (13). 0.1.0-beta.13 refuses the upgraded
+database, and an export from this version, so going back means restoring the export you took first. Screens reload by
+themselves after the upgrade.
 
 - **To talk to a display,** on **Settings → Displays**, make a voice key for it, give the key to the voice system, and
   under the display's **Voice** choose the satellite that hears for it ([voice](docs/assistant.md#voice-d19)).
-- **Behind a reverse proxy,** pass `/v1/` through with its `Authorization` header, and let the display's events stream stay open: no buffering and a
-  read timeout longer than 15 seconds ([reverse proxy](docs/reverse-proxy.md)).
+- **Behind a reverse proxy,** pass `/v1/` through with its `Authorization` header, and let the display's events
+  stream stay open: no buffering and a read timeout longer than 15 seconds ([reverse proxy](docs/reverse-proxy.md)).
 
 ### Added
 
@@ -36,6 +36,22 @@ after the upgrade.
   display, whose screens show its PIN pad, and the spoken reply says to confirm it on that screen. The display's
   screens see the turn as it happens on a new events stream, `GET /api/v0/displays/<id>/events`
   ([voice](docs/assistant.md#voice-d19), [proxy](docs/reverse-proxy.md)).
+- **A display's ear** (D46): a `voice` capability for voice satellites, what each is doing (idle, listening,
+  processing, responding, or unavailable), with Home Assistant's `assist_satellite` entities as its first provider,
+  pushed over the connection Den Dash already holds. On **Settings → Displays**, each display's **Voice** chooses the
+  satellite that hears for it. A scene's JSON says what that satellite is doing (`voice`), and each change reaches the
+  display's event stream as it happens, once, so the board can show when it is listening
+  ([a display's ear](docs/displays.md#voice-a-displays-ear)).
+- **Spoken turns on the display (D46).** When a display's voice satellite is its ear, what it hears and the reply
+  show on the display's chat card, marked with a mic, and the card opens as for a typed turn; a proposal the turn
+  made shows under it with the display's PIN pad. On a scene with no chat card, the exchange shows over the board for
+  ten seconds (or while its proposal waits). The bar shows when the satellite listens, thinks or speaks
+  ([displays](docs/displays.md)).
+
+### Fixed
+
+- **The assistant guide says how to try again after a confirmation didn't work:** ask the assistant again; the screen
+  doesn't retry it ([the assistant](docs/assistant.md)).
 
 ### Security
 
