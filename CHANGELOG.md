@@ -7,6 +7,23 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.15] - 2026-12-09
+
+Voice through a display, after its first runs: an assistant answers one display at a time, so a proposal always has
+one home and a second display hears that it is busy; a screen hears its ear's state once on connect; the log times
+each answer; and Home Assistant's llama.cpp integration can add Den Dash as its model server.
+
+**Upgrading from 0.1.0-beta.14.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.15` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.15` image or chart. The database schema is unchanged (version 13).
+Screens reload by themselves after the upgrade.
+
+- **Displays that share an assistant now take turns.** A question on a second display while the first is being
+  answered gets "ask again in a moment"; to let displays talk at the same time, give each its own assistant
+  ([the assistant](docs/assistant.md#voice-d19)).
+- **Home Assistant's llama.cpp integration can now add Den Dash** with a display's voice key
+  ([the assistant](docs/assistant.md#voice-d19)).
+
 ### Changed
 
 - **An assistant answers one display at a time, so its proposal has one home** (D46). While an assistant's service
