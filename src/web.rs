@@ -48,9 +48,13 @@ pub struct AppState {
     /// The asks an assistant is answering now, by display: what its service actor may do and see
     /// over MCP meanwhile is held to those displays' audiences (crate::assistant::Asks).
     pub asks: crate::assistant::Asks,
+    /// What each display's screens should hear at once (crate::display_events).
+    pub display_events: crate::display_events::DisplayEvents,
     /// A fixed moment the cards are drawn at (`DEN_DASH_NOW`, for screenshots and demos of a
     /// sample); the real clock when unset.
     clock: Mutex<Option<jiff::Timestamp>>,
+    /// Who hears when a display's ear changes (crate::voice).
+    pub(crate) voice: crate::voice::Hub,
 }
 
 impl AppState {
@@ -112,7 +116,9 @@ impl AppState {
             setup_code_file: Mutex::new(None),
             pictures: Default::default(),
             asks: Default::default(),
+            display_events: Default::default(),
             clock: Mutex::new(None),
+            voice: Default::default(),
         })
     }
 
@@ -239,6 +245,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::ledger_web::routes())
         .merge(crate::mcp::routes())
         .merge(crate::assistant::routes())
+        .merge(crate::display_events::routes())
         .merge(crate::agents_web::routes())
         .merge(crate::push::routes())
         .with_state(state)
@@ -1311,7 +1318,7 @@ async fn api_scene(
         }
         cards.push(card);
     }
-    Ok(Json(serde_json::json!({
+    let mut out = serde_json::json!({
         "display": d.id,
         "scene": s.id,
         "name": s.name,
@@ -1319,8 +1326,13 @@ async fn api_scene(
         "dim": s.layout.dim,
         "theme": { "id": reg.theme_id(), "tokens": reg.theme().resolved() },
         "cards": cards,
-    }))
-    .into_response())
+    });
+    // What this display's ear is doing, for the first draw; the event stream keeps it current
+    // (crate::voice). Absent when it has none.
+    if let Some(v) = crate::voice::state_for_display(&st, &d.id)? {
+        out["voice"] = serde_json::json!({ "satellite": v.satellite, "state": v.state });
+    }
+    Ok(Json(out).into_response())
 }
 
 /// The packs in use: built in and installed, what each provides, and the theme.

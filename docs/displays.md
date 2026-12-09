@@ -182,6 +182,10 @@ A display shows only to the screens paired with it, and to the signed-in admin (
 - **Clear waiting codes** drops a display's waiting codes, if screens nobody will pair have filled its five places.
   Paired screens stay paired, and a screen still showing a code asks for a new one. This also drops a code an
   admin has entered but whose screen hasn't picked it up yet, so that screen pairs again.
+- **Voice keys.** Under each display, **Voice** makes a key a voice system uses to ask that display's assistant
+  (D46): shown once, kept by hash, listed with when it was made and last used, and revoked with **Revoke**. A spoken
+  question then shows on the display's screens, and a proposal it makes waits for that display's PIN
+  ([voice](assistant.md#voice-d19)).
 
 ## Safe mode
 
@@ -207,6 +211,24 @@ audience; see **An assistant on a display** under [Starting a display](#starting
   its question may be confirmed right there with the display's PIN, on an on-screen pad, in Den Dash's own words for
   it ([the assistant](assistant.md)). Wrong PINs there count with unlocking. A display whose audience is adults alone shows, under its bar, what an agent or robot has proposed and is
   waiting (the action, the agent and who it acts for; never the parameters), with "Confirm or decline in Settings".
+
+## Voice: a display's ear
+
+A display can have an ear (D46): a voice satellite that hears for it, such as a Home Assistant voice device in the same
+room. The display then shows what the satellite is doing while someone speaks to it.
+
+- **Choosing it.** Bind **Voice satellites** to a provider that has them (Home Assistant: its `assist_satellite`
+  entities) on **Settings**. Then, on **Settings → Displays**, each display has a **Voice** choice listing every
+  satellite those bindings report now, as "binding label: satellite name", and **None**. Save it; it's written to the
+  event log. A satellite its provider doesn't list right now stays chosen, marked "not answering now", and can't be
+  chosen afresh until it is listed.
+- **What the display gets.** A scene's JSON carries `voice`, `{"satellite": "Kitchen voice", "state": "listening"}`,
+  when the display has an ear, for the first draw. The state is `idle`, `listening`, `processing`, `responding`, or
+  `unavailable` when the provider can't say (the satellite is off, or the link to the provider is down: a satellite
+  never reads as listening on old data). The display's event stream (`GET /api/v0/displays/<id>/events`) sends
+  `voice_state` with the same fields once when a screen connects, and again on each change, once each
+  ([the assistant](assistant.md)).
+- **What it is not.** Choosing an ear doesn't route what is said there through Den Dash; it shows the satellite's state.
 
 ## What a display may show
 

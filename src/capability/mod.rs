@@ -42,13 +42,16 @@ pub enum Capability {
     /// A conversational assistant (D18): message in, reply streamed out, actions proposed through
     /// the agent surface.
     Assistant,
+    /// Voice satellites (D46): what each is doing (idle, listening, processing, responding). A
+    /// display's ear is one of them.
+    Voice,
 }
 
 /// The version of the capability interfaces, bumped when a shape changes incompatibly.
 pub const INTERFACE_VERSION: u32 = 0;
 
 impl Capability {
-    pub const ALL: [Capability; 11] = [
+    pub const ALL: [Capability; 12] = [
         Capability::Weather,
         Capability::Lights,
         Capability::Sensors,
@@ -60,6 +63,7 @@ impl Capability {
         Capability::MediaPlayer,
         Capability::Status,
         Capability::Assistant,
+        Capability::Voice,
     ];
 
     /// The id used in manifests, bindings and templates (a card's template reads it as a root).
@@ -76,6 +80,7 @@ impl Capability {
             Capability::MediaPlayer => "media_player",
             Capability::Status => "status",
             Capability::Assistant => "assistant",
+            Capability::Voice => "voice",
         }
     }
 
@@ -97,6 +102,7 @@ impl Capability {
             Capability::MediaPlayer => "Media player",
             Capability::Status => "Status lists",
             Capability::Assistant => "Assistant",
+            Capability::Voice => "Voice satellites",
         }
     }
 
@@ -115,7 +121,8 @@ impl Capability {
             | Capability::Presence
             | Capability::Calendar
             | Capability::Photos
-            | Capability::Status => &[],
+            | Capability::Status
+            | Capability::Voice => &[],
         }
     }
 }

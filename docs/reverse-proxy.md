@@ -46,13 +46,26 @@ cookie stricter, so Den Dash needs no list of trusted proxies.
 Den Dash never uses the client's address either. Signing in, pairing a screen and a display's PIN don't depend on
 where a request comes from, so `X-Forwarded-For` changes nothing.
 
-## 4. Don't buffer the assistant's stream
+## 4. Don't buffer the streams, and let them stay open
 
-The assistant on a display answers as a stream of server-sent events (`text/event-stream`, from
-`POST /api/v0/displays/<id>/assistant`). A proxy that buffers it shows the answer all at once, or only at the end.
-- Den Dash sends `X-Accel-Buffering: no` with it, which nginx obeys.
+Three things answer as streams of server-sent events (`text/event-stream`):
+- the assistant on a display, `POST /api/v0/displays/<id>/assistant`;
+- a voice system's turn, `POST /v1/chat/completions` with `"stream": true` ([voice](assistant.md#voice-d19));
+- a display's events, `GET /api/v0/displays/<id>/events`, which a screen keeps open all day to see voice turns as
+  they happen.
+
+A proxy that buffers them shows an answer all at once, or only at the end, and a voice turn never shows on the screen.
+- Den Dash sends `X-Accel-Buffering: no` with each, which nginx obeys.
 - Caddy passes event streams through as they come.
-- Other proxies need buffering turned off for that path.
+- Other proxies need buffering turned off for these paths.
+
+**A read timeout longer than 15 seconds.** A display's events stream can be quiet for hours. Den Dash sends a comment
+line (`: keep-alive`) on it every 15 seconds, so a proxy's read timeout above that (nginx's default of 60 s is
+fine) never cuts it. A proxy that still drops it costs little: the screen reconnects.
+
+**Pass `/v1` through.** The voice endpoint lives at `/v1/chat/completions` on the same host as everything else; a
+proxy that only forwards some paths must forward `/v1/` too. Its key comes in the `Authorization` header, which the
+proxy must pass on unchanged.
 
 Nothing uses WebSockets: `/mcp` is plain HTTP POST, and `GET /mcp` answers 405 ([MCP](mcp.md)).
 
@@ -87,7 +100,8 @@ server {
         proxy_set_header Host $http_host;               # the browser's Host, port included
         proxy_set_header X-Forwarded-Proto $scheme;     # https here
         proxy_http_version 1.1;
-        proxy_read_timeout 120s;                        # an assistant's answer can take a while
+        proxy_read_timeout 120s;                        # an assistant's answer can take a while; above 15 s
+                                                        # for the display events' keep-alive
     }
 }
 ```

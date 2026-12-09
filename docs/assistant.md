@@ -85,6 +85,9 @@ runs no model itself. It passes the conversation to an assistant on the house ne
    - **On the card,** each proposal sits under the reply it came with, however many turns follow. Once confirmed
      there, its badge says **done**, or **didn't work** with the reason in the provider's own words (one line, at
      most 300 characters), and the PIN button goes. It is forgotten with the conversation.
+   - **To try again after "didn't work",** ask the assistant again: the screen doesn't retry a confirmation, and the
+     proposal that didn't work isn't confirmed a second time. The new request makes a new proposal, with its own PIN
+     pad.
    - **Several displays asking at once:** a proposal made then can't be told apart, so it waits for Settings only.
      With one display asking, any proposal the same service actor makes meanwhile (from another of its conversations,
      a voice one say) counts as that display's: its words show there, and the display's PIN may confirm it. The words
@@ -110,12 +113,69 @@ of proposals, never the words. A failure is reported with a fixed message, never
 
 ## Voice (D19)
 
-Voice takes the same path, and Den Dash names no voice product. A house's voice assistant (one that turns speech into
-text and back) either:
-- talks to the assistant as any client of it would, while the assistant acts through Den Dash's MCP server with its token; or
-- calls Den Dash's intents itself: as an MCP client with a token of its own, or through plain HTTP once people sign in.
+Voice takes the same path as the chat card, and Den Dash names no voice product. The recommended way (D46) is to let
+the house's voice system ask **a display's** assistant: a voice satellite in the kitchen asks the kitchen panel, and
+the panel shows the conversation and any PIN pad. Den Dash answers voice systems at `POST /v1/chat/completions`, in
+the OpenAI chat-completions shape most of them can already speak to.
 
-In both cases the same grants apply, and sensitive actions wait for an adult.
+**Set it up:**
+1. On **Settings → Displays**, under the display, **Make a voice key**. The key (`dd_voice_…`) is shown that once;
+   Den Dash keeps only its hash. Each key names its display; Settings lists them with when each was made and last used,
+   and **Revoke** stops one at once.
+2. In the voice system, choose an OpenAI-compatible conversation agent with the base URL `https://dash.example.com/v1`
+   (behind your [HTTPS proxy](reverse-proxy.md)) and the voice key as its API key. The model name is not used; it comes
+   back in the answer as sent.
+
+**What Den Dash does with a voice turn.** It runs exactly as a question asked on the display's chat card:
+- the chat card's assistant binding (or the default one), as the display: `assistant.ask` must be granted to the
+  display's act roles, the assistant acts with the display's audience, and the limits above apply;
+- one question at a time per display: while the display's assistant is answering, another question, typed or spoken,
+  gets `429`;
+- the assistant is told the display's name and that this is a spoken turn: one or two short sentences, with no lists
+  and no markdown.
+
+**What the voice system sends is untrusted.** Only its `user` and `assistant` messages count, and only as
+conversation: the last must be the user's words (at most 500 characters, control characters removed), and up to 20
+turns before it are kept as history. Its `system`, `developer` and `tool` messages and any `tools` are dropped, so
+nothing it sends becomes an instruction to the assistant. Den Dash's own instructions are the only system message.
+
+**The answer.** With `"stream": true`, the reply comes as `chat.completion.chunk` events, ending with
+`data: [DONE]`; without it, as one `chat.completion`. When the assistant fails, the voice system hears a short
+sentence ("Sorry, the assistant can't answer right now."), not an error to read out. Errors before a turn starts come
+in the OpenAI error shape: `401` (`invalid_api_key`) for no key, an unknown one or a revoked one, `429` while the
+display is answering, `400` for a request that isn't a turn, `403` when the display may not ask.
+
+**A sensitive proposal** made during a voice turn belongs to the key's display, as one made from its chat card: its
+PIN pad shows on that display's screens, and the spoken reply ends "To do it, confirm it on the Kitchen panel screen
+with its PIN." (or, for a display with no PIN, that an adult can confirm it in Den Dash's settings).
+
+**On the display's screens.** A paired screen (or the admin previewing the display) listens to
+`GET /api/v0/displays/<id>/events`, a server-sent-events stream. A voice turn shows there as it goes:
+- `voice_started` `{id, heard, binding}`: the words as heard, and the assistant binding it runs through;
+- `voice_delta` `{id, text}`: a piece of the reply;
+- `voice_done` `{id, reply}`, or `voice_error` `{id, message}`;
+- `proposed`: the same fields as the chat card's, with `turn`, the voice turn's `id`.
+
+What the display's ear is doing comes on the same stream ([a display's ear](displays.md#voice-a-displays-ear)):
+- `voice_state` `{satellite, state}`: once when a screen connects, if the display has an ear, and on each change.
+  `state` is `idle`, `listening`, `processing`, `responding` or `unavailable`; when the ear is removed, `satellite` is
+  null and `state` is `unavailable`.
+
+Apart from that first `voice_state`, nothing is replayed: a screen that connects later hears only what happens from
+then on. A comment line every 15
+seconds keeps a quiet stream open through proxies. Who opened the stream is checked again before every event and
+every comment line: a screen forgotten or unpaired on Settings, or an admin who has signed out, stops hearing at once,
+and the stream ends. A display may have at most 16 streams open; one more gets `429`.
+
+**The log** records `voice_key.made` and `voice_key.revoked`, `voice.refused` for a revoked key, and the turn's
+`assistant.asked` (with `"voice": true`) and `assistant.replied` as the display's, with sizes, never the words.
+
+**Other ways.** A voice system can also:
+- talk to the assistant directly, as any client of it would, while the assistant acts through Den Dash's MCP server
+  with its token; or
+- call Den Dash's intents itself, as an MCP client with a token of its own.
+
+In every case the same grants apply, and sensitive actions wait for an adult.
 
 ## One more service actor
 
