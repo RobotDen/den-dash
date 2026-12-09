@@ -144,7 +144,21 @@ the OpenAI chat-completions shape most of them can already speak to.
    and **Revoke** stops one at once.
 2. In the voice system, choose an OpenAI-compatible conversation agent with the base URL `https://dash.example.com/v1`
    (behind your [HTTPS proxy](reverse-proxy.md)) and the voice key as its API key. The model name is not used; it comes
-   back in the answer as sent.
+   back in the answer as sent. A client that lists models first (`GET /v1/models`, with the same key) sees one,
+   `den-dash`.
+
+**Home Assistant's llama.cpp integration.** It speaks this shape. Add the integration (or a new conversation entry in
+it) with:
+- **Base URL:** `https://dash.example.com/v1` (or `http://<den-dash address>:8080/v1` on the home network);
+- **API key:** the display's voice key;
+- **Model:** `den-dash`;
+- **Control Home Assistant:** off. Den Dash drops the tools a voice system sends; the display's assistant acts through
+  Den Dash instead.
+
+Then choose that conversation agent for the voice assistant whose satellite is the display's ear. When Home Assistant
+checks the connection it lists the models, and when it checks the model it asks two short questions ("What is the
+capital of France?", once streamed and once not). Both run as real turns on the display: they show on its screens and
+are logged like any other.
 
 **What Den Dash does with a voice turn.** It runs exactly as a question asked on the display's chat card:
 - the chat card's assistant binding (or the default one), as the display: `assistant.ask` must be granted to the

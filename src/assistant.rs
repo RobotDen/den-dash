@@ -251,6 +251,7 @@ const TURN: Duration = Duration::from_secs(300);
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/v1/chat/completions", post(voice_turn))
+        .route("/v1/models", axum::routing::get(voice_models))
         .route("/api/v0/displays/{id}/assistant", post(ask))
 }
 
@@ -485,17 +486,18 @@ fn chat_binding(st: &AppState, display: &str) -> Result<Option<String>, AppError
         }))
 }
 
-async fn voice_turn(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    raw: Bytes,
-) -> Result<Response, AppError> {
+/// The voice key a voice system presents, checked: the key, or the refusal to send (a page on
+/// another site, no key, an unknown one, or a revoked one, logged). Its use is noted.
+fn voice_caller(
+    st: &AppState,
+    headers: &HeaderMap,
+) -> Result<Result<crate::store::VoiceKey, Response>, AppError> {
     // A page elsewhere must not reach this through a browser.
-    if headers.contains_key(header::ORIGIN) && !crate::settings::same_origin(&headers) {
-        return Ok(openai_error(
+    if headers.contains_key(header::ORIGIN) && !crate::settings::same_origin(headers) {
+        return Ok(Err(openai_error(
             StatusCode::FORBIDDEN,
             "cross-origin request refused",
-        ));
+        )));
     }
     let key = headers
         .get(header::AUTHORIZATION)
@@ -504,13 +506,16 @@ async fn voice_turn(
         .map(str::trim)
         .filter(|k| k.starts_with(VOICE_KEY_PREFIX));
     let Some(key) = key else {
-        return Ok(openai_error(
+        return Ok(Err(openai_error(
             StatusCode::UNAUTHORIZED,
             "send a display's voice key: Authorization: Bearer dd_voice_...",
-        ));
+        )));
     };
     let Some(k) = st.store.voice_key(key)? else {
-        return Ok(openai_error(StatusCode::UNAUTHORIZED, "unknown voice key"));
+        return Ok(Err(openai_error(
+            StatusCode::UNAUTHORIZED,
+            "unknown voice key",
+        )));
     };
     if k.revoked_at.is_some() {
         st.store.log(
@@ -519,12 +524,52 @@ async fn voice_turn(
             &k.display,
             &json!({ "reason": "key revoked" }),
         )?;
-        return Ok(openai_error(StatusCode::UNAUTHORIZED, "voice key revoked"));
+        return Ok(Err(openai_error(
+            StatusCode::UNAUTHORIZED,
+            "voice key revoked",
+        )));
     }
-    // Bookkeeping only: a failed write never fails the turn.
+    // Bookkeeping only: a failed write never fails the request.
     if let Err(e) = st.store.used_voice_key(&k.id) {
         tracing::debug!("voice key {}: last use not written: {e}", k.id);
     }
+    Ok(Ok(k))
+}
+
+/// The one model Den Dash offers a voice system (any `model` a chat request names is accepted).
+const VOICE_MODEL: &str = "den-dash";
+
+/// `GET /v1/models`: what an OpenAI client lists before it talks (Home Assistant's
+/// OpenAI-compatible conversation integrations check it when they are set up, and on each start).
+/// The same key as a turn; one model.
+async fn voice_models(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    if let Err(refused) = voice_caller(&st, &headers)? {
+        return Ok(refused);
+    }
+    Ok(axum::Json(json!({
+        "object": "list",
+        "data": [{
+            "id": VOICE_MODEL,
+            "object": "model",
+            "created": crate::store::now_unix(),
+            "owned_by": VOICE_MODEL,
+        }],
+    }))
+    .into_response())
+}
+
+async fn voice_turn(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    raw: Bytes,
+) -> Result<Response, AppError> {
+    let k = match voice_caller(&st, &headers)? {
+        Ok(k) => k,
+        Err(refused) => return Ok(refused),
+    };
     let Ok(req) = serde_json::from_slice::<ChatRequest>(&raw) else {
         return Ok(openai_error(
             StatusCode::BAD_REQUEST,
@@ -549,7 +594,7 @@ async fn voice_turn(
         Ok(s) => s,
         // Busy: a voice system reads an answer out, not an error, so the busy one is said.
         Err((StatusCode::TOO_MANY_REQUESTS, reason)) => {
-            let model = req.model.clone().unwrap_or_else(|| "den-dash".into());
+            let model = req.model.clone().unwrap_or_else(|| VOICE_MODEL.into());
             return Ok(spoken_answer(&spoken_busy(&reason), req.stream, &model));
         }
         Err((status, reason)) => return Ok(openai_error(status, &reason)),
@@ -565,7 +610,7 @@ async fn voice_turn(
         display: k.display.clone(),
         display_name: s.display_name.clone(),
         turn: turn.clone(),
-        model: req.model.clone().unwrap_or_else(|| "den-dash".into()),
+        model: req.model.clone().unwrap_or_else(|| VOICE_MODEL.into()),
         created: crate::store::now_unix(),
     };
     if req.stream {
