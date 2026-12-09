@@ -3,6 +3,14 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
 import { OnScreenKeyboard } from "./keyboard";
 import {
+  type VoiceInfo,
+  type VoiceTurn,
+  VoiceOverlay,
+  applyVoiceEvent,
+  chatBindings,
+  dropPendingVoice,
+} from "./voice";
+import {
   afterAnswer,
   afterTouch,
   holding,
@@ -245,6 +253,54 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
 
   // A button's tap (D13): the server checks it as it checks any request from this screen.
   // A tick's undo, while it lasts (UNDO_SECS on the server): one at a time, the latest.
+  // Voice through this display (D46): the display's event stream says what its ear hears and
+  // answers, and what it is doing. The scene gives the ear's state for the first drawing.
+  const [voice, setVoice] = useState<VoiceInfo | null>(data.scene.voice ?? null);
+  useEffect(() => {
+    if (data.scene.voice) setVoice(data.scene.voice);
+  }, [data.scene.voice?.state, data.scene.voice?.satellite]);
+  const [voiceTurn, setVoiceTurn] = useState<VoiceTurn | null>(null);
+  const sceneRef = useRef(data.scene);
+  sceneRef.current = data.scene;
+  useEffect(() => {
+    if (typeof EventSource === "undefined") return;
+    const es = new EventSource(`/api/v0/displays/${encodeURIComponent(displayId)}/events`);
+    const parse = (e: Event): Record<string, unknown> | null => {
+      try {
+        const v: unknown = JSON.parse((e as MessageEvent).data);
+        return v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+      } catch {
+        return null;
+      }
+    };
+    const onTurn = (name: string) => (e: Event) => {
+      const d = parse(e);
+      if (!d) return;
+      // A turn with no binding named goes to the scene's chat card, if it has one.
+      const t = applyVoiceEvent(name, d, Date.now(), chatBindings(sceneRef.current)[0] ?? "");
+      if (t) setVoiceTurn({ ...t });
+    };
+    const names = ["voice_started", "voice_delta", "voice_done", "voice_error", "proposed"];
+    const handlers = names.map((n) => [n, onTurn(n)] as const);
+    for (const [n, h] of handlers) es.addEventListener(n, h);
+    const onState = (e: Event) => {
+      const d = parse(e);
+      if (d && typeof d.state === "string") {
+        setVoice({ satellite: typeof d.satellite === "string" ? d.satellite : "", state: d.state });
+      }
+    };
+    es.addEventListener("voice_state", onState);
+    // A drop: a voice turn still arriving will never end (nothing is replayed), so it is ended here.
+    const onDrop = () => {
+      const ended = dropPendingVoice();
+      if (ended.length) setVoiceTurn({ ...ended[ended.length - 1] });
+    };
+    es.addEventListener("error", onDrop);
+    // EventSource reconnects by itself after a drop; the server replays nothing, so a turn spoken
+    // meanwhile is simply not shown.
+    return () => es.close();
+  }, [displayId]);
+
   const [undo, setUndo] = useState<UndoOffer | null>(null);
   useEffect(() => {
     if (!undo) return;
@@ -282,8 +338,11 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       onAct={onAct}
       undo={undo}
       onUndo={onUndo}
+      voice={voice}
     />
     {/* A touch screen has no keyboard: the page draws its own while a field has focus. */}
+    {/* A spoken exchange over a scene with no chat card for it (D46). */}
+    <VoiceOverlay turn={voiceTurn} scene={data.scene} />
     {data.display.profile.input === "touch" && <OnScreenKeyboard />}
     </>
   );

@@ -20,6 +20,14 @@ export const PreviewNote = createContext<string | null>(null);
 export interface Turn {
   role: "user" | "assistant";
   text: string;
+  /** Spoken to the display's voice satellite, not typed: shown with a mic (D46). */
+  voice?: boolean;
+  /** The voice turn this belongs to (its id on the display's event stream). */
+  vid?: string;
+  /** A voice turn that failed: its text is the reason, in fixed words. */
+  failed?: boolean;
+  /** A spoken reply still arriving ("…" until its first words). */
+  pending?: boolean;
 }
 
 /** An action the assistant proposed during a turn. */
@@ -105,6 +113,18 @@ export function ProposalPin({
       </button>
       {error && <p class="v-chat-error">{error}</p>}
     </div>
+  );
+}
+
+/** The mark of a spoken turn (D46): a small microphone, named for a screen reader. */
+export function Mic() {
+  return (
+    <svg class="v-chat-mic" viewBox="0 0 24 24" width="1em" height="1em" role="img" aria-label="spoken">
+      <path
+        fill="currentColor"
+        d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"
+      />
+    </svg>
   );
 }
 
@@ -286,6 +306,44 @@ export function chatSession(binding: string): ChatSession {
   return s;
 }
 
+/** Confirm proposal p on this display with its PIN, recording what became of it in `session`:
+ * null when it was confirmed (it ran, or ran and the provider refused: its reason is kept), else
+ * what to say (a wrong PIN, say). Used by the chat card and by the voice overlay. */
+export async function confirmProposal(
+  session: ChatSession,
+  p: Proposed,
+  pin: string,
+): Promise<string | null> {
+  const id = displayId();
+  if (id === null) return "not on a display";
+  noteUse();
+  if (!session.state.busy) session.quiet();
+  const r = await fetch(
+    `/api/v0/displays/${encodeURIComponent(id)}/proposals/${encodeURIComponent(p.id)}/confirm`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pin, digest: p.digest }),
+    },
+  ).catch(() => null);
+  if (!r) return "Den Dash can't be reached";
+  const j = await r.json().catch(() => null);
+  if (r.ok || r.status === 502) {
+    // Confirmed: it ran, or it ran and the provider refused (its reason is shown with it).
+    session.set((s) => ({
+      proposed: s.proposed.map((q) =>
+        q.id === p.id
+          ? r.ok
+            ? { ...q, outcome: "confirmed" }
+            : { ...q, outcome: "failed", reason: reasonText(j && j.error) }
+          : q,
+      ),
+    }));
+    return null;
+  }
+  return (j && typeof j.error === "string" && j.error) || `refused (${r.status})`;
+}
+
 export function Chat({ name, binding }: { name: string; binding: string }) {
   const session = chatSession(binding);
   const [, redraw] = useState(0);
@@ -435,36 +493,7 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
   };
 
   /** Confirm proposal p here with the PIN: null when done, else what to say. */
-  const confirmHere = async (p: Proposed, pin: string): Promise<string | null> => {
-    const id = displayId();
-    if (id === null) return "not on a display";
-    noteUse();
-    if (!session.state.busy) session.quiet();
-    const r = await fetch(
-      `/api/v0/displays/${encodeURIComponent(id)}/proposals/${encodeURIComponent(p.id)}/confirm`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ pin, digest: p.digest }),
-      },
-    ).catch(() => null);
-    if (!r) return "Den Dash can't be reached";
-    const j = await r.json().catch(() => null);
-    if (r.ok || r.status === 502) {
-      // Confirmed: it ran, or it ran and the provider refused (its reason is shown with it).
-      session.set((s) => ({
-        proposed: s.proposed.map((q) =>
-          q.id === p.id
-            ? r.ok
-              ? { ...q, outcome: "confirmed" }
-              : { ...q, outcome: "failed", reason: reasonText(j && j.error) }
-            : q,
-        ),
-      }));
-      return null;
-    }
-    return (j && typeof j.error === "string" && j.error) || `refused (${r.status})`;
-  };
+  const confirmHere = (p: Proposed, pin: string) => confirmProposal(session, p, pin);
 
   // A proposal that has stopped waiting goes from the screen (it may still be in Settings' log).
   const now = Date.now() / 1000;
@@ -477,13 +506,16 @@ export function Chat({ name, binding }: { name: string; binding: string }) {
           // A reply is shown without its leading and trailing blank lines; one with nothing to show
           // yet is "…" while it arrives, and no bubble at all after.
           const text = t.role === "assistant" ? tidy(t.text) : t.text;
-          const waiting = busy && i === turns.length - 1;
+          const waiting = (busy && i === turns.length - 1) || t.pending === true;
           const under = shown.filter((p) => p.turn === i);
           if (!text && !waiting && under.length === 0) return null;
           return (
             <Fragment key={i}>
               {(text || waiting) && (
-                <p class={`v-chat-turn v-chat-${t.role === "user" ? "user" : "assistant"}`}>
+                <p
+                  class={`v-chat-turn v-chat-${t.role === "user" ? "user" : "assistant"}${t.voice ? " v-chat-voice" : ""}${t.failed ? " v-chat-error" : ""}`}
+                >
+                  {t.voice && <Mic />}
                   {text || "…"}
                 </p>
               )}

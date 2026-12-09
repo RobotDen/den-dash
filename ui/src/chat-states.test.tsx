@@ -7,6 +7,7 @@ import { describe, it } from "vitest";
 import { renderToString } from "preact-render-to-string";
 import { Display } from "./display";
 import { chatSession, reasonText, type Proposed } from "./chat";
+import { VoiceOverlay, applyVoiceEvent, resetVoiceTurns } from "./voice";
 import type { DisplayInfo, Scene } from "./types";
 
 // Node's own, at run time under vitest; this browser project has no Node types.
@@ -60,6 +61,48 @@ const proposal: Proposed = {
   turn: 1,
 };
 
+function doc(state: string, body: string): string {
+  return `<!doctype html><html lang="en" class="dd-app" data-state="${state}"><head><meta charset="utf-8">
+<link rel="stylesheet" href="${base}/theme.css"><link rel="stylesheet" href="${base}/ui/base.css">
+<link rel="stylesheet" href="${base}/ui/app.css"></head><body><div id="app">${body}</div></body></html>`;
+}
+
+/** A scene with no chat card: the clock alone. */
+const noChat = {
+  ...scene,
+  cards: [
+    {
+      id: "clock",
+      kind: "clock",
+      x: 0,
+      y: 0,
+      w: 6,
+      h: 3,
+      view: { type: "text", style: "title", text: "09:30 Saturday" },
+    },
+  ],
+} as unknown as Scene;
+
+/** Voice through the display (D46): a spoken turn on the chat card, the overlay on a scene with no
+ * chat card, and the ear's indicator in the bar while it listens. */
+function voicePages(): Record<string, string> {
+  resetVoiceTurns();
+  chatSession("voice").set({ turns: [], proposed: [], busy: false });
+  applyVoiceEvent("voice_started", { id: "v1", heard: "add milk to the list", binding: "voice" });
+  applyVoiceEvent("voice_done", { id: "v1", reply: "Added milk to the groceries." });
+  const card = { ...scene, cards: [{ ...scene.cards[0], view: { type: "stack", children: [{ type: "text", style: "title", text: "House helper" }, { type: "chat", name: "House helper", binding: "voice" }] } }] } as unknown as Scene;
+  const onCard = renderToString(<Display display={display} scene={card} stale={false} onScene={() => {}} />);
+  const t = applyVoiceEvent("voice_started", { id: "v2", heard: "set a timer for ten minutes", binding: "voice" });
+  applyVoiceEvent("voice_done", { id: "v2", reply: "Ten minutes, starting now." });
+  const overlay =
+    renderToString(<Display display={display} scene={noChat} stale={false} onScene={() => {}} />) +
+    renderToString(<VoiceOverlay turn={t} scene={noChat} />);
+  const listening = renderToString(
+    <Display display={display} scene={card} stale={false} onScene={() => {}} voice={{ satellite: "Kitchen", state: "listening" }} />,
+  );
+  return { "voice-card": doc("voice-card", onCard), "voice-overlay": doc("voice-overlay", overlay), "voice-listening": doc("voice-listening", listening) };
+}
+
 function page(state: string, p: Proposed): string {
   chatSession("states").set({
     busy: false,
@@ -78,10 +121,11 @@ function page(state: string, p: Proposed): string {
 }
 
 describe.skipIf(!out)("chat card proposal pictures", () => {
-  it("writes the three states", async () => {
+  it("writes the three states, and the voice pictures", async () => {
     const { writeFileSync } = (await import(/* @vite-ignore */ "node:" + "fs")) as {
       writeFileSync: (path: string, data: string) => void;
     };
+    for (const [name, html] of Object.entries(voicePages())) writeFileSync(`${out}/${name}.html`, html);
     writeFileSync(`${out}/chat-proposal.html`, page("proposal", proposal));
     writeFileSync(`${out}/chat-confirmed.html`, page("confirmed", { ...proposal, outcome: "confirmed" }));
     writeFileSync(

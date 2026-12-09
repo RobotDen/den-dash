@@ -26,6 +26,11 @@ ear (13).
   satellite that hears for it. A scene's JSON says what that satellite is doing (`voice`), and each change reaches the
   display's event stream as it happens, once, so the board can show when it is listening
   ([a display's ear](docs/displays.md#voice-a-displays-ear)).
+- **Spoken turns on the display (D46).** When a display's voice satellite is its ear, what it hears and the reply
+  show on the display's chat card, marked with a mic, and the card opens as for a typed turn; a proposal the turn
+  made shows under it with the display's PIN pad. On a scene with no chat card, the exchange shows over the board for
+  ten seconds (or while its proposal waits). The bar shows when the satellite listens, thinks or speaks
+  ([displays](docs/displays.md)).
 
 ### Fixed
 
