@@ -7,6 +7,15 @@ checks all three.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An agent names a media player as it reads it.** Found in the field on 0.1.0-beta.15: "set the volume to 40%",
+  said to the kitchen panel, failed three times with "That player isn't on the Music Assistant server now", because
+  the assistant passed the player's name; the panel's own player has an id of zeros, which it took for a placeholder.
+  The media tools now take a player by its id or by the name `read` shows, in any case. A name that matches nothing,
+  or more than one player, is refused with the players to choose from, so one more try is enough
+  ([the agent surface](docs/mcp.md)).
+
 ## [0.1.0-beta.16] - 2026-12-09
 
 Den Dash stops promptly: a stop or restart ends the screens' event streams at once and takes a few seconds, not

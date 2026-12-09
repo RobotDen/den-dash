@@ -93,6 +93,12 @@ take `list` as the list's name as `read` shows it, in any case (`"reminders"` fo
 missing `list` with several lists, is `denied` with the lists there are, as `Name (id)`, so one more try can get it
 right.
 
+**Media players.** The media tools (`media_player_play`, `media_player_pause`, `media_player_next`,
+`media_player_previous`, `media_player_set_volume`) take `player` as the player's id from `read`, or its name as
+`read` shows it, in any case (`"kitchen speaker"` for "Kitchen speaker"); the provider always gets the id. A player
+that reports no hardware address can have an id of zeros: it is still its id. A name that matches no player is
+`denied` with the players there are, and a name two players share is `denied` with those two, each as `Name (id)`.
+
 **Reminders.** `tasks_add_item` takes an optional `due`: a day (`2026-12-08`), or a time. A time with no offset
 (`2026-12-07T21:30`) is the household's, as `discover`'s `time` gives it, so "remind me in an hour" is `time.now`
 plus an hour, written without the offset. A time with an offset (RFC 3339) is taken as it says. Den Dash passes it on
