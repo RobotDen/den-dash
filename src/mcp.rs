@@ -312,6 +312,11 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
                         "type": "string", "minLength": 1, "maxLength": 200,
                         "description": "The list: its name as read shows it (any case), or its id. Leave it out when there is only one list.",
                     })
+                } else if i.name == "media_player.play_item" && p == "item" {
+                    json!({
+                        "type": "string", "minLength": 1, "maxLength": 500,
+                        "description": "What to play: an item's id from read's library (or from a search), or its name as read shows it (any case).",
+                    })
                 } else if player(p) {
                     json!({
                         "type": "string", "minLength": 1, "maxLength": 200,
@@ -700,6 +705,104 @@ fn resolve_task_list(
     })
 }
 
+/// A media intent's `player` and, for `play_item`, its `item`, made into ids (resolve_player,
+/// resolve_item); why not, when one can't be.
+fn resolve_media(
+    st: &AppState,
+    actor: &Actor,
+    binding: Option<&str>,
+    args: &mut Map<String, Value>,
+) -> Result<Result<(), String>, StoreError> {
+    if let Err(e) = resolve_player(st, actor, binding, args)? {
+        return Ok(Err(e));
+    }
+    resolve_item(st, actor, binding, args)
+}
+
+/// Make `play_item`'s `item` the item's id: an id the provider gives (anything with `://`, such
+/// as a library item's or a search result's) as it is, else a name as `read` shows it in the
+/// library, in any case. A name more than one item has, or none, is refused with the choices
+/// (at most 20 listed), so the agent can try again once. Without an `item`, nothing to do.
+fn resolve_item(
+    st: &AppState,
+    actor: &Actor,
+    binding: Option<&str>,
+    args: &mut Map<String, Value>,
+) -> Result<Result<(), String>, StoreError> {
+    let Some(Value::String(given)) = args.get("item") else {
+        return Ok(Ok(()));
+    };
+    let given = given.trim().to_string();
+    if given.contains("://") {
+        args.insert("item".into(), given.into());
+        return Ok(Ok(()));
+    }
+    let reg = st.registry()?;
+    let items: Vec<(String, String)> =
+        match read_capability(st, &reg, actor, Capability::MediaPlayer, binding)? {
+            Ok(v) => v["media_player"]["library"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|it| {
+                            Some((
+                                it["id"].as_str()?.to_string(),
+                                it["name"].as_str()?.to_string(),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+    Ok(match_item(&items, &given).map(|id| {
+        args.insert("item".into(), id.into());
+    }))
+}
+
+/// The id of the library item `given` names among `items` (id, name), in any case; refused, with
+/// the choices, when none or more than one is called so.
+fn match_item(items: &[(String, String)], given: &str) -> Result<String, String> {
+    const LISTED: usize = 20;
+    let known = |of: &[&(String, String)]| {
+        let mut s = of
+            .iter()
+            .take(LISTED)
+            .map(|(id, name)| format!("{} ({id})", bounded(name)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if of.len() > LISTED {
+            s.push_str(&format!(", and {} more", of.len() - LISTED));
+        }
+        s
+    };
+    if items.is_empty() {
+        return Err(format!(
+            "nothing in the library is called {}, and it is empty: give an item's id",
+            bounded(given)
+        ));
+    }
+    let wanted = given.to_lowercase();
+    let named: Vec<&(String, String)> = items
+        .iter()
+        .filter(|(_, name)| name.trim().to_lowercase() == wanted)
+        .collect();
+    let all: Vec<&(String, String)> = items.iter().collect();
+    match named.as_slice() {
+        [(id, _)] => Ok(id.clone()),
+        [] => Err(format!(
+            "nothing in the library is called {}; it has: {}",
+            bounded(given),
+            known(&all)
+        )),
+        _ => Err(format!(
+            "more than one item is called {}: name it by its id; those are: {}",
+            bounded(given),
+            known(&named)
+        )),
+    }
+}
+
 /// Make a media intent's `player` the player's id: an id as it is, else a name as `read` shows
 /// it, matched without regard to case or surrounding spaces. An agent sees players by name, and an
 /// id can look like a placeholder (a player that reports no hardware address has one of zeros).
@@ -894,24 +997,6 @@ fn call_tool(
             true,
         )));
     }
-    // A media player by id or by the name `read` shows (any case); only for an intent this actor
-    // may call, so an ungranted one is refused as "not granted", as before.
-    if i.capability == Some(Capability::MediaPlayer)
-        && crate::intent::allowed(&st.store, actor, &i.name)?
-        && let Err(reason) = resolve_player(st, actor, binding.as_deref(), &mut args)?
-    {
-        // The log gets a fixed reason; the players there are go to the agent only.
-        st.store.log(
-            &actor.log_name(),
-            "intent.denied",
-            &i.name,
-            &json!({ "reason": "no such player, or more than one with that name" }),
-        )?;
-        return Ok(Some(tool_result(
-            json!({ "status": "denied", "intent": i.name, "reason": reason }),
-            true,
-        )));
-    }
     // While it answers an ask on a display, only what that display's audience may do.
     if let Some(reason) = held_by_ask(st, &asking(st, actor)?, &i.name)? {
         st.store.log(
@@ -919,6 +1004,25 @@ fn call_tool(
             "intent.denied",
             &i.name,
             &json!({ "reason": reason }),
+        )?;
+        return Ok(Some(tool_result(
+            json!({ "status": "denied", "intent": i.name, "reason": reason }),
+            true,
+        )));
+    }
+    // A media player by id or by the name `read` shows (any case), and an item to play by its id
+    // or its library name (D47); only for an intent this actor may call, so an ungranted one is
+    // refused as "not granted", and after the hold above, so a held one says why.
+    if i.capability == Some(Capability::MediaPlayer)
+        && crate::intent::allowed(&st.store, actor, &i.name)?
+        && let Err(reason) = resolve_media(st, actor, binding.as_deref(), &mut args)?
+    {
+        // The log gets a fixed reason; the players there are go to the agent only.
+        st.store.log(
+            &actor.log_name(),
+            "intent.denied",
+            &i.name,
+            &json!({ "reason": "no such player or item, or more than one with that name" }),
         )?;
         return Ok(Some(tool_result(
             json!({ "status": "denied", "intent": i.name, "reason": reason }),

@@ -172,6 +172,9 @@ const MEDIA_ACTIONS: &[Action] = &[
         &[("player", "id"), ("volume", "0-100")],
         false,
     ),
+    // D47: play an item from the provider's library (or a search) on a player, in place of what
+    // it was playing.
+    Action::new("play_item", &[("player", "id"), ("item", "text")], false),
 ];
 
 impl std::fmt::Display for Capability {

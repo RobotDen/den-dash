@@ -300,6 +300,19 @@ async fn music_assistant_lists_players_updates_live_acts_and_reconnects() {
         cmd["args"],
         json!({ "player_id": "kitchen", "volume_level": 40 })
     );
+    // An item from the library plays on the player's queue (D47): one play_media command, past
+    // the manifest's pin on the intent's player and item.
+    let mut play = serde_json::Map::new();
+    play.insert("player".into(), "kitchen".into());
+    play.insert("item".into(), "spotify://playlist/invented".into());
+    ints.act(&b, "media_player.play_item", &play).unwrap();
+    let cmd = next_frame(&mut fake).await;
+    assert_eq!(cmd["command"], "player_queues/play_media");
+    assert_eq!(
+        cmd["args"],
+        json!({ "queue_id": "kitchen", "media": "spotify://playlist/invented", "option": "replace" })
+    );
+
     // A player the server never listed is refused by the component, said plainly with what to
     // do; nothing is sent.
     params.insert("player".into(), "nobody".into());

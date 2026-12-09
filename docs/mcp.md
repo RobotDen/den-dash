@@ -98,6 +98,9 @@ right.
 `read` shows it, in any case (`"kitchen speaker"` for "Kitchen speaker"); the provider always gets the id. A player
 that reports no hardware address can have an id of zeros: it is still its id. A name that matches no player is
 `denied` with the players there are, and a name two players share is `denied` with those two, each as `Name (id)`.
+`media_player_play_item` also takes `item`: an item's id from `read`'s `library` (or from a search), as it is, or its
+name as `read` shows it, in any case (`"sunday morning"` for "Sunday morning"). A name the library doesn't have, or
+has twice, is `denied` with the choices (at most 20 listed). The item replaces what the player was playing.
 
 **Reminders.** `tasks_add_item` takes an optional `due`: a day (`2026-12-08`), or a time. A time with no offset
 (`2026-12-07T21:30`) is the household's, as `discover`'s `time` gives it, so "remind me in an hour" is `time.now`

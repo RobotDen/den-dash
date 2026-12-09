@@ -406,3 +406,31 @@ fn closed_before_any_list_gives_no_data() {
     let out = call(json!({ "op": "closed", "state": null }));
     assert!(out.get("data").is_none(), "{out}");
 }
+
+/// D47: playing an item is one play_media command on the player's queue, replacing what was there,
+/// for a known player and an item given by its URI on the server.
+#[test]
+fn an_item_plays_on_a_known_player_s_queue() {
+    let s = listed(&Value::Null)["state"].clone();
+    let out = call(json!({ "op": "act", "intent": "media_player.play_item",
+        "params": { "player": "kitchen", "item": "spotify://playlist/invented" }, "state": s }));
+    let frame: Value = serde_json::from_str(out["send"][0].as_str().unwrap()).unwrap();
+    assert_eq!(frame["command"], "player_queues/play_media");
+    assert_eq!(
+        frame["args"],
+        json!({ "queue_id": "kitchen", "media": "spotify://playlist/invented", "option": "replace" })
+    );
+    assert!(frame["message_id"].as_str().unwrap().starts_with("act-"));
+    for (player, item) in [
+        ("nobody", "spotify://playlist/x"),
+        ("kitchen", "Morning"),
+        ("kitchen", ""),
+    ] {
+        let out = call(json!({ "op": "act", "intent": "media_player.play_item",
+            "params": { "player": player, "item": item }, "state": s }));
+        assert!(
+            out.get("send").is_none() && out.get("error").is_some(),
+            "{player} {item}: {out}"
+        );
+    }
+}
