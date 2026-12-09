@@ -15,7 +15,9 @@ checks all three.
   Spotify login. Read once per connection ([Music Assistant](docs/integrations/music-assistant.md)).
 - **Play from the library** (D47, step 2): `media_player.play_item` plays an item on a player, in place of what it
   was playing, as one Music Assistant `player_queues/play_media`. The player and the item are each named by id or by
-  the name `read` shows, in any case; an item's id from a search plays as it is. Not sensitive: children and guests,
+  the name `read` shows, in any case; an item's id from a search plays as it is. An item is a catalog id
+  (`library://playlist/12`), never an address: a URL or file path is refused from any caller, so the media server can't
+  be made to fetch an address on the house network or the internet. Not sensitive: children and guests,
   who may already use the media controls, can too ([the agent surface](docs/mcp.md)).
 
 ## [0.1.0-beta.17] - 2026-12-09

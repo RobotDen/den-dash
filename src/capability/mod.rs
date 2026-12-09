@@ -174,7 +174,8 @@ const MEDIA_ACTIONS: &[Action] = &[
     ),
     // D47: play an item from the provider's library (or a search) on a player, in place of what
     // it was playing.
-    Action::new("play_item", &[("player", "id"), ("item", "text")], false),
+    // The item is an item id (`<catalog>://<kind>/<id>`), never a URL: see model::is_item_id.
+    Action::new("play_item", &[("player", "id"), ("item", "item")], false),
 ];
 
 impl std::fmt::Display for Capability {

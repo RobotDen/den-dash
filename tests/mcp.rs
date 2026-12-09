@@ -1275,6 +1275,22 @@ async fn an_agent_plays_a_library_item_by_name_or_id() {
     }
 
     let before = got.0.lock().unwrap().len();
+    // An address is never something to play.
+    let r = call(
+        &app,
+        &token,
+        "media_player_play_item",
+        json!({ "player": "kitchen-speaker", "item": "http://192.0.2.1/x.mp3" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    assert!(
+        r["structuredContent"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("an address is not something to play"),
+        "{r}"
+    );
     let r = call(
         &app,
         &token,

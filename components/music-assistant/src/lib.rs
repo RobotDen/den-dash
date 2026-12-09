@@ -440,6 +440,38 @@ fn library_item(it: &Value, kind: &str) -> Option<Value> {
     Some(out)
 }
 
+/// Schemes that name a location, not the server's catalog: never played (a URL would make the
+/// server fetch any address it can reach).
+const LOCATION_SCHEMES: [&str; 12] = [
+    "http", "https", "file", "ftp", "ftps", "rtsp", "rtmp", "ws", "wss", "smb", "nfs", "data",
+];
+
+/// An item URI on the server, `<provider>://<kind>/<id>` (`library://playlist/12`,
+/// `spotify--a1b2://track/x`), never a URL. The host checks the same (its `is_item_id`); this is
+/// the component's own check.
+fn is_item_uri(s: &str) -> bool {
+    let Some((scheme, rest)) = s.split_once("://") else {
+        return false;
+    };
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let scheme_ok = match scheme.split_once("--") {
+        Some((name, instance)) => part(name) && part(instance),
+        None => part(scheme),
+    } && !LOCATION_SCHEMES.contains(&scheme);
+    let Some((kind, id)) = rest.split_once('/') else {
+        return false;
+    };
+    scheme_ok
+        && s.len() <= MAX_URI
+        && matches!(kind, "track" | "album" | "artist" | "playlist" | "radio")
+        && !id.is_empty()
+        && !id.contains(|c: char| c == '@' || c.is_whitespace() || c.is_control())
+}
+
 /// The Unicode bidirectional embedding, override and isolate controls, and the marks.
 fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
@@ -495,9 +527,7 @@ fn act(mut state: State, v: &Value) -> Value {
         // D47: play an item (its URI on the server, from the library or a search) on the player,
         // in place of what it was playing.
         "media_player.play_item" => {
-            let item = params["item"].as_str().filter(|u| {
-                u.contains("://") && u.len() <= MAX_URI && !u.contains(char::is_control)
-            });
+            let item = params["item"].as_str().filter(|u| is_item_uri(u));
             let Some(item) = item else {
                 return json!({ "error": "give the item's id on the server" });
             };

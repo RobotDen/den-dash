@@ -421,10 +421,19 @@ fn an_item_plays_on_a_known_player_s_queue() {
         json!({ "queue_id": "kitchen", "media": "spotify://playlist/invented", "option": "replace" })
     );
     assert!(frame["message_id"].as_str().unwrap().starts_with("act-"));
+    // A provider instance's catalog plays too.
+    let out = call(json!({ "op": "act", "intent": "media_player.play_item",
+        "params": { "player": "kitchen", "item": "spotify--a1b2://track/abc" }, "state": s }));
+    assert!(out["send"].is_array(), "{out}");
     for (player, item) in [
         ("nobody", "spotify://playlist/x"),
         ("kitchen", "Morning"),
         ("kitchen", ""),
+        // An address is never played: the server would fetch it.
+        ("kitchen", "http://192.0.2.1/x.mp3"),
+        ("kitchen", "https://media.example/a.mp3"),
+        ("kitchen", "file:///etc/passwd"),
+        ("kitchen", "spotify://track/x@host"),
     ] {
         let out = call(json!({ "op": "act", "intent": "media_player.play_item",
             "params": { "player": player, "item": item }, "state": s }));

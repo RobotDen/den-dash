@@ -215,6 +215,7 @@ fn param_schema(kind: &str) -> Value {
         }),
         "id" => json!({ "type": "string", "minLength": 1, "maxLength": 200 }),
         "text" => json!({ "type": "string", "minLength": 1, "maxLength": 500 }),
+        "item" => json!({ "type": "string", "minLength": 1, "maxLength": 500 }),
         "number" => json!({ "type": "number", "minimum": 0 }),
         "0-100" => json!({ "type": "integer", "minimum": 0, "maximum": 100 }),
         "integer" => json!({
@@ -315,7 +316,7 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
                 } else if i.name == "media_player.play_item" && p == "item" {
                     json!({
                         "type": "string", "minLength": 1, "maxLength": 500,
-                        "description": "What to play: an item's id from read's library (or from a search), or its name as read shows it (any case).",
+                        "description": "What to play: an item's id from read's library or a search (like library://playlist/12), or its name as read shows it (any case). Never a web address.",
                     })
                 } else if player(p) {
                     json!({
@@ -719,9 +720,9 @@ fn resolve_media(
     resolve_item(st, actor, binding, args)
 }
 
-/// Make `play_item`'s `item` the item's id: an id the provider gives (anything with `://`, such
-/// as a library item's or a search result's) as it is, else a name as `read` shows it in the
-/// library, in any case. A name more than one item has, or none, is refused with the choices
+/// Make `play_item`'s `item` the item's id: an id the provider gives (a library item's or a search
+/// result's, `<catalog>://<kind>/<id>`: model::is_item_id) as it is, an address refused, else a
+/// name as `read` shows it in the library, in any case. A name more than one item has, or none, is refused with the choices
 /// (at most 20 listed), so the agent can try again once. Without an `item`, nothing to do.
 fn resolve_item(
     st: &AppState,
@@ -734,6 +735,14 @@ fn resolve_item(
     };
     let given = given.trim().to_string();
     if given.contains("://") {
+        // An id, as it is; an address (a URL) is never something to play (D47).
+        if !crate::capability::model::is_item_id(&given) {
+            return Ok(Err(
+                "give an item's id from read's library or a search (like library://playlist/12), \
+                 or its name; an address is not something to play"
+                    .into(),
+            ));
+        }
         args.insert("item".into(), given.into());
         return Ok(Ok(()));
     }

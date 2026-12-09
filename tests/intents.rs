@@ -732,3 +732,35 @@ fn a_start_naming_the_provider_s_own_timer_goes_to_the_provider() {
         1
     );
 }
+
+/// D47: play_item's item is an item from a catalog, never an address: a URL would have the media
+/// server fetch whatever it names. Refused before anything runs, from any caller.
+#[test]
+fn play_item_never_takes_an_address() {
+    let s = household();
+    let exec = Recorder::default();
+    for url in [
+        "http://192.0.2.1/x.mp3",
+        "https://media.example/a.mp3",
+        "file:///etc/passwd",
+        "spotify://track/x@host",
+    ] {
+        let o = ask(
+            &s,
+            &exec,
+            &person("ada"),
+            "media_player.play_item",
+            json!({ "player": "kitchen-speaker", "item": url }),
+        );
+        assert!(denied(&o).contains("item must be item"), "{url}: {o:?}");
+    }
+    assert!(exec.ran().is_empty(), "{:?}", exec.ran());
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "media_player.play_item",
+        json!({ "player": "kitchen-speaker", "item": "spotify://playlist/abc" }),
+    );
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+}
