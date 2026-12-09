@@ -176,6 +176,10 @@ A display shows only to the screens paired with it, and to the signed-in admin (
 - **Clear waiting codes** drops a display's waiting codes, if screens nobody will pair have filled its five places.
   Paired screens stay paired, and a screen still showing a code asks for a new one. This also drops a code an
   admin has entered but whose screen hasn't picked it up yet, so that screen pairs again.
+- **Voice keys.** Under each display, **Voice** makes a key a voice system uses to ask that display's assistant
+  (D46): shown once, kept by hash, listed with when it was made and last used, and revoked with **Revoke**. A spoken
+  question then shows on the display's screens, and a proposal it makes waits for that display's PIN
+  ([voice](assistant.md#voice-d19)).
 
 ## Safe mode
 
