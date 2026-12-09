@@ -7,8 +7,24 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 11 to 13** on the first start: displays' voice keys (12), and a display's
-ear (13).
+## [0.1.0-beta.14] - 2026-12-09
+
+Voice through a display: a voice system asks a display's assistant with a voice key at `/v1/chat/completions`, a
+display's ear (a voice capability, with Home Assistant's `assist_satellite` first) is chosen per display and followed
+live on the display's new event stream, and the screens show spoken turns on the chat card, an overlay over a board
+with no chat card, and the ear's indicator in the bar.
+
+**Upgrading from 0.1.0-beta.13.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.14` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.14` image or chart. **The database schema goes from version 11 to
+13** on the first start: displays' voice keys (12), and a display's ear (13). 0.1.0-beta.13 refuses the upgraded
+database, and an export from this version, so going back means restoring the export you took first. Screens reload by
+themselves after the upgrade.
+
+- **To talk to a display,** on **Settings → Displays**, make a voice key for it, give the key to the voice system, and
+  under the display's **Voice** choose the satellite that hears for it ([voice](docs/assistant.md#voice-d19)).
+- **Behind a reverse proxy,** pass `/v1/` through with its `Authorization` header, and let the display's events
+  stream stay open: no buffering and a read timeout longer than 15 seconds ([reverse proxy](docs/reverse-proxy.md)).
 
 ### Added
 
