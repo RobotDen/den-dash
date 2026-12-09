@@ -76,11 +76,21 @@ impl Asks {
 
     /// Open an ask on `display`, answered by `agent` (a service actor's person id, if any), unless
     /// one is still being answered there: one question at a time per display, so a screen can't
-    /// start one model turn after another without waiting for the answers.
-    fn try_open(&self, agent: Option<&str>, display: &str) -> Option<u64> {
+    /// start one model turn after another without waiting for the answers. And one display at a
+    /// time per agent (D46): Hermes calls Den Dash's MCP server with one token for every
+    /// conversation, so a proposal can't say which turn it came from; while the agent answers one
+    /// display, another waits, and a proposal made meanwhile belongs to that one display (its PIN
+    /// pad shows there) rather than to nobody.
+    fn try_open(&self, agent: Option<&str>, display: &str) -> Result<u64, Busy> {
         let mut open = self.lock();
         if open.iter().any(|e| e.answering && e.display == display) {
-            return None;
+            return Err(Busy::Here);
+        }
+        if let Some(other) = agent.and_then(|a| {
+            open.iter()
+                .find(|e| e.answering && e.agent.as_deref() == Some(a) && e.display != display)
+        }) {
+            return Err(Busy::Elsewhere(other.display.clone()));
         }
         let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         open.push(OpenEntry {
@@ -90,7 +100,7 @@ impl Asks {
             answering: true,
             again: Vec::new(),
         });
-        Some(id)
+        Ok(id)
     }
 
     /// `agent`, answering `display`, asked again for proposal `proposal`, already waiting.
@@ -160,6 +170,15 @@ impl Asks {
         }
         out
     }
+}
+
+/// Why a display can't ask now.
+#[derive(Debug, PartialEq, Eq)]
+enum Busy {
+    /// Its own question is still being answered.
+    Here,
+    /// Its assistant is answering another display's question (that display's id).
+    Elsewhere(String),
 }
 
 /// How long the hold on the agent outlasts an answer that ended normally (Hermes sent `[DONE]`
@@ -828,11 +847,21 @@ fn start_turn(
         .map(|p| p.id)
         .collect();
 
-    let Some(ask_id) = st.asks.try_open(agent.as_deref(), &id) else {
-        return deny(
-            StatusCode::TOO_MANY_REQUESTS,
-            "this display's assistant is still answering: wait for its answer",
-        );
+    let ask_id = match st.asks.try_open(agent.as_deref(), &id) {
+        Ok(a) => a,
+        Err(Busy::Here) => {
+            return deny(
+                StatusCode::TOO_MANY_REQUESTS,
+                "this display's assistant is still answering: wait for its answer",
+            );
+        }
+        Err(Busy::Elsewhere(other)) => {
+            let name = st.store.display(&other)?.map(|d| d.name).unwrap_or(other);
+            return deny(
+                StatusCode::TOO_MANY_REQUESTS,
+                &format!("the assistant is answering on {name}: ask again in a moment"),
+            );
+        }
     };
     let open = Some(OpenAsk {
         st: st.clone(),
@@ -1208,22 +1237,31 @@ mod tests {
     fn asks_are_one_per_display_and_known_by_their_agent() {
         let a = Asks::default();
         let one = a.try_open(Some("helper"), "kitchen").unwrap();
-        assert!(a.try_open(Some("helper"), "kitchen").is_none());
+        assert_eq!(a.try_open(Some("helper"), "kitchen"), Err(Busy::Here));
+        // One display at a time per agent: another display waits while it answers.
+        assert_eq!(
+            a.try_open(Some("helper"), "porch"),
+            Err(Busy::Elsewhere("kitchen".into()))
+        );
+        // Another agent, or none (the sample), isn't held up.
+        let other = a.try_open(Some("other"), "porch").unwrap();
         let two = a.try_open(None, "hall").unwrap();
         assert_eq!(a.displays_for("helper"), vec!["kitchen".to_string()]);
         a.close(one);
         assert!(a.displays_for("helper").is_empty());
-        assert!(a.try_open(Some("helper"), "kitchen").is_some());
+        let again = a.try_open(Some("helper"), "kitchen").unwrap();
         a.close(two);
-        assert!(a.try_open(None, "hall").is_some());
-        // Settled: the display may ask again, but the hold stays until it is closed.
+        a.close(other);
+        assert!(a.try_open(None, "hall").is_ok());
+        // Settled: any display may ask again, but the hold stays until it is closed.
+        a.settle(again);
         let three = a.try_open(Some("helper"), "porch").unwrap();
-        a.settle(three);
         assert_eq!(
             a.displays_for("helper"),
             vec!["kitchen".to_string(), "porch".to_string()]
         );
-        assert!(a.try_open(None, "porch").is_some());
+        a.settle(three);
+        assert!(a.try_open(None, "porch").is_ok());
         a.close(three);
         assert_eq!(a.displays_for("helper"), vec!["kitchen".to_string()]);
     }
