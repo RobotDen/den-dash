@@ -7,6 +7,23 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.16] - 2026-12-09
+
+Den Dash stops promptly: a stop or restart ends the screens' event streams at once and takes a few seconds, not
+systemd's 90, and screens reconnect to the new process by themselves.
+
+**Upgrading from 0.1.0-beta.15.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.16` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.16` image or chart. The database schema is unchanged (version 13).
+Screens reload by themselves after the upgrade.
+
+- **This upgrade's own restart can still take up to 20 seconds, once.** It stops the running 0.1.0-beta.15, which
+  waits for its screens' event streams to close; the installer writes the unit's new 20-second bound
+  (`TimeoutStopSec`) before it restarts, so systemd stops it then. A container stops within its runtime's grace, as
+  before. From then on a stop or restart takes a few seconds ([operations](docs/operations.md#upgrading-in-place)).
+- **Run the installer again** (as above) for the unit's new stop bound; replacing only the binary leaves systemd's
+  90 seconds in place for a stop that hangs.
+
 ### Fixed
 
 - **Den Dash stops promptly.** Found on 0.1.0-beta.15: `systemctl stop` and `restart` (and so the installer's upgrade)
