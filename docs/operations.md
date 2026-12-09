@@ -68,6 +68,14 @@ Replace the binary (or the image) and start it on the same data directory. On st
 schema migrations newer than the database (`user_version`), in order, all in one transaction: an upgrade either
 completes or leaves the database as it was. A database from a newer Den Dash is refused rather than guessed at.
 
+**Stopping and restarting.** On SIGTERM (`systemctl stop` or `restart`, or a container stopping) or Ctrl-C, Den Dash
+logs `shutting down`, stops taking new connections and ends every long-lived response at once: a display's event
+stream and an assistant's answer still streaming. Other requests get up to 5 seconds to finish and are then dropped;
+the integrations' connections are closed, and it logs `stopped` and exits with code 0, so a stop or restart takes a few
+seconds at most. Screens reconnect to the new process by themselves: a second after the stream ends, and, if the
+reverse proxy answers with an error meanwhile, again after a wait that grows to 30 seconds. The one-line install's unit
+also bounds a stop at 20 seconds (`TimeoutStopSec`).
+
 Before upgrading, take an export; it is the way back. Downgrading is not supported: restore the export into the older
 version's data directory instead.
 

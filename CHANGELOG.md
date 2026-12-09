@@ -7,6 +7,17 @@ checks all three.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Den Dash stops promptly.** Found on 0.1.0-beta.15: `systemctl stop` and `restart` (and so the installer's upgrade)
+  waited systemd's whole 90 seconds and then killed it, and the reverse proxy answered `502` all that time. A stop
+  waited for every connection to close, and a screen's display event stream (since 0.1.0-beta.14) never does. Now a
+  stop ends the event streams and any assistant answer still streaming at once, gives other requests up to 5 seconds,
+  closes the integrations' connections and exits with code 0, logging `shutting down` and `stopped`. A screen
+  reconnects a second after its stream ends, and opens it again if the restart's `502` made its browser give up. The
+  one-line install bounds a stop at 20 seconds and says what it waits for while it restarts
+  ([operations](docs/operations.md#upgrading-in-place)).
+
 ## [0.1.0-beta.15] - 2026-12-09
 
 Voice through a display, after its first runs: an assistant answers one display at a time, so a proposal always has

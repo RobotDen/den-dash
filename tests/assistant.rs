@@ -1991,7 +1991,8 @@ async fn only_a_displays_screens_and_the_admin_hear_its_events() {
         .unwrap()
         .into_data()
         .unwrap();
-    assert_eq!(&first[..], b": connected\n\n");
+    // Reconnect a second after a drop (a restart), and connected.
+    assert_eq!(&first[..], b"retry: 1000\n: connected\n\n");
 }
 
 #[tokio::test]
@@ -2234,4 +2235,150 @@ async fn home_assistant_s_validation_requests_are_answered() {
     );
     assert!(r.body.contains(r#""finish_reason":"stop""#), "{}", r.body);
     assert!(r.body.trim_end().ends_with("data: [DONE]"), "{}", r.body);
+}
+
+// --- stopping (SIGTERM) ----------------------------------------------------------------------------
+
+/// A Hermes that takes the question and never answers.
+async fn silent_hermes() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((sock, _)) = listener.accept().await {
+            held.push(sock);
+        }
+    });
+    port
+}
+
+/// Send `request` on a new connection to the server, and read until `until` appears.
+async fn open(port: u16, request: String, until: &str) -> tokio::net::TcpStream {
+    let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    sock.write_all(request.as_bytes()).await.unwrap();
+    let mut got = Vec::new();
+    while !String::from_utf8_lossy(&got).contains(until) {
+        let mut buf = [0u8; 1024];
+        let n = tokio::time::timeout(std::time::Duration::from_secs(5), sock.read(&mut buf))
+            .await
+            .unwrap_or_else(|_| panic!("no {until:?} in {}", String::from_utf8_lossy(&got)))
+            .unwrap();
+        assert!(
+            n > 0,
+            "closed before {until:?}: {}",
+            String::from_utf8_lossy(&got)
+        );
+        got.extend_from_slice(&buf[..n]);
+    }
+    sock
+}
+
+/// Whether the server ends `sock`'s response within `within`.
+async fn ended(sock: &mut tokio::net::TcpStream, within: std::time::Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + within;
+    loop {
+        let mut buf = [0u8; 1024];
+        match tokio::time::timeout_at(deadline, sock.read(&mut buf)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => return true,
+            Ok(Ok(_)) => continue,
+            Err(_) => return false,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_event_stream_and_an_answer_at_once() {
+    let (st, app) = household();
+    st.store
+        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+        .unwrap();
+    bind_hermes(&st, silent_hermes().await);
+    let device = kitchen_screen(&app).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(web::serve(listener, st.clone(), async move {
+        let _ = stopped.await;
+    }));
+    let host = format!("127.0.0.1:{port}");
+    // A screen listening to its display's events, all day.
+    let mut events = open(
+        port,
+        format!(
+            "GET /api/v0/displays/kitchen-panel/events HTTP/1.1\r\nHost: {host}\r\nCookie: dd_display={device}\r\n\r\n"
+        ),
+        ": connected",
+    )
+    .await;
+    // And a question its assistant is still answering (it never will).
+    let body = json!({ "message": "hello" }).to_string();
+    let mut answer = open(
+        port,
+        format!(
+            "POST /api/v0/displays/kitchen-panel/assistant HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+             Cookie: dd_display={device}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+        "text/event-stream",
+    )
+    .await;
+    let began = std::time::Instant::now();
+    stop.send(()).unwrap();
+    // Both end at once, and the server is done well before the drain's bound.
+    tokio::time::timeout(std::time::Duration::from_secs(2), server)
+        .await
+        .expect("the server stopped within 2 s")
+        .unwrap()
+        .unwrap();
+    assert!(began.elapsed() < web::DRAIN, "{:?}", began.elapsed());
+    let short = std::time::Duration::from_secs(1);
+    assert!(ended(&mut events, short).await, "the event stream ended");
+    assert!(ended(&mut answer, short).await, "the answer's stream ended");
+}
+
+#[tokio::test]
+async fn a_stop_drops_a_request_still_unanswered_after_the_drain() {
+    let (st, app) = household();
+    st.store
+        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+        .unwrap();
+    bind_hermes(&st, silent_hermes().await);
+    let key = voice_key(&app, "kitchen-panel").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(web::serve(listener, st.clone(), async move {
+        let _ = stopped.await;
+    }));
+    // A voice system waiting for a whole (unstreamed) answer: an ordinary request in flight.
+    let body = json!({ "messages": [{ "role": "user", "content": "hello" }] }).to_string();
+    let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    sock.write_all(
+        format!(
+            "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {key}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let began = std::time::Instant::now();
+    stop.send(()).unwrap();
+    // It gets the drain's few seconds, then is dropped: the stop doesn't wait for the answer.
+    tokio::time::timeout(web::DRAIN + std::time::Duration::from_secs(3), server)
+        .await
+        .expect("the server stopped soon after the drain")
+        .unwrap()
+        .unwrap();
+    let took = began.elapsed();
+    assert!(
+        took >= web::DRAIN - std::time::Duration::from_millis(200),
+        "{took:?}"
+    );
 }

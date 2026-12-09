@@ -343,7 +343,7 @@ async fn ask(
             .await
             .map(|b| (Ok::<Bytes, std::convert::Infallible>(b), rx))
     });
-    let mut res = Body::from_stream(stream).into_response();
+    let mut res = Body::from_stream(crate::web::until_shutdown(&st, stream)).into_response();
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
@@ -621,7 +621,7 @@ async fn voice_turn(
                 .await
                 .map(|b| (Ok::<Bytes, std::convert::Infallible>(b), rx))
         });
-        let mut res = Body::from_stream(stream).into_response();
+        let mut res = Body::from_stream(crate::web::until_shutdown(&st, stream)).into_response();
         let h = res.headers_mut();
         h.insert(
             header::CONTENT_TYPE,

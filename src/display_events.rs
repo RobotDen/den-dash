@@ -21,6 +21,9 @@ use tokio::sync::broadcast;
 
 /// How often a quiet stream says it is still there.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
+/// A stream's first words: reconnect a second after a drop (a restart, say) rather than the
+/// browser's default few seconds, and that it is connected.
+const CONNECTED: &[u8] = b"retry: 1000\n: connected\n\n";
 /// How many events a slow screen may fall behind before it misses some.
 const BACKLOG: usize = 64;
 /// How many streams one display may have open at once: far more screens than a display has,
@@ -99,11 +102,12 @@ async fn events(
     let voice = crate::voice::state_for_display(&st, &id)?
         .map(|v| voice_event(&crate::voice::event_data(Some(&v))));
     let first = match &voice {
-        Some(v) => Bytes::from([&b": connected\n\n"[..], v].concat()),
-        None => Bytes::from_static(b": connected\n\n"),
+        Some(v) => Bytes::from([CONNECTED, v].concat()),
+        None => Bytes::from_static(CONNECTED),
     };
     // The stream may stay open all day: whoever opened it must still be let in (a screen not
     // forgotten, an admin still signed in) before each event and each keep-alive, or it ends.
+    let stopping = st.clone();
     let still = move || matches!(access(&st, &headers, &id), Ok(Some(_)));
     // The last voice_state this stream sent: the same one again (the watcher publishing a
     // change this stream already sent on connect) is left out, so each state is said once.
@@ -135,7 +139,8 @@ async fn events(
             }
         }
     });
-    let mut res = Body::from_stream(stream).into_response();
+    // A server that is stopping ends it at once; the screen reconnects to the next one.
+    let mut res = Body::from_stream(crate::web::until_shutdown(&stopping, stream)).into_response();
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,

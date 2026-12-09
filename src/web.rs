@@ -24,8 +24,63 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+/// How long a stop waits for requests still being answered before it drops them.
+pub const DRAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Serve until `stop` resolves (SIGTERM or Ctrl-C), then stop promptly: no new connections;
+/// long-lived responses (a display's event stream, an assistant's answer) end at once, so their
+/// clients reconnect to the next process; other requests get up to [`DRAIN`] to finish and are
+/// then dropped; the integrations' connections are closed. A stop never waits on a screen that
+/// stays connected.
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    state: Arc<AppState>,
+    stop: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    let signalled = {
+        let state = state.clone();
+        async move {
+            stop.await;
+            tracing::info!("shutting down");
+            state.begin_shutdown();
+        }
+    };
+    let served = axum::serve(listener, router(state.clone())).with_graceful_shutdown(signalled);
+    let mut stopping = state.shutting_down();
+    let bounded = async move {
+        let _ = stopping.wait_for(|s| *s).await;
+        tokio::time::sleep(DRAIN).await;
+    };
+    tokio::select! {
+        r = served => r?,
+        _ = bounded => tracing::warn!(
+            "requests still open {} s after the stop began: dropped",
+            DRAIN.as_secs()
+        ),
+    }
+    state.integrations.close_all();
+    Ok(())
+}
+
+/// `stream`, ended as soon as the server begins to stop: for a response that may stay open for
+/// minutes or all day (a display's event stream, an assistant's answer), so a stop never waits on
+/// it. Its client reconnects to the next process.
+pub fn until_shutdown<S: futures_util::Stream>(
+    st: &AppState,
+    stream: S,
+) -> impl futures_util::Stream<Item = S::Item> + use<S> {
+    use futures_util::StreamExt as _;
+    let mut down = st.shutting_down();
+    stream.take_until(async move {
+        let _ = down.wait_for(|stopping| *stopping).await;
+    })
+}
+
 pub struct AppState {
     pub store: Store,
+    /// Set when the server is stopping: long-lived responses (a display's event stream, an
+    /// assistant's answer) end at once, so the process can exit and screens reconnect to the next.
+    shutdown: tokio::sync::watch::Sender<bool>,
     /// The one-time code that first-run setup requires; `None` once the install is set up.
     setup_code: Mutex<Option<String>>,
     /// Where the setup code was written instead of printed (see `keep_setup_code_in`), removed
@@ -58,6 +113,16 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// The server is stopping: end every long-lived response now (see [`until_shutdown`]).
+    pub fn begin_shutdown(&self) {
+        self.shutdown.send_replace(true);
+    }
+
+    /// Whether the server is stopping, to wait on.
+    pub fn shutting_down(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.shutdown.subscribe()
+    }
+
     /// A server that uses the built-in packs only.
     pub fn new(store: Store, setup_code: Option<String>) -> Arc<Self> {
         Self::with_packs(store, setup_code, None)
@@ -118,6 +183,7 @@ impl AppState {
             asks: Default::default(),
             display_events: Default::default(),
             clock: Mutex::new(None),
+            shutdown: tokio::sync::watch::channel(false).0,
             voice: Default::default(),
         })
     }
