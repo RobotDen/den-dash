@@ -14,8 +14,13 @@
 //!   { "op": "message", "text": "<frame>", "state": … } a frame from the server
 //!   { "op": "messages", "texts": ["<frame>", …], "state": … }  frames that arrived together
 //!   { "op": "closed", "state": … }                    the connection dropped
-//!   { "op": "act", "intent": "media_player.<action>", "params": {…}, "state": … }
-//! Output: { "state"?, "data"?, "media"?, "send"?: [frames], "error"? }.
+//!   { "op": "act", "intent": "media_player.<action>", "params": {…}, "reply"?, "state": … }
+//! Output: { "state"?, "data"?, "media"?, "send"?: [frames], "replies"?, "error"? }.
+//!
+//! `media_player.search` waits for the server's answer (the host's `{reply}`): its command carries
+//! the key the host gave it as its `message_id`, and the answer to that id comes back as a reply
+//! to the key, `{ "items": [{ "id", "name", "kind", "by"? }] }`, each id the server's item URI, which
+//! `media_player.play_item` plays.
 //!
 //! `media` names each playing player's art, by player id, as the server gave it (its
 //! `current_media.image_url`). The host serves only art on the server's own address, under the
@@ -46,6 +51,21 @@ const AUTH_SCHEMA: u64 = 28;
 const AUTH_REFUSED: [i64; 3] = [20, 21, 23];
 /// What a refused sign-in says (`plain` words it for people).
 const REFUSED: &str = "Music Assistant refused the token";
+/// The most items a search returns, of all kinds together.
+const MAX_FOUND: usize = 10;
+/// The most searches waiting for the server's answer at once; an older one is forgotten.
+const MAX_SEARCHES: usize = 8;
+/// The longest item URI passed on.
+const MAX_URI: usize = 300;
+/// The kinds a search returns, as the media_player library names them, with the server's own
+/// name for each list in its answer.
+const KINDS: [(&str, &str); 5] = [
+    ("artist", "artists"),
+    ("album", "albums"),
+    ("track", "tracks"),
+    ("playlist", "playlists"),
+    ("radio", "radio"),
+];
 
 /// Handle one call.
 pub fn handle(input: &str) -> String {
@@ -84,6 +104,9 @@ struct State {
     next: u64,
     /// The players were asked for on this connection: asked once, however the server got there.
     asked: bool,
+    /// Searches waiting for the server's answer: each one's key (its command's message id) and
+    /// the kind asked for ("" for any), oldest first.
+    searches: Vec<(String, String)>,
 }
 
 impl State {
@@ -96,11 +119,28 @@ impl State {
             art: v["art"].as_object().cloned().unwrap_or_default(),
             next: v["next"].as_u64().unwrap_or(1),
             asked: v["asked"].as_bool().unwrap_or(false),
+            searches: v["searches"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| {
+                            Some((s[0].as_str()?.to_string(), s[1].as_str()?.to_string()))
+                        })
+                        .take(MAX_SEARCHES)
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
     fn to_json(&self) -> Value {
-        json!({ "players": self.players, "art": self.art, "next": self.next, "asked": self.asked })
+        json!({
+            "players": self.players,
+            "art": self.art,
+            "next": self.next,
+            "asked": self.asked,
+            "searches": self.searches.iter().map(|(k, kind)| json!([k, kind])).collect::<Vec<_>>(),
+        })
     }
 
     /// The state plus the capability's data, for any change to the players.
@@ -134,6 +174,7 @@ impl State {
 fn messages(mut state: State, texts: &[&str]) -> Value {
     let (mut changed, mut data, mut error, mut send, mut stop) =
         (false, false, None, Vec::new(), false);
+    let mut replies = Vec::new();
     for t in texts {
         let out = message(state.clone(), t);
         if let Some(s) = out.get("state") {
@@ -148,6 +189,9 @@ fn messages(mut state: State, texts: &[&str]) -> Value {
         }
         if let Some(a) = out["send"].as_array() {
             send.extend(a.iter().cloned());
+        }
+        if let Some(r) = out["replies"].as_array() {
+            replies.extend(r.iter().cloned());
         }
         if out["stop"] == true {
             stop = true;
@@ -166,6 +210,9 @@ fn messages(mut state: State, texts: &[&str]) -> Value {
     }
     if !send.is_empty() {
         out["send"] = json!(send);
+    }
+    if !replies.is_empty() {
+        out["replies"] = json!(replies);
     }
     if stop {
         out["stop"] = json!(true);
@@ -259,6 +306,18 @@ fn message(mut state: State, text: &str) -> Value {
         state.players = listed.into_iter().map(|(p, _)| p).collect();
         return state.changed();
     }
+    // The answer to a search: the reply to the key it was sent with.
+    if let Some(id) = m["message_id"].as_str()
+        && let Some(i) = state.searches.iter().position(|(k, _)| k == id)
+    {
+        let (key, kind) = state.searches.remove(i);
+        let reply = if m.get("error_code").is_some() {
+            json!({ "to": key, "error": "Music Assistant couldn't search" })
+        } else {
+            json!({ "to": key, "result": { "items": found(&m["result"], &kind) } })
+        };
+        return json!({ "state": state.to_json(), "replies": [reply] });
+    }
     if m.get("error_code").is_some() {
         // A command we sent failed. Say so; the next player_updated event shows the real state.
         if m["message_id"]
@@ -350,10 +409,94 @@ fn clean(s: &str) -> String {
         .collect()
 }
 
+/// What a search found, at most MAX_FOUND items: of the kind asked for, or of every kind in
+/// turn (an artist, an album, a track, a playlist, a station, then the next of each), so one
+/// kind can't crowd out the rest. Each item is the server's URI, its name, its kind and who it is
+/// by; anything without a usable URI or name is left out.
+fn found(result: &Value, kind: &str) -> Vec<Value> {
+    let lists: Vec<(&str, Vec<Value>)> = KINDS
+        .iter()
+        .filter(|(k, _)| kind.is_empty() || *k == kind)
+        .map(|(k, list)| {
+            let items = result[*list]
+                .as_array()
+                .map(|a| a.iter().filter_map(|i| item(i, k)).collect())
+                .unwrap_or_default();
+            (*k, items)
+        })
+        .collect();
+    let mut out = Vec::new();
+    let longest = lists.iter().map(|(_, l)| l.len()).max().unwrap_or(0);
+    'outer: for n in 0..longest {
+        for (_, l) in &lists {
+            if let Some(i) = l.get(n) {
+                out.push(i.clone());
+                if out.len() == MAX_FOUND {
+                    break 'outer;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// One item the server found, as the library shows items.
+fn item(i: &Value, kind: &str) -> Option<Value> {
+    let uri = i["uri"]
+        .as_str()
+        .filter(|u| u.contains("://") && u.len() <= MAX_URI && !u.contains(char::is_control))?;
+    let name = i["name"].as_str().map(clean).filter(|s| !s.is_empty())?;
+    let mut out = Map::new();
+    out.insert("id".into(), json!(uri));
+    out.insert("name".into(), json!(name));
+    out.insert("kind".into(), json!(kind));
+    let by = i["artists"][0]["name"]
+        .as_str()
+        .or(i["owner"].as_str())
+        .map(clean)
+        .filter(|s| !s.is_empty());
+    if let Some(by) = by {
+        out.insert("by".into(), json!(by));
+    }
+    Some(Value::Object(out))
+}
+
+/// `media_player.search`: one `music/search` command, sent with the key the host gave this action
+/// as its message id, so the server's answer can be reported back to it.
+fn search(mut state: State, v: &Value) -> Value {
+    let Some(key) = v["reply"].as_str().filter(|k| !k.is_empty()) else {
+        return json!({ "error": "this host can't wait for a search's answer" });
+    };
+    let params = &v["params"];
+    let Some(query) = params["query"].as_str().filter(|q| !q.trim().is_empty()) else {
+        return json!({ "error": "say what to search for" });
+    };
+    let kind = params["kind"].as_str().unwrap_or("").trim().to_lowercase();
+    if !kind.is_empty() && !KINDS.iter().any(|(k, _)| *k == kind) {
+        return json!({ "error": "kind is one of artist, album, track, playlist or radio" });
+    }
+    if state.searches.len() >= MAX_SEARCHES {
+        state.searches.remove(0);
+    }
+    state.searches.push((key.to_string(), kind));
+    json!({
+        "state": state.to_json(),
+        "send": [json!({
+            "message_id": key,
+            "command": "music/search",
+            "args": { "search_query": query, "limit": MAX_FOUND },
+        })
+        .to_string()],
+    })
+}
+
 /// A media intent: one command to the server. Only players the component knows are addressed.
 fn act(mut state: State, v: &Value) -> Value {
     let intent = v["intent"].as_str().unwrap_or("");
     let params = &v["params"];
+    if intent == "media_player.search" {
+        return search(state, v);
+    }
     let Some(player) = params["player"].as_str() else {
         return json!({ "error": "no player given" });
     };

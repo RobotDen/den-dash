@@ -36,6 +36,23 @@ Each media intent becomes one command for one player the server has listed:
 |---|---|
 | `media_player.play`, `pause`, `next`, `previous` | `players/cmd/play`, `pause`, `next`, `previous` |
 | `media_player.set_volume` (0 to 100) | `players/cmd/volume_set` |
+| `media_player.search` (`query`, optional `kind`) | `music/search` (no player) |
+
+**Search** (D47) asks Music Assistant to search every provider it has (Spotify through its Spotify provider, local
+files, radio) and waits up to 10 seconds for the answer. It returns up to ten items, of every kind in turn (an artist,
+an album, a track, a playlist, a station, then the next of each), or only the `kind` asked for (`artist`, `album`,
+`track`, `playlist` or `radio`):
+
+```json
+{ "items": [
+  { "id": "spotify://artist/…", "name": "The Sample Quartet", "kind": "artist" },
+  { "id": "spotify://album/…", "name": "Indoor Weather", "kind": "album", "by": "The Sample Quartet" }
+] }
+```
+
+Each `id` is Music Assistant's own address for the item, which `media_player.play_item` plays. Den Dash checks the
+answer's shape before passing it on. A search changes nothing, so it isn't sensitive; anyone who may use the media
+intents may search.
 
 Everything the server sends is treated as untrusted: names and titles are cut to 200 characters and cleaned of
 control characters, at most 64 players are kept, and anything the component doesn't recognise is ignored.

@@ -172,6 +172,8 @@ const MEDIA_ACTIONS: &[Action] = &[
         &[("player", "id"), ("volume", "0-100")],
         false,
     ),
+    // What to play: up to ten items, each an id `play_item` plays (D47). It changes nothing.
+    Action::new("search", &[("query", "text"), ("kind", "text?")], false),
 ];
 
 impl std::fmt::Display for Capability {
