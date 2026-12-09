@@ -7,6 +7,12 @@ checks all three.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A screen hears its ear's state once on connect.** Found in the end-to-end check of the screen side: right after
+  an ear was set, a newly connected screen got `voice_state` twice, both idle. A display's event stream now leaves
+  out a `voice_state` that is the same as the last one it sent ([the assistant](docs/assistant.md)).
+
 ## [0.1.0-beta.14] - 2026-12-09
 
 Voice through a display: a voice system asks a display's assistant with a voice key at `/v1/chat/completions`, a
