@@ -7,7 +7,8 @@
 //!   `voice`) and for the display's event stream.
 //! - [`crate::web::AppState::voice_changes`]: the ids of displays whose ear's state changed, as it
 //!   happens. Each change is also published as `voice_state` on the display's event stream
-//!   (crate::display_events), which sends the state once when a screen connects too. A connection's component call says when its voice data changes, or its link drops
+//!   (crate::display_events), which sends the state once when a screen connects too. A
+//!   connection's component call says when its voice data changes, or its link drops
 //!   (`Integrations::voice_ticks`), and so does choosing an ear on Settings; a watcher then works
 //!   out which displays now read differently, and sends only those.
 
