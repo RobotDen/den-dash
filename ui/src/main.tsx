@@ -9,6 +9,7 @@ import {
   applyVoiceEvent,
   chatBindings,
   dropPendingVoice,
+  keepOpen,
 } from "./voice";
 import {
   afterAnswer,
@@ -264,7 +265,7 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   sceneRef.current = data.scene;
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
-    const es = new EventSource(`/api/v0/displays/${encodeURIComponent(displayId)}/events`);
+    const url = `/api/v0/displays/${encodeURIComponent(displayId)}/events`;
     const parse = (e: Event): Record<string, unknown> | null => {
       try {
         const v: unknown = JSON.parse((e as MessageEvent).data);
@@ -282,23 +283,28 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     };
     const names = ["voice_started", "voice_delta", "voice_done", "voice_error", "proposed"];
     const handlers = names.map((n) => [n, onTurn(n)] as const);
-    for (const [n, h] of handlers) es.addEventListener(n, h);
     const onState = (e: Event) => {
       const d = parse(e);
       if (d && typeof d.state === "string") {
         setVoice({ satellite: typeof d.satellite === "string" ? d.satellite : "", state: d.state });
       }
     };
-    es.addEventListener("voice_state", onState);
     // A drop: a voice turn still arriving will never end (nothing is replayed), so it is ended here.
     const onDrop = () => {
       const ended = dropPendingVoice();
       if (ended.length) setVoiceTurn({ ...ended[ended.length - 1] });
     };
-    es.addEventListener("error", onDrop);
-    // EventSource reconnects by itself after a drop; the server replays nothing, so a turn spoken
-    // meanwhile is simply not shown.
-    return () => es.close();
+    // EventSource reconnects by itself after a drop (a second later: the server says so), and
+    // keepOpen opens it again when a restart's error answer made it give up. The server replays
+    // nothing, so a turn spoken meanwhile is simply not shown.
+    return keepOpen(
+      () => new EventSource(url),
+      (es) => {
+        for (const [n, h] of handlers) es.addEventListener(n, h);
+        es.addEventListener("voice_state", onState);
+        es.addEventListener("error", onDrop);
+      },
+    );
   }, [displayId]);
 
   const [undo, setUndo] = useState<UndoOffer | null>(null);

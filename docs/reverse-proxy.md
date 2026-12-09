@@ -61,7 +61,8 @@ A proxy that buffers them shows an answer all at once, or only at the end, and a
 
 **A read timeout longer than 15 seconds.** A display's events stream can be quiet for hours. Den Dash sends a comment
 line (`: keep-alive`) on it every 15 seconds, so a proxy's read timeout above that (nginx's default of 60 s is
-fine) never cuts it. A proxy that still drops it costs little: the screen reconnects.
+fine) never cuts it. A proxy that still drops it costs little: the screen reconnects. When Den Dash restarts, it ends the
+stream itself, and the screen reconnects to the new process once it answers (a proxy's `502` meanwhile is retried).
 
 **Pass `/v1` through.** The voice endpoint lives at `/v1/chat/completions` on the same host as everything else; a
 proxy that only forwards some paths must forward `/v1/` too. Its key comes in the `Authorization` header, which the

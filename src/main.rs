@@ -323,14 +323,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    let app = web::router(state);
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
         .map_err(|e| format!("listening on {}: {e}", args.listen))?;
     tracing::info!("listening on {}", args.listen);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    web::serve(listener, state, shutdown_signal()).await?;
     tracing::info!("stopped");
     Ok(())
 }

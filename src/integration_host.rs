@@ -608,6 +608,12 @@ impl Integrations {
         self.voice_tick.send_modify(|n| *n = n.wrapping_add(1));
     }
 
+    /// Close every held connection: the server is stopping. Each one's task ends with it.
+    pub fn close_all(&self) {
+        let held: Vec<Held> = self.sockets().drain().map(|(_, h)| h).collect();
+        drop(held);
+    }
+
     fn sockets(&self) -> std::sync::MutexGuard<'_, HashMap<String, Held>> {
         self.sockets.lock().unwrap_or_else(|p| p.into_inner())
     }

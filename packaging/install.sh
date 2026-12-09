@@ -159,6 +159,9 @@ Environment=DEN_DASH_SETUP_CODE_FILE=/var/lib/den-dash/setup-code
 DynamicUser=yes
 StateDirectory=den-dash
 Restart=on-failure
+# Den Dash stops within a few seconds of SIGTERM (it waits at most 5 s for open requests); this
+# bounds a stop that somehow doesn't, instead of systemd's default 90 s.
+TimeoutStopSec=20
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -271,6 +274,7 @@ as_root systemctl enable den-dash.service >/dev/null
 # An upgrade or a new --listen over a running service: restart it, so it runs the new binary and
 # unit (enable --now leaves a running service as it is).
 if as_root systemctl is-active --quiet den-dash.service; then
+  say "restarting den-dash: waiting for the running one to stop (a few seconds) and the new one to start"
   as_root systemctl restart den-dash.service
   say "service den-dash restarted on the new version, listening on $LISTEN"
 else

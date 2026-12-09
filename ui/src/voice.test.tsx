@@ -9,6 +9,10 @@ import {
   chatBindings,
   dropPendingVoice,
   indicatorFor,
+  keepOpen,
+  REOPEN_MAX_MS,
+  REOPEN_MIN_MS,
+  type Source,
   latestVoiceTurn,
   overlayShows,
   resetVoiceTurns,
@@ -176,5 +180,77 @@ describe("the overlay on a scene with no chat card", () => {
     expect(over).toContain("Ten minutes, starting now.");
     expect(over).toContain('aria-label="spoken"');
     expect(renderToString(<VoiceOverlay turn={t} scene={scene("ovd")} />)).toBe("");
+  });
+});
+
+describe("keepOpen", () => {
+  class Fake implements Source {
+    readyState = 0;
+    closed = false;
+    listeners: Record<string, ((e: Event) => void)[]> = {};
+    addEventListener(type: string, l: (e: Event) => void) {
+      (this.listeners[type] ??= []).push(l);
+    }
+    close() {
+      this.closed = true;
+      this.readyState = 2;
+    }
+    fire(type: string, state?: number) {
+      if (state !== undefined) this.readyState = state;
+      for (const l of this.listeners[type] ?? []) l(new Event(type));
+    }
+  }
+  const harness = () => {
+    const made: Fake[] = [];
+    const pending: { f: () => void; ms: number }[] = [];
+    const setups: Fake[] = [];
+    const stop = keepOpen(
+      () => {
+        const f = new Fake();
+        made.push(f);
+        return f;
+      },
+      (s) => setups.push(s as Fake),
+      { set: (f, ms) => pending.push({ f, ms }), clear: () => pending.splice(0) },
+    );
+    return { made, pending, setups, stop };
+  };
+
+  it("leaves a stream the browser is reconnecting alone", () => {
+    const h = harness();
+    h.made[0].fire("error", 0); // CONNECTING: the browser retries by itself
+    expect(h.pending).toHaveLength(0);
+    expect(h.made).toHaveLength(1);
+  });
+
+  it("opens a stream again after the browser gave up, waiting longer each time, and from the start once open", () => {
+    const h = harness();
+    expect(h.setups).toHaveLength(1);
+    h.made[0].fire("error", 2); // CLOSED: a 502 while the server restarts
+    h.made[0].fire("error", 2); // the same failure again: one reopen, not two
+    expect(h.pending.map((p) => p.ms)).toEqual([REOPEN_MIN_MS]);
+    h.pending.shift()!.f();
+    expect(h.made).toHaveLength(2);
+    expect(h.setups[1]).toBe(h.made[1]); // its listeners are added again
+    h.made[1].fire("error", 2);
+    expect(h.pending.map((p) => p.ms)).toEqual([REOPEN_MIN_MS * 2]);
+    for (let i = 0; i < 10; i++) {
+      h.pending.shift()!.f();
+      h.made[h.made.length - 1].fire("error", 2);
+    }
+    expect(h.pending[0].ms).toBe(REOPEN_MAX_MS);
+    h.pending.shift()!.f();
+    const open = h.made[h.made.length - 1];
+    open.fire("open", 1);
+    open.fire("error", 2);
+    expect(h.pending.map((p) => p.ms)).toEqual([REOPEN_MIN_MS]);
+  });
+
+  it("stops for good when closed", () => {
+    const h = harness();
+    h.made[0].fire("error", 2);
+    h.stop();
+    expect(h.pending).toHaveLength(0);
+    expect(h.made[0].closed).toBe(true);
   });
 });

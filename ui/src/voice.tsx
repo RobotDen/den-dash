@@ -36,6 +36,59 @@ export function indicatorFor(v: VoiceInfo | null | undefined): { label: string; 
 /** How long a voice exchange stays over a scene with no chat card after its last word. */
 export const OVERLAY_MS = 10_000;
 
+/** The least and most wait before a closed event stream is opened again. */
+export const REOPEN_MIN_MS = 1_000;
+export const REOPEN_MAX_MS = 30_000;
+
+/** What `keepOpen` needs of an EventSource (so a test can give it a fake). */
+export interface Source {
+  readyState: number;
+  addEventListener(type: string, listener: (e: Event) => void): void;
+  close(): void;
+}
+
+/**
+ * Keep a display's event stream open across a server restart. A browser's EventSource retries by
+ * itself after a dropped connection, but gives up for good when the retry gets an error answer
+ * (a reverse proxy's 502 while Den Dash restarts): then it is opened again here, after a wait that
+ * doubles from REOPEN_MIN_MS to REOPEN_MAX_MS and starts over once a stream opens. `setup` adds the
+ * listeners to each new stream. Returns the function that closes it for good.
+ */
+export function keepOpen(
+  open: () => Source,
+  setup: (s: Source) => void,
+  timers: { set: (f: () => void, ms: number) => unknown; clear: (t: unknown) => void } = {
+    set: (f, ms) => setTimeout(f, ms),
+    clear: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+  },
+): () => void {
+  const CLOSED = 2;
+  let wait = REOPEN_MIN_MS;
+  let stopped = false;
+  let timer: unknown = null;
+  let current: Source;
+  const start = () => {
+    timer = null;
+    const s = open();
+    current = s;
+    s.addEventListener("open", () => {
+      wait = REOPEN_MIN_MS;
+    });
+    s.addEventListener("error", () => {
+      if (stopped || s.readyState !== CLOSED || timer !== null || current !== s) return;
+      timer = timers.set(start, wait);
+      wait = Math.min(wait * 2, REOPEN_MAX_MS);
+    });
+    setup(s);
+  };
+  start();
+  return () => {
+    stopped = true;
+    if (timer !== null) timers.clear(timer);
+    current.close();
+  };
+}
+
 function views(v: View | null | undefined): View[] {
   if (!v) return [];
   const kids = (v as { children?: View[] }).children ?? [];
