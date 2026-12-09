@@ -2382,3 +2382,69 @@ async fn a_stop_drops_a_request_still_unanswered_after_the_drain() {
         "{took:?}"
     );
 }
+
+#[tokio::test]
+async fn a_spoken_reply_never_starts_with_blank_lines() {
+    for stream in [false, true] {
+        let (st, app) = household();
+        st.store
+            .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+            .unwrap();
+        // A model that opens with blank lines and spaces, some in pieces of their own.
+        let port = stepped_hermes(
+            app.clone(),
+            vec![
+                Step::Delta("\n\n"),
+                Step::Delta("  \n"),
+                Step::Delta("\n  Pasta"),
+                Step::Delta(" tonight.\n\nWith  sauce."),
+                Step::Done,
+            ],
+            Arc::new(Mutex::new(Vec::new())),
+        )
+        .await;
+        bind_hermes(&st, port);
+        let key = voice_key(&app, "kitchen-panel").await;
+        let mut kitchen = listen(&app, "kitchen-panel", ADMIN_COOKIE).await;
+        let r = voice(
+            &app,
+            Some(&key),
+            json!({ "stream": stream, "messages": [{ "role": "user", "content": "dinner?" }] }),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        // Said from its first visible word; what follows is kept as it came.
+        assert_eq!(
+            spoken(&r),
+            "Pasta tonight.\n\nWith  sauce.",
+            "stream {stream}"
+        );
+        if stream {
+            // No chunk carries only the blank start.
+            for d in r
+                .body
+                .split("\n\n")
+                .filter_map(|b| b.strip_prefix("data: "))
+            {
+                if d == "[DONE]" {
+                    continue;
+                }
+                let v: Value = serde_json::from_str(d).unwrap();
+                if let Some(c) = v["choices"][0]["delta"]["content"].as_str()
+                    && !c.is_empty()
+                {
+                    assert!(!c.trim().is_empty(), "a blank chunk: {d}");
+                    break;
+                }
+            }
+        }
+        // The screens get the same words.
+        let got = heard_until(&mut kitchen, "voice_done").await;
+        let first = got
+            .iter()
+            .find(|(e, _)| e == "voice_delta")
+            .map(|(_, d)| d["text"].as_str().unwrap().to_string())
+            .unwrap();
+        assert_eq!(first, "Pasta", "stream {stream}");
+    }
+}

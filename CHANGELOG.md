@@ -9,6 +9,15 @@ checks all three.
 
 ### Fixed
 
+- **No "made /var/lib/den-dash private (755 -> 700)" warning on every start** of the one-line install. Found on
+  0.1.0-beta.16: the unit left the data directory's mode to systemd, which put its default `0755` back on each start
+  (and on each `den-dash-admin` command), and Den Dash then tightened it again and said so. The unit and
+  `den-dash-admin` now ask systemd for `0700` (`StateDirectoryMode`), so the directory stays private and nothing is
+  logged. Run the installer again to get the new unit.
+- **A spoken reply starts with its first word.** Found on 0.1.0-beta.16: the voice endpoint passed a model's leading
+  blank lines through, so a voice system's answer began with `\n\n`. Leading whitespace is now left out of the reply
+  (a streamed piece that is only that is not sent), for both stream modes and on the display's screens; what follows
+  is kept as it came ([voice](docs/assistant.md#voice-d19)).
 - **An agent names a media player as it reads it.** Found in the field on 0.1.0-beta.15: "set the volume to 40%",
   said to the kitchen panel, failed three times with "That player isn't on the Music Assistant server now", because
   the assistant passed the player's name; the panel's own player has an id of zeros, which it took for a placeholder.
