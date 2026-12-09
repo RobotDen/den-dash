@@ -759,7 +759,15 @@ impl Relay {
             let d: Value = serde_json::from_str(data).unwrap_or(Value::Null);
             match event {
                 "delta" => {
-                    let piece = d["text"].as_str().unwrap_or_default().to_string();
+                    let mut piece = d["text"].as_str().unwrap_or_default().to_string();
+                    // Nothing said yet: a model's leading blank lines and spaces aren't spoken (or
+                    // shown); a piece that is only that is left out.
+                    if reply.is_empty() {
+                        piece = piece.trim_start().to_string();
+                        if piece.is_empty() {
+                            continue;
+                        }
+                    }
                     reply.push_str(&piece);
                     self.st.display_events.publish(
                         &self.display,
@@ -804,6 +812,12 @@ impl Relay {
                     )
                 } else {
                     " An adult can confirm it in Den Dash's settings.".to_string()
+                };
+                // The first words said: no leading space.
+                let tail = if reply.is_empty() {
+                    tail.trim_start().to_string()
+                } else {
+                    tail
                 };
                 reply.push_str(&tail);
                 send(self.chunk(json!({ "content": tail }), None)).await;

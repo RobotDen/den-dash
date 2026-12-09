@@ -14,6 +14,13 @@ checks all three.
   action returns what the component reports for that key when the service answers, within 10 seconds and 64 KiB.
   Only the action's own frame can be answered for it ([capabilities](docs/capabilities.md)).
 
+### Fixed
+
+- **A spoken reply starts with its first word.** Found on 0.1.0-beta.16: the voice endpoint passed a model's leading
+  blank lines through, so a voice system's answer began with `\n\n`. Leading whitespace is now left out of the reply
+  (a streamed piece that is only that is not sent), for both stream modes and on the display's screens; what follows
+  is kept as it came ([voice](docs/assistant.md#voice-d19)).
+
 ## [0.1.0-beta.16] - 2026-12-09
 
 Den Dash stops promptly: a stop or restart ends the screens' event streams at once and takes a few seconds, not
