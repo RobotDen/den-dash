@@ -38,8 +38,18 @@ fn frame(state: &Value, f: Value) -> Value {
     call(json!({ "op": "message", "text": f.to_string(), "state": state }))
 }
 
-fn list_command() -> Value {
-    json!({ "message_id": "players", "command": "players/all" })
+/// What a signed-in connection asks for, once: every player, then the library (D47).
+fn list_commands() -> Vec<Value> {
+    let mut out = vec![json!({ "message_id": "players", "command": "players/all" })];
+    for (kind, command) in [
+        ("playlist", "music/playlists/library_items"),
+        ("album", "music/albums/library_items"),
+        ("artist", "music/artists/library_items"),
+        ("radio", "music/radios/library_items"),
+    ] {
+        out.push(json!({ "message_id": format!("library-{kind}"), "command": command, "args": { "limit": 200 } }));
+    }
+    out
 }
 
 /// The host has already sent the sign-in when the connection opens: nothing is asked before the
@@ -65,7 +75,7 @@ fn signed_in_it_asks_for_every_player() {
         &open["state"],
         json!({ "message_id": "auth", "result": { "authenticated": true, "user": { "username": "invented" } } }),
     );
-    assert_eq!(sent(&out), [list_command()]);
+    assert_eq!(sent(&out), list_commands());
     assert!(out.get("stop").is_none());
 }
 
@@ -103,7 +113,7 @@ fn an_older_server_without_a_sign_in_is_listed() {
         &Value::Null,
         json!({ "server_id": "invented", "server_version": "2.5.0", "schema_version": 27 }),
     );
-    assert_eq!(sent(&out), [list_command()]);
+    assert_eq!(sent(&out), list_commands());
     // Its answer to the unknown auth command asks nothing more on the same connection.
     let out = frame(
         &out["state"],
@@ -131,7 +141,7 @@ fn a_sign_in_error_that_isnt_a_refusal_asks_for_the_players() {
             first.get("state").unwrap_or(&open["state"]),
             json!({ "message_id": "auth", "error_code": 12, "details": "Invalid command: auth" }),
         );
-        assert_eq!(sent(&out), [list_command()]);
+        assert_eq!(sent(&out), list_commands());
         assert!(out.get("data").is_none(), "{out}");
         assert!(
             out.get("stop").is_none() && out.get("error").is_none(),
@@ -143,7 +153,7 @@ fn a_sign_in_error_that_isnt_a_refusal_asks_for_the_players() {
         json!({ "server_id": "invented" }).to_string(),
         json!({ "message_id": "auth", "error_code": 12, "details": "x" }).to_string(),
     ] }));
-    assert_eq!(sent(&out), [list_command()]);
+    assert_eq!(sent(&out), list_commands());
     assert!(out.get("data").is_none(), "{out}");
 }
 
@@ -155,7 +165,7 @@ fn a_batch_carries_the_sign_in_answer() {
     let ok = json!({ "message_id": "auth", "result": { "authenticated": true } });
     let out = call(json!({ "op": "messages", "state": null,
         "texts": [info.to_string(), ok.to_string()] }));
-    assert_eq!(sent(&out), [list_command()]);
+    assert_eq!(sent(&out), list_commands());
     let bad =
         json!({ "message_id": "auth", "error_code": 23, "details": "Invalid or expired token" });
     let later = json!({ "event": "player_added", "object_id": "patio",

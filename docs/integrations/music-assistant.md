@@ -46,6 +46,17 @@ two, without reloading.
 The screenshot is the sample household's kitchen panel (its **Family** scene), taken by the test that follows
 this walkthrough against a fake Music Assistant with invented data.
 
+
+## The library, and Spotify
+
+Den Dash also lists Music Assistant's library: its playlists, albums, artists and radio stations,
+favourites first, at most 200, each by Music Assistant's own address for it (`library://playlist/…`,
+`spotify://playlist/…`). An agent reads it in `media_player`'s `library`. It's read once each time Den Dash connects,
+so something added in Music Assistant shows after the next reconnect.
+
+Den Dash stores no Spotify login. Add Music Assistant's Spotify provider in Music Assistant (it needs
+Spotify Premium) and add the playlists you want to its library: they then show in Den Dash's library with the rest.
+
 ## If it doesn't work
 
 Look under the binding on **Settings**. When it isn't working, it says what happened and what to do, in the same

@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **A media library** (D47, step 1): the `media_player` capability gains `library`, what can be played: Music
+  Assistant's playlists, albums, artists and radio stations, favourites first, at most 200, each by Music Assistant's
+  own address for it. With Music Assistant's Spotify provider, Spotify's playlists are among them; Den Dash stores no
+  Spotify login. Read once per connection ([Music Assistant](docs/integrations/music-assistant.md)).
+
 ## [0.1.0-beta.17] - 2026-12-09
 
 Fixes from the field: the picture show moves on to the next photo, a spoken reply starts at its first word, an agent

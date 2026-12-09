@@ -193,6 +193,20 @@ impl Data {
                 Ok(())
             }
             Data::MediaPlayer(m) => {
+                if m.library.len() > MAX_LIBRARY {
+                    return Err(format!("at most {MAX_LIBRARY} library items"));
+                }
+                unique("library item", m.library.iter().map(|x| &x.id))?;
+                for x in &m.library {
+                    text("library item id", &x.id)?;
+                    text("library item name", &x.name)?;
+                    if let Some(b) = &x.by {
+                        text("library item by", b)?;
+                    }
+                    if let Some(u) = &x.art_url {
+                        portal_path("art_url", u)?;
+                    }
+                }
                 unique("player", m.players.iter().map(|x| &x.id))?;
                 for x in &m.players {
                     text("player name", &x.name)?;
@@ -642,6 +656,39 @@ pub struct Photo {
 pub struct MediaPlayer {
     #[serde(default)]
     pub players: Vec<Player>,
+    /// What can be played (D47): the provider's library of playlists, albums, artists and
+    /// stations, favourites first. Empty when the provider has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library: Vec<LibraryItem>,
+}
+
+/// The most library items a provider may give.
+pub const MAX_LIBRARY: usize = 200;
+
+/// One thing in a media provider's library.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryItem {
+    /// The provider's own id for it (Music Assistant's URI), which playing it names.
+    pub id: String,
+    pub name: String,
+    pub kind: LibraryKind,
+    /// The artist (an album) or owner (a playlist).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// A picture on the portal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryKind {
+    Playlist,
+    Album,
+    Artist,
+    Radio,
+    Track,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -817,6 +864,23 @@ mod tests {
             Data::parse(
                 Capability::Photos,
                 json!({ "photos": [{ "id": "p", "width": 1, "height": 1, "url": "/media/photos/p1.jpg" }] })
+            )
+            .is_ok()
+        );
+        bad(
+            Capability::MediaPlayer,
+            json!({ "library": [{ "id": "a://1", "name": "A", "kind": "playlist" }, { "id": "a://1", "name": "B", "kind": "album" }] }),
+            "appears twice",
+        );
+        bad(
+            Capability::MediaPlayer,
+            json!({ "library": [{ "id": "a://1", "name": "A", "kind": "podcast" }] }),
+            "unknown variant",
+        );
+        assert!(
+            Data::parse(
+                Capability::MediaPlayer,
+                json!({ "library": [{ "id": "library://playlist/1", "name": "Sunday morning", "kind": "playlist", "by": "Someone" }] })
             )
             .is_ok()
         );

@@ -22,7 +22,7 @@ them before a card sees it: unknown fields, duplicate ids, bad times and out-of-
 | `timers` | `timers` (running, paused or done, ends at, remaining): Den Dash's own and the bound provider's ([timers](#timers-den-dash-keeps)) | `start` (`name`, `seconds`), `pause`, `cancel` |
 | `calendar` | `calendars` and `events` (start and end: a time, or a date when all day) | none |
 | `photos` | `albums` and `photos` (caption, taken at, size, a portal address) | none |
-| `media_player` | `players` (state, title, artist, album, art, volume) | `play`, `pause`, `next`, `previous`, `set_volume` |
+| `media_player` | `players` (state, title, artist, album, art, volume), and `library`: what can be played (playlists, albums, artists, radio stations; `id`, `name`, `kind`, `by`), favourites first, at most 200 | `play`, `pause`, `next`, `previous`, `set_volume` |
 | `assistant` | `name` and an optional `greeting`. The conversation streams on its own route ([the assistant](assistant.md)) | `ask` (`message`) |
 | `voice` | `satellites`, each with what it is doing: `idle`, `listening`, `processing`, `responding`, or `unavailable` (its provider can't say). A display's ear is one of them ([a display's ear](displays.md#voice-a-displays-ear)) | none (read-only) |
 | `status` | `groups` (a cluster, the hardware, the agents, the running jobs) and `items`, each in a group with a state (`ok`, `warning`, `failing`, `running`, `idle`, `offline` or `unknown`), a one-line detail, since when, and progress 0 to 100 | none (read-only) |
