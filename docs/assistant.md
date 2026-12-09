@@ -67,10 +67,23 @@ runs no model itself. It passes the conversation to an assistant on the house ne
      from another display that uses the same service actor is refused too (`429`, "the assistant is answering on
      Kitchen panel: ask again in a moment"). The token is one for every conversation, so a call can't say which ask it
      serves; answering one display at a time means a proposal made meanwhile belongs to that display, and its PIN pad
-     shows there. Two assistants with their own service actors answer side by side;
+     shows there. To let displays talk at the same time, see **Displays in parallel** below;
    - while asks overlap anyway (a new question while an earlier one's hold still lingers), every call is held to all
-     of their displays at once, the strictest, and a proposal made then is confirmed in **Settings**. Calls made when no ask is being
-     answered (a voice assistant, a scheduled job) keep the service actor's own grants.
+     of their displays at once, the strictest, and a proposal made then is confirmed in **Settings**. Calls made when
+     no ask is being answered (a voice assistant, a scheduled job) keep the service actor's own grants. One residue of
+     going by time: a call that arrives more than 5 seconds after an answer ended normally, while the same assistant
+     already answers another display, counts as that display's. Hermes makes its tool calls before it finishes its
+     answer, so this needs a call that lags its own answer.
+
+   **Displays in parallel.** One service actor answers one display at a time. For two displays that should talk to
+   the assistant at the same moment (the kitchen and a bedroom, say), give the second its own assistant:
+   1. On **Settings → Household**, add a second person with role **service** (for example *Bedroom helper*), give it
+      the grants it needs, and on **Settings → Agents and robots** issue it a token ([agents](mcp.md)).
+   2. Run a second Hermes profile (or a second Hermes) whose MCP client uses that token.
+   3. Add a second **Assistant** binding pointing at it, with that service actor as its **Service actor**, and choose
+      it as the second display's **Assistant** on **Settings → Displays**. Its voice key then uses it too.
+
+   Each assistant then answers its own displays, and each one's proposals still have one home.
 
    Anything sensitive (deletions; later locks, doors, money, messages outside the house) is only *proposed*. The
    card shows each `proposed` event in **Den Dash's own words**, made from the intent and the parameters as stored
@@ -137,7 +150,8 @@ the OpenAI chat-completions shape most of them can already speak to.
 - the chat card's assistant binding (or the default one), as the display: `assistant.ask` must be granted to the
   display's act roles, the assistant acts with the display's audience, and the limits above apply;
 - one question at a time per display, and one display at a time per assistant: while the display's assistant, or
-  the same assistant on another display, is answering, another question, typed or spoken, gets `429`;
+  the same assistant on another display, is answering, another spoken question is answered with a sentence to say
+  ("Sorry, I'm answering on the Kitchen panel screen right now. Ask me again in a moment.");
 - the assistant is told the display's name and that this is a spoken turn: one or two short sentences, with no lists
   and no markdown.
 
@@ -148,9 +162,10 @@ nothing it sends becomes an instruction to the assistant. Den Dash's own instruc
 
 **The answer.** With `"stream": true`, the reply comes as `chat.completion.chunk` events, ending with
 `data: [DONE]`; without it, as one `chat.completion`. When the assistant fails, the voice system hears a short
-sentence ("Sorry, the assistant can't answer right now."), not an error to read out. Errors before a turn starts come
-in the OpenAI error shape: `401` (`invalid_api_key`) for no key, an unknown one or a revoked one, `429` while the
-display is answering, `400` for a request that isn't a turn, `403` when the display may not ask.
+sentence ("Sorry, the assistant can't answer right now."), not an error to read out, and so does a question while the
+assistant is busy (above). Errors before a turn starts come in the OpenAI error shape: `401` (`invalid_api_key`)
+for no key, an unknown one or a revoked one, `400` for a request that isn't a turn, `403` when the display may not
+ask.
 
 **A sensitive proposal** made during a voice turn belongs to the key's display, as one made from its chat card: its
 PIN pad shows on that display's screens, and the spoken reply ends "To do it, confirm it on the Kitchen panel screen

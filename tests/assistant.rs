@@ -1899,14 +1899,30 @@ async fn a_display_answers_one_spoken_question_at_a_time() {
         json!({ "messages": [{ "role": "user", "content": "second" }] }),
     )
     .await;
+    // Said, not an error: a voice system reads its answer out.
+    assert_eq!(second.status, StatusCode::OK, "{}", second.body);
     assert_eq!(
-        second.status,
-        StatusCode::TOO_MANY_REQUESTS,
-        "{}",
-        second.body
+        spoken(&second),
+        "Sorry, I'm still answering the last question. Ask me again in a moment."
     );
-    let v: Value = serde_json::from_str(&second.body).unwrap();
-    assert_eq!(v["error"]["type"], "rate_limit_exceeded");
+    // Streamed too, as chunks ending in [DONE].
+    let third = voice(
+        &app,
+        Some(&key),
+        json!({ "stream": true, "messages": [{ "role": "user", "content": "third" }] }),
+    )
+    .await;
+    assert_eq!(third.headers[header::CONTENT_TYPE], "text/event-stream");
+    assert!(
+        spoken(&third).starts_with("Sorry, I'm still answering"),
+        "{}",
+        third.body
+    );
+    assert!(
+        third.body.trim_end().ends_with("data: [DONE]"),
+        "{}",
+        third.body
+    );
     let first = first.await.unwrap();
     assert_eq!(spoken(&first), "ok", "{}", first.body);
     // A request that isn't a turn: the last message must be the user's.
@@ -2091,14 +2107,11 @@ async fn an_assistant_answers_one_display_at_a_time_so_its_proposal_has_one_home
         json!({ "messages": [{ "role": "user", "content": "and the eggs" }] }),
     )
     .await;
-    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{}", r.body);
-    let v: Value = serde_json::from_str(&r.body).unwrap();
-    assert!(
-        v["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("answering on Kitchen panel"),
-        "{v}"
+    // A voice system reads out an answer, not an error: it hears where the assistant is busy.
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        spoken(&r),
+        "Sorry, I'm answering on the Kitchen panel screen right now. Ask me again in a moment."
     );
     // The kitchen's proposal is the kitchen's: its PIN pad shows there.
     let k = kitchen.await.unwrap();
