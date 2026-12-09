@@ -10,11 +10,14 @@ checks all three.
 ### Changed
 
 - **An assistant answers one display at a time, so its proposal has one home** (D46). While an assistant's service
-  actor answers a question on one display, a question from another display using the same service actor, typed or
-  spoken, gets `429` ("the assistant is answering on Kitchen panel: ask again in a moment"). Hermes calls Den Dash
+  actor answers a question on one display, a question typed on another display using the same service actor gets
+  `429` ("the assistant is answering on Kitchen panel: ask again in a moment"), and a spoken one is answered with a
+  sentence to say ("Sorry, I'm answering on the Kitchen panel screen right now. Ask me again in a moment."), as is a
+  second spoken question while the display's own is being answered. For displays that should talk at the same time,
+  the guide says how to give one its own assistant. Hermes calls Den Dash
   with one token for every conversation, so a proposal can't say which turn it came from; before, a proposal made while
   two displays' turns overlapped belonged to neither, and only Settings could confirm it. Now it belongs to the display
-  being answered, and its PIN pad shows there ([the assistant](docs/assistant.md)).
+  being answered, and its PIN pad shows there ([the assistant](docs/assistant.md#voice-d19)).
 
 ### Added
 

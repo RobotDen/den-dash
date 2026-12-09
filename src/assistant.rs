@@ -172,6 +172,11 @@ impl Asks {
     }
 }
 
+/// The refusals while an assistant is answering: this display's question, or another display's
+/// (followed by that display's name). A voice turn says them aloud instead (`spoken_busy`).
+const BUSY_HERE: &str = "this display's assistant is still answering: wait for its answer";
+const BUSY_ELSEWHERE: &str = "the assistant is answering on ";
+
 /// Why a display can't ask now.
 #[derive(Debug, PartialEq, Eq)]
 enum Busy {
@@ -542,6 +547,11 @@ async fn voice_turn(
     )?;
     let s = match started {
         Ok(s) => s,
+        // Busy: a voice system reads an answer out, not an error, so the busy one is said.
+        Err((StatusCode::TOO_MANY_REQUESTS, reason)) => {
+            let model = req.model.clone().unwrap_or_else(|| "den-dash".into());
+            return Ok(spoken_answer(&spoken_busy(&reason), req.stream, &model));
+        }
         Err((status, reason)) => return Ok(openai_error(status, &reason)),
     };
     let turn = crate::settings::new_token()[..16].to_string();
@@ -591,6 +601,64 @@ async fn voice_turn(
         }],
     }))
     .into_response())
+}
+
+/// What a voice system says when the display's assistant is busy: a sentence to hear.
+fn spoken_busy(reason: &str) -> String {
+    match reason
+        .strip_prefix(BUSY_ELSEWHERE)
+        .and_then(|r| r.split_once(": "))
+    {
+        Some((name, _)) => format!(
+            "Sorry, I'm answering on the {name} screen right now. Ask me again in a moment."
+        ),
+        None => "Sorry, I'm still answering the last question. Ask me again in a moment.".into(),
+    }
+}
+
+/// One fixed answer in the chat-completions shape, streamed or not: for a voice system to say.
+fn spoken_answer(text: &str, stream: bool, model: &str) -> Response {
+    let id = format!("chatcmpl-{}", &crate::settings::new_token()[..16]);
+    let created = crate::store::now_unix();
+    if !stream {
+        return axum::Json(json!({
+            "id": id,
+            "object": "chat.completion",
+            "created": created,
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": text },
+                "finish_reason": "stop",
+            }],
+        }))
+        .into_response();
+    }
+    let chunk = |delta: Value, finish: Option<&str>| {
+        let v = json!({
+            "id": id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }],
+        });
+        format!("data: {v}\n\n")
+    };
+    let body = [
+        chunk(json!({ "role": "assistant", "content": "" }), None),
+        chunk(json!({ "content": text }), None),
+        chunk(json!({}), Some("stop")),
+        "data: [DONE]\n\n".to_string(),
+    ]
+    .concat();
+    (
+        [
+            (header::CONTENT_TYPE, "text/event-stream"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 /// A voice turn's events, relayed: to the display's screens (voice_started went before), and to
@@ -849,17 +917,12 @@ fn start_turn(
 
     let ask_id = match st.asks.try_open(agent.as_deref(), &id) {
         Ok(a) => a,
-        Err(Busy::Here) => {
-            return deny(
-                StatusCode::TOO_MANY_REQUESTS,
-                "this display's assistant is still answering: wait for its answer",
-            );
-        }
+        Err(Busy::Here) => return deny(StatusCode::TOO_MANY_REQUESTS, BUSY_HERE),
         Err(Busy::Elsewhere(other)) => {
             let name = st.store.display(&other)?.map(|d| d.name).unwrap_or(other);
             return deny(
                 StatusCode::TOO_MANY_REQUESTS,
-                &format!("the assistant is answering on {name}: ask again in a moment"),
+                &format!("{BUSY_ELSEWHERE}{name}: ask again in a moment"),
             );
         }
     };
