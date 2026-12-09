@@ -158,6 +158,8 @@ Environment=DEN_DASH_DATA_DIR=/var/lib/den-dash
 Environment=DEN_DASH_SETUP_CODE_FILE=/var/lib/den-dash/setup-code
 DynamicUser=yes
 StateDirectory=den-dash
+# Den Dash keeps its data directory 0700; systemd would put its default 0755 back on each start.
+StateDirectoryMode=0700
 Restart=on-failure
 # Den Dash stops within a few seconds of SIGTERM (it waits at most 5 s for open requests); this
 # bounds a stop that somehow doesn't, instead of systemd's default 90 s.
@@ -200,7 +202,7 @@ die() { printf 'den-dash-admin: %s\n' "\$*" >&2; exit 1; }
 [ "\$(id -u)" = 0 ] || die "run it as root: sudo den-dash-admin \$*"
 run() {
   systemd-run --quiet --pipe --wait --collect --service-type=exec \\
-    -p DynamicUser=yes -p User=den-dash -p StateDirectory=den-dash \\
+    -p DynamicUser=yes -p User=den-dash -p StateDirectory=den-dash -p StateDirectoryMode=0700 \\
     -p Environment=DEN_DASH_LOG=warn \\
     "\$BIN" --data-dir /var/lib/den-dash "\$@"
 }
