@@ -729,9 +729,12 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
     let d = st.store.display("dining-room").unwrap().expect("created");
     assert_eq!(d.place, "kitchen");
     assert!(d.safe_mode);
-    // The board, the picture show and the night clock; the night rule first, then idle. Every scene
-    // shows the timers, so a timer that finishes on any of them chimes.
-    assert_eq!(d.scenes.len(), 3);
+    // The board, music, the picture show and the night clock; the night rule first, then idle. Every
+    // scene shows the timers, so a timer that finishes on any of them chimes.
+    assert_eq!(
+        d.scenes.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        ["board", "music", "pictures", "night"]
+    );
     for s in &d.scenes {
         assert!(
             s.layout.cards.iter().any(|c| c.kind == "timers"),

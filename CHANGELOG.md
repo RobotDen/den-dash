@@ -28,6 +28,10 @@ checks all three.
   (`library://playlist/12`), never an address: a URL or file path is refused from any caller, so the media server can't
   be made to fetch an address on the house network or the internet. Not sensitive: children and guests,
   who may already use the media controls, can too ([the agent surface](docs/mcp.md)).
+- **A Music card** (D47, step 4): the library as tiles, as many as fit, then "+N more"; a tap plays that item on the
+  speaker the card's `player` setting names (the panel's own, usually), or on the first one listed, and the card says
+  which. The day board gains a **Music** scene: Now playing beside the Music card, with the timers. A display made
+  from the template before this has no Music scene ([packs](docs/packs.md), [displays](docs/displays.md)).
 
 ## [0.1.0-beta.17] - 2026-12-09
 

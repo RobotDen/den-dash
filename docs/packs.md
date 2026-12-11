@@ -164,6 +164,7 @@ takes an optional `binding` setting to pick a binding other than the default one
 | `countdown` | calendar | `calendar` (required), `max_items` | "14 days until …" for each next event on one calendar, today's and tomorrow's by name |
 | `timers` | timers | none | running and paused timers, with when they end or how long is left |
 | `now-playing` | media_player | `player` (the first playing or paused one if unset) | the track, the artist and the album art |
+| `music` | media_player | `player` (the speaker it plays on; the first one listed if unset) | the library (playlists, albums, artists, stations) as tiles; a tap plays that item on the speaker |
 | `photo` | photos | `album`, `caption` (`false` hides it), `every_secs` (30 in a slideshow, else 120; 0 stays on one picture), `show = "slideshow"` (with `hour_cycle`) | the pictures the portal serves, one at a time, the next every `every_secs` seconds; a slideshow with nothing to show shows the time and date |
 | `chat` | assistant | none | the assistant's name and greeting, and a conversation with it ([the assistant](assistant.md)) |
 

@@ -1,0 +1,22 @@
+# What to play (D47): the library of the media player binding the card is bound to (the default, or
+# settings.binding), such as Music Assistant's playlists, albums, artists and stations (with its
+# Spotify provider, Spotify's too), in the provider's order (favourites first), as tiles. A tap plays
+# that item on the speaker settings.player names, replacing what it was playing; with none named, on
+# the first speaker the provider lists. The card says which speaker, and the tiles that don't fit say
+# "+N more" rather than scroll.
+# settings: binding (optional); player = a player id (optional; the panel's own speaker, usually).
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "Music" },
+  { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No music is connected." },
+  { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
+  { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
+  { type = "text", style = "caption", when = "source.connected && media_player.players.size() == 0", text = "No speakers yet." },
+  { type = "list", when = "source.connected && has(settings.player)", each = "media_player.players", plain = true, limit = 1, empty = "The speaker this card plays on isn't there now.", item = { type = "text", style = "caption", when = "item.id == settings.player", text = "On {{ item.name }}" } },
+  { type = "text", style = "caption", when = "source.connected && !has(settings.player) && media_player.players.size() > 0", text = "On {{ media_player.players.0.name }}" },
+  { type = "list", when = "source.connected && (has(settings.player) ? media_player.players.exists(p, p.id == settings.player) : media_player.players.size() > 0)", each = "media_player.library", empty = "Nothing to play yet: add playlists or stations to the music library.", item = { type = "stack", children = [
+    { type = "button", when = "has(settings.player)", text = "{{ item.name }}", intent = "media_player.play_item", binding = "{{ source.binding }}", params = { player = "{{ settings.player }}", item = "{{ item.id }}" } },
+    { type = "button", when = "!has(settings.player)", text = "{{ item.name }}", intent = "media_player.play_item", binding = "{{ source.binding }}", params = { player = "{{ media_player.players.0.id }}", item = "{{ item.id }}" } },
+  ] } },
+]

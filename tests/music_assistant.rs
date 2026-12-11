@@ -325,6 +325,29 @@ async fn music_assistant_lists_players_updates_live_acts_and_reconnects() {
         cmd["args"],
         json!({ "queue_id": "kitchen", "media": "spotify://playlist/invented", "option": "replace" })
     );
+    // The Music card's tile, drawn from this data, asks for exactly that, on the speaker it names.
+    let card = reg.card("music").expect("the Music card");
+    let view = serde_json::to_value(card.template.render(&json!({
+        "media_player": v,
+        "source": { "connected": true, "binding": "music" },
+        "settings": { "player": "kitchen" },
+    })))
+    .unwrap();
+    let tile = &view["children"][2]["items"][0]["children"][0];
+    assert_eq!(tile["text"], "Sunday morning", "{view}");
+    assert_eq!(tile["binding"], "music");
+    ints.act(
+        &b,
+        tile["intent"].as_str().unwrap(),
+        tile["params"].as_object().unwrap(),
+    )
+    .unwrap();
+    let cmd = next_frame(&mut fake).await;
+    assert_eq!(cmd["command"], "player_queues/play_media");
+    assert_eq!(
+        cmd["args"],
+        json!({ "queue_id": "kitchen", "media": "spotify://playlist/invented", "option": "replace" })
+    );
 
     // A player the server never listed is refused by the component, said plainly with what to
     // do; nothing is sent.
