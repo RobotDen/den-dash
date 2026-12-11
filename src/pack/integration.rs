@@ -202,6 +202,9 @@ fn check_patterns(
             if v == ANY && params.is_none() {
                 return Err(format!("{v}: only actions' patterns can use {ANY}"));
             }
+            if v == REPLY && params.is_none() {
+                return Err(format!("{v}: only actions' patterns can use {REPLY}"));
+            }
             if let Some(name) = param_ref(v) {
                 match params {
                     None => return Err(format!("{v}: only actions' patterns can name parameters")),
@@ -233,7 +236,7 @@ pub const MAX_EVENT_PATTERNS: usize = 32;
 /// text with a key twice could otherwise be checked by its last value and read by a receiver
 /// that takes the first. Event patterns are open: a frame may carry fields they don't name.
 pub fn allowed_frame(frame: &str, patterns: &[BTreeMap<String, String>]) -> Option<String> {
-    matches(frame, patterns, None, false)
+    matches(frame, patterns, None, false, None)
 }
 
 /// Like [`allowed_frame`], for a frame an action sends, with two differences:
@@ -248,17 +251,39 @@ pub fn allowed_action_frame(
     patterns: &[BTreeMap<String, String>],
     params: &serde_json::Map<String, serde_json::Value>,
 ) -> Option<String> {
-    matches(frame, patterns, Some(params), true)
+    matches(frame, patterns, Some(params), true, None)
+}
+
+/// Like [`allowed_action_frame`], for an action that waits for the service's reply: a pattern
+/// value `{reply}` must equal `key`, the one the host gave this action, so only the frame this
+/// action sent can be answered for it.
+pub fn allowed_waiting_frame(
+    frame: &str,
+    patterns: &[BTreeMap<String, String>],
+    params: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Option<String> {
+    matches(frame, patterns, Some(params), true, Some(key))
+}
+
+/// Whether an intent's action patterns wait for the service's reply (one names `{reply}`).
+pub fn waits_for_reply(patterns: &[BTreeMap<String, String>]) -> bool {
+    patterns.iter().any(|p| p.values().any(|v| v == REPLY))
 }
 
 /// The placeholder an action pattern uses for "any text or number here".
 pub const ANY: &str = "{any}";
+
+/// The placeholder an action pattern uses for the key of the reply the action waits for: the
+/// field (a request's message id, say) must carry the key the host gave the action.
+pub const REPLY: &str = "{reply}";
 
 fn matches(
     frame: &str,
     patterns: &[BTreeMap<String, String>],
     params: Option<&serde_json::Map<String, serde_json::Value>>,
     closed: bool,
+    reply: Option<&str>,
 ) -> Option<String> {
     let Ok(f @ serde_json::Value::Object(_)) = serde_json::from_str::<serde_json::Value>(frame)
     else {
@@ -297,6 +322,9 @@ fn matches(
                 };
                 if closed && v == ANY {
                     return true;
+                }
+                if v == REPLY {
+                    return closed && reply.is_some_and(|k| k == got);
                 }
                 match param_ref(v) {
                     Some(name) => params
@@ -1285,6 +1313,38 @@ mod tests {
         let other = r#"{"target":{"entity_id":"light.x"},"service_data":{"brightness_pct":31}}"#;
         assert!(allowed_action_frame(ok, std::slice::from_ref(&bright), &bp).is_some());
         assert!(allowed_action_frame(other, std::slice::from_ref(&bright), &bp).is_none());
+    }
+
+    #[test]
+    fn a_waiting_action_s_frame_must_carry_the_key_the_host_gave_it() {
+        let search: BTreeMap<String, String> = [
+            ("message_id", REPLY),
+            ("command", "music/search"),
+            ("args.search_query", "{params.query}"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let pats = std::slice::from_ref(&search);
+        assert!(waits_for_reply(pats));
+        let mut ps = serde_json::Map::new();
+        ps.insert("query".into(), serde_json::json!("jazz"));
+        let f = |id: &str| {
+            format!(
+                r#"{{"message_id":"{id}","command":"music/search","args":{{"search_query":"jazz"}}}}"#
+            )
+        };
+        assert!(allowed_waiting_frame(&f("k1"), pats, &ps, "k1").is_some());
+        // Another key (an answer meant for something else), or none at all: refused.
+        assert!(allowed_waiting_frame(&f("k2"), pats, &ps, "k1").is_none());
+        assert!(allowed_action_frame(&f("k1"), pats, &ps).is_none());
+        // Only actions may wait.
+        assert!(check_patterns(pats, None).is_err());
+        assert!(!waits_for_reply(&[[(
+            "command".to_string(),
+            "x".to_string()
+        )]
+        .into()]));
     }
 
     #[test]
