@@ -249,6 +249,65 @@ impl Data {
     }
 }
 
+/// What `media_player.search` found (D47): up to ten items, each one `media_player.play_item`
+/// plays by its id (the provider's item URI).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Found {
+    pub items: Vec<FoundItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FoundItem {
+    pub id: String,
+    pub name: String,
+    pub kind: FoundKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FoundKind {
+    Artist,
+    Album,
+    Track,
+    Playlist,
+    Radio,
+}
+
+/// The result an action that waits for the service's reply returns, checked like data: only an
+/// action with a known result shape may return one, and only in that shape. A component can't
+/// hand an agent anything else through it.
+pub fn checked_result(intent: &str, v: serde_json::Value) -> Result<serde_json::Value, String> {
+    match intent {
+        "media_player.search" => {
+            let f: Found = serde_json::from_value(v).map_err(|e| {
+                format!(
+                    "the search's answer is not valid: {}",
+                    e.to_string().chars().take(200).collect::<String>()
+                )
+            })?;
+            if f.items.len() > 10 {
+                return Err("the search's answer has more than ten items".into());
+            }
+            unique("item", f.items.iter().map(|i| &i.id))?;
+            for i in &f.items {
+                text("item name", &i.name)?;
+                if let Some(b) = &i.by {
+                    text("item by", b)?;
+                }
+                if !i.id.contains("://") || i.id.len() > 300 || i.id.contains(char::is_control) {
+                    return Err("an item's id is not a usable address".into());
+                }
+            }
+            Ok(serde_json::to_value(f).unwrap_or_default())
+        }
+        _ => Err(format!("{intent} returns no answer")),
+    }
+}
+
 fn text(what: &str, s: &str) -> Result<(), String> {
     if s.trim().is_empty() || s.chars().count() > 500 {
         return Err(format!("{what} must be 1 to 500 characters"));
@@ -787,6 +846,34 @@ pub struct Assistant {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_search_s_answer_is_checked_like_data() {
+        let ok = json!({ "items": [{ "id": "spotify://album/1", "name": "Sample", "kind": "album", "by": "Band" }] });
+        assert_eq!(
+            checked_result("media_player.search", ok.clone()).unwrap(),
+            ok
+        );
+        for bad in [
+            json!({ "items": [{ "id": "spotify://a/1", "name": "x", "kind": "podcast" }] }),
+            json!({ "items": [{ "id": "no-scheme", "name": "x", "kind": "track" }] }),
+            json!({ "items": [{ "id": "a://1", "name": "x", "kind": "track", "extra": 1 }] }),
+            json!({ "items": [{ "id": "a://1", "name": "", "kind": "track" }] }),
+            json!({ "items": [{ "id": "a://1", "name": "x", "kind": "track" }, { "id": "a://1", "name": "y", "kind": "track" }] }),
+            json!({ "anything": "else" }),
+        ] {
+            assert!(
+                checked_result("media_player.search", bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+        let eleven: Vec<_> = (0..11)
+            .map(|n| json!({ "id": format!("a://{n}"), "name": "x", "kind": "track" }))
+            .collect();
+        assert!(checked_result("media_player.search", json!({ "items": eleven })).is_err());
+        // An action with no result shape can't return one.
+        assert!(checked_result("media_player.play", json!({})).is_err());
+    }
 
     fn bad(cap: Capability, v: serde_json::Value, needle: &str) {
         let e = Data::parse(cap, v).expect_err("must be refused");

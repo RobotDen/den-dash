@@ -22,7 +22,7 @@ them before a card sees it: unknown fields, duplicate ids, bad times and out-of-
 | `timers` | `timers` (running, paused or done, ends at, remaining): Den Dash's own and the bound provider's ([timers](#timers-den-dash-keeps)) | `start` (`name`, `seconds`), `pause`, `cancel` |
 | `calendar` | `calendars` and `events` (start and end: a time, or a date when all day) | none |
 | `photos` | `albums` and `photos` (caption, taken at, size, a portal address) | none |
-| `media_player` | `players` (state, title, artist, album, art, volume), and `library`: what can be played (playlists, albums, artists, radio stations; `id`, `name`, `kind`, `by`), favourites first, at most 200 | `play`, `pause`, `next`, `previous`, `set_volume` |
+| `media_player` | `players` (state, title, artist, album, art, volume), and `library`: what can be played (playlists, albums, artists, radio stations; `id`, `name`, `kind`, `by`), favourites first, at most 200 | `play`, `pause`, `next`, `previous`, `set_volume`, `search` (returns up to ten items to play) |
 | `assistant` | `name` and an optional `greeting`. The conversation streams on its own route ([the assistant](assistant.md)) | `ask` (`message`) |
 | `voice` | `satellites`, each with what it is doing: `idle`, `listening`, `processing`, `responding`, or `unavailable` (its provider can't say). A display's ear is one of them ([a display's ear](displays.md#voice-a-displays-ear)) | none (read-only) |
 | `status` | `groups` (a cluster, the hardware, the agents, the running jobs) and `items`, each in a group with a state (`ok`, `warning`, `failing`, `running`, `idle`, `offline` or `unknown`), a one-line detail, since when, and progress 0 to 100 | none (read-only) |
@@ -222,6 +222,17 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
 - **Actions.** A card's intent on such a binding calls the component with `{ "op": "act", "intent", "params" }`; it
   answers with the frames to send, or an `error`, which the request returns. While the connection is down, actions
   fail rather than wait.
+- **Actions that wait for the service's answer** (a search). When one of an intent's `on_act` patterns names a field
+  `{reply}` (`message_id = "{reply}"`), the action waits for the service's reply and returns it:
+  - the host gives the action a fresh key, `{ "op": "act", …, "reply": "<key>" }`, and the frame the component sends
+    must carry that key in the `{reply}` field (any other value is refused, and nothing is sent);
+  - when the service answers, the component reports it on that `message` call:
+    `"replies": [{ "to": "<key>", "result": … }]`, or `{ "to": "<key>", "error": "…" }`;
+  - the action then returns `{ "sent": n, "result": … }`, or the error in plain words.
+
+  Only a reply to a key the host gave out and still waits on counts, once, and only on a call for something the service
+  sent. The wait is bounded: 10 seconds ("the service didn't answer within 10 seconds"), a result of at most 64 KiB,
+  and a dropped connection ends it at once. `{reply}` is for action patterns only.
 - An integration either polls or holds a connection, not both.
 - **What it may send on events.** The connection's `on_events` lists the frames a component may send when it hears
   from the service (`open`, `message`, `closed`). Each entry is a pattern of exact string fields:
