@@ -18,6 +18,10 @@ checks all three.
   tracks, playlists or stations, each with the id `media_player.play_item` plays. So "play the Sample Quartet on
   Spotify" works for an artist the library doesn't hold. Den Dash checks the answer's shape before an agent sees it
   ([Music Assistant](docs/music-assistant.md)).
+- **A media library** (D47, step 1): the `media_player` capability gains `library`, what can be played: Music
+  Assistant's playlists, albums, artists and radio stations, favourites first, at most 200, each by Music Assistant's
+  own address for it. With Music Assistant's Spotify provider, Spotify's playlists are among them; Den Dash stores no
+  Spotify login. Read once per connection ([Music Assistant](docs/integrations/music-assistant.md)).
 
 ## [0.1.0-beta.17] - 2026-12-09
 

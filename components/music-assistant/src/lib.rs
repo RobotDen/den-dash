@@ -29,6 +29,11 @@
 //! The server's protocol: commands are `{ "message_id", "command", "args"? }` and answered with
 //! `{ "message_id", "result" }` or `{ "message_id", "error_code", "details" }`. Changes arrive as
 //! `{ "event", "object_id", "data" }`, with `player_added`, `player_updated` and `player_removed`.
+//!
+//! The library (D47): with the players, the component asks once per connection for the server's
+//! library of playlists, albums, artists and radio stations (Spotify's among them, when the server
+//! has its Spotify provider). The capability's `library` lists them, favourites first, bounded,
+//! each by its URI on the server (what `player_queues/play_media` plays).
 
 use serde_json::{Map, Value, json};
 
@@ -51,12 +56,24 @@ const AUTH_SCHEMA: u64 = 28;
 const AUTH_REFUSED: [i64; 3] = [20, 21, 23];
 /// What a refused sign-in says (`plain` words it for people).
 const REFUSED: &str = "Music Assistant refused the token";
+/// The kinds of library item listed, in the order they are shown, with the command that lists
+/// each.
+const LIBRARY: [(&str, &str); 4] = [
+    ("playlist", "music/playlists/library_items"),
+    ("album", "music/albums/library_items"),
+    ("artist", "music/artists/library_items"),
+    ("radio", "music/radios/library_items"),
+];
+/// What each library request's message id starts with; the kind follows.
+const LIBRARY_ID: &str = "library-";
+/// The most library items shown, all kinds together, favourites first.
+const MAX_LIBRARY: usize = 200;
+/// The longest item URI accepted.
+const MAX_URI: usize = 500;
 /// The most items a search returns, of all kinds together.
 const MAX_FOUND: usize = 10;
 /// The most searches waiting for the server's answer at once; an older one is forgotten.
 const MAX_SEARCHES: usize = 8;
-/// The longest item URI passed on.
-const MAX_URI: usize = 300;
 /// The kinds a search returns, as the media_player library names them, with the server's own
 /// name for each list in its answer.
 const KINDS: [(&str, &str); 5] = [
@@ -104,6 +121,8 @@ struct State {
     next: u64,
     /// The players were asked for on this connection: asked once, however the server got there.
     asked: bool,
+    /// The library, by kind, as listed: each item as the capability shows it, plus `favorite`.
+    library: Map<String, Value>,
     /// Searches waiting for the server's answer: each one's key (its command's message id) and
     /// the kind asked for ("" for any), oldest first.
     searches: Vec<(String, String)>,
@@ -119,6 +138,7 @@ impl State {
             art: v["art"].as_object().cloned().unwrap_or_default(),
             next: v["next"].as_u64().unwrap_or(1),
             asked: v["asked"].as_bool().unwrap_or(false),
+            library: v["library"].as_object().cloned().unwrap_or_default(),
             searches: v["searches"]
                 .as_array()
                 .map(|a| {
@@ -139,17 +159,46 @@ impl State {
             "art": self.art,
             "next": self.next,
             "asked": self.asked,
+            "library": self.library,
             "searches": self.searches.iter().map(|(k, kind)| json!([k, kind])).collect::<Vec<_>>(),
         })
     }
 
-    /// The state plus the capability's data, for any change to the players.
+    /// The state plus the capability's data, for any change to the players or the library.
     fn changed(&self) -> Value {
         json!({
             "state": self.to_json(),
-            "data": { "media_player": { "players": self.players } },
+            "data": { "media_player": { "players": self.players, "library": self.shown_library() } },
             "media": self.art,
         })
+    }
+
+    /// The library as the capability shows it: favourites first, then by kind (playlists, albums,
+    /// artists, stations), each kind in the server's order; at most [`MAX_LIBRARY`].
+    fn shown_library(&self) -> Vec<Value> {
+        let mut all: Vec<(bool, usize, Value)> = Vec::new();
+        for (rank, (kind, _)) in LIBRARY.iter().enumerate() {
+            for it in self
+                .library
+                .get(*kind)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let favourite = it["favorite"] == true;
+                let mut shown = it.clone();
+                if let Some(o) = shown.as_object_mut() {
+                    o.remove("favorite");
+                }
+                all.push((favourite, rank, shown));
+            }
+        }
+        // Stable: within a kind, the server's order stays.
+        all.sort_by_key(|(fav, rank, _)| (!*fav, *rank));
+        all.into_iter()
+            .take(MAX_LIBRARY)
+            .map(|(_, _, v)| v)
+            .collect()
     }
 
     fn upsert(&mut self, (p, art): (Value, Option<String>)) {
@@ -226,23 +275,31 @@ fn open() -> Value {
     json!({ "state": State::default().to_json() })
 }
 
-/// Ask for every player, once per connection.
+/// Ask for every player, and the library, once per connection.
 fn list(mut state: State) -> Value {
     if state.asked {
         return json!({});
     }
     state.asked = true;
-    json!({
-        "state": state.to_json(),
-        "send": [json!({ "message_id": LIST_ID, "command": "players/all" }).to_string()],
-    })
+    let mut send = vec![json!({ "message_id": LIST_ID, "command": "players/all" }).to_string()];
+    for (kind, command) in LIBRARY {
+        send.push(
+            json!({
+                "message_id": format!("{LIBRARY_ID}{kind}"),
+                "command": command,
+                "args": { "limit": MAX_LIBRARY },
+            })
+            .to_string(),
+        );
+    }
+    json!({ "state": state.to_json(), "send": send })
 }
 
 /// The connection dropped: show every player as off until it is back, rather than stale music.
 /// With no players ever listed (a refused sign-in, say) there is nothing to show: no data, so the
 /// card says why rather than that nothing is playing.
 fn closed(mut state: State) -> Value {
-    if state.players.is_empty() {
+    if state.players.is_empty() && state.library.is_empty() {
         return json!({ "state": state.to_json() });
     }
     state.art.clear();
@@ -304,6 +361,24 @@ fn message(mut state: State, text: &str) -> Value {
             .filter_map(|(p, a)| Some((p["id"].as_str()?.to_string(), json!(a.as_ref()?))))
             .collect();
         state.players = listed.into_iter().map(|(p, _)| p).collect();
+        return state.changed();
+    }
+    if let Some(kind) = m["message_id"]
+        .as_str()
+        .and_then(|id| id.strip_prefix(LIBRARY_ID))
+        .and_then(|k| LIBRARY.iter().map(|(k, _)| *k).find(|x| *x == k))
+    {
+        // A kind the server can't list (an error, or no such command on an older server) is
+        // simply left out.
+        let Some(items) = m["result"].as_array() else {
+            return json!({});
+        };
+        let listed: Vec<Value> = items
+            .iter()
+            .filter_map(|it| library_item(it, kind))
+            .take(MAX_LIBRARY)
+            .collect();
+        state.library.insert(kind.into(), json!(listed));
         return state.changed();
     }
     // The answer to a search: the reply to the key it was sent with.
@@ -392,6 +467,28 @@ fn player(p: &Value) -> Option<(Value, Option<String>)> {
             .map(str::to_string);
     }
     Some((Value::Object(out), art))
+}
+
+/// One library item, as the capability shows it (`id` is the server's URI, `kind`, `name`, `by`),
+/// plus whether it is a favourite. Ones without a usable URI or name are skipped.
+fn library_item(it: &Value, kind: &str) -> Option<Value> {
+    let uri = it["uri"]
+        .as_str()
+        .filter(|u| u.contains("://") && u.len() <= MAX_URI && !u.contains(char::is_control))?;
+    let name = it["name"].as_str().map(clean).filter(|s| !s.is_empty())?;
+    let mut out = json!({ "id": uri, "name": name, "kind": kind });
+    let by = match kind {
+        "album" => it["artists"][0]["name"].as_str(),
+        "playlist" => it["owner"].as_str(),
+        _ => None,
+    };
+    if let Some(by) = by.map(clean).filter(|s| !s.is_empty()) {
+        out["by"] = json!(by);
+    }
+    if it["favorite"] == true {
+        out["favorite"] = json!(true);
+    }
+    Some(out)
 }
 
 fn valid_id(s: &str) -> bool {
@@ -548,4 +645,108 @@ mod guest {
     }
 
     export!(MusicAssistant);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(state: &Value, input: Value) -> Value {
+        let mut input = input;
+        input["state"] = state.clone();
+        serde_json::from_str(&handle(&input.to_string())).unwrap()
+    }
+
+    fn item(uri: &str, name: &str, favourite: bool) -> Value {
+        json!({ "item_id": "1", "provider": "library", "uri": uri, "name": name,
+                "favorite": favourite, "owner": "Invented owner",
+                "artists": [{ "name": "The Sample Quartet" }] })
+    }
+
+    #[test]
+    fn the_library_is_asked_for_once_and_shown_favourites_first() {
+        let out = call(&Value::Null, json!({ "op": "open" }));
+        let ok = json!({ "message_id": "auth", "result": { "authenticated": true } });
+        let out = call(
+            &out["state"],
+            json!({ "op": "message", "text": ok.to_string() }),
+        );
+        let sent: Vec<Value> = out["send"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| serde_json::from_str(f.as_str().unwrap()).unwrap())
+            .collect();
+        let commands: Vec<&str> = sent
+            .iter()
+            .map(|f| f["command"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                "players/all",
+                "music/playlists/library_items",
+                "music/albums/library_items",
+                "music/artists/library_items",
+                "music/radios/library_items",
+            ]
+        );
+        assert_eq!(sent[1]["args"], json!({ "limit": MAX_LIBRARY }));
+
+        let mut state = out["state"].clone();
+        let answer =
+            |id: &str, items: Value| json!({ "message_id": id, "result": items }).to_string();
+        let out = call(
+            &state,
+            json!({ "op": "messages", "texts": [
+                answer("library-album", json!([item("library://album/7", "Indoor Weather", false)])),
+                answer("library-playlist", json!([
+                    item("spotify://playlist/abc", "Morning", false),
+                    item("library://playlist/2", "Dinner", true),
+                    { "uri": "nothing-here", "name": "No URI" },
+                    { "uri": "library://playlist/3", "name": "  " },
+                ])),
+                answer("library-radio", json!([item("library://radio/1", "Coast FM", true)])),
+                json!({ "message_id": "library-artist", "error_code": 12, "details": "no" }).to_string(),
+            ] }),
+        );
+        state = out["state"].clone();
+        assert_eq!(
+            out["data"]["media_player"]["library"],
+            json!([
+                { "id": "library://playlist/2", "name": "Dinner", "kind": "playlist", "by": "Invented owner" },
+                { "id": "library://radio/1", "name": "Coast FM", "kind": "radio" },
+                { "id": "spotify://playlist/abc", "name": "Morning", "kind": "playlist", "by": "Invented owner" },
+                { "id": "library://album/7", "name": "Indoor Weather", "kind": "album", "by": "The Sample Quartet" },
+            ])
+        );
+        // A dropped link keeps the library; asking again only on a new connection.
+        let out = call(&state, json!({ "op": "closed" }));
+        assert_eq!(
+            out["data"]["media_player"]["library"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+    }
+
+    #[test]
+    fn the_library_is_bounded() {
+        let mut state = State::default();
+        let many: Vec<Value> = (0..300)
+            .map(|i| {
+                item(
+                    &format!("library://playlist/{i}"),
+                    &format!("P{i}"),
+                    i % 2 == 0,
+                )
+            })
+            .collect();
+        let text = json!({ "message_id": "library-playlist", "result": many }).to_string();
+        state.asked = true;
+        let out = call(&state.to_json(), json!({ "op": "message", "text": text }));
+        let lib = out["data"]["media_player"]["library"].as_array().unwrap();
+        assert_eq!(lib.len(), MAX_LIBRARY);
+    }
 }

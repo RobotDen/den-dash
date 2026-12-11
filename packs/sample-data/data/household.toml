@@ -91,6 +91,12 @@ players = [
   { id = "kitchen-speaker", name = "Kitchen speaker", area = "kitchen", state = "playing", title = "Rainy Day Waltz", artist = "The Sample Quartet", album = "Indoor Weather", volume = 30 },
   { id = "living-room-tv", name = "Living room", area = "living-room", state = "off" },
 ]
+# What can be played (D47): favourites first.
+library = [
+  { id = "library://playlist/1", name = "Sunday morning", kind = "playlist", by = "Sample household" },
+  { id = "library://radio/1", name = "Harbour FM", kind = "radio" },
+  { id = "library://album/1", name = "Indoor Weather", kind = "album", by = "The Sample Quartet" },
+]
 
 [assistant]
 name = "House helper"

@@ -16,7 +16,7 @@ name = "Music Assistant"
 provides = ["media_player"]
 source = "component"
 component = "music-assistant.wasm"
-component_sha256 = "cea07515814472ed03410497d7bbd57103278c27249fe512700776cd8fdbca05"
+component_sha256 = "dc41a21ee0a815b2d4c4a69f56ab1de89a71939c30414968fcdc8fb4359bfbfa"
 
 # Album art: the component names each player's art as the server gives it (its image proxy). The
 # host serves only art on the bound address under this prefix, at /media/<binding>/<id>, and passes
@@ -32,8 +32,13 @@ path = "/ws"
 # Music Assistant 2.7 and later (API schema 28 on) answer nothing before this sign-in, with a
 # long-lived access token. An older server, which has none, answers that it doesn't know the command.
 auth = { setting = "token", first_message = '{"message_id":"auth","command":"auth","args":{"token":"{secret}"}}' }
+# Read-only listings: the players, and the library (D47), once per connection.
 on_events = [
   { command = "players/all" },
+  { command = "music/playlists/library_items" },
+  { command = "music/albums/library_items" },
+  { command = "music/artists/library_items" },
+  { command = "music/radios/library_items" },
 ]
 
 # Each action may send only the command it names, to the player it names ({params.<name>} must equal

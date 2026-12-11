@@ -104,9 +104,24 @@ async fn fake_music_assistant(schema: u64) -> Fake {
                     break;
                 };
                 let f: Value = serde_json::from_str(&text).unwrap();
-                tx.send(f.clone()).ok();
                 let id = f["message_id"].clone();
                 let command = f["command"].as_str().unwrap_or("");
+                // The library listings (D47) are answered but not recorded, so the tests see the
+                // players and the commands in order.
+                if command.starts_with("music/") && command.ends_with("/library_items") {
+                    let result = if command == "music/playlists/library_items" && signed_in {
+                        json!([{ "item_id": "9", "provider": "spotify", "name": "Sunday morning",
+                                 "uri": "spotify://playlist/invented", "media_type": "playlist",
+                                 "favorite": true, "owner": "Invented owner" }])
+                    } else {
+                        json!([])
+                    };
+                    ws.send(send(json!({ "message_id": id, "result": result })))
+                        .await
+                        .unwrap();
+                    continue;
+                }
+                tx.send(f.clone()).ok();
                 if command == "auth" {
                     let answer = if schema < 28 {
                         json!({ "message_id": id, "error_code": 12, "details": "Invalid command: auth" })
@@ -276,6 +291,15 @@ async fn music_assistant_lists_players_updates_live_acts_and_reconnects() {
     })
     .await;
     assert_eq!(v["players"][0]["title"], "Rainy Day Waltz");
+    // The library is listed too (D47), by the server's URI.
+    let v = until(&ints, &b, "the library", |v| {
+        v["library"].as_array().is_some_and(|l| !l.is_empty())
+    })
+    .await;
+    assert_eq!(
+        v["library"],
+        json!([{ "id": "spotify://playlist/invented", "name": "Sunday morning", "kind": "playlist", "by": "Invented owner" }])
+    );
     assert_eq!(v["players"][1]["state"], "idle");
 
     // A media intent becomes one command to the server, for that player.
