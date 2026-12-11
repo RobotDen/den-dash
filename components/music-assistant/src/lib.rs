@@ -195,9 +195,13 @@ impl State {
         }
         // Stable: within a kind, the server's order stays.
         all.sort_by_key(|(fav, rank, _)| (!*fav, *rank));
+        // An item listed twice (the same URI) is shown once: a repeat would make the whole
+        // capability's data invalid.
+        let mut seen = std::collections::HashSet::new();
         all.into_iter()
-            .take(MAX_LIBRARY)
             .map(|(_, _, v)| v)
+            .filter(|v| seen.insert(v["id"].as_str().unwrap_or_default().to_string()))
+            .take(MAX_LIBRARY)
             .collect()
     }
 
@@ -491,14 +495,52 @@ fn library_item(it: &Value, kind: &str) -> Option<Value> {
     Some(out)
 }
 
+/// Schemes that name a location, not the server's catalog: never played (a URL would make the
+/// server fetch any address it can reach).
+const LOCATION_SCHEMES: [&str; 12] = [
+    "http", "https", "file", "ftp", "ftps", "rtsp", "rtmp", "ws", "wss", "smb", "nfs", "data",
+];
+
+/// An item URI on the server, `<provider>://<kind>/<id>` (`library://playlist/12`,
+/// `spotify--a1b2://track/x`), never a URL. The host checks the same (its `is_item_id`); this is
+/// the component's own check.
+fn is_item_uri(s: &str) -> bool {
+    let Some((scheme, rest)) = s.split_once("://") else {
+        return false;
+    };
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let scheme_ok = match scheme.split_once("--") {
+        Some((name, instance)) => part(name) && part(instance),
+        None => part(scheme),
+    } && !LOCATION_SCHEMES.contains(&scheme);
+    let Some((kind, id)) = rest.split_once('/') else {
+        return false;
+    };
+    scheme_ok
+        && s.len() <= MAX_URI
+        && matches!(kind, "track" | "album" | "artist" | "playlist" | "radio")
+        && !id.is_empty()
+        && !id.contains(|c: char| c == '@' || c.is_whitespace() || c.is_control())
+}
+
+/// The Unicode bidirectional embedding, override and isolate controls, and the marks.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 fn valid_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= MAX_ID && !s.contains(char::is_control)
 }
 
-/// Text from the server: control characters dropped, surrounding space trimmed, cut to length.
+/// Text from the server: control characters and bidirectional overrides dropped (a name can't
+/// reorder what is shown or read after it), surrounding space trimmed, cut to length.
 fn clean(s: &str) -> String {
     s.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
         .collect::<String>()
         .trim()
         .chars()
@@ -621,6 +663,21 @@ fn act(mut state: State, v: &Value) -> Value {
             a.insert("volume_level".into(), json!(volume.round() as u8));
             ("players/cmd/volume_set", a)
         }
+        // D47: play an item (its URI on the server, from the library or a search) on the player,
+        // in place of what it was playing.
+        "media_player.play_item" => {
+            let item = params["item"].as_str().filter(|u| is_item_uri(u));
+            let Some(item) = item else {
+                return json!({ "error": "give the item's id on the server" });
+            };
+            let id = state.next;
+            state.next += 1;
+            let args = json!({ "queue_id": player, "media": item, "option": "replace" });
+            return json!({
+                "state": state.to_json(),
+                "send": [json!({ "message_id": format!("act-{id}"), "command": "player_queues/play_media", "args": args }).to_string()],
+            });
+        }
         _ => return json!({ "error": "this integration doesn't do that" }),
     };
     args.insert("player_id".into(), json!(player));
@@ -729,6 +786,23 @@ mod tests {
                 .len(),
             4
         );
+    }
+
+    #[test]
+    fn a_repeated_item_shows_once_and_names_lose_bidi_overrides() {
+        let state = State {
+            asked: true,
+            ..Default::default()
+        };
+        let text = json!({ "message_id": "library-playlist", "result": [
+            item("library://playlist/1", "Mor\u{202E}gninn", false),
+            item("library://playlist/1", "Again", false),
+        ] })
+        .to_string();
+        let out = call(&state.to_json(), json!({ "op": "message", "text": text }));
+        let lib = out["data"]["media_player"]["library"].as_array().unwrap();
+        assert_eq!(lib.len(), 1, "{lib:?}");
+        assert_eq!(lib[0]["name"], "Morgninn");
     }
 
     #[test]

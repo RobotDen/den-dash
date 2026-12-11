@@ -1189,3 +1189,121 @@ async fn a_media_player_is_named_by_id_or_by_its_name_in_any_case() {
             .any(|e| e.action == "intent.denied" && e.subject == "media_player.set_volume")
     );
 }
+
+/// An executor that keeps each intent's parameters, as the provider would get them.
+#[derive(Default, Clone)]
+struct Params(Arc<Mutex<Vec<Asked>>>);
+
+/// An intent and its parameters.
+type Asked = (String, Map<String, Value>);
+
+impl Executor for Params {
+    fn execute(
+        &self,
+        _: &Registry,
+        _: Option<&Binding>,
+        i: &Intent,
+        params: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .push((i.name.clone(), params.clone()));
+        Ok(json!({ "ok": true }))
+    }
+}
+
+/// D47: an agent plays an item from the library by its name as `read` shows it, in any case, or
+/// by its id; on a player by name too. The provider gets both ids. A name the library doesn't
+/// have is refused with what it has.
+#[tokio::test]
+async fn an_agent_plays_a_library_item_by_name_or_id() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    settings::bind_samples(&store, "test").unwrap();
+    let got = Params::default();
+    let st = web::AppState::with_executor(store, None, None, Box::new(got.clone()));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants(
+            "person:house-helper",
+            &["media_player.*".to_string()],
+            "test",
+        )
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+    let last = || got.0.lock().unwrap().last().cloned().unwrap();
+
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let tool = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "media_player_play_item")
+        .expect("a play_item tool")
+        .clone();
+    let d = tool["inputSchema"]["properties"]["item"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(d.contains("or its name as read shows it"), "{d}");
+
+    for (item, want) in [
+        ("SUNDAY MORNING", "library://playlist/1"),
+        ("library://album/1", "library://album/1"),
+        // An id the library doesn't list (a search result's) goes as it is.
+        (
+            "spotify://playlist/elsewhere",
+            "spotify://playlist/elsewhere",
+        ),
+    ] {
+        let r = call(
+            &app,
+            &token,
+            "media_player_play_item",
+            json!({ "player": "kitchen speaker", "item": item }),
+        )
+        .await;
+        assert_eq!(r["structuredContent"]["status"], "executed", "{item}: {r}");
+        let (intent, params) = last();
+        assert_eq!(intent, "media_player.play_item");
+        assert_eq!(params["player"], "kitchen-speaker", "{item}");
+        assert_eq!(params["item"], want, "{item}");
+    }
+
+    let before = got.0.lock().unwrap().len();
+    // An address is never something to play.
+    let r = call(
+        &app,
+        &token,
+        "media_player_play_item",
+        json!({ "player": "kitchen-speaker", "item": "http://192.0.2.1/x.mp3" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    assert!(
+        r["structuredContent"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("an address is not something to play"),
+        "{r}"
+    );
+    let r = call(
+        &app,
+        &token,
+        "media_player_play_item",
+        json!({ "player": "kitchen-speaker", "item": "Jazz night" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    let reason = r["structuredContent"]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("nothing in the library is called Jazz night")
+            && reason.contains("Sunday morning (library://playlist/1)"),
+        "{reason}"
+    );
+    assert_eq!(got.0.lock().unwrap().len(), before);
+}

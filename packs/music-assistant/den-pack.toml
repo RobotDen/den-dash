@@ -16,7 +16,7 @@ name = "Music Assistant"
 provides = ["media_player"]
 source = "component"
 component = "music-assistant.wasm"
-component_sha256 = "dc41a21ee0a815b2d4c4a69f56ab1de89a71939c30414968fcdc8fb4359bfbfa"
+component_sha256 = "1b1925b484beb07ae8019ae17850bef4413462edc9f3019fb62ec2306e0f0d23"
 
 # Album art: the component names each player's art as the server gives it (its image proxy). The
 # host serves only art on the bound address under this prefix, at /media/<binding>/<id>, and passes
@@ -52,6 +52,8 @@ on_events = [
 "media_player.set_volume" = [{ message_id = "{any}", command = "players/cmd/volume_set", "args.player_id" = "{params.player}", "args.volume_level" = "{params.volume}" }]
 # A search waits for the server's answer: its message id is the key the host gave this action.
 "media_player.search" = [{ message_id = "{reply}", command = "music/search", "args.search_query" = "{params.query}", "args.limit" = "10" }]
+# D47: play an item on a player's queue, replacing what was there: the item is the intent's (its URI).
+"media_player.play_item" = [{ message_id = "{any}", command = "player_queues/play_media", "args.queue_id" = "{params.player}", "args.media" = "{params.item}", "args.option" = "replace" }]
 
 [[integrations.settings]]
 key = "address"

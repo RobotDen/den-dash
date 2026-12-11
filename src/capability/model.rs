@@ -740,6 +740,41 @@ pub struct LibraryItem {
     pub art_url: Option<String>,
 }
 
+/// Schemes that name a location rather than a media catalog: an item id with one of these is an
+/// address something would fetch, so it is never an item to play.
+const LOCATION_SCHEMES: [&str; 12] = [
+    "http", "https", "file", "ftp", "ftps", "rtsp", "rtmp", "ws", "wss", "smb", "nfs", "data",
+];
+
+/// Whether `s` is an item id a media provider plays from its own catalog, never an address to
+/// fetch: `<catalog>://<kind>/<id>`. The catalog is lowercase letters, digits and `_`, optionally
+/// with `--` and an instance (`library`, `spotify`, `spotify--a1b2`, `radiobrowser`), and not a
+/// location scheme (`http`, `file`, ...); the kind is track, album, artist, playlist or radio; the
+/// id is not empty and has no `@`, whitespace or control character. Music Assistant's item URIs
+/// have this shape; a URL never does.
+pub fn is_item_id(s: &str) -> bool {
+    let Some((scheme, rest)) = s.split_once("://") else {
+        return false;
+    };
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let scheme_ok = match scheme.split_once("--") {
+        Some((name, instance)) => part(name) && part(instance),
+        None => part(scheme),
+    } && !LOCATION_SCHEMES.contains(&scheme);
+    let Some((kind, id)) = rest.split_once('/') else {
+        return false;
+    };
+    scheme_ok
+        && s.len() <= 500
+        && matches!(kind, "track" | "album" | "artist" | "playlist" | "radio")
+        && !id.is_empty()
+        && !id.contains(|c: char| c == '@' || c.is_whitespace() || c.is_control())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LibraryKind {
@@ -878,6 +913,36 @@ mod tests {
     fn bad(cap: Capability, v: serde_json::Value, needle: &str) {
         let e = Data::parse(cap, v).expect_err("must be refused");
         assert!(e.contains(needle), "{e}");
+    }
+
+    #[test]
+    fn an_item_id_names_a_catalog_item_never_an_address() {
+        for ok in [
+            "library://playlist/2",
+            "spotify://track/abc",
+            "spotify--a1b2://album/x",
+            "filesystem_local--ab12://track/Music/A/b.flac",
+            "radiobrowser://radio/123",
+        ] {
+            assert!(is_item_id(ok), "{ok}");
+        }
+        for no in [
+            "http://192.0.2.1/x.mp3",
+            "https://media.example/a.mp3",
+            "file:///etc/passwd",
+            "ftp://media.example/track/a",
+            "rtsp://192.0.2.1/track/a",
+            "spotify://track/x@host",
+            "library://podcast/1",
+            "library://playlist/",
+            "Library://playlist/1",
+            "spotify://track/a b",
+            "spotify--://track/a",
+            "data://track/a",
+            "playlist/2",
+        ] {
+            assert!(!is_item_id(no), "{no}");
+        }
     }
 
     #[test]

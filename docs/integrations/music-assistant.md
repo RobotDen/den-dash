@@ -54,6 +54,9 @@ favourites first, at most 200, each by Music Assistant's own address for it (`li
 `spotify://playlist/…`). An agent reads it in `media_player`'s `library`. It's read once each time Den Dash connects,
 so something added in Music Assistant shows after the next reconnect.
 
+To play one, an agent (or a voice turn, through a display's assistant) calls `media_player.play_item` with the
+player and the item, each by its id or its name: the item replaces what that player was playing.
+
 Den Dash stores no Spotify login. Add Music Assistant's Spotify provider in Music Assistant (it needs
 Spotify Premium) and add the playlists you want to its library: they then show in Den Dash's library with the rest.
 
