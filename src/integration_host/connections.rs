@@ -28,6 +28,7 @@ use crate::integration_socket::{
 };
 use crate::pack::integration::{
     Connection, ConnectionKind, SECRET_PLACEHOLDER, allowed_action_frame, allowed_frame,
+    allowed_waiting_frame, waits_for_reply,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -49,6 +50,59 @@ pub const MAX_CONNECTION_STATE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SEND_FRAMES: usize = 256;
 /// The largest frame a component may ask to send.
 const MAX_SEND_BYTES: usize = 64 * 1024;
+/// How long an action that waits for the service's reply (a search) waits for it.
+pub const REPLY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// The largest reply an action may return (as JSON text).
+const MAX_REPLY_BYTES: usize = 64 * 1024;
+/// The most replies one component call may report.
+const MAX_REPLIES: usize = 64;
+
+/// What an action waiting for the service's reply gets: the component's result, or why not.
+type ReplyResult = Result<Value, String>;
+
+/// The actions waiting for the service's reply now, by the key each one's frame carries (see
+/// [`crate::pack::integration::REPLY`]). Only a key the host gave out and still waits on counts: a
+/// reply to anything else is dropped.
+#[derive(Default)]
+struct Waiting(Mutex<HashMap<String, std::sync::mpsc::SyncSender<ReplyResult>>>);
+
+impl Waiting {
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, std::sync::mpsc::SyncSender<ReplyResult>>> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Wait for `key`'s reply.
+    fn register(&self, key: &str) -> std::sync::mpsc::Receiver<ReplyResult> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.lock().insert(key.to_string(), tx);
+        rx
+    }
+
+    /// Stop waiting for `key` (it timed out, or its frame wasn't sent).
+    fn forget(&self, key: &str) {
+        self.lock().remove(key);
+    }
+
+    /// The reply to `key`: to the action waiting for it, once; whether one was.
+    fn deliver(&self, key: &str, r: ReplyResult) -> bool {
+        match self.lock().remove(key) {
+            Some(tx) => {
+                let _ = tx.try_send(r);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Every waiting action fails with `why` (the connection dropped).
+    fn fail_all(&self, why: &str) {
+        for (_, tx) in self.lock().drain() {
+            let _ = tx.try_send(Err(why.to_string()));
+        }
+    }
+}
 
 /// One held connection and what it has produced.
 pub(super) struct Socket {
@@ -105,6 +159,8 @@ pub(super) struct Shared {
     media: Option<(LocalEndpoint, String)>,
     /// Bumped when this connection's voice data changes, or the link drops (crate::voice).
     voice_tick: Arc<tokio::sync::watch::Sender<u64>>,
+    /// Actions waiting for the service's reply.
+    waiting: Waiting,
 }
 
 #[derive(Default)]
@@ -158,6 +214,7 @@ impl Socket {
             first_answer: timing.first_answer,
             media,
             voice_tick,
+            waiting: Waiting::default(),
         });
         let handler = Arc::new(ComponentHandler(shared.clone()));
         let started = match conn.kind {
@@ -324,19 +381,28 @@ impl Socket {
             .shared
             .as_ref()
             .ok_or("not connected to the service right now")?;
-        let out = shared.call(
-            json!({ "op": "act", "intent": intent, "params": params }),
-            false,
-        );
+        let patterns = shared.on_act.get(intent).map(Vec::as_slice).unwrap_or(&[]);
+        // An action whose answer is the service's reply (a search): the host gives it a key, which
+        // the frame must carry (`{reply}`), and the component reports the reply to that key when it
+        // comes. Only this action's own frame can be answered for it.
+        let key = waits_for_reply(patterns).then(|| crate::settings::new_token()[..24].to_string());
+        let mut input = json!({ "op": "act", "intent": intent, "params": params });
+        if let Some(k) = &key {
+            input["reply"] = json!(k);
+        }
+        let out = shared.call(input, false);
         if let Some(e) = out.error {
             return Err(crate::plain::action(&shared.provider, &e));
         }
         // Only what the manifest lets this intent send, or nothing at all: a component can't turn
         // a granted intent into another call.
-        let patterns = shared.on_act.get(intent).map(Vec::as_slice).unwrap_or(&[]);
         let mut checked = Vec::with_capacity(out.send.len());
         for frame in &out.send {
-            match allowed_action_frame(frame, patterns, params) {
+            let allowed = match &key {
+                Some(k) => allowed_waiting_frame(frame, patterns, params, k),
+                None => allowed_action_frame(frame, patterns, params),
+            };
+            match allowed {
                 Some(c) => checked.push(c),
                 None => {
                     tracing::warn!(
@@ -355,8 +421,32 @@ impl Socket {
             }
         }
         let n = checked.len();
-        conn.send(checked)?;
-        Ok(json!({ "sent": n }))
+        let Some(key) = key else {
+            conn.send(checked)?;
+            return Ok(json!({ "sent": n }));
+        };
+        if !checked.iter().any(|f| f.contains(key.as_str())) {
+            return Err(format!(
+                "{intent}: the integration sent nothing to answer; nothing was sent"
+            ));
+        }
+        // Waiting before sending, so a quick reply isn't missed.
+        let rx = shared.waiting.register(&key);
+        if let Err(e) = conn.send(checked) {
+            shared.waiting.forget(&key);
+            return Err(e);
+        }
+        match rx.recv_timeout(REPLY_WAIT) {
+            Ok(Ok(result)) => Ok(json!({ "sent": n, "result": result })),
+            Ok(Err(e)) => Err(crate::plain::action(&shared.provider, &e)),
+            Err(_) => {
+                shared.waiting.forget(&key);
+                Err(format!(
+                    "{intent}: the service didn't answer within {} seconds",
+                    REPLY_WAIT.as_secs()
+                ))
+            }
+        }
     }
 }
 
@@ -502,6 +592,8 @@ struct Outcome {
     send: Vec<String>,
     error: Option<String>,
     stop: bool,
+    /// Replies the component reports to waiting actions, by key.
+    replies: Vec<(String, ReplyResult)>,
 }
 
 impl Shared {
@@ -567,6 +659,7 @@ impl Shared {
             send: out.send,
             error: out.error,
             stop: out.stop,
+            replies: out.replies,
         }
     }
 }
@@ -604,7 +697,24 @@ impl Handler for ComponentHandler {
             }
         };
         let closed = input["op"] == "closed";
+        // Only what the service sent can answer a waiting action.
+        let heard = input["op"] == "message" || input["op"] == "messages";
         let out = self.0.call(input, !closed);
+        if heard {
+            for (key, r) in out.replies {
+                if !self.0.waiting.deliver(&key, r) {
+                    tracing::debug!(
+                        "integration {}: a reply nothing waits for (late, or not asked for); dropped",
+                        self.0.provider
+                    );
+                }
+            }
+        }
+        if closed {
+            self.0
+                .waiting
+                .fail_all("the connection to the service dropped before it answered");
+        }
         if closed {
             // The link is down: keep the data, marked stale. A reason the service gave (a refused
             // token, say) says more than "not connected", so it stays.
@@ -673,6 +783,8 @@ struct Answer {
     stop: bool,
     /// Pictures named by item (`media`), unchecked: an address or path for each.
     media: Option<Vec<(String, String)>>,
+    /// Replies to waiting actions (`replies`): each one's key and result, or why not.
+    replies: Vec<(String, ReplyResult)>,
 }
 
 /// Read a connected component's answer: checked data for each capability it provides, new state,
@@ -723,6 +835,37 @@ fn interpret_all(text: &str, provides: &[Capability]) -> Answer {
                     });
                 }
             }
+        }
+    }
+    match v.get("replies") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(rs)) if rs.len() <= MAX_REPLIES => {
+            for r in rs {
+                let Some(to) = r
+                    .get("to")
+                    .and_then(Value::as_str)
+                    .filter(|t| !t.is_empty() && t.len() <= 128)
+                else {
+                    continue;
+                };
+                let result = match r.get("error").and_then(Value::as_str) {
+                    Some(e) => Err(e.chars().take(300).collect()),
+                    None => {
+                        let v = r.get("result").cloned().unwrap_or(Value::Null);
+                        if v.to_string().len() > MAX_REPLY_BYTES {
+                            Err("the service's answer was too large".into())
+                        } else {
+                            Ok(v)
+                        }
+                    }
+                };
+                a.replies.push((to.to_string(), result));
+            }
+        }
+        Some(_) => {
+            a.error.get_or_insert_with(|| {
+                format!("the component's replies must be a list of up to {MAX_REPLIES}")
+            });
         }
     }
     match v.get("send") {
@@ -787,6 +930,44 @@ impl Dial for EndpointDial {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replies_are_read_bounded_and_only_ones_waited_for_are_delivered() {
+        let big = "x".repeat(MAX_REPLY_BYTES + 1);
+        let a = interpret_all(
+            &json!({ "replies": [
+                { "to": "k1", "result": { "items": [1, 2] } },
+                { "to": "k2", "error": "no such thing" },
+                { "to": "k3", "result": big },
+                { "result": 1 },
+            ] })
+            .to_string(),
+            &[],
+        );
+        assert_eq!(a.replies.len(), 3);
+        assert_eq!(a.replies[0], ("k1".into(), Ok(json!({ "items": [1, 2] }))));
+        assert_eq!(a.replies[1], ("k2".into(), Err("no such thing".into())));
+        assert!(a.replies[2].1.as_ref().unwrap_err().contains("too large"));
+        let bad = interpret_all(r#"{"replies":{"to":"k"}}"#, &[]);
+        assert!(bad.replies.is_empty() && bad.error.is_some());
+
+        let w = Waiting::default();
+        let rx = w.register("k1");
+        // A key nothing waits for: dropped.
+        assert!(!w.deliver("other", Ok(json!(1))));
+        assert!(w.deliver("k1", Ok(json!("found"))));
+        assert_eq!(rx.recv().unwrap(), Ok(json!("found")));
+        // Answered once: a second reply to the same key is dropped.
+        assert!(!w.deliver("k1", Ok(json!("again"))));
+        // A drop fails whoever still waits.
+        let rx2 = w.register("k2");
+        w.fail_all("dropped");
+        assert_eq!(rx2.recv().unwrap(), Err("dropped".into()));
+        // Forgotten (timed out): a late reply finds nobody.
+        let _rx3 = w.register("k3");
+        w.forget("k3");
+        assert!(!w.deliver("k3", Ok(json!(1))));
+    }
 
     #[test]
     fn answers_are_checked_per_capability() {

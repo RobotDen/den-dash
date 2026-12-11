@@ -222,6 +222,17 @@ connection = { kind = "websocket", setting = "address", path = "/api/websocket",
 - **Actions.** A card's intent on such a binding calls the component with `{ "op": "act", "intent", "params" }`; it
   answers with the frames to send, or an `error`, which the request returns. While the connection is down, actions
   fail rather than wait.
+- **Actions that wait for the service's answer** (a search). When one of an intent's `on_act` patterns names a field
+  `{reply}` (`message_id = "{reply}"`), the action waits for the service's reply and returns it:
+  - the host gives the action a fresh key, `{ "op": "act", …, "reply": "<key>" }`, and the frame the component sends
+    must carry that key in the `{reply}` field (any other value is refused, and nothing is sent);
+  - when the service answers, the component reports it on that `message` call:
+    `"replies": [{ "to": "<key>", "result": … }]`, or `{ "to": "<key>", "error": "…" }`;
+  - the action then returns `{ "sent": n, "result": … }`, or the error in plain words.
+
+  Only a reply to a key the host gave out and still waits on counts, once, and only on a call for something the service
+  sent. The wait is bounded: 10 seconds ("the service didn't answer within 10 seconds"), a result of at most 64 KiB,
+  and a dropped connection ends it at once. `{reply}` is for action patterns only.
 - An integration either polls or holds a connection, not both.
 - **What it may send on events.** The connection's `on_events` lists the frames a component may send when it hears
   from the service (`open`, `message`, `closed`). Each entry is a pattern of exact string fields:

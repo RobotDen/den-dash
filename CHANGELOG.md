@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **An integration's action can wait for the service's answer** (D47, for search). A connection component's action
+  pattern may name a `{reply}` field: the host then gives the action a fresh key, the frame must carry it, and the
+  action returns what the component reports for that key when the service answers, within 10 seconds and 64 KiB.
+  Only the action's own frame can be answered for it ([capabilities](docs/capabilities.md)).
+
 ## [0.1.0-beta.17] - 2026-12-09
 
 Fixes from the field: the picture show moves on to the next photo, a spoken reply starts at its first word, an agent
