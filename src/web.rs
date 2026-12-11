@@ -970,7 +970,9 @@ fn keep_usable(
             allowed.insert(intent.clone(), ok);
             Ok(ok)
         }
-        View::Stack { children: vs, .. } | View::List { items: vs } => {
+        View::Stack { children: vs, .. }
+        | View::List { items: vs }
+        | View::Slides { items: vs, .. } => {
             let mut kept = Vec::with_capacity(vs.len());
             for mut c in std::mem::take(vs) {
                 if keep_usable(store, actor, &mut c, allowed)? {
@@ -1233,6 +1235,12 @@ fn draw(v: &View, out: &mut String) {
                 out.push_str("</li>");
             }
             out.push_str("</ul>");
+        }
+        // A still page shows a picture show's first slide.
+        View::Slides { items, .. } => {
+            if let Some(first) = items.first() {
+                draw(first, out);
+            }
         }
     }
 }
