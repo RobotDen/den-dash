@@ -2,7 +2,10 @@
 
 The built-in `music-assistant` pack shows what each player of a Music Assistant server on the house network is doing:
 playing, paused, idle or off, with the title, artist, album and volume. Changes appear as they happen. Cards can play,
-pause, skip to the next or previous track, and set the volume, per player.
+pause, skip to the next or previous track, and set the volume, per player: the **Now playing** card has one row of
+buttons (◀◀ back, ▶ play or ❚❚ pause, ▶▶ next, and − and + for the volume a step of 10 either way, with the volume
+between them), for the player it shows. A display in safe
+mode shows them, and they work once it is unlocked.
 
 **Step by step:** [Connect Music Assistant](integrations/music-assistant.md) goes from a new install to cards showing your data.
 

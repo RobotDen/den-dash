@@ -2,6 +2,9 @@
 # its album art when the provider serves it through the portal. From whichever media player binding
 # the card is bound to (the default, or settings.binding).
 # settings: binding (optional); player = a player id (optional).
+# One row of buttons: back, play or pause, next, and the volume a step quieter or louder, on that
+# player, through the media_player intents (a locked display shows them but can't press them). Short
+# symbols, so the row fits a day board's cell; each is a 48 px target.
 [view]
 type = "stack"
 children = [
@@ -18,6 +21,15 @@ children = [
       { type = "badge", tone = "accent", when = "item.state == \"playing\"", text = "playing" },
       { type = "badge", when = "item.state == \"paused\"", text = "paused" },
       { type = "text", style = "caption", text = "{{ item.name }}" },
+    ] },
+    { type = "stack", direction = "row", children = [
+      { type = "button", text = "◀◀", intent = "media_player.previous", binding = "{{ source.binding }}", params = { player = "{{ item.id }}" } },
+      { type = "button", when = "item.state == \"playing\"", text = "❚❚", intent = "media_player.pause", binding = "{{ source.binding }}", params = { player = "{{ item.id }}" } },
+      { type = "button", when = "item.state != \"playing\"", text = "▶", intent = "media_player.play", binding = "{{ source.binding }}", params = { player = "{{ item.id }}" } },
+      { type = "button", text = "▶▶", intent = "media_player.next", binding = "{{ source.binding }}", params = { player = "{{ item.id }}" } },
+      { type = "button", when = "has(item.volume)", text = "−", intent = "media_player.set_volume", binding = "{{ source.binding }}", params = { player = "{{ item.id }}", volume = "{{ item.volume | add -10 | clamp 0 100 }}" } },
+      { type = "text", style = "caption", when = "has(item.volume)", text = "{{ item.volume }}%" },
+      { type = "button", when = "has(item.volume)", text = "+", intent = "media_player.set_volume", binding = "{{ source.binding }}", params = { player = "{{ item.id }}", volume = "{{ item.volume | add 10 | clamp 0 100 }}" } },
     ] },
   ] } },
 ]

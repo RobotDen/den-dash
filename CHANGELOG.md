@@ -33,6 +33,10 @@ checks all three.
   speaker the card's `player` setting names (the panel's own, usually), or on the first one listed, and the card says
   which. The day board gains a **Music** scene: Now playing beside the Music card, with the timers. A display made
   from the template before this has no Music scene ([packs](docs/packs.md), [displays](docs/displays.md)).
+- **Buttons on Now playing** (D47): back, play or pause, next, and the volume a step of 10 quieter or louder, for the
+  player the card shows, through the existing `media_player` intents. Templates gain two formatters, `add n` and
+  `clamp lo hi` ([templates](docs/templates.md)), and a button's parameter that its intent takes as a number is
+  sent as one ([music assistant](docs/music-assistant.md)).
 
 ## [0.1.0-beta.17] - 2026-12-09
 
