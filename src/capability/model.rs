@@ -193,6 +193,20 @@ impl Data {
                 Ok(())
             }
             Data::MediaPlayer(m) => {
+                if m.library.len() > MAX_LIBRARY {
+                    return Err(format!("at most {MAX_LIBRARY} library items"));
+                }
+                unique("library item", m.library.iter().map(|x| &x.id))?;
+                for x in &m.library {
+                    text("library item id", &x.id)?;
+                    text("library item name", &x.name)?;
+                    if let Some(b) = &x.by {
+                        text("library item by", b)?;
+                    }
+                    if let Some(u) = &x.art_url {
+                        portal_path("art_url", u)?;
+                    }
+                }
                 unique("player", m.players.iter().map(|x| &x.id))?;
                 for x in &m.players {
                     text("player name", &x.name)?;
@@ -232,6 +246,65 @@ impl Data {
                 Ok(())
             }
         }
+    }
+}
+
+/// What `media_player.search` found (D47): up to ten items, each one `media_player.play_item`
+/// plays by its id (the provider's item URI).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Found {
+    pub items: Vec<FoundItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FoundItem {
+    pub id: String,
+    pub name: String,
+    pub kind: FoundKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FoundKind {
+    Artist,
+    Album,
+    Track,
+    Playlist,
+    Radio,
+}
+
+/// The result an action that waits for the service's reply returns, checked like data: only an
+/// action with a known result shape may return one, and only in that shape. A component can't
+/// hand an agent anything else through it.
+pub fn checked_result(intent: &str, v: serde_json::Value) -> Result<serde_json::Value, String> {
+    match intent {
+        "media_player.search" => {
+            let f: Found = serde_json::from_value(v).map_err(|e| {
+                format!(
+                    "the search's answer is not valid: {}",
+                    e.to_string().chars().take(200).collect::<String>()
+                )
+            })?;
+            if f.items.len() > 10 {
+                return Err("the search's answer has more than ten items".into());
+            }
+            unique("item", f.items.iter().map(|i| &i.id))?;
+            for i in &f.items {
+                text("item name", &i.name)?;
+                if let Some(b) = &i.by {
+                    text("item by", b)?;
+                }
+                if !i.id.contains("://") || i.id.len() > 300 || i.id.contains(char::is_control) {
+                    return Err("an item's id is not a usable address".into());
+                }
+            }
+            Ok(serde_json::to_value(f).unwrap_or_default())
+        }
+        _ => Err(format!("{intent} returns no answer")),
     }
 }
 
@@ -642,6 +715,74 @@ pub struct Photo {
 pub struct MediaPlayer {
     #[serde(default)]
     pub players: Vec<Player>,
+    /// What can be played (D47): the provider's library of playlists, albums, artists and
+    /// stations, favourites first. Empty when the provider has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library: Vec<LibraryItem>,
+}
+
+/// The most library items a provider may give.
+pub const MAX_LIBRARY: usize = 200;
+
+/// One thing in a media provider's library.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryItem {
+    /// The provider's own id for it (Music Assistant's URI), which playing it names.
+    pub id: String,
+    pub name: String,
+    pub kind: LibraryKind,
+    /// The artist (an album) or owner (a playlist).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// A picture on the portal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art_url: Option<String>,
+}
+
+/// Schemes that name a location rather than a media catalog: an item id with one of these is an
+/// address something would fetch, so it is never an item to play.
+const LOCATION_SCHEMES: [&str; 12] = [
+    "http", "https", "file", "ftp", "ftps", "rtsp", "rtmp", "ws", "wss", "smb", "nfs", "data",
+];
+
+/// Whether `s` is an item id a media provider plays from its own catalog, never an address to
+/// fetch: `<catalog>://<kind>/<id>`. The catalog is lowercase letters, digits and `_`, optionally
+/// with `--` and an instance (`library`, `spotify`, `spotify--a1b2`, `radiobrowser`), and not a
+/// location scheme (`http`, `file`, ...); the kind is track, album, artist, playlist or radio; the
+/// id is not empty and has no `@`, whitespace or control character. Music Assistant's item URIs
+/// have this shape; a URL never does.
+pub fn is_item_id(s: &str) -> bool {
+    let Some((scheme, rest)) = s.split_once("://") else {
+        return false;
+    };
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let scheme_ok = match scheme.split_once("--") {
+        Some((name, instance)) => part(name) && part(instance),
+        None => part(scheme),
+    } && !LOCATION_SCHEMES.contains(&scheme);
+    let Some((kind, id)) = rest.split_once('/') else {
+        return false;
+    };
+    scheme_ok
+        && s.len() <= 500
+        && matches!(kind, "track" | "album" | "artist" | "playlist" | "radio")
+        && !id.is_empty()
+        && !id.contains(|c: char| c == '@' || c.is_whitespace() || c.is_control())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryKind {
+    Playlist,
+    Album,
+    Artist,
+    Radio,
+    Track,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -741,9 +882,67 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn a_search_s_answer_is_checked_like_data() {
+        let ok = json!({ "items": [{ "id": "spotify://album/1", "name": "Sample", "kind": "album", "by": "Band" }] });
+        assert_eq!(
+            checked_result("media_player.search", ok.clone()).unwrap(),
+            ok
+        );
+        for bad in [
+            json!({ "items": [{ "id": "spotify://a/1", "name": "x", "kind": "podcast" }] }),
+            json!({ "items": [{ "id": "no-scheme", "name": "x", "kind": "track" }] }),
+            json!({ "items": [{ "id": "a://1", "name": "x", "kind": "track", "extra": 1 }] }),
+            json!({ "items": [{ "id": "a://1", "name": "", "kind": "track" }] }),
+            json!({ "items": [{ "id": "a://1", "name": "x", "kind": "track" }, { "id": "a://1", "name": "y", "kind": "track" }] }),
+            json!({ "anything": "else" }),
+        ] {
+            assert!(
+                checked_result("media_player.search", bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+        let eleven: Vec<_> = (0..11)
+            .map(|n| json!({ "id": format!("a://{n}"), "name": "x", "kind": "track" }))
+            .collect();
+        assert!(checked_result("media_player.search", json!({ "items": eleven })).is_err());
+        // An action with no result shape can't return one.
+        assert!(checked_result("media_player.play", json!({})).is_err());
+    }
+
     fn bad(cap: Capability, v: serde_json::Value, needle: &str) {
         let e = Data::parse(cap, v).expect_err("must be refused");
         assert!(e.contains(needle), "{e}");
+    }
+
+    #[test]
+    fn an_item_id_names_a_catalog_item_never_an_address() {
+        for ok in [
+            "library://playlist/2",
+            "spotify://track/abc",
+            "spotify--a1b2://album/x",
+            "filesystem_local--ab12://track/Music/A/b.flac",
+            "radiobrowser://radio/123",
+        ] {
+            assert!(is_item_id(ok), "{ok}");
+        }
+        for no in [
+            "http://192.0.2.1/x.mp3",
+            "https://media.example/a.mp3",
+            "file:///etc/passwd",
+            "ftp://media.example/track/a",
+            "rtsp://192.0.2.1/track/a",
+            "spotify://track/x@host",
+            "library://podcast/1",
+            "library://playlist/",
+            "Library://playlist/1",
+            "spotify://track/a b",
+            "spotify--://track/a",
+            "data://track/a",
+            "playlist/2",
+        ] {
+            assert!(!is_item_id(no), "{no}");
+        }
     }
 
     #[test]
@@ -817,6 +1016,23 @@ mod tests {
             Data::parse(
                 Capability::Photos,
                 json!({ "photos": [{ "id": "p", "width": 1, "height": 1, "url": "/media/photos/p1.jpg" }] })
+            )
+            .is_ok()
+        );
+        bad(
+            Capability::MediaPlayer,
+            json!({ "library": [{ "id": "a://1", "name": "A", "kind": "playlist" }, { "id": "a://1", "name": "B", "kind": "album" }] }),
+            "appears twice",
+        );
+        bad(
+            Capability::MediaPlayer,
+            json!({ "library": [{ "id": "a://1", "name": "A", "kind": "podcast" }] }),
+            "unknown variant",
+        );
+        assert!(
+            Data::parse(
+                Capability::MediaPlayer,
+                json!({ "library": [{ "id": "library://playlist/1", "name": "Sunday morning", "kind": "playlist", "by": "Someone" }] })
             )
             .is_ok()
         );

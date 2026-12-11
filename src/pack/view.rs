@@ -143,6 +143,11 @@ enum RawNode {
         /// For a list that picks things out (the one shopping list, the player that's playing).
         #[serde(default)]
         plain: bool,
+        /// Show the items one at a time, moving on to the next every this many seconds (a binding,
+        /// such as `{{ settings.every_secs | default 30 }}`): a picture show. 0 (or anything that
+        /// isn't a number) stays on the first; otherwise at least 5 and at most a day.
+        #[serde(default)]
+        rotate: Option<String>,
     },
 }
 
@@ -234,6 +239,11 @@ pub enum View {
     List {
         items: Vec<View>,
     },
+    /// The items one at a time, the next every `every_secs` seconds (0: stays on the first).
+    Slides {
+        every_secs: u32,
+        items: Vec<View>,
+    },
 }
 
 // --- the compiled template ----------------------------------------------------------------------
@@ -291,6 +301,7 @@ enum Node {
         item: Box<Node>,
         empty: Option<Interp>,
         plain: bool,
+        rotate: Option<Interp>,
     },
 }
 
@@ -500,6 +511,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             item,
             empty,
             plain,
+            rotate,
         } => {
             let each = parse_path(each, in_each).map_err(|e| format!("each \"{each}\": {e}"))?;
             let sort = sort
@@ -530,6 +542,10 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
                     .map(|e| parse_interp(e, in_each))
                     .transpose()?,
                 plain: *plain,
+                rotate: rotate
+                    .as_deref()
+                    .map(|r| parse_interp(r, in_each))
+                    .transpose()?,
             }
         }
     })
@@ -878,6 +894,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
             item,
             empty,
             plain,
+            rotate,
             ..
         } => {
             let mut items: Vec<&Value> = match scope.get(each) {
@@ -928,6 +945,10 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                     text: interp(e, scope),
                     style: TextStyle::Caption,
                 },
+                _ if rotate.is_some() => View::Slides {
+                    every_secs: rotate.as_ref().map_or(0, |r| slide_secs(&interp(r, scope))),
+                    items: rendered,
+                },
                 _ if *plain => View::Stack {
                     direction: Direction::Column,
                     children: rendered,
@@ -936,6 +957,15 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
             }
         }
     })
+}
+
+/// How often a picture show moves on, from what its `rotate` renders to: 0 (stays on the first) for
+/// 0 or anything that isn't a positive number, else between 5 seconds and a day.
+fn slide_secs(s: &str) -> u32 {
+    match s.trim().parse::<f64>() {
+        Ok(n) if n.is_finite() && n > 0.0 => n.round().clamp(5.0, 86_400.0) as u32,
+        _ => 0,
+    }
 }
 
 fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
@@ -1532,5 +1562,64 @@ params = { player = "{{ settings.id }}", volume = "{{ settings.volume | add 10 |
             })
             .sum();
         assert!(nodes < MAX_NODES);
+    }
+
+    #[test]
+    fn a_rotating_list_shows_its_items_one_at_a_time() {
+        let tpl = t(r#"
+            [view]
+            type = "list"
+            each = "list.items"
+            rotate = "{{ settings.every_secs | default 30 }}"
+            empty = "Nothing yet."
+            item = { type = "text", when = "item != \"skip\"", text = "{{ item }}" }
+        "#);
+        let slides = |items: Value, settings: Value| {
+            tpl.render(&json!({ "list": { "items": items }, "settings": settings }))
+        };
+        let words = |v: &[View]| {
+            v.iter()
+                .map(|i| match i {
+                    View::Text { text, .. } => text.clone(),
+                    other => panic!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        // Every item it may show (the ones whose `when` holds), in order, with how often it moves on.
+        let View::Slides { every_secs, items } = slides(json!(["a", "skip", "b", "c"]), json!({}))
+        else {
+            panic!("slides");
+        };
+        assert_eq!(
+            (every_secs, words(&items)),
+            (30, vec!["a".into(), "b".into(), "c".into()])
+        );
+        for (setting, secs) in [
+            (json!(120), 120),
+            (json!(0), 0),
+            (json!(1), 5),
+            (json!(-3), 0),
+            (json!(1_000_000), 86_400),
+            (json!("often"), 0),
+        ] {
+            let View::Slides { every_secs, .. } =
+                slides(json!(["a"]), json!({ "every_secs": setting }))
+            else {
+                panic!("slides");
+            };
+            assert_eq!(every_secs, secs, "{setting}");
+        }
+        // Nothing to show is still the empty text, not an empty picture show.
+        assert_eq!(
+            slides(json!([]), json!({})),
+            View::Text {
+                text: "Nothing yet.".into(),
+                style: TextStyle::Caption
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(slides(json!(["a"]), json!({}))).unwrap()["type"],
+            json!("slides")
+        );
     }
 }

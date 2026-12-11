@@ -500,6 +500,8 @@ fn check_params(
             "0-100" => v.as_u64().is_some_and(|n| n <= 100),
             "integer" => v.as_i64().is_some_and(crate::pack::ledger::amount_ok),
             "when" => v.as_str().is_some_and(|s| when(s).is_some()),
+            // An item a media provider plays from its catalog, never an address (D47).
+            "item" => v.as_str().is_some_and(crate::capability::model::is_item_id),
             _ => false,
         };
         if !ok {

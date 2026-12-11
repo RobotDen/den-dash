@@ -215,6 +215,7 @@ fn param_schema(kind: &str) -> Value {
         }),
         "id" => json!({ "type": "string", "minLength": 1, "maxLength": 200 }),
         "text" => json!({ "type": "string", "minLength": 1, "maxLength": 500 }),
+        "item" => json!({ "type": "string", "minLength": 1, "maxLength": 500 }),
         "number" => json!({ "type": "number", "minimum": 0 }),
         "0-100" => json!({ "type": "integer", "minimum": 0, "maximum": 100 }),
         "integer" => json!({
@@ -301,6 +302,8 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
         // A task list is named as `read` shows it, or by id, and may be left out when there is
         // only one (resolve_task_list).
         let task_list = |p: &str| i.capability == Some(Capability::Tasks) && p == "list";
+        // A media player is named by id or by its name as `read` shows it (resolve_player).
+        let player = |p: &str| i.capability == Some(Capability::MediaPlayer) && p == "player";
         let mut props = Map::new();
         for (p, kind) in &i.params {
             props.insert(
@@ -309,6 +312,16 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
                     json!({
                         "type": "string", "minLength": 1, "maxLength": 200,
                         "description": "The list: its name as read shows it (any case), or its id. Leave it out when there is only one list.",
+                    })
+                } else if i.name == "media_player.play_item" && p == "item" {
+                    json!({
+                        "type": "string", "minLength": 1, "maxLength": 500,
+                        "description": "What to play: an item's id from read's library or a search (like library://playlist/12), or its name as read shows it (any case). Never a web address.",
+                    })
+                } else if player(p) {
+                    json!({
+                        "type": "string", "minLength": 1, "maxLength": 200,
+                        "description": "The player: its id from read, or its name as read shows it (any case).",
                     })
                 } else {
                     param_schema(kind)
@@ -693,6 +706,188 @@ fn resolve_task_list(
     })
 }
 
+/// A media intent's `player` and, for `play_item`, its `item`, made into ids (resolve_player,
+/// resolve_item); why not, when one can't be.
+fn resolve_media(
+    st: &AppState,
+    actor: &Actor,
+    binding: Option<&str>,
+    args: &mut Map<String, Value>,
+) -> Result<Result<(), String>, StoreError> {
+    if let Err(e) = resolve_player(st, actor, binding, args)? {
+        return Ok(Err(e));
+    }
+    resolve_item(st, actor, binding, args)
+}
+
+/// Make `play_item`'s `item` the item's id: an id the provider gives (a library item's or a search
+/// result's, `<catalog>://<kind>/<id>`: model::is_item_id) as it is, an address refused, else a
+/// name as `read` shows it in the library, in any case. A name more than one item has, or none, is refused with the choices
+/// (at most 20 listed), so the agent can try again once. Without an `item`, nothing to do.
+fn resolve_item(
+    st: &AppState,
+    actor: &Actor,
+    binding: Option<&str>,
+    args: &mut Map<String, Value>,
+) -> Result<Result<(), String>, StoreError> {
+    let Some(Value::String(given)) = args.get("item") else {
+        return Ok(Ok(()));
+    };
+    let given = given.trim().to_string();
+    if given.contains("://") {
+        // An id, as it is; an address (a URL) is never something to play (D47).
+        if !crate::capability::model::is_item_id(&given) {
+            return Ok(Err(
+                "give an item's id from read's library or a search (like library://playlist/12), \
+                 or its name; an address is not something to play"
+                    .into(),
+            ));
+        }
+        args.insert("item".into(), given.into());
+        return Ok(Ok(()));
+    }
+    let reg = st.registry()?;
+    let items: Vec<(String, String)> =
+        match read_capability(st, &reg, actor, Capability::MediaPlayer, binding)? {
+            Ok(v) => v["media_player"]["library"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|it| {
+                            Some((
+                                it["id"].as_str()?.to_string(),
+                                it["name"].as_str()?.to_string(),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+    Ok(match_item(&items, &given).map(|id| {
+        args.insert("item".into(), id.into());
+    }))
+}
+
+/// The id of the library item `given` names among `items` (id, name), in any case; refused, with
+/// the choices, when none or more than one is called so.
+fn match_item(items: &[(String, String)], given: &str) -> Result<String, String> {
+    const LISTED: usize = 20;
+    let known = |of: &[&(String, String)]| {
+        let mut s = of
+            .iter()
+            .take(LISTED)
+            .map(|(id, name)| format!("{} ({id})", bounded(name)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if of.len() > LISTED {
+            s.push_str(&format!(", and {} more", of.len() - LISTED));
+        }
+        s
+    };
+    if items.is_empty() {
+        return Err(format!(
+            "nothing in the library is called {}, and it is empty: give an item's id",
+            bounded(given)
+        ));
+    }
+    let wanted = given.to_lowercase();
+    let named: Vec<&(String, String)> = items
+        .iter()
+        .filter(|(_, name)| name.trim().to_lowercase() == wanted)
+        .collect();
+    let all: Vec<&(String, String)> = items.iter().collect();
+    match named.as_slice() {
+        [(id, _)] => Ok(id.clone()),
+        [] => Err(format!(
+            "nothing in the library is called {}; it has: {}",
+            bounded(given),
+            known(&all)
+        )),
+        _ => Err(format!(
+            "more than one item is called {}: name it by its id; those are: {}",
+            bounded(given),
+            known(&named)
+        )),
+    }
+}
+
+/// Make a media intent's `player` the player's id: an id as it is, else a name as `read` shows
+/// it, matched without regard to case or surrounding spaces. An agent sees players by name, and an
+/// id can look like a placeholder (a player that reports no hardware address has one of zeros).
+/// A name more than one player has, or none, is refused with the players there are, so the agent
+/// can try again once. When the players can't be read, the player goes to the provider as it is.
+fn resolve_player(
+    st: &AppState,
+    actor: &Actor,
+    binding: Option<&str>,
+    args: &mut Map<String, Value>,
+) -> Result<Result<(), String>, StoreError> {
+    let Some(Value::String(given)) = args.get("player") else {
+        // Missing, or not a string: check_params says what is wrong.
+        return Ok(Ok(()));
+    };
+    let given = given.trim().to_string();
+    let reg = st.registry()?;
+    let players: Vec<(String, String)> =
+        match read_capability(st, &reg, actor, Capability::MediaPlayer, binding)? {
+            Ok(v) => v["media_player"]["players"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| {
+                            Some((
+                                p["id"].as_str()?.to_string(),
+                                p["name"].as_str()?.to_string(),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+    if players.is_empty() {
+        args.insert("player".into(), given.into());
+        return Ok(Ok(()));
+    }
+    Ok(match_player(&players, &given).map(|id| {
+        args.insert("player".into(), id.into());
+    }))
+}
+
+/// The id of the player `given` names among `players` (id, name): its id as it is, else its name
+/// in any case; refused, with the players to choose from, when none or more than one is called so.
+fn match_player(players: &[(String, String)], given: &str) -> Result<String, String> {
+    if players.iter().any(|(id, _)| id == given) {
+        return Ok(given.to_string());
+    }
+    let known = |of: &[&(String, String)]| {
+        of.iter()
+            .map(|(id, name)| format!("{} ({id})", bounded(name)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let all: Vec<&(String, String)> = players.iter().collect();
+    let wanted = given.to_lowercase();
+    let named: Vec<&(String, String)> = players
+        .iter()
+        .filter(|(_, name)| name.trim().to_lowercase() == wanted)
+        .collect();
+    match named.as_slice() {
+        [(id, _)] => Ok(id.clone()),
+        [] => Err(format!(
+            "no player is called {}; the players are: {}",
+            bounded(given),
+            known(&all)
+        )),
+        _ => Err(format!(
+            "more than one player is called {}: name it by its id; those are: {}",
+            bounded(given),
+            known(&named)
+        )),
+    }
+}
+
 /// Run a tool: `None` for a name that is no tool at all.
 fn call_tool(
     st: &AppState,
@@ -824,6 +1019,25 @@ fn call_tool(
             true,
         )));
     }
+    // A media player by id or by the name `read` shows (any case), and an item to play by its id
+    // or its library name (D47); only for an intent this actor may call, so an ungranted one is
+    // refused as "not granted", and after the hold above, so a held one says why.
+    if i.capability == Some(Capability::MediaPlayer)
+        && crate::intent::allowed(&st.store, actor, &i.name)?
+        && let Err(reason) = resolve_media(st, actor, binding.as_deref(), &mut args)?
+    {
+        // The log gets a fixed reason; the players there are go to the agent only.
+        st.store.log(
+            &actor.log_name(),
+            "intent.denied",
+            &i.name,
+            &json!({ "reason": "no such player or item, or more than one with that name" }),
+        )?;
+        return Ok(Some(tool_result(
+            json!({ "status": "denied", "intent": i.name, "reason": reason }),
+            true,
+        )));
+    }
     let reg = st.registry()?;
     // Asked for while it answered one display's question: that display may confirm it with its
     // PIN. With several asks open, nobody can say whose it is: Settings only.
@@ -893,6 +1107,39 @@ fn call_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_player_is_named_by_id_or_by_its_name_in_any_case() {
+        let players = vec![
+            ("00:00:00:00:00:00".to_string(), "Kitchen Panel".to_string()),
+            ("den".to_string(), "Den".to_string()),
+            ("hall-1".to_string(), "Hall".to_string()),
+            ("hall-2".to_string(), " hall ".to_string()),
+        ];
+        // An id, even one that looks like a placeholder, is taken as it is.
+        assert_eq!(
+            match_player(&players, "00:00:00:00:00:00").unwrap(),
+            "00:00:00:00:00:00"
+        );
+        // A name, in another case.
+        assert_eq!(
+            match_player(&players, "kitchen panel").unwrap(),
+            "00:00:00:00:00:00"
+        );
+        assert_eq!(match_player(&players, "DEN").unwrap(), "den");
+        // Two players called so: refused, naming both with their ids, and only them.
+        let e = match_player(&players, "Hall").unwrap_err();
+        assert!(e.contains("more than one player is called Hall"), "{e}");
+        assert!(e.contains("(hall-1)") && e.contains("(hall-2)"), "{e}");
+        assert!(!e.contains("Den (den)"), "{e}");
+        // None called so: refused, with every player to choose from.
+        let e = match_player(&players, "Attic").unwrap_err();
+        assert!(e.contains("no player is called Attic"), "{e}");
+        assert!(
+            e.contains("Kitchen Panel (00:00:00:00:00:00)") && e.contains("Den (den)"),
+            "{e}"
+        );
+    }
 
     #[test]
     fn tool_names_are_unique_and_map_back() {

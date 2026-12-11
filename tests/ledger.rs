@@ -349,7 +349,9 @@ fn the_balances_card_shows_everyone_and_what_waits() {
         match v {
             View::Stack { children, .. } => children.iter().for_each(|c| walk(c, out)),
             View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
-            View::List { items } => items.iter().for_each(|c| walk(c, out)),
+            View::List { items } | View::Slides { items, .. } => {
+                items.iter().for_each(|c| walk(c, out))
+            }
             View::Image { .. } | View::Chime { .. } | View::Chat { .. } | View::Button { .. } => {}
         }
     }

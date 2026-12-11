@@ -173,6 +173,12 @@ jobs:
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
           curl -fsS http://127.0.0.1:8080/readyz
           systemctl is-active den-dash
+          # The data directory is 0700 from the start, and no start has to tighten it (StateDirectoryMode).
+          [ "$(sudo stat -c %a /var/lib/private/den-dash)" = 700 ] || { echo "the data directory isn't 0700" >&2; exit 1; }
+          sudo journalctl -u den-dash --no-pager | tee "$RUNNER_TEMP/journal.txt" >/dev/null
+          if grep -q 'made /var/lib/den-dash private' "$RUNNER_TEMP/journal.txt"; then
+            echo "a start had to make the data directory private" >&2; exit 1
+          fi
       # The admin path on the systemd install: codes and export/restore through den-dash-admin, as the
       # service's own user. Codes are checked, never printed here.
       - name: Setup code from den-dash-admin, not from the journal
@@ -312,6 +318,12 @@ jobs:
           # The running process is the file just installed, not the replaced one ("... (deleted)").
           exe=$(sudo readlink "/proc/$after/exe")
           [ "$exe" = /usr/local/bin/den-dash ] || { echo "the service runs $exe" >&2; exit 1; }
+          # After the admin commands, a restore and two restarts: still 0700, still never tightened.
+          [ "$(sudo stat -c %a /var/lib/private/den-dash)" = 700 ] || { echo "the data directory isn't 0700" >&2; exit 1; }
+          sudo journalctl -u den-dash --no-pager | tee "$RUNNER_TEMP/journal.txt" >/dev/null
+          if grep -q 'made /var/lib/den-dash private' "$RUNNER_TEMP/journal.txt"; then
+            echo "a start had to make the data directory private" >&2; exit 1
+          fi
 
   # A component integration on the one-line install, under the systemd unit exactly as the installer
   # writes it, on amd64 and arm64: bound on the settings page to a fake feed on the runner, and its

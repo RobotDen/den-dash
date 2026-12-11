@@ -1,8 +1,11 @@
-# A picture from the photos the card is bound to (the default photos binding, or settings.binding):
-# the first one the portal can serve, optionally from one album. Pictures only ever come through the
+# The pictures from the photos the card is bound to (the default photos binding, or settings.binding):
+# the ones the portal can serve, optionally from one album. Pictures only ever come through the
 # portal's /media route. The whole picture shows, on a dark backdrop where it doesn't fill the card (a
 # portrait on a wide panel, a panorama); fit = "cover" fills the card instead and crops what doesn't
-# fit. settings: binding (optional); album = an album id (optional); fit (optional); caption =
+# fit. It shows the pictures one at a time, in order, moving on every every_secs seconds (a picture
+# show every 30 by default, a photo card on a board every 120; 0 stays on the first): the next picture
+# is loaded before it shows, so the screen is never blank. settings: binding (optional); album = an
+# album id (optional); fit (optional); every_secs (optional); caption =
 # false to hide the caption; show = "slideshow" for a picture show, which shows the time and the
 # date, calmly, while there is no picture to show (no photo source, or one without pictures),
 # rather than an empty screen; hour_cycle for that clock. A source that is working but has nothing to
@@ -19,7 +22,12 @@ children = [
     { type = "text", style = "caption", when = "has(source.hint)", text = "{{ source.hint }}" },
   ] },
   { type = "text", style = "caption", when = "has(source.hint) && source.connected && !(has(settings.show) && settings.show == \"slideshow\") && !photos.photos.exists(p, has(p.url))", text = "{{ source.hint }}" },
-  { type = "list", when = "source.connected && (!(has(settings.show) && settings.show == \"slideshow\") || photos.photos.exists(p, has(p.url)))", each = "photos.photos", plain = true, limit = 1, empty = "No pictures yet.", item = { type = "stack", when = "has(item.url) && (!has(settings.album) || (has(item.album) && item.album == settings.album))", children = [
+  { type = "list", when = "source.connected && has(settings.show) && settings.show == \"slideshow\" && photos.photos.exists(p, has(p.url))", each = "photos.photos", rotate = "{{ settings.every_secs | default 30 }}", empty = "No pictures yet.", item = { type = "stack", when = "has(item.url) && (!has(settings.album) || (has(item.album) && item.album == settings.album))", children = [
+    { type = "image", when = "!has(settings.fit) || settings.fit != \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "contain" },
+    { type = "image", when = "has(settings.fit) && settings.fit == \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "cover" },
+    { type = "text", style = "caption", when = "has(item.caption) && (!has(settings.caption) || settings.caption)", text = "{{ item.caption }}" },
+  ] } },
+  { type = "list", when = "source.connected && !(has(settings.show) && settings.show == \"slideshow\")", each = "photos.photos", rotate = "{{ settings.every_secs | default 120 }}", empty = "No pictures yet.", item = { type = "stack", when = "has(item.url) && (!has(settings.album) || (has(item.album) && item.album == settings.album))", children = [
     { type = "image", when = "!has(settings.fit) || settings.fit != \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "contain" },
     { type = "image", when = "has(settings.fit) && settings.fit == \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "cover" },
     { type = "text", style = "caption", when = "has(item.caption) && (!has(settings.caption) || settings.caption)", text = "{{ item.caption }}" },

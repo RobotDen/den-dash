@@ -104,9 +104,24 @@ async fn fake_music_assistant(schema: u64) -> Fake {
                     break;
                 };
                 let f: Value = serde_json::from_str(&text).unwrap();
-                tx.send(f.clone()).ok();
                 let id = f["message_id"].clone();
                 let command = f["command"].as_str().unwrap_or("");
+                // The library listings (D47) are answered but not recorded, so the tests see the
+                // players and the commands in order.
+                if command.starts_with("music/") && command.ends_with("/library_items") {
+                    let result = if command == "music/playlists/library_items" && signed_in {
+                        json!([{ "item_id": "9", "provider": "spotify", "name": "Sunday morning",
+                                 "uri": "spotify://playlist/invented", "media_type": "playlist",
+                                 "favorite": true, "owner": "Invented owner" }])
+                    } else {
+                        json!([])
+                    };
+                    ws.send(send(json!({ "message_id": id, "result": result })))
+                        .await
+                        .unwrap();
+                    continue;
+                }
+                tx.send(f.clone()).ok();
                 if command == "auth" {
                     let answer = if schema < 28 {
                         json!({ "message_id": id, "error_code": 12, "details": "Invalid command: auth" })
@@ -127,6 +142,19 @@ async fn fake_music_assistant(schema: u64) -> Fake {
                     continue;
                 }
                 match command {
+                    // A search: what it found, of several kinds. "drop the line" drops the
+                    // connection instead of answering.
+                    "music/search" if f["args"]["search_query"] == "drop the line" => break,
+                    "music/search" => {
+                        ws.send(send(json!({ "message_id": id, "result": {
+                            "artists": [{ "uri": "spotify://artist/invented", "name": "The Sample Quartet" }],
+                            "albums": [{ "uri": "spotify://album/invented", "name": "Indoor Weather",
+                                         "artists": [{ "name": "The Sample Quartet" }] }],
+                            "tracks": [], "playlists": [], "radio": [],
+                        } })))
+                        .await
+                        .unwrap();
+                    }
                     "players/all" => {
                         ws.send(send(json!({ "message_id": id, "result": [
                             player("kitchen", "Kitchen speaker", "paused", "Rainy Day Waltz"),
@@ -263,6 +291,15 @@ async fn music_assistant_lists_players_updates_live_acts_and_reconnects() {
     })
     .await;
     assert_eq!(v["players"][0]["title"], "Rainy Day Waltz");
+    // The library is listed too (D47), by the server's URI.
+    let v = until(&ints, &b, "the library", |v| {
+        v["library"].as_array().is_some_and(|l| !l.is_empty())
+    })
+    .await;
+    assert_eq!(
+        v["library"],
+        json!([{ "id": "spotify://playlist/invented", "name": "Sunday morning", "kind": "playlist", "by": "Invented owner" }])
+    );
     assert_eq!(v["players"][1]["state"], "idle");
 
     // A media intent becomes one command to the server, for that player.
@@ -275,6 +312,41 @@ async fn music_assistant_lists_players_updates_live_acts_and_reconnects() {
     assert_eq!(
         cmd["args"],
         json!({ "player_id": "kitchen", "volume_level": 40 })
+    );
+    // An item from the library plays on the player's queue (D47): one play_media command, past
+    // the manifest's pin on the intent's player and item.
+    let mut play = serde_json::Map::new();
+    play.insert("player".into(), "kitchen".into());
+    play.insert("item".into(), "spotify://playlist/invented".into());
+    ints.act(&b, "media_player.play_item", &play).unwrap();
+    let cmd = next_frame(&mut fake).await;
+    assert_eq!(cmd["command"], "player_queues/play_media");
+    assert_eq!(
+        cmd["args"],
+        json!({ "queue_id": "kitchen", "media": "spotify://playlist/invented", "option": "replace" })
+    );
+    // The Music card's tile, drawn from this data, asks for exactly that, on the speaker it names.
+    let card = reg.card("music").expect("the Music card");
+    let view = serde_json::to_value(card.template.render(&json!({
+        "media_player": v,
+        "source": { "connected": true, "binding": "music" },
+        "settings": { "player": "kitchen" },
+    })))
+    .unwrap();
+    let tile = &view["children"][2]["items"][0]["children"][0];
+    assert_eq!(tile["text"], "Sunday morning", "{view}");
+    assert_eq!(tile["binding"], "music");
+    ints.act(
+        &b,
+        tile["intent"].as_str().unwrap(),
+        tile["params"].as_object().unwrap(),
+    )
+    .unwrap();
+    let cmd = next_frame(&mut fake).await;
+    assert_eq!(cmd["command"], "player_queues/play_media");
+    assert_eq!(
+        cmd["args"],
+        json!({ "queue_id": "kitchen", "media": "spotify://playlist/invented", "option": "replace" })
     );
     // Now playing's buttons, drawn from this data, ask for exactly these commands: pause (it is
     // playing), back, next, and the volume a step either way, as a number the intent takes.
@@ -353,7 +425,9 @@ async fn music_assistant_lists_players_updates_live_acts_and_reconnects() {
 
     // The link drops: the host dials again, signs in again, and the component lists the players
     // afresh.
-    fake.drop_now.notify_waiters();
+    // notify_one keeps the signal until the fake next waits for it: notify_waiters would be lost
+    // if the fake were busy sending at that moment, and the reconnect never come.
+    fake.drop_now.notify_one();
     assert_eq!(next_frame(&mut fake).await["command"], "auth");
     assert_eq!(next_frame(&mut fake).await["command"], "players/all");
     assert!(fake.connections.load(Ordering::SeqCst) >= 2);
@@ -688,4 +762,70 @@ async fn the_log_says_once_when_a_binding_fails_and_when_it_works() {
         assert!(!l.contains(TOKEN) && !l.contains("not-the-token"), "{l}");
         assert!(!l.contains("music.example"), "{l}");
     }
+}
+
+/// A search waits for the server's answer and returns what it found, as items `play_item` plays;
+/// a connection that drops before the answer ends the wait at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_returns_what_music_assistant_found() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fake = fake_music_assistant(65).await;
+    let ints = integrations(tmp.path());
+    let reg = Registry::builtin_only();
+    let b = binding(fake.port, Some(TOKEN));
+    ints.hold_connections(&reg, std::slice::from_ref(&b));
+    assert_eq!(next_frame(&mut fake).await["command"], "auth");
+    assert_eq!(next_frame(&mut fake).await["command"], "players/all");
+    until(&ints, &b, "the players", |v| {
+        v["players"][0]["state"] == "playing"
+    })
+    .await;
+
+    let mut params = serde_json::Map::new();
+    params.insert("query".into(), "sample quartet".into());
+    let (ints2, b2) = (Arc::new(ints), b.clone());
+    let out = {
+        let (i, b, p) = (ints2.clone(), b2.clone(), params.clone());
+        tokio::task::spawn_blocking(move || i.act(&b, "media_player.search", &p))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    // The command went with a key of the host's as its message id.
+    let cmd = next_frame(&mut fake).await;
+    assert_eq!(cmd["command"], "music/search");
+    assert_eq!(
+        cmd["args"],
+        json!({ "search_query": "sample quartet", "limit": 10 })
+    );
+    let key = cmd["message_id"].as_str().unwrap();
+    assert!(
+        key.len() == 24 && key.chars().all(|c| c.is_ascii_hexdigit()),
+        "{key}"
+    );
+    assert_eq!(out["sent"], 1);
+    assert_eq!(
+        out["result"]["items"],
+        json!([
+            { "id": "spotify://artist/invented", "name": "The Sample Quartet", "kind": "artist" },
+            { "id": "spotify://album/invented", "name": "Indoor Weather", "kind": "album", "by": "The Sample Quartet" },
+        ])
+    );
+
+    // The line drops before the answer: the search fails at once, not after the whole wait.
+    params.insert("query".into(), "drop the line".into());
+    let began = std::time::Instant::now();
+    let e = {
+        let (i, b, p) = (ints2.clone(), b2.clone(), params.clone());
+        tokio::task::spawn_blocking(move || i.act(&b, "media_player.search", &p))
+            .await
+            .unwrap()
+            .unwrap_err()
+    };
+    assert!(e.contains("dropped before it answered"), "{e}");
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
 }

@@ -38,8 +38,18 @@ fn frame(state: &Value, f: Value) -> Value {
     call(json!({ "op": "message", "text": f.to_string(), "state": state }))
 }
 
-fn list_command() -> Value {
-    json!({ "message_id": "players", "command": "players/all" })
+/// What a signed-in connection asks for, once: every player, then the library (D47).
+fn list_commands() -> Vec<Value> {
+    let mut out = vec![json!({ "message_id": "players", "command": "players/all" })];
+    for (kind, command) in [
+        ("playlist", "music/playlists/library_items"),
+        ("album", "music/albums/library_items"),
+        ("artist", "music/artists/library_items"),
+        ("radio", "music/radios/library_items"),
+    ] {
+        out.push(json!({ "message_id": format!("library-{kind}"), "command": command, "args": { "limit": 200 } }));
+    }
+    out
 }
 
 /// The host has already sent the sign-in when the connection opens: nothing is asked before the
@@ -65,7 +75,7 @@ fn signed_in_it_asks_for_every_player() {
         &open["state"],
         json!({ "message_id": "auth", "result": { "authenticated": true, "user": { "username": "invented" } } }),
     );
-    assert_eq!(sent(&out), [list_command()]);
+    assert_eq!(sent(&out), list_commands());
     assert!(out.get("stop").is_none());
 }
 
@@ -103,7 +113,7 @@ fn an_older_server_without_a_sign_in_is_listed() {
         &Value::Null,
         json!({ "server_id": "invented", "server_version": "2.5.0", "schema_version": 27 }),
     );
-    assert_eq!(sent(&out), [list_command()]);
+    assert_eq!(sent(&out), list_commands());
     // Its answer to the unknown auth command asks nothing more on the same connection.
     let out = frame(
         &out["state"],
@@ -131,7 +141,7 @@ fn a_sign_in_error_that_isnt_a_refusal_asks_for_the_players() {
             first.get("state").unwrap_or(&open["state"]),
             json!({ "message_id": "auth", "error_code": 12, "details": "Invalid command: auth" }),
         );
-        assert_eq!(sent(&out), [list_command()]);
+        assert_eq!(sent(&out), list_commands());
         assert!(out.get("data").is_none(), "{out}");
         assert!(
             out.get("stop").is_none() && out.get("error").is_none(),
@@ -143,7 +153,7 @@ fn a_sign_in_error_that_isnt_a_refusal_asks_for_the_players() {
         json!({ "server_id": "invented" }).to_string(),
         json!({ "message_id": "auth", "error_code": 12, "details": "x" }).to_string(),
     ] }));
-    assert_eq!(sent(&out), [list_command()]);
+    assert_eq!(sent(&out), list_commands());
     assert!(out.get("data").is_none(), "{out}");
 }
 
@@ -155,7 +165,7 @@ fn a_batch_carries_the_sign_in_answer() {
     let ok = json!({ "message_id": "auth", "result": { "authenticated": true } });
     let out = call(json!({ "op": "messages", "state": null,
         "texts": [info.to_string(), ok.to_string()] }));
-    assert_eq!(sent(&out), [list_command()]);
+    assert_eq!(sent(&out), list_commands());
     let bad =
         json!({ "message_id": "auth", "error_code": 23, "details": "Invalid or expired token" });
     let later = json!({ "event": "player_added", "object_id": "patio",
@@ -395,4 +405,165 @@ fn a_refused_command_is_reported() {
 fn closed_before_any_list_gives_no_data() {
     let out = call(json!({ "op": "closed", "state": null }));
     assert!(out.get("data").is_none(), "{out}");
+}
+
+fn search(state: &Value, params: Value, reply: Option<&str>) -> Value {
+    let mut input =
+        json!({ "op": "act", "intent": "media_player.search", "params": params, "state": state });
+    if let Some(r) = reply {
+        input["reply"] = json!(r);
+    }
+    call(input)
+}
+
+fn answer(message_id: &str) -> Value {
+    json!({
+        "message_id": message_id,
+        "result": {
+            "artists": [
+                { "uri": "spotify://artist/a1", "name": "Example Band", "media_type": "artist" },
+                { "uri": "library://artist/2", "name": "Example Band Tribute", "media_type": "artist" },
+                { "uri": "", "name": "No uri" },
+            ],
+            "albums": [
+                { "uri": "spotify://album/b1", "name": "Sample Album", "artists": [{ "name": "Example Band" }] },
+            ],
+            "tracks": [
+                { "uri": "spotify://track/t1", "name": "Invented Song\u{7}", "artists": [{ "name": "Example Band" }] },
+                { "uri": "spotify://track/t2", "name": "Second Song" },
+                { "uri": "spotify://track/t3", "name": "Third Song" },
+            ],
+            "playlists": [
+                { "uri": "spotify://playlist/p1", "name": "Morning", "owner": "Household" },
+            ],
+            "radio": [],
+        }
+    })
+}
+
+#[test]
+fn a_search_is_sent_with_the_host_s_key_and_its_answer_comes_back_to_it() {
+    let s = listed(&Value::Null)["state"].clone();
+    let out = search(&s, json!({ "query": "example band" }), Some("k1"));
+    assert!(out.get("error").is_none(), "{out}");
+    assert_eq!(
+        sent(&out),
+        vec![json!({ "message_id": "k1", "command": "music/search",
+                      "args": { "search_query": "example band", "limit": 10 } })]
+    );
+    let s = out["state"].clone();
+    // The server's answer to that message id: a reply to the key, items of every kind in turn.
+    let out = frame(&s, answer("k1"));
+    let replies = out["replies"].as_array().unwrap();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["to"], "k1");
+    let items = replies[0]["result"]["items"].as_array().unwrap();
+    let ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        [
+            "spotify://artist/a1",
+            "spotify://album/b1",
+            "spotify://track/t1",
+            "spotify://playlist/p1",
+            "library://artist/2",
+            "spotify://track/t2",
+            "spotify://track/t3",
+        ]
+    );
+    assert_eq!(
+        items[1],
+        json!({ "id": "spotify://album/b1", "name": "Sample Album", "kind": "album", "by": "Example Band" })
+    );
+    assert_eq!(items[2]["name"], "Invented Song");
+    assert_eq!(items[3]["by"], "Household");
+    // Answered once: the same id again is no reply.
+    let again = frame(&out["state"], answer("k1"));
+    assert!(again.get("replies").is_none(), "{again}");
+}
+
+#[test]
+fn a_search_for_one_kind_returns_only_that_kind() {
+    let out = search(
+        &Value::Null,
+        json!({ "query": "x", "kind": "Track" }),
+        Some("k2"),
+    );
+    let out = frame(&out["state"], answer("k2"));
+    let items = out["replies"][0]["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert!(items.iter().all(|i| i["kind"] == "track"), "{out}");
+}
+
+#[test]
+fn a_search_refuses_what_it_can_t_do_and_reports_a_failed_one() {
+    // No key to answer to, no query, or a kind it doesn't have: refused, nothing sent.
+    for (params, reply) in [
+        (json!({ "query": "x" }), None),
+        (json!({ "query": "  " }), Some("k")),
+        (json!({ "query": "x", "kind": "podcast" }), Some("k")),
+    ] {
+        let out = search(&Value::Null, params.clone(), reply);
+        assert!(
+            out.get("error").is_some() && out.get("send").is_none(),
+            "{params}: {out}"
+        );
+    }
+    // The server refuses the search: the reply says so.
+    let out = search(&Value::Null, json!({ "query": "x" }), Some("k3"));
+    let out = frame(
+        &out["state"],
+        json!({ "message_id": "k3", "error_code": 999, "details": "boom" }),
+    );
+    assert_eq!(out["replies"][0]["to"], "k3");
+    assert!(out["replies"][0]["error"].as_str().is_some(), "{out}");
+    // Answers that arrive together keep their replies.
+    let a = search(&Value::Null, json!({ "query": "x" }), Some("k4"));
+    let b = search(&a["state"], json!({ "query": "y" }), Some("k5"));
+    let both = call(json!({ "op": "messages", "state": b["state"],
+        "texts": [answer("k4").to_string(), answer("k5").to_string()] }));
+    let to: Vec<&str> = both["replies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["to"].as_str().unwrap())
+        .collect();
+    assert_eq!(to, ["k4", "k5"]);
+}
+
+/// D47: playing an item is one play_media command on the player's queue, replacing what was there,
+/// for a known player and an item given by its URI on the server.
+#[test]
+fn an_item_plays_on_a_known_player_s_queue() {
+    let s = listed(&Value::Null)["state"].clone();
+    let out = call(json!({ "op": "act", "intent": "media_player.play_item",
+        "params": { "player": "kitchen", "item": "spotify://playlist/invented" }, "state": s }));
+    let frame: Value = serde_json::from_str(out["send"][0].as_str().unwrap()).unwrap();
+    assert_eq!(frame["command"], "player_queues/play_media");
+    assert_eq!(
+        frame["args"],
+        json!({ "queue_id": "kitchen", "media": "spotify://playlist/invented", "option": "replace" })
+    );
+    assert!(frame["message_id"].as_str().unwrap().starts_with("act-"));
+    // A provider instance's catalog plays too.
+    let out = call(json!({ "op": "act", "intent": "media_player.play_item",
+        "params": { "player": "kitchen", "item": "spotify--a1b2://track/abc" }, "state": s }));
+    assert!(out["send"].is_array(), "{out}");
+    for (player, item) in [
+        ("nobody", "spotify://playlist/x"),
+        ("kitchen", "Morning"),
+        ("kitchen", ""),
+        // An address is never played: the server would fetch it.
+        ("kitchen", "http://192.0.2.1/x.mp3"),
+        ("kitchen", "https://media.example/a.mp3"),
+        ("kitchen", "file:///etc/passwd"),
+        ("kitchen", "spotify://track/x@host"),
+    ] {
+        let out = call(json!({ "op": "act", "intent": "media_player.play_item",
+            "params": { "player": player, "item": item }, "state": s }));
+        assert!(
+            out.get("send").is_none() && out.get("error").is_some(),
+            "{player} {item}: {out}"
+        );
+    }
 }

@@ -1056,3 +1056,254 @@ async fn a_reminder_is_an_item_with_a_due_time_in_the_household_s_zone() {
         vec![json!("2026-12-07T21:30:00-07:00"), Value::Null]
     );
 }
+
+/// An executor that keeps each intent with the player it got, as the provider would get it.
+#[derive(Default, Clone)]
+struct Players(Arc<Mutex<Vec<(String, String)>>>);
+
+impl Executor for Players {
+    fn execute(
+        &self,
+        _: &Registry,
+        _: Option<&Binding>,
+        i: &Intent,
+        params: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        let player = params
+            .get("player")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        self.0.lock().unwrap().push((i.name.clone(), player));
+        Ok(json!({ "ok": true }))
+    }
+}
+
+/// The field case: an agent names a speaker as `read` shows it ("set the kitchen speaker to 40").
+/// Every media action takes the player's id or its name in any case, and the provider always gets
+/// the id; a name that matches no player is refused with the players to choose from.
+#[tokio::test]
+async fn a_media_player_is_named_by_id_or_by_its_name_in_any_case() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    settings::bind_samples(&store, "test").unwrap();
+    let players = Players::default();
+    let st = web::AppState::with_executor(store, None, None, Box::new(players.clone()));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants(
+            "person:house-helper",
+            &["media_player.*".to_string()],
+            "test",
+        )
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+    let last = || players.0.lock().unwrap().last().cloned();
+
+    // Each media tool says how to name a player.
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    for name in [
+        "media_player_play",
+        "media_player_pause",
+        "media_player_next",
+        "media_player_previous",
+        "media_player_set_volume",
+    ] {
+        let tool = v["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .clone();
+        let d = tool["inputSchema"]["properties"]["player"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(d.contains("its id from read, or its name"), "{name}: {d}");
+    }
+
+    // By id, and by name in another case with spaces around: the provider gets the id.
+    for given in ["kitchen-speaker", "  KITCHEN speaker "] {
+        let r = call(
+            &app,
+            &token,
+            "media_player_set_volume",
+            json!({ "player": given, "volume": 40 }),
+        )
+        .await;
+        assert_eq!(r["structuredContent"]["status"], "executed", "{given}: {r}");
+        assert_eq!(
+            last(),
+            Some((
+                "media_player.set_volume".to_string(),
+                "kitchen-speaker".to_string()
+            )),
+            "{given}"
+        );
+    }
+    let r = call(
+        &app,
+        &token,
+        "media_player_pause",
+        json!({ "player": "living room" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    assert_eq!(
+        last(),
+        Some((
+            "media_player.pause".to_string(),
+            "living-room-tv".to_string()
+        ))
+    );
+
+    // No player called so: refused before the provider, with the players to choose from.
+    let before = players.0.lock().unwrap().len();
+    let r = call(
+        &app,
+        &token,
+        "media_player_set_volume",
+        json!({ "player": "Attic", "volume": 40 }),
+    )
+    .await;
+    assert_eq!(r["isError"], true, "{r}");
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    let reason = r["structuredContent"]["reason"].as_str().unwrap();
+    assert!(reason.contains("no player is called Attic"), "{reason}");
+    assert!(
+        reason.contains("Kitchen speaker (kitchen-speaker)")
+            && reason.contains("Living room (living-room-tv)"),
+        "{reason}"
+    );
+    assert_eq!(players.0.lock().unwrap().len(), before);
+    // The refusal is logged against the intent.
+    assert!(
+        st.store
+            .recent_events(5)
+            .unwrap()
+            .iter()
+            .any(|e| e.action == "intent.denied" && e.subject == "media_player.set_volume")
+    );
+}
+
+/// An executor that keeps each intent's parameters, as the provider would get them.
+#[derive(Default, Clone)]
+struct Params(Arc<Mutex<Vec<Asked>>>);
+
+/// An intent and its parameters.
+type Asked = (String, Map<String, Value>);
+
+impl Executor for Params {
+    fn execute(
+        &self,
+        _: &Registry,
+        _: Option<&Binding>,
+        i: &Intent,
+        params: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .push((i.name.clone(), params.clone()));
+        Ok(json!({ "ok": true }))
+    }
+}
+
+/// D47: an agent plays an item from the library by its name as `read` shows it, in any case, or
+/// by its id; on a player by name too. The provider gets both ids. A name the library doesn't
+/// have is refused with what it has.
+#[tokio::test]
+async fn an_agent_plays_a_library_item_by_name_or_id() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    settings::bind_samples(&store, "test").unwrap();
+    let got = Params::default();
+    let st = web::AppState::with_executor(store, None, None, Box::new(got.clone()));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants(
+            "person:house-helper",
+            &["media_player.*".to_string()],
+            "test",
+        )
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+    let last = || got.0.lock().unwrap().last().cloned().unwrap();
+
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let tool = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "media_player_play_item")
+        .expect("a play_item tool")
+        .clone();
+    let d = tool["inputSchema"]["properties"]["item"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(d.contains("or its name as read shows it"), "{d}");
+
+    for (item, want) in [
+        ("SUNDAY MORNING", "library://playlist/1"),
+        ("library://album/1", "library://album/1"),
+        // An id the library doesn't list (a search result's) goes as it is.
+        (
+            "spotify://playlist/elsewhere",
+            "spotify://playlist/elsewhere",
+        ),
+    ] {
+        let r = call(
+            &app,
+            &token,
+            "media_player_play_item",
+            json!({ "player": "kitchen speaker", "item": item }),
+        )
+        .await;
+        assert_eq!(r["structuredContent"]["status"], "executed", "{item}: {r}");
+        let (intent, params) = last();
+        assert_eq!(intent, "media_player.play_item");
+        assert_eq!(params["player"], "kitchen-speaker", "{item}");
+        assert_eq!(params["item"], want, "{item}");
+    }
+
+    let before = got.0.lock().unwrap().len();
+    // An address is never something to play.
+    let r = call(
+        &app,
+        &token,
+        "media_player_play_item",
+        json!({ "player": "kitchen-speaker", "item": "http://192.0.2.1/x.mp3" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    assert!(
+        r["structuredContent"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("an address is not something to play"),
+        "{r}"
+    );
+    let r = call(
+        &app,
+        &token,
+        "media_player_play_item",
+        json!({ "player": "kitchen-speaker", "item": "Jazz night" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    let reason = r["structuredContent"]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("nothing in the library is called Jazz night")
+            && reason.contains("Sunday morning (library://playlist/1)"),
+        "{reason}"
+    );
+    assert_eq!(got.0.lock().unwrap().len(), before);
+}
