@@ -476,9 +476,8 @@ fn player(p: &Value) -> Option<(Value, Option<String>)> {
 /// One library item, as the capability shows it (`id` is the server's URI, `kind`, `name`, `by`),
 /// plus whether it is a favourite. Ones without a usable URI or name are skipped.
 fn library_item(it: &Value, kind: &str) -> Option<Value> {
-    let uri = it["uri"]
-        .as_str()
-        .filter(|u| u.contains("://") && u.len() <= MAX_URI && !u.contains(char::is_control))?;
+    // Only what play_item can play: a catalog item's URI, never an address.
+    let uri = it["uri"].as_str().filter(|u| is_item_uri(u))?;
     let name = it["name"].as_str().map(clean).filter(|s| !s.is_empty())?;
     let mut out = json!({ "id": uri, "name": name, "kind": kind });
     let by = match kind {
@@ -581,9 +580,9 @@ fn found(result: &Value, kind: &str) -> Vec<Value> {
 
 /// One item the server found, as the library shows items.
 fn item(i: &Value, kind: &str) -> Option<Value> {
-    let uri = i["uri"]
-        .as_str()
-        .filter(|u| u.contains("://") && u.len() <= MAX_URI && !u.contains(char::is_control))?;
+    // Only what play_item can play: a catalog item's URI, never an address (the host checks the
+    // same); anything else is left out rather than failing the whole search.
+    let uri = i["uri"].as_str().filter(|u| is_item_uri(u))?;
     let name = i["name"].as_str().map(clean).filter(|s| !s.is_empty())?;
     let mut out = Map::new();
     out.insert("id".into(), json!(uri));
@@ -761,6 +760,7 @@ mod tests {
                     item("spotify://playlist/abc", "Morning", false),
                     item("library://playlist/2", "Dinner", true),
                     { "uri": "nothing-here", "name": "No URI" },
+                    { "uri": "http://192.0.2.1/stream", "name": "An address" },
                     { "uri": "library://playlist/3", "name": "  " },
                 ])),
                 answer("library-radio", json!([item("library://radio/1", "Coast FM", true)])),

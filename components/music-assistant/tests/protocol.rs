@@ -567,3 +567,19 @@ fn an_item_plays_on_a_known_player_s_queue() {
         );
     }
 }
+
+#[test]
+fn a_search_leaves_out_what_play_item_could_not_play() {
+    let out = search(&Value::Null, json!({ "query": "x" }), Some("k9"));
+    let answer = json!({ "message_id": "k9", "result": {
+        "tracks": [
+            { "uri": "http://192.0.2.1/stream.mp3", "name": "A stream" },
+            { "uri": "spotify://track/t1", "name": "Kept" },
+            { "uri": "spotify://podcast/p1", "name": "Not a kind play_item takes" },
+        ],
+    } });
+    let out = frame(&out["state"], answer);
+    let items = out["replies"][0]["result"]["items"].as_array().unwrap();
+    let ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["spotify://track/t1"]);
+}

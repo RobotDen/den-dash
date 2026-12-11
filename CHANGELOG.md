@@ -16,12 +16,13 @@ checks all three.
 - **Search Music Assistant** (D47): `media_player.search` (`query`, optional `kind`) asks Music Assistant to search
   every provider it has (Spotify through its own login, local files, radio) and returns up to ten artists, albums,
   tracks, playlists or stations, each with the id `media_player.play_item` plays. So "play the Sample Quartet on
-  Spotify" works for an artist the library doesn't hold. Den Dash checks the answer's shape before an agent sees it
+  Spotify" works for an artist the library doesn't hold. Den Dash checks the answer's shape before an agent sees it,
+  and offers only ids `play_item` takes: a catalog item, never a web or file address
   ([Music Assistant](docs/music-assistant.md)).
 - **A media library** (D47, step 1): the `media_player` capability gains `library`, what can be played: Music
   Assistant's playlists, albums, artists and radio stations, favourites first, at most 200, each by Music Assistant's
-  own address for it. With Music Assistant's Spotify provider, Spotify's playlists are among them; Den Dash stores no
-  Spotify login. Read once per connection ([Music Assistant](docs/integrations/music-assistant.md)).
+  own address for it (only items `play_item` can play; ids up to 500 characters). With Music Assistant's Spotify
+  provider, Spotify's playlists are among them; Den Dash stores no Spotify login. Read once per connection ([Music Assistant](docs/integrations/music-assistant.md)).
 - **Play from the library** (D47, step 2): `media_player.play_item` plays an item on a player, in place of what it
   was playing, as one Music Assistant `player_queues/play_media`. The player and the item are each named by id or by
   the name `read` shows, in any case; an item's id from a search plays as it is. An item is a catalog id

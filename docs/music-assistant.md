@@ -51,7 +51,8 @@ an album, a track, a playlist, a station, then the next of each), or only the `k
 ```
 
 Each `id` is Music Assistant's own address for the item, which `media_player.play_item` plays. Den Dash checks the
-answer's shape before passing it on. A search changes nothing, so it isn't sensitive; anyone who may use the media
+answer's shape before passing it on, and offers only ids `play_item` takes (`<catalog>://<kind>/<id>`, at most 500
+characters, never a web or file address): anything else the server found is left out. A search changes nothing, so it isn't sensitive; anyone who may use the media
 intents may search.
 
 Everything the server sends is treated as untrusted: names and titles are cut to 200 characters and cleaned of
