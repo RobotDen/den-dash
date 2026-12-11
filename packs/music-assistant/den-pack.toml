@@ -16,7 +16,7 @@ name = "Music Assistant"
 provides = ["media_player"]
 source = "component"
 component = "music-assistant.wasm"
-component_sha256 = "df444a4f1dd687bd3bce7a0258e4b2359cd056920b18c600df824be1a7969ffc"
+component_sha256 = "cea07515814472ed03410497d7bbd57103278c27249fe512700776cd8fdbca05"
 
 # Album art: the component names each player's art as the server gives it (its image proxy). The
 # host serves only art on the bound address under this prefix, at /media/<binding>/<id>, and passes
@@ -45,6 +45,8 @@ on_events = [
 "media_player.next" = [{ message_id = "{any}", command = "players/cmd/next", "args.player_id" = "{params.player}" }]
 "media_player.previous" = [{ message_id = "{any}", command = "players/cmd/previous", "args.player_id" = "{params.player}" }]
 "media_player.set_volume" = [{ message_id = "{any}", command = "players/cmd/volume_set", "args.player_id" = "{params.player}", "args.volume_level" = "{params.volume}" }]
+# A search waits for the server's answer: its message id is the key the host gave this action.
+"media_player.search" = [{ message_id = "{reply}", command = "music/search", "args.search_query" = "{params.query}", "args.limit" = "10" }]
 
 [[integrations.settings]]
 key = "address"

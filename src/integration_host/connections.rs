@@ -437,7 +437,10 @@ impl Socket {
             return Err(e);
         }
         match rx.recv_timeout(REPLY_WAIT) {
-            Ok(Ok(result)) => Ok(json!({ "sent": n, "result": result })),
+            // Checked like data: only the shape this action returns (the component sees the key, so
+            // the key binds a reply to this action, not to the service).
+            Ok(Ok(result)) => crate::capability::model::checked_result(intent, result)
+                .map(|result| json!({ "sent": n, "result": result })),
             Ok(Err(e)) => Err(crate::plain::action(&shared.provider, &e)),
             Err(_) => {
                 shared.waiting.forget(&key);
