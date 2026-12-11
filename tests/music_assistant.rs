@@ -301,7 +301,9 @@ async fn music_assistant_lists_players_updates_live_acts_and_reconnects() {
 
     // The link drops: the host dials again, signs in again, and the component lists the players
     // afresh.
-    fake.drop_now.notify_waiters();
+    // notify_one keeps the signal until the fake next waits for it: notify_waiters would be lost
+    // if the fake were busy sending at that moment, and the reconnect never come.
+    fake.drop_now.notify_one();
     assert_eq!(next_frame(&mut fake).await["command"], "auth");
     assert_eq!(next_frame(&mut fake).await["command"], "players/all");
     assert!(fake.connections.load(Ordering::SeqCst) >= 2);
