@@ -196,7 +196,7 @@ impl Data {
                 if m.library.len() > MAX_LIBRARY {
                     return Err(format!("at most {MAX_LIBRARY} library items"));
                 }
-                unique("library item", m.library.iter().map(|x| &x.id))?;
+                unique_up_to("library item", m.library.iter().map(|x| &x.id), MAX_ITEM_ID)?;
                 for x in &m.library {
                     text("library item id", &x.id)?;
                     text("library item name", &x.name)?;
@@ -292,14 +292,15 @@ pub fn checked_result(intent: &str, v: serde_json::Value) -> Result<serde_json::
             if f.items.len() > 10 {
                 return Err("the search's answer has more than ten items".into());
             }
-            unique("item", f.items.iter().map(|i| &i.id))?;
+            unique_up_to("item", f.items.iter().map(|i| &i.id), MAX_ITEM_ID)?;
             for i in &f.items {
                 text("item name", &i.name)?;
                 if let Some(b) = &i.by {
                     text("item by", b)?;
                 }
-                if !i.id.contains("://") || i.id.len() > 300 || i.id.contains(char::is_control) {
-                    return Err("an item's id is not a usable address".into());
+                // The same ids play_item takes: a catalog item, never an address (up to 500).
+                if !is_item_id(&i.id) {
+                    return Err("an item's id is not a catalog item's id".into());
                 }
             }
             Ok(serde_json::to_value(f).unwrap_or_default())
@@ -316,10 +317,24 @@ fn text(what: &str, s: &str) -> Result<(), String> {
 }
 
 fn unique<'a>(what: &str, ids: impl Iterator<Item = &'a String>) -> Result<(), String> {
+    unique_up_to(what, ids, 200)
+}
+
+/// The longest catalog item id (a media provider's item URI): the same as `is_item_id`'s limit,
+/// so whatever play_item takes, the library and a search may show. A local file's path can be
+/// long.
+pub const MAX_ITEM_ID: usize = 500;
+
+/// Like [`unique`], with ids of up to `max` characters.
+fn unique_up_to<'a>(
+    what: &str,
+    ids: impl Iterator<Item = &'a String>,
+    max: usize,
+) -> Result<(), String> {
     let mut seen = HashSet::new();
     for id in ids {
-        if id.is_empty() || id.len() > 200 {
-            return Err(format!("{what} id must be 1 to 200 characters"));
+        if id.is_empty() || id.len() > max {
+            return Err(format!("{what} id must be 1 to {max} characters"));
         }
         if !seen.insert(id) {
             return Err(format!("{what} {id} appears twice"));
@@ -769,7 +784,7 @@ pub fn is_item_id(s: &str) -> bool {
         return false;
     };
     scheme_ok
-        && s.len() <= 500
+        && s.len() <= MAX_ITEM_ID
         && matches!(kind, "track" | "album" | "artist" | "playlist" | "radio")
         && !id.is_empty()
         && !id.contains(|c: char| c == '@' || c.is_whitespace() || c.is_control())
@@ -890,11 +905,11 @@ mod tests {
             ok
         );
         for bad in [
-            json!({ "items": [{ "id": "spotify://a/1", "name": "x", "kind": "podcast" }] }),
+            json!({ "items": [{ "id": "spotify://track/1", "name": "x", "kind": "podcast" }] }),
             json!({ "items": [{ "id": "no-scheme", "name": "x", "kind": "track" }] }),
-            json!({ "items": [{ "id": "a://1", "name": "x", "kind": "track", "extra": 1 }] }),
-            json!({ "items": [{ "id": "a://1", "name": "", "kind": "track" }] }),
-            json!({ "items": [{ "id": "a://1", "name": "x", "kind": "track" }, { "id": "a://1", "name": "y", "kind": "track" }] }),
+            json!({ "items": [{ "id": "a://track/1", "name": "x", "kind": "track", "extra": 1 }] }),
+            json!({ "items": [{ "id": "a://track/1", "name": "", "kind": "track" }] }),
+            json!({ "items": [{ "id": "a://track/1", "name": "x", "kind": "track" }, { "id": "a://track/1", "name": "y", "kind": "track" }] }),
             json!({ "anything": "else" }),
         ] {
             assert!(
@@ -902,8 +917,29 @@ mod tests {
                 "{bad}"
             );
         }
+        // Ids are catalog items, as play_item takes them: up to 500 long, never an address.
+        let long = format!("filesystem_local--ab12://track/{}", "a".repeat(450));
+        let r = checked_result(
+            "media_player.search",
+            json!({ "items": [{ "id": long, "name": "x", "kind": "track" }] }),
+        );
+        assert!(r.is_ok(), "{r:?}");
+        // The library takes the same long ids: one can't make the whole media data invalid.
+        let lib = json!({ "library": [{ "id": long, "name": "Deep file", "kind": "track" }] });
+        assert!(Data::parse(Capability::MediaPlayer, lib).is_ok());
+        let too_long = format!("library://track/{}", "a".repeat(MAX_ITEM_ID));
+        let lib = json!({ "library": [{ "id": too_long, "name": "x", "kind": "track" }] });
+        assert!(Data::parse(Capability::MediaPlayer, lib).is_err());
+        for addr in [
+            "http://192.0.2.1/x.mp3",
+            "file:///etc/passwd",
+            "spotify://podcast/1",
+        ] {
+            let v = json!({ "items": [{ "id": addr, "name": "x", "kind": "track" }] });
+            assert!(checked_result("media_player.search", v).is_err(), "{addr}");
+        }
         let eleven: Vec<_> = (0..11)
-            .map(|n| json!({ "id": format!("a://{n}"), "name": "x", "kind": "track" }))
+            .map(|n| json!({ "id": format!("a://track/{n}"), "name": "x", "kind": "track" }))
             .collect();
         assert!(checked_result("media_player.search", json!({ "items": eleven })).is_err());
         // An action with no result shape can't return one.
