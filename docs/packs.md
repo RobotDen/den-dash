@@ -111,7 +111,7 @@ Any widget can take a `when` condition, and it is left out when the condition is
 | `stack` | `children`; `direction`: `column` (default) or `row` |
 | `text` | `text`; `style`: `display`, `title`, `body` (default) or `caption` |
 | `badge` | `text`; `tone`: `neutral` (default), `accent` or `warning` |
-| `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path), `empty` (text shown when there is nothing to list) and `plain` (`true`: a column without bullets, and no "+N more" when it doesn't fit; for picking items out, or a list nested in a list) |
+| `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path), `empty` (text shown when there is nothing to list), `plain` (`true`: a column without bullets, and no "+N more" when it doesn't fit; for picking items out, or a list nested in a list) and `rotate` (seconds, usually a binding such as `"{{ settings.every_secs | default 30 }}"`: the items one at a time, in order, the next every that many seconds, from 5 seconds to a day; 0 stays on the first; a screen loads the next picture before it shows it) |
 | `chat` | `name` (who the screen talks to) and `binding` (the assistant binding, usually `{{ source.binding }}`): a box to type in and the reply as it streams, from [the assistant](assistant.md). Only the browser renderer draws it; the server-drawn page shows the name |
 | `button` | `text`; `intent` (a capability's intent by name, written as it is: a device or a list, never a setting); optional `params` (that intent's parameters, each text with bindings) and `binding` (the binding it acts on, usually `{{ source.binding }}`; the capability's default otherwise). A tap asks for the intent as the display. See [buttons](#buttons) |
 | `image` | `src`: a binding that gives a picture on this portal's media route, `/media/<binding>/<id>` with at most `?size=<size>`; optional `alt` (text) and `fit`: `cover` (default) or `contain` |
@@ -164,7 +164,7 @@ takes an optional `binding` setting to pick a binding other than the default one
 | `countdown` | calendar | `calendar` (required), `max_items` | "14 days until …" for each next event on one calendar, today's and tomorrow's by name |
 | `timers` | timers | none | running and paused timers, with when they end or how long is left |
 | `now-playing` | media_player | `player` (the first playing or paused one if unset) | the track, the artist and the album art |
-| `photo` | photos | `album`, `caption` (`false` hides it), `show = "slideshow"` (with `hour_cycle`) | the first picture the portal serves; a slideshow with nothing to show shows the time and date |
+| `photo` | photos | `album`, `caption` (`false` hides it), `every_secs` (30 in a slideshow, else 120; 0 stays on one picture), `show = "slideshow"` (with `hour_cycle`) | the pictures the portal serves, one at a time, the next every `every_secs` seconds; a slideshow with nothing to show shows the time and date |
 | `chat` | assistant | none | the assistant's name and greeting, and a conversation with it ([the assistant](assistant.md)) |
 
 The built-in `lab` pack has a lab's cards (Kubernetes, Proxmox, GPUs, jobs, alerts, sensors, cameras, runbooks and an

@@ -39,6 +39,12 @@ fill its space and crop takes `fit = "cover"` in its settings. **New display** o
 album to start with, or one, for the display's photo cards and its picture show. The sample household has three
 invented pictures (a landscape, a portrait and a panorama), so its picture show has something to show.
 
+**The pictures move on.** The picture show goes on to the next picture every 30 seconds, and a photo card on a board
+every 2 minutes, in order, starting again after the last. The next picture is loaded before it shows, so the screen is
+never blank, and it fades in over the last one (at once on a screen set to reduce motion). New photos from the source
+don't send it back to the first: it carries on from the picture showing, and a board that idles into its picture show
+again carries on where it was. A card's `every_secs` setting changes the pace; `0` keeps one picture.
+
 **An assistant on a display.** **New display**, and each display's row on **Settings → Displays**, has an
 **Assistant** choice: no chat card, the default assistant, or one of the household's assistant bindings by name (a
 Hermes profile for the house, another for the workshop, say).

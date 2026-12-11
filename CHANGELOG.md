@@ -9,23 +9,58 @@ checks all three.
 
 ### Added
 
+- **An integration's action can wait for the service's answer** (D47, for search). A connection component's action
+  pattern may name a `{reply}` field: the host then gives the action a fresh key, the frame must carry it, and the
+  action returns what the component reports for that key when the service answers, within 10 seconds and 64 KiB.
+  Only the action's own frame can be answered for it ([capabilities](docs/capabilities.md)).
 - **Search Music Assistant** (D47): `media_player.search` (`query`, optional `kind`) asks Music Assistant to search
   every provider it has (Spotify through its own login, local files, radio) and returns up to ten artists, albums,
   tracks, playlists or stations, each with the id `media_player.play_item` plays. So "play the Sample Quartet on
   Spotify" works for an artist the library doesn't hold. Den Dash checks the answer's shape before an agent sees it
   ([Music Assistant](docs/music-assistant.md)).
 
-- **An integration's action can wait for the service's answer** (D47, for search). A connection component's action
-  pattern may name a `{reply}` field: the host then gives the action a fresh key, the frame must carry it, and the
-  action returns what the component reports for that key when the service answers, within 10 seconds and 64 KiB.
-  Only the action's own frame can be answered for it ([capabilities](docs/capabilities.md)).
+## [0.1.0-beta.17] - 2026-12-09
+
+Fixes from the field: the picture show moves on to the next photo, a spoken reply starts at its first word, an agent
+can name a media player as it reads it, and the one-line install stops warning about its data directory on every
+start.
+
+**Upgrading from 0.1.0-beta.16.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.17` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.17` image or chart. The database schema is unchanged (version 13).
+Screens reload by themselves after the upgrade.
+
+- **On the one-line install, run the installer again** (as above) rather than replacing only the binary: it writes
+  the unit and `den-dash-admin` with the data directory's mode (`StateDirectoryMode=0700`), so the start no longer
+  logs "made /var/lib/den-dash private".
+- **The picture show now moves on** every 30 seconds, and a photo card on a board every 2 minutes. To keep one
+  picture, or to change the pace, set the card's `every_secs` (`0` stays on one picture)
+  ([displays](docs/displays.md)).
 
 ### Fixed
 
+- **No "made /var/lib/den-dash private (755 -> 700)" warning on every start** of the one-line install. Found on
+  0.1.0-beta.16: the unit left the data directory's mode to systemd, which put its default `0755` back on each start
+  (and on each `den-dash-admin` command), and Den Dash then tightened it again and said so. The unit and
+  `den-dash-admin` now ask systemd for `0700` (`StateDirectoryMode`), so the directory stays private and nothing is
+  logged. Run the installer again to get the new unit.
 - **A spoken reply starts with its first word.** Found on 0.1.0-beta.16: the voice endpoint passed a model's leading
   blank lines through, so a voice system's answer began with `\n\n`. Leading whitespace is now left out of the reply
   (a streamed piece that is only that is not sent), for both stream modes and on the display's screens; what follows
   is kept as it came ([voice](docs/assistant.md#voice-d19)).
+- **An agent names a media player as it reads it.** Found in the field on 0.1.0-beta.15: "set the volume to 40%",
+  said to the kitchen panel, failed three times with "That player isn't on the Music Assistant server now", because
+  the assistant passed the player's name; the panel's own player has an id of zeros, which it took for a placeholder.
+  The media tools now take a player by its id or by the name `read` shows, in any case. A name that matches nothing,
+  or more than one player, is refused with the players to choose from, so one more try is enough
+  ([the agent surface](docs/mcp.md)).
+- **The picture show moves on.** Found on 0.1.0-beta.16: a picture show showed the same photo all day, since the photo
+  card only ever showed the first picture its source listed (with Immich, today's "on this day" memories). Now it
+  shows each picture in turn, the next every 30 seconds (a photo card on a board every 2 minutes; a card's
+  `every_secs` setting changes it, `0` keeps one picture). The next picture is loaded before it shows, so the screen
+  is never blank, and fades in over the last one, at once where the screen asks for reduced motion. A new list from
+  the source carries on from the picture showing rather than the first ([displays](docs/displays.md)). Templates
+  can show any list this way with `rotate` ([packs](docs/packs.md)).
 
 ## [0.1.0-beta.16] - 2026-12-09
 
