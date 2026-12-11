@@ -7,6 +7,26 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.18] - 2026-12-11
+
+Media through Music Assistant (D47): the library, search and playing an item from either, a **Music** card of tiles on
+a new Music scene of the day board, and buttons on Now playing (back, play or pause, next, and the volume).
+
+**Upgrading from 0.1.0-beta.17.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.18` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.18` image or chart. The database schema is unchanged (version 13).
+Screens reload by themselves after the upgrade.
+
+- **The library and search come through Music Assistant**, with nothing new to set up in Den Dash. For Spotify, add
+  Music Assistant's Spotify provider in Music Assistant and sign it in there (it needs Spotify Premium); Den Dash
+  stores no Spotify login ([Music Assistant](docs/integrations/music-assistant.md)).
+- **A display started from the day board before this has no Music scene**; start a new display from the template to
+  get it. The Music card plays on the first speaker Music Assistant lists until its `player` setting names one (the
+  panel's own, usually).
+- **Children and guests can play from the library and from search** on the household's speakers, Spotify included:
+  playing an item is a media control, not sensitive, and their roles already hold `media_player.*`. To stop that,
+  set those roles' grants without it ([intents](docs/intents.md#grants)).
+
 ### Added
 
 - **An integration's action can wait for the service's answer** (D47, for search). A connection component's action
@@ -22,7 +42,8 @@ checks all three.
 - **A media library** (D47, step 1): the `media_player` capability gains `library`, what can be played: Music
   Assistant's playlists, albums, artists and radio stations, favourites first, at most 200, each by Music Assistant's
   own address for it (only items `play_item` can play; ids up to 500 characters). With Music Assistant's Spotify
-  provider, Spotify's playlists are among them; Den Dash stores no Spotify login. Read once per connection ([Music Assistant](docs/integrations/music-assistant.md)).
+  provider, Spotify's playlists are among them; Den Dash stores no Spotify login. Read once per connection
+  ([Music Assistant](docs/integrations/music-assistant.md)).
 - **Play from the library** (D47, step 2): `media_player.play_item` plays an item on a player, in place of what it
   was playing, as one Music Assistant `player_queues/play_media`. The player and the item are each named by id or by
   the name `read` shows, in any case; an item's id from a search plays as it is. An item is a catalog id

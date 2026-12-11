@@ -9,14 +9,14 @@ code](#getting-an-admin-code)). Every way
 below keeps Den Dash on the machine (or cluster) it runs on until you choose otherwise; open it to your network only
 if you trust everyone on it.
 
-> **Pre-releases.** The releases so far are pre-releases; the newest is `v0.1.0-beta.17`. GitHub never counts a pre-release
+> **Pre-releases.** The releases so far are pre-releases; the newest is `v0.1.0-beta.18`. GitHub never counts a pre-release
 > as the "latest" release, so the `releases/latest/...` links below, the installer's default version and the image's
 > `latest` tag don't find it yet. Name the version instead:
 >
 > ```sh
-> curl -fsSL https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.17/install.sh | sh -s -- --version v0.1.0-beta.17
-> docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr.io/robotden/den-dash:0.1.0-beta.17
-> helm install den-dash https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.17/den-dash-0.1.0-beta.17.tgz
+> curl -fsSL https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.18/install.sh | sh -s -- --version v0.1.0-beta.18
+> docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr.io/robotden/den-dash:0.1.0-beta.18
+> helm install den-dash https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.18/den-dash-0.1.0-beta.18.tgz
 > ```
 >
 > The same pattern works for any version: `releases/download/vX.Y.Z/` for files, `--version vX.Y.Z` for the
@@ -94,7 +94,7 @@ docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr
 docker logs den-dash | grep 'setup code'
 ```
 
-`<version>` is a release version without the `v`, such as `0.1.0-beta.17`; `latest` names the newest full release once
+`<version>` is a release version without the `v`, such as `0.1.0-beta.18`; `latest` names the newest full release once
 there is one.
 
 The image holds only the static binary on a distroless base. It runs as user 65532, keeps its database in `/data/den-dash` (mount a volume at `/data`),
