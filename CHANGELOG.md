@@ -9,6 +9,15 @@ checks all three.
 
 ### Added
 
+- **An integration's action can wait for the service's answer** (D47, for search). A connection component's action
+  pattern may name a `{reply}` field: the host then gives the action a fresh key, the frame must carry it, and the
+  action returns what the component reports for that key when the service answers, within 10 seconds and 64 KiB.
+  Only the action's own frame can be answered for it ([capabilities](docs/capabilities.md)).
+- **Search Music Assistant** (D47): `media_player.search` (`query`, optional `kind`) asks Music Assistant to search
+  every provider it has (Spotify through its own login, local files, radio) and returns up to ten artists, albums,
+  tracks, playlists or stations, each with the id `media_player.play_item` plays. So "play the Sample Quartet on
+  Spotify" works for an artist the library doesn't hold. Den Dash checks the answer's shape before an agent sees it
+  ([Music Assistant](docs/music-assistant.md)).
 - **A media library** (D47, step 1): the `media_player` capability gains `library`, what can be played: Music
   Assistant's playlists, albums, artists and radio stations, favourites first, at most 200, each by Music Assistant's
   own address for it. With Music Assistant's Spotify provider, Spotify's playlists are among them; Den Dash stores no
