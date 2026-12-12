@@ -62,6 +62,12 @@ fn slot_rule(slot: &str) -> Option<&'static str> {
         "transition" => {
             "@media (prefers-reduced-motion:no-preference){html.dd-app:not(.dd-dim) .v-slide-in{position:relative}             html.dd-app:not(.dd-dim) .v-slide-in::after{content:\"\";position:absolute;top:38%;left:0;width:64px;             height:64px;background:var(--dd-art-transition) no-repeat center/contain;pointer-events:none;             animation:dd-art-cross 1.6s ease-in-out 1 both}             @keyframes dd-art-cross{from{transform:translate(-80px,0)}50%{transform:translate(45vw,-24px)}             to{transform:translate(100vw,0)}}}"
         }
+        // Beside a card's empty line, small and muted.
+        "empty-state" => {
+            "html.dd-app .v-empty::before{content:\"\";display:block;width:96px;height:64px;max-width:40%;\
+             margin:0 0 6px;background:var(--dd-art-empty-state) no-repeat left center/contain;opacity:.7}\
+             html.dd-dim .v-empty::before{opacity:.3}"
+        }
         // In the bar's listening mark, before its word.
         "listening" => {
             "html.dd-app .dd-voice-listening::before{content:\"\";display:inline-block;width:1.4em;height:1.4em;             background:var(--dd-art-listening) no-repeat center/contain}"
@@ -95,6 +101,103 @@ pub fn scene_theme(rev: i64, reg: &Registry) -> serde_json::Value {
         v["night"] = serde_json::json!(n);
     }
     v
+}
+
+/// The theme's words for a card (ADR 0002, "words"): its title, unless the card's own settings
+/// name one, and its empty line. Only defaults are renamed: a title a household set stays.
+pub fn words_for_card(
+    reg: &Registry,
+    kind: &str,
+    settings: &serde_json::Value,
+    view: &mut crate::pack::view::View,
+) {
+    apply_words(
+        reg.theme_pack().assets.vocabulary.as_ref(),
+        kind,
+        settings,
+        view,
+    );
+}
+
+/// words_for_card with the words given.
+fn apply_words(
+    words: Option<&crate::pack::assets::Vocabulary>,
+    kind: &str,
+    settings: &serde_json::Value,
+    view: &mut crate::pack::view::View,
+) {
+    use crate::pack::view::{TextStyle, View};
+    let Some(words) = words else {
+        return;
+    };
+    let title = words
+        .cards
+        .get(kind)
+        .filter(|_| settings.get("title").is_none());
+    let empty = words.empty.get(kind);
+    if title.is_none() && empty.is_none() {
+        return;
+    }
+    let mut titled = false;
+    fn walk(v: &mut View, f: &mut dyn FnMut(&mut View)) {
+        f(v);
+        match v {
+            View::Stack { children, .. } => children.iter_mut().for_each(|c| walk(c, f)),
+            View::List { items, .. } | View::Slides { items, .. } => {
+                items.iter_mut().for_each(|c| walk(c, f))
+            }
+            _ => {}
+        }
+    }
+    walk(view, &mut |v| {
+        if let View::Text { text, style } = v {
+            match style {
+                // The card's first title is its name.
+                TextStyle::Title if !titled => {
+                    titled = true;
+                    if let Some(t) = title {
+                        *text = t.clone();
+                    }
+                }
+                TextStyle::Empty => {
+                    if let Some(e) = empty {
+                        *text = e.clone();
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+/// The theme's words for a display's scene names: a scene still called what its template calls
+/// it takes the theme's word for it; one an adult renamed keeps its name.
+pub fn words_for_scenes(
+    store: &crate::store::Store,
+    reg: &Registry,
+    d: &mut crate::store::DisplayView,
+) -> Result<(), crate::store::StoreError> {
+    let Some(words) = &reg.theme_pack().assets.vocabulary else {
+        return Ok(());
+    };
+    if words.scenes.is_empty() {
+        return Ok(());
+    }
+    let Some(template) = store
+        .display_template(&d.id)?
+        .and_then(|t| reg.display_template(&t))
+    else {
+        return Ok(());
+    };
+    for s in &mut d.scenes {
+        let default = template.template.scenes.iter().find(|t| t.id == s.id);
+        if let (Some(word), Some(default)) = (words.scenes.get(&s.id), default)
+            && default.name == s.name
+        {
+            s.name = word.clone();
+        }
+    }
+    Ok(())
 }
 
 /// GET /theme/{rev}/{kind}/{slot}: one of the active theme's files. Anything else, or a file of a
@@ -143,4 +246,60 @@ pub(crate) async fn file(
         );
     }
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::pack::view::{TextStyle, View};
+
+    fn text(t: &str, style: TextStyle) -> View {
+        View::Text {
+            text: t.into(),
+            style,
+        }
+    }
+
+    #[test]
+    fn a_card_s_first_title_and_its_empty_line_take_the_theme_s_words() {
+        let v = crate::pack::assets::Vocabulary::parse(
+            "[cards]\ntimers = \"Pots on the stove\"\n[empty]\ntimers = \"Nothing on the stove.\"\n",
+        )
+        .unwrap();
+        let rename = |settings: serde_json::Value| {
+            let mut view = View::Stack {
+                direction: crate::pack::view::Direction::Column,
+                children: vec![
+                    text("Timers", TextStyle::Title),
+                    text("Kitchen", TextStyle::Title),
+                    text("No timers.", TextStyle::Empty),
+                    text("No timers.", TextStyle::Caption),
+                ],
+            };
+            super::apply_words(Some(&v), "timers", &settings, &mut view);
+            match view {
+                View::Stack { children, .. } => children
+                    .into_iter()
+                    .map(|c| match c {
+                        View::Text { text, .. } => text,
+                        _ => String::new(),
+                    })
+                    .collect::<Vec<_>>(),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(
+            rename(serde_json::json!({})),
+            [
+                "Pots on the stove",
+                "Kitchen",
+                "Nothing on the stove.",
+                "No timers."
+            ]
+        );
+        // A title the household set stays; the empty line still takes the theme's words.
+        assert_eq!(
+            rename(serde_json::json!({ "title": "Oven" })),
+            ["Timers", "Kitchen", "Nothing on the stove.", "No timers."]
+        );
+    }
 }

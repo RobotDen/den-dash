@@ -117,6 +117,8 @@ export function undoOffer(body: unknown): UndoOffer | null {
 }
 
 function textStyle(s: string): string {
+  // A list's empty line is a caption a theme may rename or decorate (format 1).
+  if (s === "empty") return "caption v-empty";
   return s === "display" || s === "title" || s === "caption" ? s : "body";
 }
 
