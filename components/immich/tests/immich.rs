@@ -915,3 +915,39 @@ fn on_this_day_leaves_out_screenshots_by_name_type_or_shape() {
         assert_eq!(got, want, "setting {setting}");
     }
 }
+
+#[test]
+fn the_tall_line_is_one_to_two_and_an_18_by_9_screenshot_on_it_is_kept() {
+    let settings = json!({ "albums": "Garden" });
+    let r1 = call(
+        1,
+        settings.clone(),
+        Value::Null,
+        json!([ok(
+            "/api/albums",
+            serde_json::from_str::<Value>(ALBUMS).unwrap()
+        )]),
+    );
+    let r2 = call(
+        2,
+        settings.clone(),
+        r1["state"].clone(),
+        json!([
+            ok(
+                &buckets(GARDEN),
+                json!([{ "timeBucket": "2026-08-01", "count": 3 }])
+            ),
+            ok(MEMORIES, json!([])),
+        ]),
+    );
+    let p = paths(&r2);
+    let m = month(&[
+        ("on-the-line", Kind::Picture, 0.5),
+        ("just-under", Kind::Picture, 0.499),
+        ("camera-916", Kind::Picture, 0.5625),
+    ]);
+    let r3 = call(3, settings, r2["state"].clone(), json!([ok(&p[0], m)]));
+    let mut got = ids(&r3);
+    got.sort();
+    assert_eq!(got, ["camera-916", "on-the-line"]);
+}

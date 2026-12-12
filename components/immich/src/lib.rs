@@ -49,8 +49,9 @@ pub const NO_FAVOURITES: &str = "no favourites";
 pub const FAVOURITES: &str = "favourites";
 /// ... or, when the binding's "without_albums" setting chooses it, the whole library.
 pub const LIBRARY: &str = "library";
-/// A picture narrower than this (width / height) is screen-shaped: taller than any camera's 9:16,
-/// as a phone's screen is (about 9:19.5 or 9:20, 0.46 or 0.45).
+/// A picture narrower than this (width / height) is screen-shaped: taller than 1:2, as a phone's
+/// screen is (about 9:19.5 or 9:20, 0.46 or 0.45), and no camera's usual shape (9:16 is 0.5625). An
+/// 18:9 phone's screenshot is exactly 0.5: on the line, so kept.
 pub const SCREEN_TALL: f64 = 0.5;
 /// ... or wider than this: a phone's screen on its side, wider than a camera's 16:9 or 2:1.
 pub const SCREEN_WIDE: f64 = 2.0;
@@ -366,7 +367,7 @@ fn leave_out_screenshots(s: &Value) -> bool {
     s["leave_out_screenshots"].as_str().map(str::trim) != Some("no")
 }
 
-/// A shape no camera takes but a screen has: taller than 9:16 or wider than 2:1.
+/// A shape no camera takes but a screen has: taller than 1:2 or wider than 2:1.
 pub fn screen_shaped(ratio: f64) -> bool {
     ratio.is_finite() && ratio > 0.0 && (ratio < SCREEN_TALL || ratio > SCREEN_WIDE)
 }
@@ -466,7 +467,7 @@ fn encode(s: &str) -> String {
 ///
 /// The timeline's columns have no camera, file name or type, so a screenshot is told by what they
 /// do have: no place (no GPS, city or country) and a screen's shape ([`screen_shaped`]). A camera
-/// photo of any usual shape (3:4, 2:3, 1:1, up to 9:16) stays, with or without a place.
+/// photo of any usual shape (3:4, 2:3, 1:1, 9:16) stays, with or without a place.
 fn month_photos(
     b: &Value,
     album: &str,
