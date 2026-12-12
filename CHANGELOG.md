@@ -9,6 +9,13 @@ checks all three.
 
 ### Added
 
+- **A second built-in theme, `casita`**: a sunlit little house, with limewash walls, plaster cards, cocoa text, a teal
+  painted-door accent, terracotta tile for warnings and rounder corners. `den-dash theme use casita` chooses it. Every
+  built-in theme is now tested for text at 4.5:1 or better on each background it is drawn on ([packs](docs/packs.md)).
+  Casita is a format-1 pack: Fraunces for titles and Atkinson Hyperlegible for text (both under the SIL Open Font
+  License, shipped with it), a roof-tile edge under the top bar, an arch over the clock, a swallow that
+  crosses a new photo, a lit candle while the display listens, a warm three-note timer chime, and a night palette of
+  ember and candle gold for dim scenes.
 - **Theme packs can carry fonts, art, sounds and a night palette** (`den-dash/pack@1`,
   [ADR 0002](docs/adr/0002-theme-pack-format-1.md)). A font is WOFF2 under OFL-1.1 or Apache-2.0 with its licence in
   the pack. A sound is a short Ogg Opus or WAV cue. Art is SVG that Den Dash checks against an allowlist and writes out
