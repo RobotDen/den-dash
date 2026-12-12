@@ -55,7 +55,9 @@ favourites first, at most 200, each by Music Assistant's own address for it (`li
 so something added in Music Assistant shows after the next reconnect.
 
 To play one, an agent (or a voice turn, through a display's assistant) calls `media_player.play_item` with the
-player and the item, each by its id or its name: the item replaces what that player was playing. On a panel, the
+player and the item, each by its id or its name: the item replaces what that player was playing. A name the library
+doesn't have is searched for in Music Assistant and the best match played ("play Sample Band": the artist), in the same
+call; the answer says what was played. On a panel, the
 **Music** card shows the library as tiles, and a tap plays one on the speaker the card names (its `player` setting;
 the first speaker listed until one is named). The day board has it on its **Music** scene, beside Now playing.
 

@@ -99,6 +99,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/admin/sign-out", post(admin_sign_out))
         .route("/settings", get(settings_page))
         .route("/settings/time-zone", post(time_zone_submit))
+        .route("/settings/event-calendar", post(event_calendar_submit))
         .route("/settings/bind", get(bind_form).post(bind_save))
         .route("/settings/bindings/{id}/default", post(binding_default))
         .route("/settings/bindings/{id}/delete", post(binding_delete))
@@ -367,6 +368,109 @@ fn time_zone_section(st: &AppState, error: Option<&str>) -> Result<String, Store
     Ok(out)
 }
 
+/// The calendars new events can go to: each calendar of a calendar binding whose provider adds
+/// events (its manifest lets it carry out calendar.add_event), as (binding, calendar, label).
+fn event_calendars(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    bindings: &[Binding],
+) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for b in bindings
+        .iter()
+        .filter(|b| b.capability == crate::capability::Capability::Calendar)
+    {
+        let adds = reg
+            .integration(&b.provider)
+            .and_then(|i| i.entry.connection.as_ref())
+            .is_some_and(|c| c.on_act.contains_key(crate::intent::ADD_EVENT));
+        if !adds {
+            continue;
+        }
+        if let Some(crate::capability::model::Data::Calendar(c)) =
+            st.integrations.read(b).and_then(|r| r.data)
+        {
+            for cal in c.calendars {
+                let label = format!("{}: {}", b.label, cal.name);
+                out.push((b.id.clone(), cal.id, label));
+            }
+        }
+    }
+    out
+}
+
+/// Where new calendar events go (calendar.add_event, from a card, an agent or the assistant).
+fn event_calendar_section(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    bindings: &[Binding],
+) -> Result<String, StoreError> {
+    let chosen = st.store.event_calendar()?;
+    let options = event_calendars(st, reg, bindings);
+    let mut out = String::from("<h2>New calendar events</h2>");
+    if options.is_empty() {
+        out.push_str(
+            "<p class=\"muted\">No calendar here can take new events yet: bind Home Assistant for \
+             Calendar, and its calendars show here. (A calendar read from an iCal address can't be \
+             written to.)</p>",
+        );
+        return Ok(out);
+    }
+    out.push_str(
+        "<form method=\"post\" action=\"/settings/event-calendar\"><label>Add new events to \
+         <select name=\"target\"><option value=\"\">Nowhere (adding events is refused)</option>",
+    );
+    for (b, c, label) in &options {
+        let selected = chosen.as_ref() == Some(&(b.clone(), c.clone()));
+        let _ = write!(
+            out,
+            "<option value=\"{v}\"{sel}>{l}</option>",
+            v = esc(&format!("{b}|{c}")),
+            sel = if selected { " selected" } else { "" },
+            l = esc(label),
+        );
+    }
+    out.push_str(
+        "</select></label> <button type=\"submit\">Save</button> <span class=\"muted\">A card's Add, \
+         an agent and the assistant add events here, and only here. Den Dash can't take an added \
+         event back yet: remove a wrong one in the calendar itself.</span></form>",
+    );
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct EventCalendarForm {
+    #[serde(default)]
+    target: String,
+}
+
+/// Choose where new calendar events go, among the calendars that can take them, or nowhere.
+async fn event_calendar_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<EventCalendarForm>,
+) -> Result<Response, AppError> {
+    guard!(st, headers, true);
+    let target = form.target.trim();
+    if target.is_empty() {
+        st.store.set_event_calendar(None, ACTOR)?;
+        return Ok(Redirect::to("/settings").into_response());
+    }
+    let reg = st.registry()?;
+    let bindings = st.store.bindings()?;
+    let Some((b, c)) = target.split_once('|') else {
+        return Ok((StatusCode::BAD_REQUEST, "no such calendar\n").into_response());
+    };
+    if !event_calendars(&st, &reg, &bindings)
+        .iter()
+        .any(|(ob, oc, _)| ob == b && oc == c)
+    {
+        return Ok((StatusCode::BAD_REQUEST, "no such calendar\n").into_response());
+    }
+    st.store.set_event_calendar(Some((b, c)), ACTOR)?;
+    Ok(Redirect::to("/settings").into_response())
+}
+
 #[derive(Deserialize)]
 struct TimeZoneForm {
     #[serde(default)]
@@ -406,6 +510,7 @@ fn settings_html(st: &AppState, time_zone_error: Option<&str>) -> Result<String,
          <form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>",
     );
     body.push_str(&time_zone_section(st, time_zone_error)?);
+    body.push_str(&event_calendar_section(st, &reg, &bindings)?);
     body.push_str(
         "<h2>Capabilities</h2><p class=\"muted\">A card asks for a capability, such as a calendar. \
          Bind each capability to a provider here; a card uses the default binding unless its \
