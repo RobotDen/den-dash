@@ -917,7 +917,7 @@ fn on_this_day_leaves_out_screenshots_by_name_type_or_shape() {
 }
 
 #[test]
-fn the_tall_line_is_one_to_two_and_an_18_by_9_screenshot_on_it_is_kept() {
+fn the_line_sits_just_past_9_by_16_so_18_by_9_screenshots_go_and_camera_photos_stay() {
     let settings = json!({ "albums": "Garden" });
     let r1 = call(
         1,
@@ -935,19 +935,33 @@ fn the_tall_line_is_one_to_two_and_an_18_by_9_screenshot_on_it_is_kept() {
         json!([
             ok(
                 &buckets(GARDEN),
-                json!([{ "timeBucket": "2026-08-01", "count": 3 }])
+                json!([{ "timeBucket": "2026-08-01", "count": 8 }])
             ),
             ok(MEMORIES, json!([])),
         ]),
     );
     let p = paths(&r2);
+    // As Immich gives them: width / height, rounded to three places.
     let m = month(&[
-        ("on-the-line", Kind::Picture, 0.5),
-        ("just-under", Kind::Picture, 0.499),
-        ("camera-916", Kind::Picture, 0.5625),
+        ("shot-18-9", Kind::Picture, 0.5),
+        ("shot-9-19-5", Kind::Picture, 0.462),
+        ("shot-9-17", Kind::Picture, 0.529),
+        ("shot-18-9-side", Kind::Picture, 2.0),
+        ("camera-9-16-up", Kind::Picture, 0.563),
+        ("camera-9-16-down", Kind::Picture, 0.562),
+        ("camera-16-9", Kind::Picture, 1.778),
+        ("camera-3-4", Kind::Picture, 0.75),
     ]);
     let r3 = call(3, settings, r2["state"].clone(), json!([ok(&p[0], m)]));
     let mut got = ids(&r3);
     got.sort();
-    assert_eq!(got, ["camera-916", "on-the-line"]);
+    assert_eq!(
+        got,
+        [
+            "camera-16-9",
+            "camera-3-4",
+            "camera-9-16-down",
+            "camera-9-16-up"
+        ]
+    );
 }

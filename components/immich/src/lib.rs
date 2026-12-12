@@ -49,12 +49,12 @@ pub const NO_FAVOURITES: &str = "no favourites";
 pub const FAVOURITES: &str = "favourites";
 /// ... or, when the binding's "without_albums" setting chooses it, the whole library.
 pub const LIBRARY: &str = "library";
-/// A picture narrower than this (width / height) is screen-shaped: taller than 1:2, as a phone's
-/// screen is (about 9:19.5 or 9:20, 0.46 or 0.45), and no camera's usual shape (9:16 is 0.5625). An
-/// 18:9 phone's screenshot is exactly 0.5: on the line, so kept.
-pub const SCREEN_TALL: f64 = 0.5;
-/// ... or wider than this: a phone's screen on its side, wider than a camera's 16:9 or 2:1.
-pub const SCREEN_WIDE: f64 = 2.0;
+/// A picture narrower than this (width / height) is screen-shaped: taller than 9:16, as a phone's
+/// screen is (18:9 is 0.5, 9:19.5 about 0.46). The line sits a little past 9:16 (0.5625), because
+/// Immich rounds the ratio to three places (0.562 or 0.563), so a 9:16 camera photo always stays.
+pub const SCREEN_TALL: f64 = 0.55;
+/// ... or wider than this: the same line on its side (about 1.82), past a camera's 16:9 (1.78).
+pub const SCREEN_WIDE: f64 = 1.0 / SCREEN_TALL;
 
 pub fn handle(input: &str) -> String {
     let out = match serde_json::from_str::<Value>(input) {
@@ -367,7 +367,7 @@ fn leave_out_screenshots(s: &Value) -> bool {
     s["leave_out_screenshots"].as_str().map(str::trim) != Some("no")
 }
 
-/// A shape no camera takes but a screen has: taller than 1:2 or wider than 2:1.
+/// A shape no camera takes but a screen has: taller than 9:16 or wider than 16:9.
 pub fn screen_shaped(ratio: f64) -> bool {
     ratio.is_finite() && ratio > 0.0 && (ratio < SCREEN_TALL || ratio > SCREEN_WIDE)
 }

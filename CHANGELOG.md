@@ -20,8 +20,8 @@ checks all three.
 - **Immich leaves out screenshots**, from albums, the favourites, the whole library and on this day, unless the new
   binding setting **Leave out screenshots** says no (yes by default, existing bindings included). A screenshot is told
   by what Immich already lists, with no extra request per photo: no place (no GPS, city or country) and a screen's
-  shape, taller than 1:2 (a phone's screen is about 9:19.5) or wider than 2:1; on this day also by a `Screenshot…` file name or a PNG with no camera
-  make. A camera photo of a usual shape stays. See `docs/immich.md`, Screenshots.
+  shape, taller than 9:16 (a phone's screen is 18:9 to 9:20) or wider than 16:9; on this day also by a `Screenshot…`
+  file name or a PNG with no camera make. A camera photo of a usual shape stays. See `docs/immich.md`, Screenshots.
 
 ## [0.1.0-beta.18] - 2026-12-11
 

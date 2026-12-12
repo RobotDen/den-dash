@@ -735,8 +735,8 @@ async fn an_older_immich_with_no_album_named_shows_its_albums_as_before() {
     assert!(read.error.is_none() && read.note.is_none(), "{read:?}");
 }
 
-/// A fake Immich whose album holds a phone screenshot (9:19.5, no place) and a camera photo (3:4,
-/// no place either), and which remembers the month queries it was asked.
+/// A fake Immich whose album holds two phone screenshots (9:19.5 and 18:9, no place) and two camera
+/// photos (3:4 and 9:16, no place either), and which remembers the month queries it was asked.
 async fn immich_with_a_screenshot(queries: Arc<Mutex<Vec<HashMap<String, String>>>>) -> u16 {
     let app = Router::new()
         .route(
@@ -753,7 +753,7 @@ async fn immich_with_a_screenshot(queries: Arc<Mutex<Vec<HashMap<String, String>
             get(|| async {
                 (
                     StatusCode::OK,
-                    json!([{ "timeBucket": "2026-08-01", "count": 2 }]).to_string(),
+                    json!([{ "timeBucket": "2026-08-01", "count": 4 }]).to_string(),
                 )
             }),
         )
@@ -763,14 +763,20 @@ async fn immich_with_a_screenshot(queries: Arc<Mutex<Vec<HashMap<String, String>
                 let queries = queries.clone();
                 async move {
                     queries.lock().unwrap().push(q);
+                    // As Immich rounds them: width / height to three places.
                     let mut m = month_3x(
-                        &[("p-shot", true, 1179.0 / 2556.0), ("p-camera", true, 0.75)],
+                        &[
+                            ("p-shot", true, 0.461),
+                            ("p-shot-18-9", true, 0.5),
+                            ("p-camera", true, 0.75),
+                            ("p-camera-9-16", true, 0.563),
+                        ],
                         "2026-08-02T09:05:00.000Z",
                     );
-                    m["city"] = json!([null, null]);
-                    m["country"] = json!([null, null]);
-                    m["latitude"] = json!([null, null]);
-                    m["longitude"] = json!([null, null]);
+                    m["city"] = json!(vec![Value::Null; 4]);
+                    m["country"] = json!(vec![Value::Null; 4]);
+                    m["latitude"] = json!(vec![Value::Null; 4]);
+                    m["longitude"] = json!(vec![Value::Null; 4]);
                     (StatusCode::OK, m.to_string())
                 }
             }),
@@ -795,9 +801,12 @@ async fn a_screenshot_is_left_out_by_default_and_shown_when_the_setting_says_no(
     let ints = host(tmp.path());
     let reg = Registry::builtin_only();
     for (setting, want) in [
-        (None, vec!["p-camera"]),
-        (Some("yes"), vec!["p-camera"]),
-        (Some("no"), vec!["p-camera", "p-shot"]),
+        (None, vec!["p-camera", "p-camera-9-16"]),
+        (Some("yes"), vec!["p-camera", "p-camera-9-16"]),
+        (
+            Some("no"),
+            vec!["p-camera", "p-camera-9-16", "p-shot", "p-shot-18-9"],
+        ),
     ] {
         let mut b = binding(port, KEY);
         if let Some(s) = setting {

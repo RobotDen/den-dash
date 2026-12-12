@@ -81,13 +81,14 @@ and on this day. **Leave out screenshots: no** shows them. Videos, screen record
 
 The rule uses only what Immich already sends, with no extra request per photo. The timeline's columns have no camera,
 file name or file type, so there a screenshot is a picture with **no place** (no GPS, city or country) **and a
-screen's shape**: taller than 1:2 (a phone's screen is about 9:19.5 or 9:20) or wider than 2:1. Camera photos (3:4,
-2:3, 1:1, 16:9, 9:16) stay, with or without a place. On this day's photos come with their details, so there a
+screen's shape**: taller than 9:16 (a phone's screen is 18:9 to 9:20) or wider than 16:9. The line sits a little past
+9:16 (a width over height of 0.55, and about 1.82 on its side), as Immich rounds the shape to three places, so camera
+photos (3:4, 2:3, 1:1, 9:16, 16:9) stay, with or without a place. On this day's photos come with their details, so there a
 picture is also left out when its file is named `Screenshot…`, or is a PNG with no camera make.
 
 What it can miss, both ways: a tall or wide panorama with no place is left out, and a screenshot of a usual shape (a
-tablet's or a computer's, or an 18:9 phone's, which sits exactly on the 1:2 line), or one that carries a place, still
-shows. Remove those in Immich (archive them, or keep them out of the album).
+tablet's or a computer's), or one that carries a place, still shows. A photo cropped taller than 9:16 with no place is
+left out too. Remove those in Immich (archive them, or keep them out of the album).
 
 With no album named and no favourites, there's nothing to show: the binding still works, **Settings** says what to do
 (name albums, mark favourites in Immich, or choose the whole library), and a photo card or picture show says calmly
