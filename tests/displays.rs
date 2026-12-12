@@ -2654,6 +2654,89 @@ async fn a_display_of_another_shape_is_never_offered_or_given_the_day_board_s_sc
 }
 
 #[tokio::test]
+async fn a_scene_drawn_dark_and_dim_stays_so_and_is_not_offered_an_update_for_it() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+
+    // A day board as its template has it, whose board the admin then draws dark and dim: no
+    // update is offered for that.
+    let d = t.template.display("hall-board", "Hall board", "kitchen");
+    st.store.create_display(&d, "test").unwrap();
+    let r = admin_form(
+        &app,
+        "/settings/displays/hall-board/scenes/board/dim",
+        "dim=on",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let board = st.store.display("hall-board").unwrap().unwrap();
+    assert!(
+        board
+            .scenes
+            .iter()
+            .find(|s| s.id == "board")
+            .unwrap()
+            .layout
+            .dim
+    );
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        !page
+            .body
+            .contains("/settings/displays/hall-board/scenes/board/update"),
+        "{}",
+        page.body
+    );
+
+    // A dimmed board with a card out of the template's place: the update puts the card back and
+    // keeps the board dark and dim.
+    let mut d = t.template.display("porch-board", "Porch board", "kitchen");
+    let board = d.scenes.iter_mut().find(|s| s.id == "board").unwrap();
+    board.dim = true;
+    let moved = board.cards.iter_mut().find(|c| c.w > 1).unwrap();
+    moved.w -= 1;
+    let moved_id = moved.id.clone();
+    st.store.create_display(&d, "test").unwrap();
+    let link = "/settings/displays/porch-board/scenes/board/update";
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(page.body.contains(link), "{}", page.body);
+    let cmp = get(&app, link, Some(&admin)).await;
+    assert_eq!(cmp.status, StatusCode::OK, "{}", cmp.body);
+    assert!(cmp.body.contains(&format!("({moved_id})")), "{}", cmp.body);
+    assert!(!cmp.body.contains("no longer dark and dim"), "{}", cmp.body);
+    assert!(cmp.body.contains("the update keeps it so"), "{}", cmp.body);
+    let shown = cmp
+        .body
+        .split("name=\"shown\" value=\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .unwrap()
+        .to_string();
+    let r = admin_form(&app, link, &format!("shown={shown}")).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let after = st.store.display("porch-board").unwrap().unwrap();
+    let board = after.scenes.iter().find(|s| s.id == "board").unwrap();
+    assert!(board.layout.dim);
+    let tpl_board = t.template.scenes.iter().find(|s| s.id == "board").unwrap();
+    let want = tpl_board.cards.iter().find(|c| c.id == moved_id).unwrap();
+    let got = board
+        .layout
+        .cards
+        .iter()
+        .find(|c| c.id == moved_id)
+        .unwrap();
+    assert_eq!(
+        (got.x, got.y, got.w, got.h),
+        (want.x, want.y, want.w, want.h)
+    );
+    // Now only its dim differs from the template: nothing more to update.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(!page.body.contains(link), "{}", page.body);
+}
+
+#[tokio::test]
 async fn an_old_night_scene_takes_its_template_s_version_and_the_display_keeps_its_settings() {
     let (st, app) = household();
     let admin = format!("dd_admin={ADMIN}");
@@ -2692,7 +2775,14 @@ async fn an_old_night_scene_takes_its_template_s_version_and_the_display_keeps_i
     // The comparison: what changes, and the confirmation carrying the scene as shown.
     let cmp = get(&app, link, Some(&admin)).await;
     assert_eq!(cmp.status, StatusCode::OK, "{}", cmp.body);
-    assert!(cmp.body.contains("drawn dark and dim"), "{}", cmp.body);
+    // Dark and dim stays the display's own choice; the comparison says how to change it.
+    assert!(!cmp.body.contains("drawn dark and dim"), "{}", cmp.body);
+    assert!(
+        cmp.body
+            .contains("The template draws this scene dark and dim"),
+        "{}",
+        cmp.body
+    );
     assert!(
         cmp.body.contains("adds agenda (night-next)"),
         "{}",
@@ -2731,7 +2821,7 @@ async fn an_old_night_scene_takes_its_template_s_version_and_the_display_keeps_i
     // The template's night, with the display's own clock setting kept.
     let d = st.store.display("hall-board").unwrap().unwrap();
     let night = d.scenes.iter().find(|s| s.id == "night").unwrap();
-    assert!(night.layout.dim);
+    assert!(!night.layout.dim);
     let ids: Vec<&str> = night.layout.cards.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, ["night-clock", "night-next", "night-timers"]);
     assert_eq!(night.layout.cards[0].settings["hour_cycle"], "12h");

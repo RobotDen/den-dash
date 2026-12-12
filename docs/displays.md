@@ -156,12 +156,14 @@ screen size, and every scene the display has is one of the template's), names th
 records it from then on. The change is written to the event log (`display.template_scenes_added`).
 
 **A template's newer version of a scene.** When a template changes a scene a display already has (the day board's
-night scene became dark and gained what's next), **Settings → Displays** links that scene under **Update a scene from
-its template**. The link opens a comparison: the scene now, the scene after the update, and what changes (cards added,
-moved, changed or taken away; the grid; dark and dim). **Update** then replaces just that scene with the template's
-version and keeps what the display set: the settings its cards were given (a calendar, a list, the clock's 12 or 24
-hours; a new card takes the display's choices from a card of the same kind), the Assistant's chat card in its place, and
-everything outside the scene (paired screens, voice keys, PIN, ear). It updates only the scene as it was shown: if it
+night scene gained what's next), **Settings → Displays** links that scene under **Update a scene from its template**.
+The link opens a comparison: the scene now, the scene after the update, and what changes (cards added, moved, changed
+or taken away; the grid). **Update** then replaces just that scene with the template's version and keeps what the
+display set: the settings its cards were given (a calendar, a list, the clock's 12 or 24 hours; settings a card already
+has stay as they are, and a new card takes the display's choices from a card of the same kind), the Assistant's chat
+card in its place, whether the scene is drawn dark and dim, and everything outside the scene (paired screens, voice
+keys, PIN, ear). Dark and dim is the display's own choice: when the template draws the scene dark and the display
+doesn't, the comparison says so, and **Draw dark and dim** changes it. It updates only the scene as it was shown: if it
 changed meanwhile, look at it again. A scene already as its template has it has no link, and updating it changes nothing.
 The update is written to the event log (`display.scene_updated`).
 

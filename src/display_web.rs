@@ -1132,13 +1132,6 @@ fn scene_changes(now: &crate::fixture::Scene, new: &crate::fixture::Scene) -> Ve
     if now.name != new.name {
         out.push(format!("named {}", new.name));
     }
-    if now.dim != new.dim {
-        out.push(if new.dim {
-            "drawn dark and dim".into()
-        } else {
-            "no longer dark and dim".into()
-        });
-    }
     if (now.grid.columns, now.grid.rows) != (new.grid.columns, new.grid.rows) {
         out.push(format!("a {}×{} grid", new.grid.columns, new.grid.rows));
     }
@@ -1200,12 +1193,27 @@ async fn scene_update_page(
     let tname = reg
         .display_template(&tid)
         .map(|t| t.entry.name.clone())
-        .unwrap_or(tid);
+        .unwrap_or_else(|| tid.clone());
     let changes = scene_changes(&now, &new);
+    // Dark and dim is the display's own choice: say so when the template's scene differs.
+    let template_dim = reg
+        .display_template(&tid)
+        .and_then(|t| t.template.scenes.iter().find(|s| s.id == scene))
+        .map(|s| s.dim);
+    let dim_note = match template_dim {
+        Some(true) if !now.dim => {
+            " The template draws this scene dark and dim and this display doesn't: the update leaves \
+             that as it is; use Draw dark and dim, on Displays, to change it."
+        }
+        Some(false) if now.dim => {
+            " This display draws the scene dark and dim, and the update keeps it so."
+        }
+        _ => "",
+    };
     let body = format!(
         "<h1>Update {scene_name} on {display}</h1><p><a href=\"/settings/displays\">Displays</a></p>\
          <p>From the {tname} template: {changes}. The display's own settings stay: its paired screens, \
-         voice keys, PIN, ear, assistant, and the settings it gave its cards.</p>\
+         voice keys, PIN, ear, assistant, dark and dim, and the settings it gave its cards.{dim_note}</p>\
          <div style=\"display:flex;gap:2rem;flex-wrap:wrap\"><section><h2>Now</h2>{before}</section>\
          <section><h2>After the update</h2>{after}</section></div>\
          <form method=\"post\" action=\"/settings/displays/{id}/scenes/{sid}/update\">\

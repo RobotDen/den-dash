@@ -10,9 +10,9 @@ checks all three.
 ### Added
 
 - **Update a scene from its template.** On **Settings → Displays**, a scene that differs from its template's version
-  (a night scene from before it was dark) has a link to a comparison of the two and an **Update** that takes the
-  template's version while keeping what the display set: its cards' settings, the Assistant's chat card, and its paired
-  screens, voice keys, PIN and ear. It updates only the scene as it was shown, and is logged
+  (a night scene from before it showed what's next) has a link to a comparison of the two and an **Update** that takes
+  the template's version while keeping what the display set: its cards' settings, the Assistant's chat card, whether the
+  scene is drawn dark and dim, and its paired screens, voice keys, PIN and ear. It updates only the scene as it was shown, and is logged
   ([displays](docs/displays.md#starting-a-display)).
 
 **The database schema goes from version 13 to 15** on the first start: the template each display was started from (14),
