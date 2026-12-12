@@ -152,7 +152,7 @@ so they fill none of the rows above; they show what the server holds with real i
 
 | Date | Device | Den Dash | Integrations bound | After start | RSS | Peak RSS (`VmHWM`) | Anonymous |
 |---|---|---|---|---|---|---|---|
-| 2026-12-12 | Raspberry Pi 5, 16 GB, Debian 13 | 0.1.0-beta.18 | 9 | 85 min | 47 MB | 52 MB | 31 MB |
+| 2026-12-11 | Raspberry Pi 5, 16 GB, Debian 13 | 0.1.0-beta.18 | 9 | 85 min | 47 MB | 52 MB | 31 MB |
 
 **Filling a row** from `measure-memory.py`'s output. It prints one line, like this (invented numbers):
 
