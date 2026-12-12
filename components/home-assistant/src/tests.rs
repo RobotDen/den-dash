@@ -833,7 +833,7 @@ fn a_subscribed_calendar_names_events_by_uid_and_removes_one() {
     assert_eq!(ev[1]["id"], "calendar.family#1");
 
     // Removed by uid, on that calendar only.
-    let mut act = |s: &mut Session, params: Value| {
+    let act = |s: &mut Session, params: Value| {
         s.sent.clear();
         let out =
             s.call(json!({ "op": "act", "intent": "calendar.remove_event", "params": params }));
