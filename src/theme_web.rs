@@ -72,11 +72,7 @@ fn slot_rule(slot: &str) -> Option<&'static str> {
 
 /// The theme as a scene's JSON carries it: its id, its semantic tokens, and where its art and
 /// sounds are, by slot and event.
-pub fn scene_theme(
-    st: &AppState,
-    reg: &Registry,
-) -> Result<serde_json::Value, crate::store::StoreError> {
-    let (rev, _) = st.registry_at()?;
+pub fn scene_theme(rev: i64, reg: &Registry) -> serde_json::Value {
     let assets = &reg.theme_pack().assets;
     let mut v = serde_json::json!({ "id": reg.theme_id(), "tokens": reg.theme().resolved() });
     if !assets.art.is_empty() {
@@ -98,7 +94,7 @@ pub fn scene_theme(
     if let Some(n) = reg.theme().night() {
         v["night"] = serde_json::json!(n);
     }
-    Ok(v)
+    v
 }
 
 /// GET /theme/{rev}/{kind}/{slot}: one of the active theme's files. Anything else, or a file of a

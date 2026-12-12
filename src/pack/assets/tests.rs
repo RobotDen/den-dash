@@ -85,6 +85,13 @@ fn a_sound_is_a_short_opus_or_wav_cue() {
     let mut short = wav(200);
     short.truncate(100);
     assert!(check_sound(&short).is_err());
+    // A granule position near the top of u64 (the file's own number): refused as too long, never
+    // an overflow that wraps to a short sound or a panic.
+    let mut huge = opus(200);
+    let last = huge.len() - (27 + 1 + 40);
+    huge[last + 6..last + 14].copy_from_slice(&(u64::MAX - 1).to_le_bytes());
+    let e = check_sound(&huge).unwrap_err();
+    assert!(e.contains("plays for"), "{e}");
     let mut vorbis = opus(200);
     vorbis[28..36].copy_from_slice(b"\x01vorbis\x00");
     assert!(check_sound(&vorbis).unwrap_err().contains("no OpusHead"));
@@ -171,6 +178,20 @@ fn art_that_could_run_or_reach_out_is_refused() {
         assert!(e.contains(why), "{bad}: {e}");
     }
     assert!(sanitize_svg(&vec![b' '; MAX_ART_BYTES + 1]).is_err());
+    // A drawing of uses of uses, or of too many parts, is refused.
+    let uses = wrap(&"<use href=\"#a\"/>".repeat(MAX_ART_USES + 1));
+    assert!(
+        sanitize_svg(uses.as_bytes())
+            .unwrap_err()
+            .contains("<use> elements")
+    );
+    let parts = wrap(&"<g/>".repeat(MAX_ART_ELEMENTS));
+    assert!(
+        sanitize_svg(parts.as_bytes())
+            .unwrap_err()
+            .contains("elements")
+    );
+    assert!(sanitize_svg(wrap(&"<use href=\"#a\"/>".repeat(MAX_ART_USES)).as_bytes()).is_ok());
 }
 
 #[test]
