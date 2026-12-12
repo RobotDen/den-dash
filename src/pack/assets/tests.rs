@@ -248,6 +248,14 @@ fn fonts_name_a_family_a_weight_and_a_licence_that_allows_shipping() {
 }
 
 #[test]
+fn every_built_in_theme_s_words_name_what_exists() {
+    let all = crate::pack::builtin();
+    for p in &all {
+        crate::pack::check_words(p, &all).unwrap();
+    }
+}
+
+#[test]
 fn words_rename_only_what_exists() {
     let scenes = vec!["board".to_string(), "night".to_string()];
     let kinds = vec!["timers".to_string(), "ledger/balances".to_string()];

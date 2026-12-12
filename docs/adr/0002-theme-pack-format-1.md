@@ -152,7 +152,8 @@ night = "Candlelight"
 
 Anything a household has named itself (a scene renamed in Settings, a card's `title` setting) wins over the theme.
 Strings are text, never markup, at most 60 characters (empty lines 120), and drawn escaped. An unknown key is refused
-on install, so a typo doesn't silently do nothing.
+on install, so a typo doesn't silently do nothing. "Known" means a scene of a display template, or a card kind, in the
+built-in packs or the pack itself.
 
 ### A night palette
 

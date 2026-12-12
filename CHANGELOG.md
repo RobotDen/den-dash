@@ -65,6 +65,11 @@ checks all three.
   button's `choose`.
 - **"Not shown on this display" says who can change it**: an adult on Settings, the binding's audience.
 
+- **A theme's words.** A format-1 theme may rename scenes, card titles and a card's empty line ("Nothing on the
+  stove.") with a vocabulary file, and put art beside empty lines. Only defaults change: a scene an adult renamed and a
+  card with its own title keep theirs. A word for a scene or card kind that doesn't exist is refused on install
+  ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
+
 ### Changed
 
 - **The kiosk recipe keeps the board up** (`kiosk-setup.sh`, [kiosk](docs/kiosk.md)). Chromium starts again 3 seconds

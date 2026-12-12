@@ -3,7 +3,7 @@
 /** A rendered card face: the portal's widgets with every binding already resolved. */
 export type View =
   | { type: "stack"; direction: "column" | "row"; children: View[] }
-  | { type: "text"; text: string; style: "display" | "title" | "body" | "caption" }
+  | { type: "text"; text: string; style: "display" | "title" | "body" | "caption" | "empty" }
   | { type: "badge"; text: string; tone: "neutral" | "accent" | "warning" }
   | { type: "image"; src: string; alt: string; fit: "cover" | "contain" }
   | { type: "chime"; key: string }
