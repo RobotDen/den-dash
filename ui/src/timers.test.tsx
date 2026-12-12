@@ -2,7 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
 import { Display, emptyView, gridRows } from "./display";
 import { UnlockPad } from "./display";
-import { ON_TIME_CHIME_MS, ViewNode, chimeOnTime, chimedRecently, chimesToPlay, remainingText } from "./view";
+import {
+  ON_TIME_CHIME_MS,
+  ViewNode,
+  chimeOnTime,
+  chimedRecently,
+  chimesToPlay,
+  countdownEnd,
+  forgetEndedChimes,
+  remainingText,
+  type OnTimeChime,
+} from "./view";
 import type { DisplayInfo, Scene, View } from "./types";
 
 describe("a timer counting down", () => {
@@ -29,26 +39,67 @@ describe("a timer counting down", () => {
       const done = renderToString(<ViewNode view={{ type: "countdown", until: "2026-12-11T21:35:41Z" }} />);
       expect(done).toContain(">done<");
       expect(renderToString(<ViewNode view={{ type: "countdown", until: "soon" }} />)).toBe("");
+      // The server's word for what's left wins over this screen's clock (which is hours off here).
+      const told = renderToString(
+        <ViewNode view={{ type: "countdown", until: "2026-12-11T21:35:41Z", left_ms: 65_000, chime: "timer:t1" }} />,
+      );
+      expect(told).toContain(">1:05<");
     } finally {
       vi.useRealTimers();
     }
   });
 });
 
+describe("when a countdown ends", () => {
+  it("counts from what the server said was left, else from until by the screen's clock", () => {
+    expect(countdownEnd("2026-12-11T21:35:41Z", 41_000, 1_000)).toBe(42_000);
+    expect(countdownEnd("2026-12-11T21:35:41Z", undefined, 1_000)).toBe(Date.parse("2026-12-11T21:35:41Z"));
+    expect(countdownEnd("soon", undefined, 1_000)).toBeNaN();
+  });
+});
+
 describe("a chime on time", () => {
   it("plays once at zero, and the refresh that brings done doesn't play it again", () => {
-    const log = new Map<string, number>();
+    const log = new Map<string, OnTimeChime>();
     const play = vi.fn();
     const t = 1_000_000;
-    expect(chimeOnTime("timer:t1", t, log, play)).toBe(true);
-    expect(chimeOnTime("timer:t1", t + 100, log, play)).toBe(false); // the same zero, seen twice
+    const end = "2026-12-11T21:35:41Z";
+    expect(chimeOnTime("timer:t1", end, t, log, play)).toBe(true);
+    expect(chimeOnTime("timer:t1", end, t + 100, log, play)).toBe(false); // the same zero, seen twice
     expect(play).toHaveBeenCalledTimes(1);
-    // The next refresh, up to a poll later, says the timer is done: its chime key appears.
+    // The next refresh says the timer is done (its chime key appears): not again. A refresh before
+    // that, still saying it runs (the server catching up), forgets nothing.
+    forgetEndedChimes(new Set(), t + 5_000, log);
     const keys = chimesToPlay(new Set(), ["timer:t1"]);
     expect(keys.filter((k) => !chimedRecently(k, t + 30_000, log))).toEqual([]);
-    // Long after, the same timer run again chimes again.
-    expect(chimeOnTime("timer:t1", t + ON_TIME_CHIME_MS + 1, log, play)).toBe(true);
+  });
+
+  it("chimes again for the same timer run again, at its new end, once", () => {
+    const log = new Map<string, OnTimeChime>();
+    const play = vi.fn();
+    const t = 1_000_000;
+    expect(chimeOnTime("timer:t1", "2026-12-11T21:35:41Z", t, log, play)).toBe(true);
+    // Run again a minute later: a new end.
+    expect(chimeOnTime("timer:t1", "2026-12-11T21:37:00Z", t + 79_000, log, play)).toBe(true);
+    expect(chimeOnTime("timer:t1", "2026-12-11T21:37:00Z", t + 79_500, log, play)).toBe(false);
     expect(play).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets the refresh chime a run the screen didn't count down, once the last run is over", () => {
+    const log = new Map<string, OnTimeChime>();
+    const t = 1_000_000;
+    chimeOnTime("timer:t1", "2026-12-11T21:35:41Z", t, log, () => {});
+    // Two minutes on, a refresh shows the timer running again (no done key): that run is over.
+    forgetEndedChimes(new Set(), t + 120_000, log);
+    // A short run that started and ended between two reads: the refresh's done chimes as usual.
+    expect(chimedRecently("timer:t1", t + 150_000, log)).toBe(false);
+  });
+
+  it("forgets after the window", () => {
+    const log = new Map<string, OnTimeChime>();
+    const play = vi.fn();
+    chimeOnTime("timer:t1", "a", 0, log, play);
+    expect(chimedRecently("timer:t1", ON_TIME_CHIME_MS + 1, log)).toBe(false);
   });
 });
 

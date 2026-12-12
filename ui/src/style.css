@@ -282,7 +282,6 @@ html.dd-app .v-countdown {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--dd-muted, var(--dd-text));
 }
 .dd-lock-icon {
   display: block;

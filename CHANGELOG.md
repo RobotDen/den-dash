@@ -11,9 +11,10 @@ checks all three.
 
 - **Timers count down, and chime on time.** Found on 0.1.0-beta.18: a 1-minute timer chimed about 20 seconds late (at
   the screen's next read), and its card showed only when it ends, with no seconds. A running timer now counts down on
-  the screen, second by second, from the screen's own clock, and the screen chimes at zero, then says "done"; the read
-  that follows doesn't chime again. A timer that ended before the page loaded stays quiet, as before. Templates gain a
-  `countdown` widget ([packs](docs/packs.md)).
+  the screen, second by second, from how long was left by Den Dash's clock (so a screen whose clock is off still counts
+  right), and the screen chimes at zero, then says "done"; the read that follows doesn't chime again, and a timer run
+  again chimes again. A timer that ended before the page loaded stays quiet, as before. Templates gain a `countdown`
+  widget ([packs](docs/packs.md)).
 - **No empty Timers strip under the picture show.** With no timers the strip shows nothing, and the picture takes its
   row (the timers card's new `hide_empty` setting; a row only an empty card used goes to the cards around it).
 - **A quieter safe mode.** The bar shows a small padlock instead of "safe mode: read-only" on every screen; tapping it

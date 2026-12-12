@@ -65,7 +65,7 @@ fn texts(v: &View) -> String {
             View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
             View::Image { src, .. } => out.push(format!("[img {src}]")),
             View::Chime { key } => out.push(format!("[chime {key}]")),
-            View::Countdown { until, chime } => out.push(match chime {
+            View::Countdown { until, chime, .. } => out.push(match chime {
                 Some(c) => format!("[countdown {until} chime {c}]"),
                 None => format!("[countdown {until}]"),
             }),

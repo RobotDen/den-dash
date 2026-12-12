@@ -28,6 +28,7 @@ import {
   chimeKeys,
   chimesToPlay,
   chimedRecently,
+  forgetEndedChimes,
   missRefreshDue,
   pictureMisses,
   playChime,
@@ -86,6 +87,7 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     const keys = chimeKeys(data.scene.cards.map((c) => c.view));
     // A chime a countdown already played on time isn't played again when "done" arrives.
     const now = Date.now();
+    forgetEndedChimes(new Set(keys), now);
     if (chimesToPlay(chimes.current, keys).some((k) => !chimedRecently(k, now))) playChime();
     chimes.current = new Set(keys);
   }, [data]);
