@@ -1415,7 +1415,7 @@ async fn api_scene(
     let Some(s) = d.scenes.iter().find(|s| s.id == scene) else {
         return Ok(not_found("scene"));
     };
-    let reg = st.registry()?;
+    let (rev, reg) = st.registry_at()?;
     let zone = crate::zone::household(&st.store)?;
     let for_screen = matches!(access, crate::display_web::Access::Device { .. });
     let mut cards = Vec::new();
@@ -1445,7 +1445,7 @@ async fn api_scene(
         "name": s.name,
         "grid": s.layout.grid,
         "dim": s.layout.dim,
-        "theme": crate::theme_web::scene_theme(&st, &reg)?,
+        "theme": crate::theme_web::scene_theme(rev, &reg),
         "cards": cards,
     });
     // What this display's ear is doing, for the first draw; the event stream keeps it current

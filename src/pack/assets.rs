@@ -18,6 +18,10 @@ pub const MAX_SOUND_BYTES: usize = 256 * 1024;
 pub const MAX_SOUND_MS: u64 = 3000;
 /// The largest piece of art.
 pub const MAX_ART_BYTES: usize = 64 * 1024;
+/// The most elements a piece of art may have, and the most of them that may be a <use>: enough for
+/// any decoration, too few for a file of uses of uses to slow a screen.
+pub const MAX_ART_ELEMENTS: usize = 2000;
+pub const MAX_ART_USES: usize = 32;
 
 /// The places a theme may put art, in the order the page draws them.
 pub const ART_SLOTS: &[&str] = &[
@@ -204,7 +208,8 @@ fn wav_ms(b: &[u8]) -> Result<u64, String> {
         return Err(bad("PCM of 8 or 16 bits, mono or stereo, 8 to 48 kHz only"));
     }
     let per_second = u64::from(rate) * u64::from(channels) * u64::from(bits / 8);
-    Ok(data as u64 * 1000 / per_second)
+    // data is at most MAX_SOUND_BYTES, so this can't overflow.
+    Ok((data as u64).saturating_mul(1000) / per_second)
 }
 
 fn opus_ms(b: &[u8]) -> Result<u64, String> {
@@ -244,8 +249,9 @@ fn opus_ms(b: &[u8]) -> Result<u64, String> {
     if first {
         return Err(bad("empty"));
     }
-    // Opus always counts at 48 kHz.
-    Ok(last_granule.saturating_sub(pre_skip) * 1000 / 48000)
+    // Opus always counts at 48 kHz: 48 samples a millisecond. Divided, never multiplied, as the
+    // granule position is the file's own (untrusted) number.
+    Ok(last_granule.saturating_sub(pre_skip) / 48)
 }
 
 /// The SVG elements art may use.
@@ -342,6 +348,18 @@ pub fn sanitize_svg(b: &[u8]) -> Result<String, String> {
     let mut out = String::new();
     let mut open: Vec<String> = Vec::new();
     let mut seen_root = false;
+    let (mut elements, mut uses) = (0usize, 0usize);
+    let mut count = |name: &str| -> Result<(), String> {
+        elements += 1;
+        uses += usize::from(name == "use");
+        if elements > MAX_ART_ELEMENTS {
+            return Err(format!("more than {MAX_ART_ELEMENTS} elements"));
+        }
+        if uses > MAX_ART_USES {
+            return Err(format!("more than {MAX_ART_USES} <use> elements"));
+        }
+        Ok(())
+    };
     loop {
         match reader
             .read_event()
@@ -351,6 +369,7 @@ pub fn sanitize_svg(b: &[u8]) -> Result<String, String> {
             Event::DocType(_) => return Err("a DOCTYPE (entities aren't accepted)".into()),
             Event::Start(e) => {
                 let name = element(&e, open.is_empty(), &mut seen_root)?;
+                count(&name)?;
                 out.push('<');
                 out.push_str(&name);
                 attributes(&e, &name, &mut out)?;
@@ -359,6 +378,7 @@ pub fn sanitize_svg(b: &[u8]) -> Result<String, String> {
             }
             Event::Empty(e) => {
                 let name = element(&e, open.is_empty(), &mut seen_root)?;
+                count(&name)?;
                 out.push('<');
                 out.push_str(&name);
                 attributes(&e, &name, &mut out)?;
