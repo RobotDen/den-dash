@@ -7,6 +7,16 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 13 to 14** on the first start: the photos the household hid.
+
+### Added
+
+- **Never show this picture again.** `photos.hide` hides a photo from every photo card and the picture show, on
+  every display. Said to a display's assistant, "this picture" is the one the display's screen showed when the
+  question was asked: each screen now tells Den Dash which photo it shows (`POST /api/v0/displays/<id>/showing`).
+  Den Dash keeps the list (nothing changes in the photo service), and **Settings → Photos** lists the hidden photos
+  with their pictures, and Unhide ([displays](docs/displays.md#hiding-a-photo), [the agent surface](docs/mcp.md)).
+
 ## [0.1.0-beta.18] - 2026-12-11
 
 Media through Music Assistant (D47): the library, search and playing an item from either, a **Music** card of tiles on

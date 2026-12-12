@@ -2448,3 +2448,228 @@ async fn a_spoken_reply_never_starts_with_blank_lines() {
         assert_eq!(first, "Pasta", "stream {stream}");
     }
 }
+
+// --- hiding a photo ("never show this picture again") ---------------------------------------------
+
+/// The photos an agent reads now: (binding, ids).
+async fn photo_ids(app: &Router) -> (String, Vec<String>) {
+    let r = mcp_call(app, "read", json!({ "capability": "photos" })).await;
+    let v = &r["result"]["structuredContent"];
+    let binding = v["source"]["binding"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{r}"))
+        .to_string();
+    let ids = v["photos"]["photos"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{r}"))
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_string())
+        .collect();
+    (binding, ids)
+}
+
+async fn showing(app: &Router, device: &str, body: Value) -> Res {
+    send(
+        app,
+        Request::post("/api/v0/displays/kitchen-panel/showing")
+            .header(header::COOKIE, format!("dd_display={device}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_tap_hides_a_photo_from_every_card_until_an_adult_unhides_it() {
+    let (st, app) = household();
+    st.store
+        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+        .unwrap();
+    let device = kitchen_screen(&app).await;
+    let (binding, ids) = photo_ids(&app).await;
+    assert!(ids.len() >= 2, "{ids:?}");
+    let gone = ids[0].clone();
+    // The photo card's button: the display's intent, as any tap.
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        json!({ "intent": "photos.hide", "binding": binding, "params": { "photo": gone } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // No card lists it any more (an agent reads what the cards read), and the rest stay.
+    let (_, now) = photo_ids(&app).await;
+    assert!(!now.contains(&gone), "{now:?}");
+    assert_eq!(now.len(), ids.len() - 1);
+    let scene = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/scenes/family",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert!(
+        !scene.body.contains(&format!("/media/{binding}/{gone}")),
+        "{}",
+        scene.body
+    );
+    assert!(
+        actions(&st)
+            .iter()
+            .any(|(_, act, s)| act == "photo.hidden" && *s == binding)
+    );
+    // Hidden twice: still once, logged once.
+    let again = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        json!({ "intent": "photos.hide", "binding": binding, "params": { "photo": gone } }),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(st.store.hidden_photos().unwrap().len(), 1);
+    assert_eq!(
+        actions(&st)
+            .iter()
+            .filter(|(_, act, _)| act == "photo.hidden")
+            .count(),
+        1
+    );
+
+    // Settings lists it with its picture; Unhide puts it back.
+    let page = get(&app, "/settings/photos", Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(
+        page.body.contains(&format!("/media/{binding}/{gone}")),
+        "{}",
+        page.body
+    );
+    let r = admin_form(
+        &app,
+        "/settings/photos/unhide",
+        &format!("binding={binding}&photo={gone}"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let (_, back) = photo_ids(&app).await;
+    assert!(back.contains(&gone));
+    // Only the admin unhides.
+    st.store.hide_photo(&binding, &gone, "test").unwrap();
+    let r = send(
+        &app,
+        Request::post("/settings/photos/unhide")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!("binding={binding}&photo={gone}")))
+            .unwrap(),
+    )
+    .await;
+    assert_ne!(r.status, StatusCode::OK);
+    assert_eq!(st.store.hidden_photos().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_assistant_hides_the_picture_its_display_showed_when_asked() {
+    let (st, app) = household();
+    st.store
+        .add_agent_token("t1", AGENT_TOKEN, "house-helper", None, "hermes", "admin")
+        .unwrap();
+    st.store
+        .set_grants("person:house-helper", &["photos.*".to_string()], "test")
+        .unwrap();
+    let device = kitchen_screen(&app).await;
+    let (binding, ids) = photo_ids(&app).await;
+    let (first, second) = (ids[0].clone(), ids[1].clone());
+    // No turn under way: "this picture" names nothing, and nothing is hidden.
+    let r = mcp_call(&app, "photos_hide", json!({})).await;
+    assert_eq!(r["result"]["structuredContent"]["status"], "denied", "{r}");
+    assert!(st.store.hidden_photos().unwrap().is_empty());
+
+    // The screen shows the first photo when the question is asked; the show moves on while the
+    // assistant answers, and "this picture" is still the first.
+    let r = showing(&app, &device, json!({ "binding": binding, "photo": first })).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let port = stepped_hermes(
+        app.clone(),
+        vec![
+            Step::Wait(300),
+            Step::Call("photos_hide", json!({})),
+            Step::Delta("Done: it won't show again."),
+            Step::Done,
+        ],
+        answers.clone(),
+    )
+    .await;
+    bind_hermes(&st, port);
+    let turn = {
+        let (app, device) = (app.clone(), device.clone());
+        tokio::spawn(async move {
+            ask(
+                &app,
+                &device,
+                json!({ "message": "never show this picture again" }),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let r = showing(
+        &app,
+        &device,
+        json!({ "binding": binding, "photo": second }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let done = turn.await.unwrap();
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let got = answered(&answers, 1).await;
+    assert_eq!(
+        got[0]["result"]["structuredContent"]["status"], "executed",
+        "{got:?}"
+    );
+    let hidden: Vec<String> = st
+        .store
+        .hidden_photos()
+        .unwrap()
+        .into_iter()
+        .map(|h| h.photo)
+        .collect();
+    assert_eq!(hidden, vec![first]);
+}
+
+#[tokio::test]
+async fn only_a_displays_screen_says_what_it_shows() {
+    let (st, app) = household();
+    let device = kitchen_screen(&app).await;
+    let req = |cookie: Option<String>, body: Value| {
+        let mut r = Request::post("/api/v0/displays/kitchen-panel/showing")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(c) = cookie {
+            r = r.header(header::COOKIE, c);
+        }
+        r.body(Body::from(body.to_string())).unwrap()
+    };
+    let photo = json!({ "binding": "sample-photos", "photo": "p1" });
+    // Nobody, or the admin's preview: not a screen of the display.
+    for c in [None, Some(format!("dd_admin={ADMIN}"))] {
+        let r = send(&app, req(c.clone(), photo.clone())).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{c:?}: {}", r.body);
+    }
+    // A bad shape: half a photo, or an unknown field.
+    for bad in [
+        json!({ "photo": "p1" }),
+        json!({ "binding": "b", "photo": "p", "x": 1 }),
+    ] {
+        let r = send(&app, req(Some(format!("dd_display={device}")), bad.clone())).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let r = send(&app, req(Some(format!("dd_display={device}")), photo)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        st.showing("kitchen-panel"),
+        Some(("sample-photos".to_string(), "p1".to_string()))
+    );
+    let r = send(&app, req(Some(format!("dd_display={device}")), json!({}))).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(st.showing("kitchen-panel"), None);
+}
