@@ -30,6 +30,22 @@ checks all three.
   (16 GB) running 0.1.0-beta.18 with nine integrations: 47 MB resident 85 minutes after start, at most 52 MB. It isn't
   the 2 GB board D25 is about, so the D25 rows stay to be measured.
 
+### Fixed
+
+- **Timers count down, and chime on time.** Found on 0.1.0-beta.18: a 1-minute timer chimed about 20 seconds late (at
+  the screen's next read), and its card showed only when it ends, with no seconds. A running timer now counts down on
+  the screen, second by second, from how long was left by Den Dash's clock (so a screen whose clock is off still counts
+  right), and the screen chimes at zero, then says "done"; the read that follows doesn't chime again, and a timer run
+  again chimes again. A timer that ended before the page loaded stays quiet, as before. Templates gain a `countdown`
+  widget ([packs](docs/packs.md)).
+- **No empty Timers strip under the picture show.** With no timers the strip shows nothing, and the picture takes its
+  row (the timers card's new `hide_empty` setting; a row only an empty card used goes to the cards around it).
+- **A quieter safe mode.** The bar shows a small padlock instead of "safe mode: read-only" on every screen; tapping it
+  says why the screen is read-only and opens the PIN pad, and an open padlock locks it again
+  ([displays](docs/displays.md#safe-mode)).
+- **The night clock fits.** It is centred in a card only as tall as it needs, and what's next and the timers have the
+  rest (up to three events).
+
 ## [0.1.0-beta.19] - 2026-12-12
 
 Never show this picture again (a tap on a photo card, or said to a display's assistant), Immich without screenshots,
