@@ -7,6 +7,12 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Choose a theme on the one-line install with `den-dash-admin`:** `sudo den-dash-admin theme use casita` (and
+  `sudo den-dash-admin pack list` to see the packs), run as the service's own user like its other commands, in place
+  of the long `systemd-run` line the 0.1.0-beta.20 upgrade note gives ([install](docs/install.md)).
+
 ## [0.1.0-beta.20] - 2026-12-12
 
 Themes with their own fonts, art, sounds and night colours, and casita, a second built-in theme; the lights and who's
