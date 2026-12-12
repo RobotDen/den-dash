@@ -99,8 +99,16 @@ right.
 that reports no hardware address can have an id of zeros: it is still its id. A name that matches no player is
 `denied` with the players there are, and a name two players share is `denied` with those two, each as `Name (id)`.
 `media_player_play_item` also takes `item`: an item's id from `read`'s `library` (or from a search), as it is, or its
-name as `read` shows it, in any case (`"sunday morning"` for "Sunday morning"). A name the library doesn't have, or
-has twice, is `denied` with the choices (at most 20 listed). The item replaces what the player was playing.
+name as `read` shows it, in any case (`"sunday morning"` for "Sunday morning"). **A name the library doesn't have is
+searched for** (`media_player.search`, as the same agent, so it needs that grant too) and the best match is played, in
+the one call, in three tiers: (1) an item called exactly that (any case), an artist before an album, a playlist, a
+track, then a radio station; else (2) one called that and then a version (`"Sample Song - Remastered 2015"`, `"(Live)"`,
+`"[Deluxe]"`, as catalogs name them), a track before an album, a playlist, an artist; else (3) the search's own first
+result. Within a tier and a kind, the search's own order. The answer's `played`
+says what it was (`kind`, `name`, `id`, and `by` when the search gives it), so the assistant can say it ("playing
+Sample Band, the artist"); an item named from the library comes back the same way. A name the search finds nothing for is
+`denied` with the library's choices (at most 20 listed); so is a name the library has twice, and, without the search's
+grant, any name the library doesn't have. The item replaces what the player was playing.
 An item id is `<catalog>://<kind>/<id>`: a catalog such as `library`, `spotify` or `spotify--a1b2`, a kind of track,
 album, artist, playlist or radio, and the item's own id (`library://playlist/12`). **An address is never an item:**
 `http://…`, `https://…`, `file://…` and the like are refused, from any caller, so nobody (and no assistant talked into

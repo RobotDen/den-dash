@@ -29,6 +29,12 @@ checks all three.
 - **Memory on a Pi, from a home:** [operations](docs/operations.md#results) gains a row measured on a Raspberry Pi 5
   (16 GB) running 0.1.0-beta.18 with nine integrations: 47 MB resident 85 minutes after start, at most 52 MB. It isn't
   the 2 GB board D25 is about, so the D25 rows stay to be measured.
+- **"Play Sample Band" is one call.** `media_player.play_item` given a name the library doesn't have searches Music
+  Assistant and plays the best match: an item called exactly that (an artist first); else one called that with a
+  version, like "- Remastered" (a track first); else the search's first result.
+  The agent's answer says what was played (`played`: kind, name, id), so the assistant can say it. It needs the
+  search's grant too; still only items from the library or a search are played, never an address. A name the search
+  finds nothing for is refused with the library's choices ([the agent surface](docs/mcp.md)).
 
 ### Fixed
 
