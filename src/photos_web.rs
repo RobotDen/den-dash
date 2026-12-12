@@ -64,10 +64,24 @@ fn render(st: &AppState, notice: Option<&str>) -> Result<String, StoreError> {
     } else {
         body.push_str("<ul class=\"hidden-photos\">");
         for h in &hidden {
+            // Its picture, only for ids the media route itself serves (a plain id, a binding id):
+            // a hidden photo's id is whatever was asked for, and must not make this page's browser
+            // fetch some other path.
+            let picture = if crate::pack::integration::media_id_ok(&h.photo)
+                && crate::capability::provider::is_binding_id(&h.binding)
+            {
+                format!(
+                    "<img src=\"/media/{}/{}\" alt=\"\" loading=\"lazy\" width=\"120\" height=\"90\" \
+                     style=\"object-fit:cover\">",
+                    esc(&h.binding),
+                    esc(&h.photo)
+                )
+            } else {
+                "<span class=\"muted\">(no picture)</span>".to_string()
+            };
             let _ = write!(
                 body,
-                "<li><img src=\"/media/{b}/{p}\" alt=\"\" loading=\"lazy\" width=\"120\" height=\"90\" \
-                 style=\"object-fit:cover\"> {label} · hidden {when} by {who} \
+                "<li>{picture} {label} · hidden {when} by {who} \
                  <form class=\"inline\" method=\"post\" action=\"/settings/photos/unhide\">\
                  <input type=\"hidden\" name=\"binding\" value=\"{b}\">\
                  <input type=\"hidden\" name=\"photo\" value=\"{p}\">\

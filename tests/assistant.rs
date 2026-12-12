@@ -2553,6 +2553,21 @@ async fn a_tap_hides_a_photo_from_every_card_until_an_adult_unhides_it() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let (_, back) = photo_ids(&app).await;
     assert!(back.contains(&gone));
+    // A hidden id that isn't a plain id (it was whatever was asked for) gets no picture, so the
+    // page can't be made to fetch another path.
+    st.store
+        .hide_photo(&binding, "../../settings?x=1", "test")
+        .unwrap();
+    let page = get(&app, "/settings/photos", Some(&format!("dd_admin={ADMIN}"))).await;
+    assert!(
+        !page.body.contains("/media/sample-photos/../"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("(no picture)"), "{}", page.body);
+    st.store
+        .unhide_photo(&binding, "../../settings?x=1", "test")
+        .unwrap();
     // Only the admin unhides.
     st.store.hide_photo(&binding, &gone, "test").unwrap();
     let r = send(
