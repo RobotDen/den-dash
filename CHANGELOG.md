@@ -12,6 +12,9 @@ and the photos the household hid (15).
 
 ### Added
 
+- **A second built-in theme, `casita`**: a sunlit little house, with limewash walls, plaster cards, cocoa text, a teal
+  painted-door accent, terracotta tile for warnings and rounder corners. `den-dash theme use casita` chooses it. Every
+  built-in theme is now tested for text at 4.5:1 or better on each background it is drawn on ([packs](docs/packs.md)).
 - **Add a template's new scenes to a display you already have.** On **Settings → Displays**, a display whose
   template has gained scenes (the day board's Music scene) offers **Add the template's new scenes**: those scenes,
   where the template has them, and their scene rules, and nothing else changes (its paired screens, voice keys, PIN,
