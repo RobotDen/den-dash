@@ -321,7 +321,7 @@ fn timers() {
         .parse::<jiff::Timestamp>()
         .unwrap();
     let rows = format!(
-        "Pasta | [countdown {ends} chime timer:pasta] | ends 18:12 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
+        "Pasta | [countdown {ends} chime timer:pasta] | ends 09:38 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
     );
     assert_eq!(
         texts(&on("timers", "timers", json!({}))),
@@ -454,6 +454,14 @@ fn presence() {
     assert!(t.contains("| Rowan | away |"), "{t}");
     assert!(!t.contains("Work"), "a place is never shown: {t}");
     assert!(t.ends_with("Juniper | home | Pip | home"), "{t}");
+    // As the server draws it: since today, the time alone; since an earlier day, the date too.
+    let t = on_saturday("presence", "presence", json!({}));
+    assert!(
+        t.starts_with(
+            "Who's home | Ada | home | since 07:40 | Rowan | away | since Fri 4 Dec, 22:15 |"
+        ),
+        "{t}"
+    );
     assert_eq!(
         unbound("presence", "presence", json!({})),
         "Who's home | No presence is connected."

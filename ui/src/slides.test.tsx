@@ -9,6 +9,7 @@ import {
   SHOWING_RETRY_MS,
   mediaPhoto,
   showingReporter,
+  showingSend,
   slideKey,
   slideSrc,
 } from "./slides";
@@ -172,6 +173,37 @@ describe("what a screen shows", () => {
     report(null);
     await new Promise((r) => setTimeout(r, 0));
     expect(sent).toEqual([{ binding: "photos", photo: "a" }, { binding: "photos", photo: "b" }, {}]);
+  });
+
+  it("sends a report again after a 5xx, 408 or 429, or no answer, but not after another 4xx", async () => {
+    const send = (status: number) => showingSend(async () => ({ ok: status < 300, status }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(send(204)({})).resolves.toBeUndefined();
+      for (const s of [500, 503, 408, 429]) await expect(send(s)({})).rejects.toThrow(String(s));
+      for (const s of [400, 403, 404, 422]) await expect(send(s)({})).resolves.toBeUndefined();
+      await expect(showingSend(async () => Promise.reject(new TypeError("offline")))({})).rejects.toThrow("offline");
+    } finally {
+      warn.mockRestore();
+    }
+    // Through the reporter: a refused report is sent once and not again.
+    vi.useFakeTimers();
+    try {
+      let n = 0;
+      const report = showingReporter(
+        showingSend(async () => {
+          n++;
+          return { ok: false, status: 404 };
+        }),
+      );
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      report({ binding: "photos", photo: "x" });
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(n).toBe(1);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 
   it("sends a report that didn't arrive again until it does, unless a newer one replaces it", async () => {

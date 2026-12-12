@@ -1,6 +1,6 @@
 # Who's home, from the presence binding the card is bound to (the default, or settings.binding): each
 # person, home or away (or not known), and since when, when the provider says. Never where someone is:
-# a place the provider names is left out. Read-only. settings: binding (optional); title (optional).
+# a place the provider names is left out. Since today shows the time alone; an earlier day, the date too. Read-only. settings: binding (optional); title (optional).
 [view]
 type = "stack"
 children = [
@@ -13,6 +13,7 @@ children = [
     { type = "badge", tone = "accent", when = "item.state == \"home\"", text = "home" },
     { type = "badge", when = "item.state == \"away\"", text = "away" },
     { type = "badge", when = "item.state == \"unknown\"", text = "not known" },
-    { type = "text", style = "caption", when = "has(item.since)", text = "since {{ item.since | date \"short\" }}, {{ item.since | time }}" },
+    { type = "text", style = "caption", when = "has(item.since) && has(item.since_today) && item.since_today", text = "since {{ item.since | time }}" },
+    { type = "text", style = "caption", when = "has(item.since) && !(has(item.since_today) && item.since_today)", text = "since {{ item.since | date \"short\" }}, {{ item.since | time }}" },
   ] } },
 ]

@@ -9,7 +9,9 @@
 //! - forecast days: `past` (a day before today), `today` and `tomorrow`;
 //! - tasks: `overdue` (not done, and due before today, or before now for a due time),
 //!   `assignee_name` (the person's name, when the assignee is one of the household's people) and
-//!   `list` (the id of the list it is on, for a button that ticks it off).
+//!   `list` (the id of the list it is on, for a button that ticks it off);
+//! - presence: `since_today` (the person has been home or away since a time today, so the time
+//!   alone says when).
 //!
 //! A value that doesn't parse gets no field, and templates read every one of them through
 //! `has(...)`, so a card still renders as before without them.
@@ -58,6 +60,14 @@ pub fn annotate(
                     if let Some(id) = &id {
                         set(t, "list", id.clone());
                     }
+                }
+            }
+        }
+        Capability::Presence => {
+            // Since today (only the time is worth showing), or an earlier day.
+            for p in items(d, "people") {
+                if let Some(day) = parse(p.get("since")).map(|w| w.date(tz)) {
+                    set(p, "since_today", day == today);
                 }
             }
         }
@@ -328,5 +338,32 @@ mod tests {
         // Someone who isn't one of the household's people keeps their label as it is.
         assert!(i[2].get("assignee_name").is_none());
         assert_eq!(i[3]["overdue"], json!(false));
+    }
+
+    #[test]
+    fn since_today_is_the_households_today() {
+        let people = |now: &str, tz: &str| {
+            let mut d = json!({ "presence": { "people": [
+                { "person": "a", "since": "2026-12-05T07:40:00Z" },
+                { "person": "b", "since": "2026-12-04T22:15:00Z" },
+                { "person": "c" },
+                { "person": "d", "since": "a while" },
+            ] }, "source": {} });
+            annotate(
+                Capability::Presence,
+                &mut d,
+                &crate::zone::lookup(tz).unwrap(),
+                at(now),
+                &HashMap::new(),
+            );
+            d["presence"]["people"].clone()
+        };
+        let p = people("2026-12-05T09:30:00Z", "UTC");
+        assert_eq!(p[0]["since_today"], json!(true));
+        assert_eq!(p[1]["since_today"], json!(false));
+        assert!(p[2].get("since_today").is_none() && p[3].get("since_today").is_none());
+        // 22:15 UTC on the 4th is already the 5th in Tokyo: since today there.
+        let p = people("2026-12-05T09:30:00Z", "Asia/Tokyo");
+        assert_eq!(p[1]["since_today"], json!(true));
     }
 }
