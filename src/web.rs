@@ -225,12 +225,18 @@ impl AppState {
 
     /// The packs in use, reloaded when `den-dash pack` or `den-dash theme` has changed them.
     pub fn registry(&self) -> Result<Arc<Registry>, StoreError> {
+        Ok(self.registry_at()?.1)
+    }
+
+    /// The packs in use and the `packs_rev` they were loaded at, which names a theme's files
+    /// (crate::theme_web).
+    pub fn registry_at(&self) -> Result<(i64, Arc<Registry>), StoreError> {
         let rev = self.store.packs_rev()?;
         let mut guard = self.registry.lock().unwrap_or_else(|p| p.into_inner());
         if let Some((at, r)) = guard.as_ref()
             && *at == rev
         {
-            return Ok(r.clone());
+            return Ok((rev, r.clone()));
         }
         let theme = self.store.active_theme()?;
         let r = Arc::new(match &self.packs_dir {
@@ -238,7 +244,7 @@ impl AppState {
             None => Registry::load(&[], std::path::Path::new(""), theme.as_deref()),
         });
         *guard = Some((rev, r.clone()));
-        Ok(r)
+        Ok((rev, r))
     }
 
     fn setup_code_matches(&self, given: &str) -> bool {
@@ -319,6 +325,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/ui/app.css", get(ui_css))
         .route("/ui/base.css", get(base_css))
         .route("/theme.css", get(theme_css))
+        .route("/theme/{rev}/{kind}/{slot}", get(crate::theme_web::file))
         .route("/api/v0/people", get(api_people))
         .route("/api/v0/places", get(api_places))
         .route("/api/v0/displays", get(api_displays))
@@ -690,10 +697,13 @@ async fn base_css() -> Response {
     ui::asset("text/css; charset=utf-8", STYLE)
 }
 
-/// The active theme's tokens as a style sheet.
+/// The active theme's tokens as a style sheet, with its fonts and art (crate::theme_web).
 async fn theme_css(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
-    let reg = st.registry()?;
-    Ok(ui::asset("text/css; charset=utf-8", reg.theme().css()))
+    let (rev, reg) = st.registry_at()?;
+    Ok(ui::asset(
+        "text/css; charset=utf-8",
+        crate::theme_web::css(rev, &reg),
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1413,7 +1423,7 @@ async fn api_scene(
     let Some(s) = d.scenes.iter().find(|s| s.id == scene) else {
         return Ok(not_found("scene"));
     };
-    let reg = st.registry()?;
+    let (rev, reg) = st.registry_at()?;
     let zone = crate::zone::household(&st.store)?;
     let for_screen = matches!(access, crate::display_web::Access::Device { .. });
     let mut cards = Vec::new();
@@ -1443,7 +1453,7 @@ async fn api_scene(
         "name": s.name,
         "grid": s.layout.grid,
         "dim": s.layout.dim,
-        "theme": { "id": reg.theme_id(), "tokens": reg.theme().resolved() },
+        "theme": crate::theme_web::scene_theme(rev, &reg),
         "cards": cards,
     });
     // What this display's ear is doing, for the first draw; the event stream keeps it current

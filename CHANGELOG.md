@@ -9,6 +9,13 @@ checks all three.
 
 ### Added
 
+- **Theme packs can carry fonts, art, sounds and a night palette** (`den-dash/pack@1`,
+  [ADR 0002](docs/adr/0002-theme-pack-format-1.md)). A font is WOFF2 under OFL-1.1 or Apache-2.0 with its licence in
+  the pack. A sound is a short Ogg Opus or WAV cue. Art is SVG that Den Dash checks against an allowlist and writes out
+  again, so a pack's art can't run or load anything. Each file is checked by its content on install and on every
+  load, and served from Den Dash's own address. Fonts and the night palette take effect now: a dim scene uses the
+  theme's own dark colours, within darkness limits and at 4.5:1 or better. The page draws the art and plays the sounds
+  in a later release ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
 - **A second built-in theme, `casita`**: a sunlit little house, with limewash walls, plaster cards, cocoa text, a teal
   painted-door accent, terracotta tile for warnings and rounder corners. `den-dash theme use casita` chooses it. Every
   built-in theme is now tested for text at 4.5:1 or better on each background it is drawn on ([packs](docs/packs.md)).

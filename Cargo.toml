@@ -26,6 +26,8 @@ jiff = { version = "0.2.46", features = ["tzdb-bundle-always"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
+# Parsing a theme's SVG art, which is checked against an allowlist and written out again (ADR 0002).
+quick-xml = "0.41"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

@@ -394,7 +394,7 @@ fn strict_registry() -> Registry {
         &MANIFEST[end..]
     );
     let pack = den_dash::pack::Pack::load(den_dash::pack::Source::Builtin, &|p| {
-        (p == "den-pack.toml").then(|| strict.clone())
+        (p == "den-pack.toml").then(|| strict.clone().into_bytes())
     })
     .unwrap();
     Registry::from_packs(vec![pack])
@@ -434,7 +434,7 @@ fn mismatched_registry() -> Registry {
         1,
     );
     let pack = den_dash::pack::Pack::load(den_dash::pack::Source::Builtin, &|p| {
-        (p == "den-pack.toml").then(|| changed.clone())
+        (p == "den-pack.toml").then(|| changed.clone().into_bytes())
     })
     .unwrap();
     Registry::from_packs(vec![pack])
