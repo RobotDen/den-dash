@@ -76,7 +76,9 @@ it can't. Den Dash doesn't parse a font's tables beyond the header. The browser'
 Chromium and Firefox) checks every web font before it is used, which is the defence fonts already get on the web.
 
 **Sounds** are short cues, not music. Three seconds is long enough for a chime and short enough that a theme can't
-play a song.
+play a song. The length is what the file says of itself (the Ogg granule positions, the WAV data size), so the hard
+bound is the size: 256 KiB. That is a cue at any honest bit rate, and could only be a longer low-rate clip if a pack
+lied about it, from a pack an adult chose to install.
 
 ### SVG, sanitised on install
 
@@ -88,6 +90,8 @@ An SVG is parsed as XML (`quick-xml`, a new dependency, MIT) and refused unless 
   `viewBox`, `fill`, `stroke`, `opacity`, `transform`, `id` and gradient stops (the full list is in the code,
   with a test for each). Values are plain: no scheme (no `:`), no `;`, `\` or control characters.
 - **References only inside the file:** `href` and `xlink:href` only as `#id`, and `url(#id)` only.
+
+At most 2000 elements, of which at most 32 may be `use`, so a file of uses of uses can't slow a screen.
 
 Refused outright, with the reason: `script`, `foreignObject`, `image`, `a`, `style` elements and `style` attributes,
 any `on…` attribute, `animate`/`set` and other SMIL (motion is Den Dash's, below), a DOCTYPE or entity, and any
