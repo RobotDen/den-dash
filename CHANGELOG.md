@@ -7,6 +7,12 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **A second built-in theme, `casita`**: a sunlit little house, with limewash walls, plaster cards, cocoa text, a teal
+  painted-door accent, terracotta tile for warnings and rounder corners. `den-dash theme use casita` chooses it. Every
+  built-in theme is now tested for text at 4.5:1 or better on each background it is drawn on ([packs](docs/packs.md)).
+
 ## [0.1.0-beta.19] - 2026-12-12
 
 Never show this picture again (a tap on a photo card, or said to a display's assistant), Immich without screenshots,
@@ -29,9 +35,6 @@ export you took first. Screens reload by themselves after the upgrade.
 
 ### Added
 
-- **A second built-in theme, `casita`**: a sunlit little house, with limewash walls, plaster cards, cocoa text, a teal
-  painted-door accent, terracotta tile for warnings and rounder corners. `den-dash theme use casita` chooses it. Every
-  built-in theme is now tested for text at 4.5:1 or better on each background it is drawn on ([packs](docs/packs.md)).
 - **Add a template's new scenes to a display you already have.** On **Settings → Displays**, a display whose
   template has gained scenes (the day board's Music scene) offers **Add the template's new scenes**: those scenes,
   where the template has them, and their scene rules, and nothing else changes (its paired screens, voice keys, PIN,
