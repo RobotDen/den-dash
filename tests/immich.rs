@@ -734,3 +734,113 @@ async fn an_older_immich_with_no_album_named_shows_its_albums_as_before() {
     assert_eq!(p.photos[0].caption.as_deref(), Some("First tomatoes"));
     assert!(read.error.is_none() && read.note.is_none(), "{read:?}");
 }
+
+/// A fake Immich whose album holds two phone screenshots (9:19.5 and 18:9, no place) and two camera
+/// photos (3:4 and 9:16, no place either), and which remembers the month queries it was asked.
+async fn immich_with_a_screenshot(queries: Arc<Mutex<Vec<HashMap<String, String>>>>) -> u16 {
+    let app = Router::new()
+        .route(
+            "/api/albums",
+            get(|| async {
+                (
+                    StatusCode::OK,
+                    json!([{ "id": "a-1", "albumName": "Garden" }]).to_string(),
+                )
+            }),
+        )
+        .route(
+            "/api/timeline/buckets",
+            get(|| async {
+                (
+                    StatusCode::OK,
+                    json!([{ "timeBucket": "2026-08-01", "count": 4 }]).to_string(),
+                )
+            }),
+        )
+        .route(
+            "/api/timeline/bucket",
+            get(move |Query(q): Query<HashMap<String, String>>| {
+                let queries = queries.clone();
+                async move {
+                    queries.lock().unwrap().push(q);
+                    // As Immich rounds them: width / height to three places.
+                    let mut m = month_3x(
+                        &[
+                            ("p-shot", true, 0.461),
+                            ("p-shot-18-9", true, 0.5),
+                            ("p-camera", true, 0.75),
+                            ("p-camera-9-16", true, 0.563),
+                        ],
+                        "2026-08-02T09:05:00.000Z",
+                    );
+                    m["city"] = json!(vec![Value::Null; 4]);
+                    m["country"] = json!(vec![Value::Null; 4]);
+                    m["latitude"] = json!(vec![Value::Null; 4]);
+                    m["longitude"] = json!(vec![Value::Null; 4]);
+                    (StatusCode::OK, m.to_string())
+                }
+            }),
+        )
+        .route(
+            "/api/memories",
+            get(|| async { (StatusCode::OK, "[]".to_string()) }),
+        );
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    port
+}
+
+#[tokio::test]
+async fn a_screenshot_is_left_out_by_default_and_shown_when_the_setting_says_no() {
+    let tmp = tempfile::tempdir().unwrap();
+    let queries = Arc::new(Mutex::new(Vec::new()));
+    let port = immich_with_a_screenshot(queries.clone()).await;
+    let ints = host(tmp.path());
+    let reg = Registry::builtin_only();
+    for (setting, want) in [
+        (None, vec!["p-camera", "p-camera-9-16"]),
+        (Some("yes"), vec!["p-camera", "p-camera-9-16"]),
+        (
+            Some("no"),
+            vec!["p-camera", "p-camera-9-16", "p-shot", "p-shot-18-9"],
+        ),
+    ] {
+        let mut b = binding(port, KEY);
+        if let Some(s) = setting {
+            b.settings.insert("leave_out_screenshots".into(), s.into());
+        }
+        ints.poll(&reg, &b).await.unwrap();
+        let read = ints.read(&b).unwrap();
+        let Some(Data::Photos(p)) = &read.data else {
+            panic!("{:?}", read.error)
+        };
+        let mut ids: Vec<&str> = p.photos.iter().map(|x| x.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, want, "setting {setting:?}");
+    }
+    // The place comes with the month that is read anyway: no request per photo.
+    let q = queries.lock().unwrap();
+    assert_eq!(q.len(), 3, "one month per poll");
+    assert!(
+        q.iter()
+            .all(|q| q.get("withCoordinates").map(String::as_str) == Some("true")),
+        "{q:?}"
+    );
+}
+
+#[test]
+fn the_immich_pack_offers_leave_out_screenshots() {
+    let reg = Registry::builtin_only();
+    let i = reg.integration("immich/photos").unwrap();
+    let s = i
+        .entry
+        .settings
+        .iter()
+        .find(|s| s.key == "leave_out_screenshots")
+        .expect("the setting");
+    assert_eq!(s.label, "Leave out screenshots");
+    assert_eq!(s.choices, ["yes", "no"]);
+}

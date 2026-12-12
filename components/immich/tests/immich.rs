@@ -69,7 +69,9 @@ fn buckets(album: &str) -> String {
 }
 
 fn bucket(album: &str, t: &str) -> String {
-    format!("/api/timeline/bucket?albumId={album}&timeBucket={t}&visibility=timeline")
+    format!(
+        "/api/timeline/bucket?albumId={album}&timeBucket={t}&visibility=timeline&withCoordinates=true"
+    )
 }
 
 fn paths(r: &Value) -> Vec<String> {
@@ -615,7 +617,9 @@ fn with_no_album_named_the_favourites_show_and_the_whole_library_only_when_chose
     let p = paths(&r2);
     assert_eq!(
         p,
-        ["/api/timeline/bucket?isFavorite=true&timeBucket=2026-08-01&visibility=timeline"]
+        [
+            "/api/timeline/bucket?isFavorite=true&timeBucket=2026-08-01&visibility=timeline&withCoordinates=true"
+        ]
     );
     let r3 = call(
         3,
@@ -752,4 +756,212 @@ fn an_immich_before_the_compact_timeline_with_no_album_named_shows_its_albums() 
             ])
         );
     }
+}
+
+/// One month of the whole library: a phone screenshot (tall, no place), a camera photo at 9:16
+/// with no place, a landscape screenshot (wide, no place) and a tall photo with a place.
+fn a_month_with_screenshots(settings: Value) -> Vec<String> {
+    let r1 = call(
+        1,
+        settings.clone(),
+        Value::Null,
+        json!([ok("/api/albums", json!([]))]),
+    );
+    let r2 = call(
+        2,
+        settings.clone(),
+        r1["state"].clone(),
+        json!([
+            ok(
+                "/api/timeline/buckets?visibility=timeline",
+                json!([{ "timeBucket": "2026-08-01", "count": 5 }])
+            ),
+            ok(MEMORIES, json!([])),
+        ]),
+    );
+    let p = paths(&r2);
+    assert_eq!(
+        p,
+        ["/api/timeline/bucket?timeBucket=2026-08-01&visibility=timeline&withCoordinates=true"],
+        "the place comes with the month: no request per photo"
+    );
+    let mut m = month(&[
+        ("shot-tall", Kind::Picture, 1179.0 / 2556.0),
+        ("camera-916", Kind::Picture, 0.5625),
+        ("shot-wide", Kind::Picture, 2400.0 / 1080.0),
+        ("camera-34", Kind::Picture, 0.75),
+        ("pano-placed", Kind::Picture, 0.4),
+    ]);
+    m["latitude"] = json!([null, null, null, null, 48.1]);
+    m["longitude"] = json!([null, null, null, null, 11.5]);
+    m["city"] = json!([null, null, null, null, "Invented Town"]);
+    m["country"] = json!([null, null, null, null, null]);
+    let r3 = call(3, settings, r2["state"].clone(), json!([ok(&p[0], m)]));
+    let mut got = ids(&r3);
+    got.sort();
+    got
+}
+
+#[test]
+fn screenshots_are_left_out_of_the_whole_library_unless_the_setting_says_no() {
+    // On by default, and for a binding made before the setting.
+    for settings in [
+        json!({ "without_albums": "whole library" }),
+        json!({ "without_albums": "whole library", "leave_out_screenshots": "yes" }),
+    ] {
+        assert_eq!(
+            a_month_with_screenshots(settings),
+            ["camera-34", "camera-916", "pano-placed"]
+        );
+    }
+    // Turned off: every picture shows, screenshots too.
+    assert_eq!(
+        a_month_with_screenshots(
+            json!({ "without_albums": "whole library", "leave_out_screenshots": "no" })
+        ),
+        [
+            "camera-34",
+            "camera-916",
+            "pano-placed",
+            "shot-tall",
+            "shot-wide"
+        ]
+    );
+}
+
+#[test]
+fn a_month_from_an_immich_without_place_columns_still_leaves_out_screen_shapes() {
+    // No latitude, longitude, city or country columns at all: no place is known.
+    let settings = json!({ "albums": "Garden" });
+    let r1 = call(
+        1,
+        settings.clone(),
+        Value::Null,
+        json!([ok(
+            "/api/albums",
+            serde_json::from_str::<Value>(ALBUMS).unwrap()
+        )]),
+    );
+    let r2 = call(
+        2,
+        settings.clone(),
+        r1["state"].clone(),
+        json!([
+            ok(
+                &buckets(GARDEN),
+                json!([{ "timeBucket": "2026-08-01", "count": 2 }])
+            ),
+            ok(MEMORIES, json!([])),
+        ]),
+    );
+    let p = paths(&r2);
+    let m = month(&[
+        ("shot", Kind::Picture, 0.46),
+        ("photo", Kind::Picture, 0.75),
+    ]);
+    let r3 = call(3, settings, r2["state"].clone(), json!([ok(&p[0], m)]));
+    assert_eq!(ids(&r3), ["photo"]);
+}
+
+#[test]
+fn on_this_day_leaves_out_screenshots_by_name_type_or_shape() {
+    let camera = |id: &str| {
+        asset(
+            id,
+            "IMAGE",
+            json!({ "originalFileName": "IMG_0001.HEIC", "originalMimeType": "image/heic",
+                    "exifInfo": { "exifImageWidth": 4032, "exifImageHeight": 3024, "make": "Invented Camera Co" } }),
+        )
+    };
+    let memories = json!([{ "type": "on_this_day", "assets": [
+        camera("camera"),
+        // A camera photo with no EXIF make at all, 4:3: kept.
+        asset("no-make", "IMAGE", json!({ "originalFileName": "scan.jpg", "originalMimeType": "image/jpeg" })),
+        asset("named", "IMAGE", json!({ "originalFileName": "Screenshot_20211205-101500.jpg",
+                                         "originalMimeType": "image/jpeg" })),
+        asset("png", "IMAGE", json!({ "originalFileName": "IMG_0002.PNG", "originalMimeType": "image/png",
+                                       "exifInfo": { "exifImageWidth": 1170, "exifImageHeight": 2532 } })),
+        asset("shaped", "IMAGE", json!({ "originalFileName": "IMG_0003.JPG", "originalMimeType": "image/jpeg",
+                                          "exifInfo": { "exifImageWidth": 1080, "exifImageHeight": 2400 } })),
+    ]}]);
+    for (setting, want) in [
+        (json!(null), vec!["camera", "no-make"]),
+        (
+            json!("no"),
+            vec!["camera", "named", "no-make", "png", "shaped"],
+        ),
+    ] {
+        let settings = json!({ "albums": "Garden", "leave_out_screenshots": setting });
+        let r1 = call(
+            1,
+            settings.clone(),
+            Value::Null,
+            json!([ok(
+                "/api/albums",
+                serde_json::from_str::<Value>(ALBUMS).unwrap()
+            )]),
+        );
+        let r2 = call(
+            2,
+            settings.clone(),
+            r1["state"].clone(),
+            json!([
+                ok(&buckets(GARDEN), json!([])),
+                ok(MEMORIES, memories.clone()),
+            ]),
+        );
+        let mut got = ids(&r2);
+        got.sort();
+        assert_eq!(got, want, "setting {setting}");
+    }
+}
+
+#[test]
+fn the_line_sits_just_past_9_by_16_so_18_by_9_screenshots_go_and_camera_photos_stay() {
+    let settings = json!({ "albums": "Garden" });
+    let r1 = call(
+        1,
+        settings.clone(),
+        Value::Null,
+        json!([ok(
+            "/api/albums",
+            serde_json::from_str::<Value>(ALBUMS).unwrap()
+        )]),
+    );
+    let r2 = call(
+        2,
+        settings.clone(),
+        r1["state"].clone(),
+        json!([
+            ok(
+                &buckets(GARDEN),
+                json!([{ "timeBucket": "2026-08-01", "count": 8 }])
+            ),
+            ok(MEMORIES, json!([])),
+        ]),
+    );
+    let p = paths(&r2);
+    // As Immich gives them: width / height, rounded to three places.
+    let m = month(&[
+        ("shot-18-9", Kind::Picture, 0.5),
+        ("shot-9-19-5", Kind::Picture, 0.462),
+        ("shot-9-17", Kind::Picture, 0.529),
+        ("shot-18-9-side", Kind::Picture, 2.0),
+        ("camera-9-16-up", Kind::Picture, 0.563),
+        ("camera-9-16-down", Kind::Picture, 0.562),
+        ("camera-16-9", Kind::Picture, 1.778),
+        ("camera-3-4", Kind::Picture, 0.75),
+    ]);
+    let r3 = call(3, settings, r2["state"].clone(), json!([ok(&p[0], m)]));
+    let mut got = ids(&r3);
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            "camera-16-9",
+            "camera-3-4",
+            "camera-9-16-down",
+            "camera-9-16-up"
+        ]
+    );
 }
