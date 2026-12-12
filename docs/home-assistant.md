@@ -27,8 +27,8 @@ certificate needs the `http` address for now.
 ## What it reads
 
 Den Dash keeps one WebSocket open to Home Assistant's `/api/websocket`. After signing in, the component asks for the
-current states, areas, devices and entities, then subscribes to state changes. To-do items and weather forecasts are
-asked for again whenever their entity changes.
+current states, areas, devices and entities, then subscribes to state changes. To-do items, weather forecasts and
+calendar events are asked for again whenever their entity changes, and a calendar's after an event is added to it.
 
 | Capability | From |
 |---|---|
@@ -37,6 +37,7 @@ asked for again whenever their entity changes.
 | Sensors | `sensor.*` entities with a known device class: temperature, humidity, power, energy, battery, carbon dioxide and illuminance. `binary_sensor.*` for motion, occupancy or presence, and doors, windows, openings and garage doors (as contacts). |
 | Presence | `person.*` entities: home, away (with the zone's name when in one other than home) or unknown. |
 | Tasks | `todo.*` lists and their items, with due dates; completed items are done. |
+| Calendar | `calendar.*` entities and their events for the next 14 days (`calendar.get_events`), at most 100 each; an event with a day and no time is all day. |
 | Timers | `timer.*` entities: running (with when it ends), paused (with the time left), or done when idle. |
 | Voice satellites | `assist_satellite.*` entities: idle, listening, processing or responding, as Home Assistant says; anything else (unavailable, unknown) is unavailable. Changes arrive as they happen, over the same connection. |
 
@@ -51,12 +52,17 @@ Each item carries its area when Home Assistant knows it, from the entity or its 
 | `lights.activate_scene` | `scene.turn_on` |
 | `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item` | `todo.add_item` (with `due_date` for a due day, or `due_datetime` for a due time), `todo.update_item` (status completed, or needs_action to reopen) |
 | `tasks.remove_item` (sensitive) | `todo.remove_item` |
+| `calendar.add_event`, on the calendar picked on **Settings → New calendar events** | `calendar.create_event` with `summary`, and `start_date` and `end_date` (all day) or `start_date_time` and `end_date_time` |
 | `timers.start` naming a Home Assistant timer (by name, in any case, or id) | `timer.start` with a duration |
 | `timers.pause`, `timers.cancel` (on a Home Assistant timer) | `timer.pause`, `timer.cancel` |
 
 `timers.start` with any other name starts a timer Den Dash keeps itself: Home Assistant can only start a timer helper
 made there beforehand, and "ten minutes" needs none ([timers Den Dash keeps](capabilities.md#timers-den-dash-keeps)).
 Home Assistant's timers still show beside Den Dash's on a Timers card.
+
+New events go only to the calendar an adult picks on **Settings → New calendar events** (a calendar of a Home
+Assistant binding for Calendar); until one is picked, adding an event is refused in plain words. An added event can't
+be taken back from Den Dash yet: remove a wrong one in Home Assistant's calendar.
 
 An intent for an entity Home Assistant hasn't reported is refused. While the connection is down, intents fail rather
 than wait.

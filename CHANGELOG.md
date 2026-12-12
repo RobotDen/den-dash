@@ -14,6 +14,13 @@ checks all three.
   the template's version while keeping what the display set: its cards' settings, the Assistant's chat card, whether the
   scene is drawn dark and dim, and its paired screens, voice keys, PIN and ear. It updates only the scene as it was
   shown, and is logged ([displays](docs/displays.md#starting-a-display)).
+- **Add an event to the family calendar** (`calendar.add_event`: a title, a start and an optional end) through Home
+  Assistant's `calendar.create_event`. A day is an all-day event; a time is the household's, an hour long unless an end
+  is given. It goes only to the calendar an adult picks on **Settings → New calendar events**; with none picked it is
+  refused in plain words. Agents get it as `calendar_add_event` ("add an event to the family calendar"), and the
+  assistant through them. It can't be undone from Den Dash yet, and the answer says so. Home Assistant calendars and
+  their next 14 days of events are now read too ([Home Assistant](docs/home-assistant.md),
+  [the agent surface](docs/mcp.md)).
 
 ### Changed
 
