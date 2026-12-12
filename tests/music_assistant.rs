@@ -333,7 +333,8 @@ async fn music_assistant_lists_players_updates_live_acts_and_reconnects() {
         "settings": { "player": "kitchen" },
     })))
     .unwrap();
-    let tile = &view["children"][2]["items"][0]["children"][0];
+    // (Two speakers: "Play on" comes first, then the tiles.)
+    let tile = &view["children"][3]["items"][0]["children"][0];
     assert_eq!(tile["text"], "Sunday morning", "{view}");
     assert_eq!(tile["binding"], "music");
     ints.act(

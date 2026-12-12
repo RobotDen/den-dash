@@ -1,0 +1,23 @@
+# The lights, by area, from the lights binding the card is bound to (the default, or settings.binding):
+# each light a button that turns it on or off, with a brightness slider for one that dims, and the
+# scenes as buttons. All through the lights intents, as the display (safe mode and the display's grants
+# apply; a display that may not use them shows no buttons). settings: binding (optional); area = an
+# area's id, to show only that area's lights and scenes (optional); title (optional).
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ settings.title | default \"Lights\" }}" },
+  { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No lights are connected." },
+  { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
+  { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
+  { type = "list", when = "source.connected", each = "lights.lights", sort = "item.area", empty = "No lights.", item = { type = "stack", direction = "row", when = "!has(settings.area) || (has(item.area) && item.area == settings.area)", children = [
+    { type = "button", when = "item.on", text = "{{ item.name }}", intent = "lights.turn_off", binding = "{{ source.binding }}", params = { light = "{{ item.id }}" } },
+    { type = "button", when = "!item.on", text = "{{ item.name }}", intent = "lights.turn_on", binding = "{{ source.binding }}", params = { light = "{{ item.id }}" } },
+    { type = "badge", tone = "accent", when = "item.on", text = "on" },
+    { type = "badge", when = "!item.on", text = "off" },
+    { type = "slider", when = "has(item.brightness)", label = "{{ item.name }} brightness", value = "{{ item.brightness }}", intent = "lights.set_brightness", param = "brightness", binding = "{{ source.binding }}", params = { light = "{{ item.id }}" } },
+  ] } },
+  { type = "list", when = "source.connected && lights.scenes.size() > 0", each = "lights.scenes", plain = true, item = { type = "stack", direction = "row", children = [
+    { type = "button", when = "!has(settings.area) || !has(item.area) || item.area == settings.area", text = "{{ item.name }}", intent = "lights.activate_scene", binding = "{{ source.binding }}", params = { scene = "{{ item.id }}" } },
+  ] } },
+]

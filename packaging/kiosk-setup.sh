@@ -1,11 +1,11 @@
 #!/bin/sh
 # Den Dash kiosk setup for Raspberry Pi OS with the desktop (labwc): Chromium starts full screen on one
-# display's page when the desktop starts, touch reaches the page as touch (labwc's mouse emulation
-# off), and Wi-Fi power save can be turned off for a connection.
+# display's page when the desktop starts (and again if it ends), touch reaches the page as touch
+# (labwc's mouse emulation off), and Wi-Fi power save can be turned off for a connection.
 # POSIX sh; run it with `sh kiosk-setup.sh`, as the desktop user (not root). It prints every change,
 # changes nothing with --dry-run, and running it again changes nothing that is already right.
 #
-#   sh kiosk-setup.sh --display <display> [--url http://127.0.0.1:8080] [--ssid <ssid>] [--dry-run]
+#   sh kiosk-setup.sh --display <display> [--url URL] [--profile DIR] [--no-systemd] [--ssid <ssid>] [--dry-run]
 #
 # See docs/kiosk.md.
 set -eu
@@ -13,25 +13,38 @@ set -eu
 URL="http://127.0.0.1:8080"
 DISPLAY_ID=""
 SSID=""
+PROFILE=""
+DEFAULT_PROFILE=0
+NO_SYSTEMD=0
 DRY=0
 
 usage() {
   cat <<'EOF'
 Usage: sh kiosk-setup.sh --display <display> [options]
 
-Starts Chromium full screen on Den Dash's page for one display whenever the desktop starts
-(an XDG autostart entry in ~/.config/autostart), with its own browser profile so the screen
-stays paired across restarts. It also makes touch native for labwc: ~/.config/labwc/rc.xml
-says mouseEmulation="no" for the touchscreens (labwc's mouse emulation can keep taps from
-reaching the page). Without a rc.xml of your own it starts from a copy of the system's;
-a file it changes is kept as it was in rc.xml.before-den-dash. And it turns Chromium's password
-manager off (a managed policy, written with sudo), so the screen never offers to save a PIN.
+Starts Chromium full screen on Den Dash's page for one display whenever the desktop starts, and
+again whenever it ends (a crash): an XDG autostart entry in ~/.config/autostart runs a small
+launcher, ~/.local/share/den-dash-kiosk/kiosk, which keeps the browser running under a systemd
+user unit (~/.config/systemd/user/den-dash-kiosk.service, Restart=always) or, with no systemd
+user manager, in a loop of its own. The browser has its own profile, so the screen stays paired
+across restarts. Before the browser, the launcher runs ~/.config/den-dash-kiosk-pre-start if you
+have made one (an executable file: pinning the sound output, say).
+It also makes touch native for labwc: ~/.config/labwc/rc.xml says mouseEmulation="no" for the
+touchscreens (labwc's mouse emulation can keep taps from reaching the page). Without a rc.xml of
+your own it starts from a copy of the system's; a file it changes is kept as it was in
+rc.xml.before-den-dash. And it turns Chromium's password manager off (a managed policy, written
+with sudo), so the screen never offers to save a PIN.
 
-  --display ID   the display's id, as in Settings -> Displays (for /d/<display>)
-  --url URL      where Den Dash answers; default http://127.0.0.1:8080 (on this machine)
-  --ssid NAME    also turn Wi-Fi power save off for this NetworkManager connection
-  --dry-run      print what would change, change nothing
-  -h, --help     this text
+  --display ID    the display's id, as in Settings -> Displays (for /d/<display>)
+  --url URL       where Den Dash answers; default http://127.0.0.1:8080 (on this machine)
+  --profile DIR   keep the browser profile a screen already uses (its full path), so it needn't
+                  pair again; a later run without it keeps the one the launcher names
+  --default-profile
+                  go back to the kiosk's own profile, ~/.config/den-dash-kiosk
+  --no-systemd    restart the browser with the launcher's loop even where systemd could
+  --ssid NAME     also turn Wi-Fi power save off for this NetworkManager connection
+  --dry-run       print what would change, change nothing
+  -h, --help      this text
 
 Run it as the desktop user. Everything it changes is printed; see docs/kiosk.md.
 EOF
@@ -45,6 +58,9 @@ while [ $# -gt 0 ]; do
     --display) [ $# -ge 2 ] || die "--display needs a value"; DISPLAY_ID=$2; shift 2 ;;
     --url) [ $# -ge 2 ] || die "--url needs a value"; URL=$2; shift 2 ;;
     --ssid) [ $# -ge 2 ] || die "--ssid needs a value"; SSID=$2; shift 2 ;;
+    --profile) [ $# -ge 2 ] || die "--profile needs a value"; PROFILE=$2; shift 2 ;;
+    --default-profile) DEFAULT_PROFILE=1; shift ;;
+    --no-systemd) NO_SYSTEMD=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
@@ -71,9 +87,45 @@ URL=${URL%/}
 case "$HOME" in
   *[!A-Za-z0-9/._-]*) die "HOME ($HOME) has characters the autostart entry can't hold; see docs/kiosk.md to set it up by hand" ;;
 esac
+[ -z "$PROFILE" ] || [ "$DEFAULT_PROFILE" = 0 ] || die "--profile and --default-profile: choose one"
+# The profile holds the screen's pairing, so a run without --profile keeps the one the launcher already
+# names (from an earlier --profile); --default-profile goes back to the kiosk's own.
+LAUNCHER="$HOME/.local/share/den-dash-kiosk/kiosk"
+KEPT=""
+if [ -z "$PROFILE" ] && [ "$DEFAULT_PROFILE" = 0 ] && [ -f "$LAUNCHER" ]; then
+  KEPT=$(sed -n "s/.*--user-data-dir='\([^']*\)'.*/\1/p" "$LAUNCHER" | head -n 1)
+fi
+if [ -z "$PROFILE" ] && [ -n "$KEPT" ]; then
+  PROFILE=$KEPT
+  case "$PROFILE" in
+    /*) ;;
+    *) die "the launcher names a browser profile kiosk-setup.sh can't read ($PROFILE); give --profile or --default-profile" ;;
+  esac
+  case "$PROFILE" in
+    *[!A-Za-z0-9/._-]*) die "the launcher names a browser profile kiosk-setup.sh can't read ($PROFILE); give --profile or --default-profile" ;;
+  esac
+elif [ -z "$PROFILE" ]; then
+  PROFILE="$HOME/.config/den-dash-kiosk"
+else
+  PROFILE=${PROFILE%/}
+  case "$PROFILE" in
+    /*) ;;
+    *) die "--profile: give the profile's full path, like /home/pi/.config/chromium" ;;
+  esac
+  case "$PROFILE" in
+    *[!A-Za-z0-9/._-]*) die "--profile: use letters, digits and / . _ - only" ;;
+  esac
+  # It keeps a profile a screen already uses (its pairing is in it): a typo would quietly start a new one.
+  [ -d "$PROFILE" ] || die "--profile: there is no browser profile at $PROFILE"
+fi
 
 if [ "$DRY" = 1 ]; then say "dry run: nothing will be changed"; fi
 changed=0
+if [ -n "$KEPT" ] && [ "$PROFILE" = "$KEPT" ]; then
+  say "browser profile: $PROFILE (kept from the launcher; --default-profile goes back to the kiosk's own)"
+else
+  say "browser profile: $PROFILE"
+fi
 
 # --- the browser --------------------------------------------------------------------------------------
 BROWSER=""
@@ -82,40 +134,121 @@ for b in chromium chromium-browser; do
 done
 if [ -z "$BROWSER" ]; then
   [ "$DRY" = 1 ] || die "Chromium isn't installed: sudo apt install chromium (Raspberry Pi OS has it by default)"
-  say "Chromium isn't installed here; the entry below assumes /usr/bin/chromium"
+  say "Chromium isn't installed here; the kiosk below assumes /usr/bin/chromium"
   BROWSER=/usr/bin/chromium
 fi
+case "$BROWSER" in
+  *[!A-Za-z0-9/._-]*) die "Chromium's path ($BROWSER) has characters the kiosk can't hold; see docs/kiosk.md to set it up by hand" ;;
+esac
 
 # A profile of its own: the pairing cookie lives in it, so it must persist (never --incognito), and
-# the screen's browser stays apart from any browser someone signs in to the settings with.
-PROFILE="$HOME/.config/den-dash-kiosk"
+# the screen's browser stays apart from any browser someone signs in to the settings with. --profile
+# keeps one a screen already uses, so it needn't pair again.
 PAGE="$URL/d/$DISPLAY_ID"
+UNIT_NAME=den-dash-kiosk.service
+UNIT="$HOME/.config/systemd/user/$UNIT_NAME"
+PRE_START="$HOME/.config/den-dash-kiosk-pre-start"
 AUTOSTART_DIR="$HOME/.config/autostart"
 ENTRY="$AUTOSTART_DIR/den-dash-kiosk.desktop"
-WANT=$(cat <<EOF
+
+# Restart on a crash: a systemd user unit (Restart=always) where the desktop user has a systemd user
+# manager, else a loop in the launcher. The autostart entry starts the launcher once per desktop start.
+RESTART=loop
+if [ "$NO_SYSTEMD" = 0 ] && command -v systemctl >/dev/null 2>&1 &&
+   systemctl --user show-environment >/dev/null 2>&1; then
+  RESTART=systemd
+fi
+
+# put FILE MODE WHAT CONTENT: writes FILE (mode MODE) unless it already holds CONTENT; says what it did.
+put() {
+  if [ -f "$1" ] && [ "$(cat "$1")" = "$4" ]; then
+    say "$3 is already set: $1"
+    return 1
+  fi
+  if [ -f "$1" ]; then verb="replace" did="replaced"; else verb="write" did="wrote"; fi
+  changed=1
+  if [ "$DRY" = 1 ]; then
+    say "would $verb $1: $3"
+  else
+    mkdir -p "$(dirname "$1")"
+    tmp="$1.tmp.$$"
+    printf '%s\n' "$4" > "$tmp"
+    chmod "$2" "$tmp"
+    mv "$tmp" "$1"
+    say "$did $1: $3"
+  fi
+  return 0
+}
+
+put "$LAUNCHER" 0755 "the kiosk launcher (Chromium full screen on $PAGE, restarted if it ends)" "$(cat <<EOF
+#!/bin/sh
+# Den Dash kiosk for display $DISPLAY_ID, written by kiosk-setup.sh (docs/kiosk.md): running that again
+# rewrites this file, so change it there. The desktop's autostart entry runs this once per desktop start:
+# it runs the pre-start step, if you have one, then keeps the browser running, under the systemd user
+# unit $UNIT_NAME (Restart=always) or, without one, in the loop below. "kiosk browser" runs the
+# browser itself, for both.
+set -u
+RESTART='$RESTART'
+if [ "\${1:-}" = browser ]; then
+  exec '$BROWSER' --kiosk --noerrdialogs --disable-infobars --no-first-run --password-store=basic \\
+    --autoplay-policy=no-user-gesture-required --force-device-scale-factor=1 \\
+    --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble \\
+    --check-for-update-interval=31536000 --user-data-dir='$PROFILE' '$PAGE'
+fi
+# The pre-start step: an executable file of yours (pinning the sound output, say), run before the
+# browser each time the desktop starts, whatever keeps the browser running. At most 30 seconds; the
+# browser starts either way.
+pre='$PRE_START'
+if [ -x "\$pre" ]; then
+  if command -v timeout >/dev/null 2>&1; then timeout 30 "\$pre"; else "\$pre"; fi ||
+    echo "den-dash-kiosk: the pre-start step \$pre ended with an error; starting the browser anyway" >&2
+fi
+if [ "\$RESTART" = systemd ] && systemctl --user show-environment >/dev/null 2>&1; then
+  # The unit draws on this desktop's display.
+  systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP 2>/dev/null || true
+  exec systemctl --user restart '$UNIT_NAME'
+fi
+# No systemd user manager: when the browser ends (a crash, or Alt+F4), it starts again 3 seconds later.
+while :; do
+  sh "\$0" browser
+  sleep 3
+done
+EOF
+)" || true
+
+if [ "$RESTART" = systemd ]; then
+  if put "$UNIT" 0644 "the systemd user unit that restarts the browser when it ends" "$(cat <<EOF
+# Den Dash kiosk browser, written by kiosk-setup.sh (docs/kiosk.md). Started by the launcher from the
+# desktop's autostart entry, not enabled: it runs while the desktop it draws on does.
+[Unit]
+Description=Den Dash kiosk browser
+Documentation=https://github.com/RobotDen/den-dash/blob/main/docs/kiosk.md
+
+[Service]
+ExecStart=/bin/sh %h/.local/share/den-dash-kiosk/kiosk browser
+Restart=always
+RestartSec=3
+EOF
+)"; then
+    if [ "$DRY" = 0 ]; then
+      systemctl --user daemon-reload || say "couldn't reload systemd's user units; they're read again at the next login"
+    fi
+  fi
+else
+  say "no systemd user manager here (or --no-systemd): the launcher restarts the browser itself"
+fi
+
+put "$ENTRY" 0644 "the autostart entry (the launcher, when the desktop starts)" "$(cat <<EOF
 [Desktop Entry]
 Type=Application
 Name=Den Dash kiosk
 Comment=Den Dash display $DISPLAY_ID, full screen (written by kiosk-setup.sh)
-Exec=$BROWSER --kiosk --noerrdialogs --disable-infobars --no-first-run --password-store=basic --autoplay-policy=no-user-gesture-required --force-device-scale-factor=1 --user-data-dir=$PROFILE $PAGE
+Exec=/bin/sh $LAUNCHER
 X-GNOME-Autostart-enabled=true
 EOF
-)
-
-if [ -f "$ENTRY" ] && [ "$(cat "$ENTRY")" = "$WANT" ]; then
-  say "autostart entry is already set: $ENTRY"
-else
-  if [ -f "$ENTRY" ]; then what="replace" did="replaced"; else what="write" did="wrote"; fi
-  changed=1
-  if [ "$DRY" = 1 ]; then
-    say "would $what $ENTRY, starting Chromium full screen on $PAGE"
-  else
-    mkdir -p "$AUTOSTART_DIR"
-    tmp="$ENTRY.tmp.$$"
-    printf '%s\n' "$WANT" > "$tmp"
-    mv "$tmp" "$ENTRY"
-    say "$did $ENTRY: Chromium starts full screen on $PAGE when the desktop starts"
-  fi
+)" || true
+if [ -x "$PRE_START" ]; then
+  say "the pre-start step runs before the browser: $PRE_START"
 fi
 
 # --- touch ---------------------------------------------------------------------------------------------
@@ -275,6 +408,6 @@ if [ "$changed" = 0 ]; then
 elif [ "$DRY" = 1 ]; then
   say "run it again without --dry-run to make these changes"
 else
-  say "done. Restart the desktop (or reboot) to start the kiosk; the screen shows a pairing code the first time"
+  say "done. Restart the desktop (or reboot) to start the kiosk; a new profile shows a pairing code the first time"
 fi
 say "by hand, once (docs/kiosk.md): the screen's resolution and scale, screen blanking off, and the sound output"

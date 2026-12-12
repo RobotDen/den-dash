@@ -85,6 +85,22 @@ struct Fake {
 /// A local server that speaks enough of Home Assistant's WebSocket API, with invented data: a
 /// reading lamp that is off, turned on by an event once the client subscribes.
 async fn fake_home_assistant() -> Fake {
+    fake_home_assistant_with(Cal::None).await
+}
+
+/// The fake's family calendar: none, one on a Home Assistant before 2026.5 (get_events only, no
+/// uids), or one on a later one (events subscribed to, with uids, and removable).
+#[derive(Clone, Copy, PartialEq)]
+enum Cal {
+    None,
+    Old,
+    New,
+}
+
+/// The fake, with a family calendar too when `calendar` is set: one event on it, and every event
+/// added to it kept, so its next list shows it.
+async fn fake_home_assistant_with(cal: Cal) -> Fake {
+    let calendar = cal != Cal::None;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let connections = Arc::new(AtomicUsize::new(0));
@@ -116,6 +132,15 @@ async fn fake_home_assistant() -> Fake {
                 continue;
             }
             ws.send(send(json!({ "type": "auth_ok" }))).await.unwrap();
+            let mut events = vec![json!({
+                "start": "2026-12-08", "end": "2026-12-09", "summary": "Bins out",
+            })];
+            if cal == Cal::New {
+                events[0]["uid"] = "bins".into();
+            }
+            // The calendar subscription's id, once there is one, and the uids handed out.
+            let mut sub: Option<Value> = None;
+            let mut made = 0;
             loop {
                 let frame = tokio::select! {
                     f = ws.next() => f,
@@ -131,14 +156,72 @@ async fn fake_home_assistant() -> Fake {
                     send(json!({ "id": id, "type": "result", "success": true, "result": r }))
                 };
                 match f["type"].as_str().unwrap_or("") {
-                    "get_states" => ws
-                        .send(result(json!([{
+                    "get_states" => {
+                        let mut states = vec![json!({
                             "entity_id": "light.reading_lamp", "state": "off",
                             "attributes": { "friendly_name": "Reading lamp" },
                             "last_changed": "2026-12-04T07:30:00+00:00",
-                        }])))
+                        })];
+                        if calendar {
+                            states.push(json!({
+                                "entity_id": "calendar.family", "state": "off",
+                                "attributes": { "friendly_name": "Family" },
+                                "last_changed": "2026-12-04T07:30:00+00:00",
+                            }));
+                        }
+                        ws.send(result(Value::Array(states))).await.unwrap()
+                    }
+                    "call_service" if calendar && f["domain"] == "calendar" => {
+                        if f["service"] == "create_event" {
+                            let d = &f["service_data"];
+                            let mut e = json!({
+                                "start": d.get("start_date").or(d.get("start_date_time")),
+                                "end": d.get("end_date").or(d.get("end_date_time")),
+                                "summary": d["summary"],
+                            });
+                            if cal == Cal::New {
+                                made += 1;
+                                e["uid"] = format!("made-{made}").into();
+                            }
+                            events.push(e);
+                            ws.send(result(Value::Null)).await.unwrap();
+                            if let Some(s) = &sub {
+                                ws.send(send(json!({ "id": s, "type": "event",
+                                    "event": { "events": events.clone() } })))
+                                    .await
+                                    .unwrap();
+                            }
+                        } else {
+                            ws.send(result(json!({ "response": {
+                                "calendar.family": { "events": events.clone() },
+                            } })))
+                            .await
+                            .unwrap()
+                        }
+                    }
+                    "calendar/event/subscribe" if cal == Cal::New => {
+                        sub = Some(id.clone());
+                        ws.send(result(Value::Null)).await.unwrap();
+                        ws.send(send(json!({ "id": id, "type": "event",
+                            "event": { "events": events.clone() } })))
+                            .await
+                            .unwrap();
+                    }
+                    "calendar/event/subscribe" => ws
+                        .send(send(json!({ "id": id, "type": "result", "success": false,
+                            "error": { "code": "unknown_command", "message": "Unknown command." } })))
                         .await
                         .unwrap(),
+                    "calendar/event/delete" if cal == Cal::New => {
+                        events.retain(|e| e["uid"] != f["uid"]);
+                        ws.send(result(Value::Null)).await.unwrap();
+                        if let Some(s) = &sub {
+                            ws.send(send(json!({ "id": s, "type": "event",
+                                "event": { "events": events.clone() } })))
+                                .await
+                                .unwrap();
+                        }
+                    }
                     "subscribe_events" => {
                         ws.send(result(Value::Null)).await.unwrap();
                         ws.send(send(json!({
@@ -518,4 +601,213 @@ fn a_reminder_s_due_passes_the_manifest_and_nothing_else_does() {
         frame(json!({ "item": "Call", "due_datetime": at })),
         params(None)
     ));
+}
+
+#[test]
+fn a_new_event_passes_the_manifest_only_on_the_picked_calendar_and_as_named() {
+    // The frames the component sends for calendar.add_event, checked as the host checks them
+    // against the shipped manifest's closed patterns.
+    let reg = Registry::builtin_only();
+    let entry = &reg.integration("home-assistant/hub").unwrap().entry;
+    let patterns = &entry.connection.as_ref().unwrap().on_act["calendar.add_event"];
+    let params = |start: &str, end: &str| {
+        let mut p = serde_json::Map::new();
+        p.insert("calendar".into(), "calendar.family".into());
+        p.insert("title".into(), "Dentist".into());
+        p.insert("start".into(), start.into());
+        p.insert("end".into(), end.into());
+        p
+    };
+    let frame = |entity: &str, data: Value| {
+        json!({ "type": "call_service", "domain": "calendar", "service": "create_event",
+            "target": { "entity_id": entity }, "service_data": data })
+        .to_string()
+    };
+    let ok = |f: String, p| {
+        den_dash::pack::integration::allowed_action_frame(&f, patterns, &p).is_some()
+    };
+    let (s, e) = ("2026-12-07T19:30:00-07:00", "2026-12-07T20:30:00-07:00");
+    // All day, and timed.
+    assert!(ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Dentist", "start_date": "2026-12-07", "end_date": "2026-12-08" })
+        ),
+        params("2026-12-07", "2026-12-08")
+    ));
+    assert!(ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Dentist", "start_date_time": s, "end_date_time": e })
+        ),
+        params(s, e)
+    ));
+    // Another calendar, another title or time, a day and a time mixed, or another field: refused.
+    assert!(!ok(
+        frame(
+            "calendar.work",
+            json!({ "summary": "Dentist", "start_date_time": s, "end_date_time": e })
+        ),
+        params(s, e)
+    ));
+    assert!(!ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Other", "start_date_time": s, "end_date_time": e })
+        ),
+        params(s, e)
+    ));
+    assert!(!ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Dentist", "start_date_time": s, "end_date_time": "2026-12-09T08:00:00-07:00" })
+        ),
+        params(s, e)
+    ));
+    assert!(!ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Dentist", "start_date": "2026-12-07", "end_date_time": e })
+        ),
+        params("2026-12-07", e)
+    ));
+    assert!(!ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Dentist", "start_date_time": s, "end_date_time": e, "location": "x" })
+        ),
+        params(s, e)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_calendar_on_home_assistant_lists_its_events_and_takes_a_new_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = fake_home_assistant_with(Cal::Old).await;
+    let ints = hub_host(tmp.path());
+    let reg = Registry::builtin_only();
+    let mut b = hub_binding(fake.port, TOKEN);
+    b.id = "house-calendar".into();
+    b.capability = Capability::Calendar;
+    ints.hold_connections(&reg, std::slice::from_ref(&b));
+
+    // The calendar and its event, read through the manifest's get_events.
+    let cal = until(&ints, &b, "the calendar's events", |v| {
+        v["events"].as_array().is_some_and(|e| !e.is_empty())
+    })
+    .await;
+    assert_eq!(cal["calendars"][0]["id"], "calendar.family", "{cal}");
+    assert_eq!(cal["events"][0]["title"], "Bins out", "{cal}");
+    assert_eq!(cal["events"][0]["all_day"], true, "{cal}");
+    assert!(
+        ints.read(&b).unwrap().error.is_none(),
+        "{:?}",
+        ints.read(&b)
+    );
+
+    // A new event goes out through the closed pattern, and the next list shows it.
+    let mut params = serde_json::Map::new();
+    params.insert("calendar".into(), "calendar.family".into());
+    params.insert("title".into(), "Recital".into());
+    params.insert("start".into(), "2026-12-07T19:30:00-07:00".into());
+    params.insert("end".into(), "2026-12-07T20:30:00-07:00".into());
+    ints.act(&b, "calendar.add_event", &params).unwrap();
+    let cal = until(&ints, &b, "the new event", |v| {
+        v["events"].as_array().is_some_and(|e| e.len() == 2)
+    })
+    .await;
+    let recital = cal["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["title"] == "Recital")
+        .unwrap();
+    assert_eq!(recital["all_day"], false, "{cal}");
+    // A calendar Home Assistant never reported is refused, and nothing is sent.
+    params.insert("calendar".into(), "calendar.not_there".into());
+    assert!(ints.act(&b, "calendar.add_event", &params).is_err());
+    assert!(
+        ints.read(&b).unwrap().error.is_none(),
+        "{:?}",
+        ints.read(&b)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_calendar_on_a_newer_home_assistant_names_events_by_uid_and_removes_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = fake_home_assistant_with(Cal::New).await;
+    let ints = hub_host(tmp.path());
+    let reg = Registry::builtin_only();
+    let mut b = hub_binding(fake.port, TOKEN);
+    b.id = "house-calendar".into();
+    b.capability = Capability::Calendar;
+    ints.hold_connections(&reg, std::slice::from_ref(&b));
+
+    // Subscribed through the manifest's on_events: the event comes with its uid.
+    let cal = until(&ints, &b, "the calendar's events", |v| {
+        v["events"].as_array().is_some_and(|e| !e.is_empty())
+    })
+    .await;
+    assert_eq!(cal["events"][0]["id"], "calendar.family/bins", "{cal}");
+    assert!(
+        ints.read(&b).unwrap().error.is_none(),
+        "{:?}",
+        ints.read(&b)
+    );
+
+    // Added, then removed by its uid through the closed delete pattern.
+    let mut params = serde_json::Map::new();
+    params.insert("calendar".into(), "calendar.family".into());
+    params.insert("title".into(), "Recital".into());
+    params.insert("start".into(), "2026-12-07T19:30:00-07:00".into());
+    params.insert("end".into(), "2026-12-07T20:30:00-07:00".into());
+    ints.act(&b, "calendar.add_event", &params).unwrap();
+    let cal = until(&ints, &b, "the new event", |v| {
+        v["events"].as_array().is_some_and(|e| e.len() == 2)
+    })
+    .await;
+    assert_eq!(cal["events"][1]["id"], "calendar.family/made-1", "{cal}");
+    let mut remove = serde_json::Map::new();
+    remove.insert("calendar".into(), "calendar.family".into());
+    remove.insert("uid".into(), "made-1".into());
+    ints.act(&b, "calendar.remove_event", &remove).unwrap();
+    until(&ints, &b, "the event gone", |v| {
+        v["events"].as_array().is_some_and(|e| e.len() == 1)
+    })
+    .await;
+    // An event that isn't there is refused, and nothing is sent.
+    assert!(ints.act(&b, "calendar.remove_event", &remove).is_err());
+    assert!(
+        ints.read(&b).unwrap().error.is_none(),
+        "{:?}",
+        ints.read(&b)
+    );
+}
+
+#[test]
+fn removing_an_event_passes_the_manifest_only_for_the_named_calendar_and_uid() {
+    let reg = Registry::builtin_only();
+    let entry = &reg.integration("home-assistant/hub").unwrap().entry;
+    let patterns = &entry.connection.as_ref().unwrap().on_act["calendar.remove_event"];
+    let mut p = serde_json::Map::new();
+    p.insert("event".into(), "calendar.family/abc".into());
+    p.insert("calendar".into(), "calendar.family".into());
+    p.insert("uid".into(), "abc".into());
+    let ok = |f: Value| {
+        den_dash::pack::integration::allowed_action_frame(&f.to_string(), patterns, &p).is_some()
+    };
+    assert!(ok(
+        json!({ "id": 7, "type": "calendar/event/delete", "entity_id": "calendar.family", "uid": "abc" })
+    ));
+    for bad in [
+        json!({ "id": 7, "type": "calendar/event/delete", "entity_id": "calendar.work", "uid": "abc" }),
+        json!({ "id": 7, "type": "calendar/event/delete", "entity_id": "calendar.family", "uid": "other" }),
+        // A whole series, or every instance after one: not through Den Dash.
+        json!({ "id": 7, "type": "calendar/event/delete", "entity_id": "calendar.family", "uid": "abc", "recurrence_id": "20261207" }),
+        json!({ "id": 7, "type": "calendar/event/delete", "entity_id": "calendar.family", "uid": "abc", "recurrence_range": "THISANDFUTURE" }),
+        json!({ "id": 7, "type": "calendar/event/update", "entity_id": "calendar.family", "uid": "abc" }),
+    ] {
+        assert!(!ok(bad.clone()), "{bad}");
+    }
 }
