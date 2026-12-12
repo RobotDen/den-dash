@@ -15,6 +15,8 @@ On `/settings`, choose **Immich** for the photos capability and fill in:
 | Immich address | Where Immich runs, like `http://photos.example:2283` (a `local_url`). |
 | API key | From Immich: Account settings, API keys. Kept secret: never shown again, and never handed to the component. |
 | Albums | The albums to show, by name, separated by commas. Empty: all of them, up to 10. |
+| Without albums | With no album named: your **favourites** in Immich (the default), or the **whole library**. |
+| Leave out screenshots | **yes** (the default) or **no**. See [Screenshots](#screenshots). |
 | Most photos | 1 to 500 (100 if empty). |
 | Time zone | Empty: the household's (**Settings → Time zone**), so "on this day" is today where you are. Or a zone like `Europe/Berlin`. |
 
@@ -43,14 +45,17 @@ minute):
 
 1. `GET /api/albums`. The component picks the albums named in the binding's **Albums** (at most 10). With none
    named, it reads your **favourites** in Immich instead (`isFavorite=true` on the timeline), or the whole library if
-   **Without albums** says so. The whole library can show anything in it, screenshots and documents too.
+   **Without albums** says so. The whole library can show anything in it, photos of documents too; screenshots are
+   left out unless **Leave out screenshots** says no.
 2. Each album's months (`/api/timeline/buckets?albumId=<id>&visibility=timeline`: a month and a count each, a
    short list whatever the album's size) and today's memories (`/api/memories?for=<YYYY-MM-DD>&type=on_this_day`).
    Immich 3.2 and later take `for` as a plain date. An Immich that answers 400 to that (older versions wanted a date
    and time) is asked once more with `for=<YYYY-MM-DD>T00:00:00.000Z`, and one too old for `/api/memories` (404) is
    asked for its memory lane (`/api/assets/memory-lane`) instead.
 3. Up to 6 of those months, chosen at random (a month with more photos is likelier), afresh at each refresh:
-   `/api/timeline/bucket?albumId=<id>&timeBucket=<month>&visibility=timeline`, one month in compact columns. The
+   `/api/timeline/bucket?albumId=<id>&timeBucket=<month>&visibility=timeline&withCoordinates=true`, one month in
+   compact columns, with each asset's place for the screenshot rule (an Immich that predates `withCoordinates`
+   ignores it and still gives the city and country). The
    photos are shared across them, at random. An Immich older than the compact timeline (1.133), which answers the
    months list with 400 or 404, is asked for its albums with their assets
    (`/api/albums/<id>?withoutAssets=false`), as those still carry them.
@@ -68,6 +73,21 @@ Photos are images only (no videos), not trashed or archived, each listed once. O
 album "On this day". Each photo has the time it was taken and its shape (from the timeline's aspect ratio, at a
 nominal size). An album's or the favourites' photo is captioned with where it's from and the day ("Garden · 2 August
 2026"), as the timeline has no description; a memory's photos keep their EXIF description and exact size.
+
+### Screenshots
+
+A picture show is for photos, so by default screenshots are left out: from albums, the favourites, the whole library
+and on this day. **Leave out screenshots: no** shows them. Videos, screen recordings among them, are never shown.
+
+The rule uses only what Immich already sends, with no extra request per photo. The timeline's columns have no camera,
+file name or file type, so there a screenshot is a picture with **no place** (no GPS, city or country) **and a
+screen's shape**: taller than 9:16 (a phone's screen is about 9:19.5) or wider than 2:1. Camera photos (3:4, 2:3,
+1:1, 16:9, up to 9:16) stay, with or without a place. On this day's photos come with their details, so there a
+picture is also left out when its file is named `Screenshot…`, or is a PNG with no camera make.
+
+What it can miss, both ways: a tall or wide panorama with no place is left out, and a screenshot of a usual shape (a
+tablet's or a computer's), or one that carries a place, still shows. Remove those in Immich (archive them, or keep
+them out of the album).
 
 With no album named and no favourites, there's nothing to show: the binding still works, **Settings** says what to do
 (name albums, mark favourites in Immich, or choose the whole library), and a photo card or picture show says calmly

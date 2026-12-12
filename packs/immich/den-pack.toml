@@ -14,7 +14,7 @@ name = "Immich"
 provides = ["photos"]
 source = "component"
 component = "immich.wasm"
-component_sha256 = "48390fa08c49cb6e5e43778bb11aa87c71ca631cf868e2f2f46a0f408f83cedc"
+component_sha256 = "785ade7f1730867dccf5098d63cb4c2ac4c735beeffad7db7b885c8eb2c9d61a"
 poll = { settings = ["address"], paths = ["/api/albums"], every_secs = 900 }
 auth = { setting = "api_key", header = "x-api-key" }
 media = { setting = "address", path = "/api/assets/{id}/thumbnail?size={size}", sizes = ["preview", "thumbnail"] }
@@ -44,7 +44,14 @@ key = "without_albums"
 label = "Without albums"
 kind = "choice"
 choices = ["favourites", "whole library"]
-help = "What to show when no album is named: your favourites in Immich (the default), or the whole library. The whole library can show anything in it, screenshots and documents too."
+help = "What to show when no album is named: your favourites in Immich (the default), or the whole library. The whole library can show anything in it, photos of documents too (screenshots are left out: see Leave out screenshots)."
+
+[[integrations.settings]]
+key = "leave_out_screenshots"
+label = "Leave out screenshots"
+kind = "choice"
+choices = ["yes", "no"]
+help = "Yes (the default): screenshots are not shown, from any album, the favourites, the whole library or on this day. Den Dash tells one by what Immich already lists, with no extra request per photo: a picture with no place (no GPS, city or country) that has a screen's shape, taller than 9:16 or wider than 2:1. On this day also leaves out a file named Screenshot, and a PNG from no camera. A camera photo of a usual shape stays. A tall panorama with no place can be left out, and a screenshot of a usual shape (a tablet's or a computer's) can still show. Videos, screen recordings among them, are never shown."
 
 [[integrations.settings]]
 key = "max_photos"

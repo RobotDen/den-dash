@@ -17,8 +17,10 @@
 //!    one too old for /api/memories (404) is asked for its older memory lane. An Immich older than
 //!    the compact timeline (1.133) answers the months list with 400 or 404: its albums are asked
 //!    for with their assets, as they still carry them there.
-//! 3. A share of the photos from each month, at random: pictures only (never videos), never
-//!    trashed or archived. Pictures are served at preview or thumbnail size, never originals.
+//! 3. A share of the photos from each month, at random: pictures only (never videos, so never a
+//!    screen recording), never trashed or archived, and no screenshots unless the binding's
+//!    "leave_out_screenshots" setting says "no" (see [`screen_shaped`] and [`screenshot_asset`]).
+//!    Pictures are served at preview or thumbnail size, never originals.
 //!
 //! Memories never fail the binding: when they can't be read (an error, a refusal, an API key
 //! without the memory permission), the albums' photos still show, there is no "on this day", and
@@ -47,6 +49,11 @@ pub const NO_FAVOURITES: &str = "no favourites";
 pub const FAVOURITES: &str = "favourites";
 /// ... or, when the binding's "without_albums" setting chooses it, the whole library.
 pub const LIBRARY: &str = "library";
+/// A picture narrower than this (width / height) is screen-shaped: taller than any camera's 9:16,
+/// as a phone's screen is (about 9:19.5 or 9:20, 0.46 or 0.45).
+pub const SCREEN_TALL: f64 = 0.5;
+/// ... or wider than this: a phone's screen on its side, wider than a camera's 16:9 or 2:1.
+pub const SCREEN_WIDE: f64 = 2.0;
 
 pub fn handle(input: &str) -> String {
     let out = match serde_json::from_str::<Value>(input) {
@@ -228,7 +235,7 @@ fn fetched(v: &Value) -> Result<Value, String> {
             // Today's memories: read now, or asked once more (see memories_path).
             let memories = by_path(v, "/api/memories").into_iter().next();
             let status = memories.and_then(|m| m["status"].as_u64());
-            let mut on_this_day = Photos::with_max(max);
+            let mut on_this_day = Photos::with_max(max).leaving_out_screenshots(s);
             let mut note = None;
             match status {
                 Some(400) => {
@@ -274,7 +281,7 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 .next()
                 .or_else(|| by_path(v, "/api/assets/memory-lane").into_iter().next());
             if let Some(m) = again {
-                let mut p = Photos::with_max(max);
+                let mut p = Photos::with_max(max).leaving_out_screenshots(s);
                 match memory_assets(m) {
                     Some(assets) => assets.iter().for_each(|a| p.add(a, ON_THIS_DAY)),
                     None if note.is_none() => note = Some(MEMORIES_UNAVAILABLE),
@@ -291,6 +298,7 @@ fn fetched(v: &Value) -> Result<Value, String> {
             let months = by_path(v, "/api/timeline/bucket?");
             let room = max.saturating_sub(on_this_day.len());
             let tz = zone(v);
+            let shots = leave_out_screenshots(s);
             for (i, r) in months.iter().enumerate() {
                 let Some(album) = source_of(r["path"].as_str().unwrap_or("")) else {
                     continue;
@@ -309,7 +317,7 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 };
                 let left = months.len() - i;
                 let share = (room.saturating_sub(album_photos.len())).div_ceil(left);
-                album_photos.extend(month_photos(&b, &album, &name, &tz, share, &mut rng));
+                album_photos.extend(month_photos(&b, &album, &name, &tz, share, shots, &mut rng));
             }
             // An older Immich's albums, with their assets.
             album_photos.extend(carried_photos(
@@ -352,6 +360,41 @@ fn answer(
     out
 }
 
+/// Whether screenshots are left out: unless the "leave_out_screenshots" setting says "no" (a
+/// binding made before the setting leaves them out too).
+fn leave_out_screenshots(s: &Value) -> bool {
+    s["leave_out_screenshots"].as_str().map(str::trim) != Some("no")
+}
+
+/// A shape no camera takes but a screen has: taller than 9:16 or wider than 2:1.
+pub fn screen_shaped(ratio: f64) -> bool {
+    ratio.is_finite() && ratio > 0.0 && (ratio < SCREEN_TALL || ratio > SCREEN_WIDE)
+}
+
+/// Whether a full Immich asset (on this day, or an older Immich's album) is a screenshot: named
+/// like one ("Screenshot...", as phones and computers name them), a PNG from no camera (no EXIF
+/// make), or screen-shaped with neither a camera make nor a place.
+pub fn screenshot_asset(a: &Value) -> bool {
+    let exif = &a["exifInfo"];
+    let name = a["originalFileName"].as_str().unwrap_or("").to_lowercase();
+    if name.starts_with("screenshot") || name.starts_with("screen shot") {
+        return true;
+    }
+    let made = exif["make"].as_str().is_some_and(|m| !m.trim().is_empty());
+    let png = a["originalMimeType"].as_str() == Some("image/png") || name.ends_with(".png");
+    if png && !made {
+        return true;
+    }
+    let placed = ["latitude", "longitude", "city", "country"]
+        .iter()
+        .any(|k| !exif[*k].is_null());
+    let (w, h) = (
+        exif["exifImageWidth"].as_f64().unwrap_or(0.0),
+        exif["exifImageHeight"].as_f64().unwrap_or(0.0),
+    );
+    !made && !placed && w > 0.0 && h > 0.0 && (screen_shaped(w / h) || screen_shaped(h / w))
+}
+
 fn max_photos(s: &Value) -> usize {
     s["max_photos"]
         .as_f64()
@@ -387,10 +430,11 @@ fn buckets_path(source: &str) -> String {
     )
 }
 
-/// One month of a source, in the timeline's compact columns.
+/// One month of a source, in the timeline's compact columns, with each asset's place (GPS) for
+/// the screenshot rule (an Immich before the option drops it and still gives city and country).
 fn bucket_path(source: &str, month: &str) -> String {
     format!(
-        "/api/timeline/bucket?{}timeBucket={}&visibility=timeline",
+        "/api/timeline/bucket?{}timeBucket={}&visibility=timeline&withCoordinates=true",
         filter(source),
         encode(month)
     )
@@ -418,13 +462,18 @@ fn encode(s: &str) -> String {
 }
 
 /// Up to `take` pictures of one month, at random: images only (no videos), not trashed, on the
-/// timeline (not archived, hidden or locked).
+/// timeline (not archived, hidden or locked), and, with `no_shots`, no screenshots.
+///
+/// The timeline's columns have no camera, file name or type, so a screenshot is told by what they
+/// do have: no place (no GPS, city or country) and a screen's shape ([`screen_shaped`]). A camera
+/// photo of any usual shape (3:4, 2:3, 1:1, up to 9:16) stays, with or without a place.
 fn month_photos(
     b: &Value,
     album: &str,
     name: &str,
     tz: &jiff::tz::TimeZone,
     take: usize,
+    no_shots: bool,
     rng: &mut Rng,
 ) -> Vec<Value> {
     let col = |k: &str| b[k].as_array().cloned().unwrap_or_default();
@@ -436,6 +485,22 @@ fn month_photos(
         col("ratio"),
         col("fileCreatedAt"),
     );
+    let places = [
+        col("latitude"),
+        col("longitude"),
+        col("city"),
+        col("country"),
+    ];
+    let screenshot = |i: usize| {
+        let placed = places
+            .iter()
+            .any(|c| c.get(i).is_some_and(|v| !v.is_null()));
+        !placed
+            && ratio
+                .get(i)
+                .and_then(Value::as_f64)
+                .is_some_and(screen_shaped)
+    };
     let mut ok: Vec<usize> = (0..ids.len().min(MAX_MONTH_ASSETS as usize))
         .filter(|&i| {
             ids[i].as_str().is_some_and(ok_id)
@@ -445,6 +510,7 @@ fn month_photos(
                     .get(i)
                     .and_then(Value::as_str)
                     .is_none_or(|v| v == "timeline")
+                && !(no_shots && screenshot(i))
         })
         .collect();
     rng.shuffle(&mut ok);
@@ -598,6 +664,7 @@ struct Photos {
     seen: std::collections::HashSet<String>,
     max: usize,
     has_on_this_day: bool,
+    no_shots: bool,
 }
 
 impl Photos {
@@ -607,7 +674,14 @@ impl Photos {
             seen: Default::default(),
             max,
             has_on_this_day: false,
+            no_shots: false,
         }
+    }
+
+    /// Leave out screenshots ([`screenshot_asset`]) unless the binding's settings say not to.
+    fn leaving_out_screenshots(mut self, s: &Value) -> Self {
+        self.no_shots = leave_out_screenshots(s);
+        self
     }
 
     fn new(s: &Value) -> Self {
@@ -620,6 +694,7 @@ impl Photos {
             seen: Default::default(),
             max,
             has_on_this_day: false,
+            no_shots: leave_out_screenshots(s),
         }
     }
 
@@ -643,6 +718,7 @@ impl Photos {
         if a["type"].as_str() != Some("IMAGE")
             || a["isTrashed"].as_bool() == Some(true)
             || a["isArchived"].as_bool() == Some(true)
+            || (self.no_shots && screenshot_asset(a))
         {
             return;
         }
