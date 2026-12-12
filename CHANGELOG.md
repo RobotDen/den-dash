@@ -7,6 +7,29 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Update a scene from its template.** On **Settings → Displays**, a scene that differs from its template's version
+  (a night scene from before it showed what's next) has a link to a comparison of the two and an **Update** that takes
+  the template's version while keeping what the display set: its cards' settings, the Assistant's chat card, whether the
+  scene is drawn dark and dim, and its paired screens, voice keys, PIN and ear. It updates only the scene as it was
+  shown, and is logged ([displays](docs/displays.md#starting-a-display)).
+
+### Changed
+
+- **The kiosk recipe keeps the board up** (`kiosk-setup.sh`, [kiosk](docs/kiosk.md)). Chromium starts again 3 seconds
+  after it ends, a crash included: under a systemd user unit (`Restart=always`) on a system with a user manager, else
+  in a loop of the launcher the autostart entry now runs. It also starts with `--overscroll-history-navigation=0`,
+  `--disable-pinch`, `--disable-session-crashed-bubble` and `--check-for-update-interval=31536000`, so a swipe
+  doesn't go back, two fingers don't zoom, and no "Restore pages?" or update notice covers the board. `--profile DIR`
+  keeps a browser profile a screen already uses, so it needn't pair again (and a later run keeps it), and an executable
+  `~/.config/den-dash-kiosk-pre-start` runs before the browser at each desktop start (to pin the sound output, say).
+  Alt+F4 now closes Chromium only until it starts again; to stop the kiosk for now, `systemctl --user stop
+  den-dash-kiosk`. Run `kiosk-setup.sh` from this release again to get it.
+- **Memory on a Pi, from a home:** [operations](docs/operations.md#results) gains a row measured on a Raspberry Pi 5
+  (16 GB) running 0.1.0-beta.18 with nine integrations: 47 MB resident 85 minutes after start, at most 52 MB. It isn't
+  the 2 GB board D25 is about, so the D25 rows stay to be measured.
+
 ### Fixed
 
 - **Timers count down, and chime on time.** Found on 0.1.0-beta.18: a 1-minute timer chimed about 20 seconds late (at
