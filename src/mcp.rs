@@ -306,6 +306,10 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
         let player = |p: &str| i.capability == Some(Capability::MediaPlayer) && p == "player";
         let mut props = Map::new();
         for (p, kind) in &i.params {
+            // A new event's calendar is the one the household picked: Den Dash fills it.
+            if i.name == crate::intent::ADD_EVENT && p == "calendar" {
+                continue;
+            }
             props.insert(
                 p.clone(),
                 if task_list(p) {
@@ -321,7 +325,7 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
                 } else if i.name == "media_player.play_item" && p == "item" {
                     json!({
                         "type": "string", "minLength": 1, "maxLength": 500,
-                        "description": "What to play: an item's id from read's library or a search (like library://playlist/12), or its name as read shows it (any case). Never a web address.",
+                        "description": "What to play: an item's id from read's library or a search (like library://playlist/12), or a name. A name the library has (any case) plays that item; any other name is searched for and the best match is played (an item called exactly that, an artist first; else one called that with a version, like 'Sample Song - Remastered', a track first; else the search's first result), and the answer's `played` says what it was (kind, name, id). Only items from the library or a search are ever played, never a web address.",
                     })
                 } else if player(p) {
                     json!({
@@ -343,16 +347,30 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
             .params
             .iter()
             .filter(|(p, kind)| !kind.ends_with('?') && !task_list(p))
+            .filter(|(p, _)| !(i.name == crate::intent::ADD_EVENT && p == "calendar"))
             .map(|(p, _)| p.as_str())
             .collect();
         let what = if *sensitive {
             "Sensitive: this only proposes it. Nothing happens until an adult confirms it in Den Dash's \
              settings, or, when you propose it while answering a question on a display, with that \
              display's PIN there; the answer is a proposal id to check with proposal."
+        } else if i.name == crate::intent::ADD_EVENT {
+            "Add an event to the family calendar (the one the household picked for new events). \
+             start is a day (2026-12-07: all day) or a time (2026-12-07T19:30, the household's time \
+             unless it has an offset); end is optional (an all-day event ends the next day, a timed \
+             one an hour later). Carried out at once. It can't be undone from Den Dash yet: say so \
+             rather than offering to take it back; an adult removes a wrong event in the calendar \
+             itself."
         } else if i.name == crate::intent::HIDE_PHOTO {
             "Hide the picture a display is showing now (leave photo out while you answer on that \
              display), or a photo by its id: no display shows it again. Nothing changes in the photo \
              service; an adult can show it again in Den Dash's settings. Carried out at once."
+        } else if i.name == "media_player.play_item" {
+            "Play an item on a player, in one call: by its id, or by a name (\"play Sample Band\"). A \
+             name not in the library is searched for and the best match played (the exact name, an \
+             artist first; else the name with a version, a track first; else the search's first); the \
+             answer's played says what it was, to say back. Only \
+             items from the library or a search are played. Carried out at once."
         } else {
             "Carried out at once."
         };
@@ -716,13 +734,14 @@ fn resolve_task_list(
 }
 
 /// A media intent's `player` and, for `play_item`, its `item`, made into ids (resolve_player,
-/// resolve_item); why not, when one can't be.
+/// resolve_item); why not, when one can't be. For an item named rather than given by id, what it
+/// is (kind, name, id), for the agent to say.
 fn resolve_media(
     st: &AppState,
     actor: &Actor,
     binding: Option<&str>,
     args: &mut Map<String, Value>,
-) -> Result<Result<(), String>, StoreError> {
+) -> Result<Result<Option<Value>, String>, StoreError> {
     if let Err(e) = resolve_player(st, actor, binding, args)? {
         return Ok(Err(e));
     }
@@ -731,16 +750,21 @@ fn resolve_media(
 
 /// Make `play_item`'s `item` the item's id: an id the provider gives (a library item's or a search
 /// result's, `<catalog>://<kind>/<id>`: model::is_item_id) as it is, an address refused, else a
-/// name as `read` shows it in the library, in any case. A name more than one item has, or none, is refused with the choices
-/// (at most 20 listed), so the agent can try again once. Without an `item`, nothing to do.
+/// name as `read` shows it in the library, in any case. A name no library item has is searched
+/// for (`media_player.search`, as this actor, so its grant applies) and the best match played
+/// (best_found: the exact name, else the name with a version, else the search's first), so "play
+/// Sample Band" is one call. A name more than one library item has is refused
+/// with the choices (at most 20 listed), so the agent can try again once; so is a name the search
+/// finds nothing for. Without an `item`, nothing to do. Only ever an item id is played: a search
+/// gives only those (the host checks its answer).
 fn resolve_item(
     st: &AppState,
     actor: &Actor,
     binding: Option<&str>,
     args: &mut Map<String, Value>,
-) -> Result<Result<(), String>, StoreError> {
+) -> Result<Result<Option<Value>, String>, StoreError> {
     let Some(Value::String(given)) = args.get("item") else {
-        return Ok(Ok(()));
+        return Ok(Ok(None));
     };
     let given = given.trim().to_string();
     if given.contains("://") {
@@ -753,10 +777,10 @@ fn resolve_item(
             ));
         }
         args.insert("item".into(), given.into());
-        return Ok(Ok(()));
+        return Ok(Ok(None));
     }
     let reg = st.registry()?;
-    let items: Vec<(String, String)> =
+    let library: Vec<(String, String, String)> =
         match read_capability(st, &reg, actor, Capability::MediaPlayer, binding)? {
             Ok(v) => v["media_player"]["library"]
                 .as_array()
@@ -766,6 +790,7 @@ fn resolve_item(
                             Some((
                                 it["id"].as_str()?.to_string(),
                                 it["name"].as_str()?.to_string(),
+                                it["kind"].as_str().unwrap_or("").to_string(),
                             ))
                         })
                         .collect()
@@ -773,9 +798,141 @@ fn resolve_item(
                 .unwrap_or_default(),
             Err(_) => Vec::new(),
         };
-    Ok(match_item(&items, &given).map(|id| {
-        args.insert("item".into(), id.into());
-    }))
+    let wanted = given.to_lowercase();
+    let in_library = library
+        .iter()
+        .filter(|(_, name, _)| name.trim().to_lowercase() == wanted)
+        .count();
+    if in_library > 0 {
+        let items: Vec<(String, String)> = library
+            .iter()
+            .map(|(id, name, _)| (id.clone(), name.clone()))
+            .collect();
+        return Ok(match_item(&items, &given).map(|id| {
+            let (_, name, kind) = library.iter().find(|(i, _, _)| *i == id).unwrap();
+            args.insert("item".into(), id.clone().into());
+            Some(json!({ "kind": kind, "name": name, "id": id }))
+        }));
+    }
+    // Not in the library: what a search finds, if this actor may search.
+    let not_here = || {
+        let items: Vec<(String, String)> = library
+            .iter()
+            .map(|(id, name, _)| (id.clone(), name.clone()))
+            .collect();
+        match_item(&items, &given).err().unwrap_or_default()
+    };
+    if !intent::allowed(&st.store, actor, "media_player.search")? {
+        return Ok(Err(format!(
+            "{}; searching isn't granted to you, so give an item's id",
+            not_here()
+        )));
+    }
+    let outcome = intent::request_on(
+        &st.store,
+        &reg,
+        st.executor.as_ref(),
+        Request {
+            actor,
+            intent: "media_player.search",
+            binding,
+            params: json!({ "query": given })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+        },
+        None,
+    )?;
+    let found = match outcome {
+        Outcome::Executed { result } => {
+            match serde_json::from_value::<crate::capability::model::Found>(result) {
+                Ok(f) => f.items,
+                Err(_) => {
+                    return Ok(Err(format!(
+                        "{}; and the search's answer couldn't be read",
+                        not_here()
+                    )));
+                }
+            }
+        }
+        Outcome::Denied { reason } => {
+            return Ok(Err(format!(
+                "{}; and the search was refused: {reason}",
+                not_here()
+            )));
+        }
+        Outcome::Failed { error } => {
+            return Ok(Err(format!(
+                "{}; and the search failed: {error}",
+                not_here()
+            )));
+        }
+        Outcome::Proposed { .. } => {
+            return Ok(Err(format!(
+                "{}; and the search waits for an adult to confirm it",
+                not_here()
+            )));
+        }
+    };
+    Ok(match best_found(&found, &given) {
+        Some(f) => {
+            args.insert("item".into(), f.id.clone().into());
+            let mut played = json!({ "kind": f.kind, "name": f.name, "id": f.id });
+            if let Some(by) = &f.by {
+                played["by"] = json!(by);
+            }
+            Ok(Some(played))
+        }
+        None => Err(format!("{}; and a search found nothing for it", not_here())),
+    })
+}
+
+/// The search result to play for a name, in three tiers:
+/// 1. one called exactly that (any case): an artist before an album, a playlist, a track, then a
+///    radio station ("Sample Band" is the band, not its album of the same name);
+/// 2. else one whose name is that and then a version ("Sample Song - Remastered 2015", "Sample Song
+///    (Live)", "[Deluxe]"): a track before an album, a playlist, an artist, then a radio station,
+///    as a decorated name is nearly always a song's or an album's;
+/// 3. else the search's own first result, its best guess.
+///
+/// Within a tier and kind, the search's own order (its best first). Catalogs decorate names, so
+/// tier 2 is the usual case for songs; ranking every result by kind there would let an unrelated
+/// artist the search also found win.
+fn best_found<'a>(
+    found: &'a [crate::capability::model::FoundItem],
+    given: &str,
+) -> Option<&'a crate::capability::model::FoundItem> {
+    use crate::capability::model::{FoundItem, FoundKind};
+    let wanted = given.trim().to_lowercase();
+    let name = |f: &FoundItem| f.name.trim().to_lowercase();
+    // min_by_key keeps the first of equals: the search's order within a kind.
+    let exact = found
+        .iter()
+        .filter(|f| name(f) == wanted)
+        .min_by_key(|f| match f.kind {
+            FoundKind::Artist => 0,
+            FoundKind::Album => 1,
+            FoundKind::Playlist => 2,
+            FoundKind::Track => 3,
+            FoundKind::Radio => 4,
+        });
+    let versioned = || {
+        found
+            .iter()
+            .filter(|f| {
+                name(f)
+                    .strip_prefix(wanted.as_str())
+                    .is_some_and(|rest| [" - ", " (", " ["].iter().any(|sep| rest.starts_with(sep)))
+            })
+            .min_by_key(|f| match f.kind {
+                FoundKind::Track => 0,
+                FoundKind::Album => 1,
+                FoundKind::Playlist => 2,
+                FoundKind::Artist => 3,
+                FoundKind::Radio => 4,
+            })
+    };
+    exact.or_else(versioned).or_else(|| found.first())
 }
 
 /// The id of the library item `given` names among `items` (id, name), in any case; refused, with
@@ -1052,21 +1209,26 @@ fn call_tool(
     // A media player by id or by the name `read` shows (any case), and an item to play by its id
     // or its library name (D47); only for an intent this actor may call, so an ungranted one is
     // refused as "not granted", and after the hold above, so a held one says why.
+    let mut played: Option<Value> = None;
     if i.capability == Some(Capability::MediaPlayer)
         && crate::intent::allowed(&st.store, actor, &i.name)?
-        && let Err(reason) = resolve_media(st, actor, binding.as_deref(), &mut args)?
     {
-        // The log gets a fixed reason; the players there are go to the agent only.
-        st.store.log(
-            &actor.log_name(),
-            "intent.denied",
-            &i.name,
-            &json!({ "reason": "no such player or item, or more than one with that name" }),
-        )?;
-        return Ok(Some(tool_result(
-            json!({ "status": "denied", "intent": i.name, "reason": reason }),
-            true,
-        )));
+        match resolve_media(st, actor, binding.as_deref(), &mut args)? {
+            Ok(p) => played = p,
+            Err(reason) => {
+                // The log gets a fixed reason; the players there are go to the agent only.
+                st.store.log(
+                    &actor.log_name(),
+                    "intent.denied",
+                    &i.name,
+                    &json!({ "reason": "no such player or item, or more than one with that name" }),
+                )?;
+                return Ok(Some(tool_result(
+                    json!({ "status": "denied", "intent": i.name, "reason": reason }),
+                    true,
+                )));
+            }
+        }
     }
     let reg = st.registry()?;
     // Asked for while it answered one display's question: that display may confirm it with its
@@ -1088,10 +1250,14 @@ fn call_tool(
         display.as_deref(),
     )?;
     Ok(Some(match outcome {
-        Outcome::Executed { result } => tool_result(
-            json!({ "status": "executed", "intent": i.name, "result": result }),
-            false,
-        ),
+        Outcome::Executed { result } => {
+            let mut v = json!({ "status": "executed", "intent": i.name, "result": result });
+            // An item played by its name: what it was, so the agent can say it.
+            if let Some(p) = played {
+                v["played"] = p;
+            }
+            tool_result(v, false)
+        }
         Outcome::Proposed {
             id,
             expires_at,

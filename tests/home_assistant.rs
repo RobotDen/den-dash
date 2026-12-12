@@ -85,6 +85,12 @@ struct Fake {
 /// A local server that speaks enough of Home Assistant's WebSocket API, with invented data: a
 /// reading lamp that is off, turned on by an event once the client subscribes.
 async fn fake_home_assistant() -> Fake {
+    fake_home_assistant_with(false).await
+}
+
+/// The fake, with a family calendar too when `calendar` is set: one event on it, and every event
+/// added to it kept, so its next list shows it.
+async fn fake_home_assistant_with(calendar: bool) -> Fake {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let connections = Arc::new(AtomicUsize::new(0));
@@ -116,6 +122,9 @@ async fn fake_home_assistant() -> Fake {
                 continue;
             }
             ws.send(send(json!({ "type": "auth_ok" }))).await.unwrap();
+            let mut events = vec![json!({
+                "start": "2026-12-08", "end": "2026-12-09", "summary": "Bins out",
+            })];
             loop {
                 let frame = tokio::select! {
                     f = ws.next() => f,
@@ -131,14 +140,38 @@ async fn fake_home_assistant() -> Fake {
                     send(json!({ "id": id, "type": "result", "success": true, "result": r }))
                 };
                 match f["type"].as_str().unwrap_or("") {
-                    "get_states" => ws
-                        .send(result(json!([{
+                    "get_states" => {
+                        let mut states = vec![json!({
                             "entity_id": "light.reading_lamp", "state": "off",
                             "attributes": { "friendly_name": "Reading lamp" },
                             "last_changed": "2026-12-04T07:30:00+00:00",
-                        }])))
-                        .await
-                        .unwrap(),
+                        })];
+                        if calendar {
+                            states.push(json!({
+                                "entity_id": "calendar.family", "state": "off",
+                                "attributes": { "friendly_name": "Family" },
+                                "last_changed": "2026-12-04T07:30:00+00:00",
+                            }));
+                        }
+                        ws.send(result(Value::Array(states))).await.unwrap()
+                    }
+                    "call_service" if calendar && f["domain"] == "calendar" => {
+                        if f["service"] == "create_event" {
+                            let d = &f["service_data"];
+                            events.push(json!({
+                                "start": d.get("start_date").or(d.get("start_date_time")),
+                                "end": d.get("end_date").or(d.get("end_date_time")),
+                                "summary": d["summary"],
+                            }));
+                            ws.send(result(Value::Null)).await.unwrap()
+                        } else {
+                            ws.send(result(json!({ "response": {
+                                "calendar.family": { "events": events.clone() },
+                            } })))
+                            .await
+                            .unwrap()
+                        }
+                    }
                     "subscribe_events" => {
                         ws.send(result(Value::Null)).await.unwrap();
                         ws.send(send(json!({
@@ -518,4 +551,134 @@ fn a_reminder_s_due_passes_the_manifest_and_nothing_else_does() {
         frame(json!({ "item": "Call", "due_datetime": at })),
         params(None)
     ));
+}
+
+#[test]
+fn a_new_event_passes_the_manifest_only_on_the_picked_calendar_and_as_named() {
+    // The frames the component sends for calendar.add_event, checked as the host checks them
+    // against the shipped manifest's closed patterns.
+    let reg = Registry::builtin_only();
+    let entry = &reg.integration("home-assistant/hub").unwrap().entry;
+    let patterns = &entry.connection.as_ref().unwrap().on_act["calendar.add_event"];
+    let params = |start: &str, end: &str| {
+        let mut p = serde_json::Map::new();
+        p.insert("calendar".into(), "calendar.family".into());
+        p.insert("title".into(), "Dentist".into());
+        p.insert("start".into(), start.into());
+        p.insert("end".into(), end.into());
+        p
+    };
+    let frame = |entity: &str, data: Value| {
+        json!({ "type": "call_service", "domain": "calendar", "service": "create_event",
+            "target": { "entity_id": entity }, "service_data": data })
+        .to_string()
+    };
+    let ok = |f: String, p| {
+        den_dash::pack::integration::allowed_action_frame(&f, patterns, &p).is_some()
+    };
+    let (s, e) = ("2026-12-07T19:30:00-07:00", "2026-12-07T20:30:00-07:00");
+    // All day, and timed.
+    assert!(ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Dentist", "start_date": "2026-12-07", "end_date": "2026-12-08" })
+        ),
+        params("2026-12-07", "2026-12-08")
+    ));
+    assert!(ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Dentist", "start_date_time": s, "end_date_time": e })
+        ),
+        params(s, e)
+    ));
+    // Another calendar, another title or time, a day and a time mixed, or another field: refused.
+    assert!(!ok(
+        frame(
+            "calendar.work",
+            json!({ "summary": "Dentist", "start_date_time": s, "end_date_time": e })
+        ),
+        params(s, e)
+    ));
+    assert!(!ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Other", "start_date_time": s, "end_date_time": e })
+        ),
+        params(s, e)
+    ));
+    assert!(!ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Dentist", "start_date_time": s, "end_date_time": "2026-12-09T08:00:00-07:00" })
+        ),
+        params(s, e)
+    ));
+    assert!(!ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Dentist", "start_date": "2026-12-07", "end_date_time": e })
+        ),
+        params("2026-12-07", e)
+    ));
+    assert!(!ok(
+        frame(
+            "calendar.family",
+            json!({ "summary": "Dentist", "start_date_time": s, "end_date_time": e, "location": "x" })
+        ),
+        params(s, e)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_calendar_on_home_assistant_lists_its_events_and_takes_a_new_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = fake_home_assistant_with(true).await;
+    let ints = hub_host(tmp.path());
+    let reg = Registry::builtin_only();
+    let mut b = hub_binding(fake.port, TOKEN);
+    b.id = "house-calendar".into();
+    b.capability = Capability::Calendar;
+    ints.hold_connections(&reg, std::slice::from_ref(&b));
+
+    // The calendar and its event, read through the manifest's get_events.
+    let cal = until(&ints, &b, "the calendar's events", |v| {
+        v["events"].as_array().is_some_and(|e| !e.is_empty())
+    })
+    .await;
+    assert_eq!(cal["calendars"][0]["id"], "calendar.family", "{cal}");
+    assert_eq!(cal["events"][0]["title"], "Bins out", "{cal}");
+    assert_eq!(cal["events"][0]["all_day"], true, "{cal}");
+    assert!(
+        ints.read(&b).unwrap().error.is_none(),
+        "{:?}",
+        ints.read(&b)
+    );
+
+    // A new event goes out through the closed pattern, and the next list shows it.
+    let mut params = serde_json::Map::new();
+    params.insert("calendar".into(), "calendar.family".into());
+    params.insert("title".into(), "Recital".into());
+    params.insert("start".into(), "2026-12-07T19:30:00-07:00".into());
+    params.insert("end".into(), "2026-12-07T20:30:00-07:00".into());
+    ints.act(&b, "calendar.add_event", &params).unwrap();
+    let cal = until(&ints, &b, "the new event", |v| {
+        v["events"].as_array().is_some_and(|e| e.len() == 2)
+    })
+    .await;
+    let recital = cal["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["title"] == "Recital")
+        .unwrap();
+    assert_eq!(recital["all_day"], false, "{cal}");
+    // A calendar Home Assistant never reported is refused, and nothing is sent.
+    params.insert("calendar".into(), "calendar.not_there".into());
+    assert!(ints.act(&b, "calendar.add_event", &params).is_err());
+    assert!(
+        ints.read(&b).unwrap().error.is_none(),
+        "{:?}",
+        ints.read(&b)
+    );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { Keys } from "./keyboard";
-import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
+import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer, View } from "./types";
 import { Act, ViewNode } from "./view";
 import { PreviewNote } from "./chat";
 import { type ShownPhoto, Showing } from "./slides";
@@ -49,6 +49,9 @@ export function Display({
   // A paired screen acts, once unlocked in safe mode (D37); locked, or in the admin's preview, the
   // buttons show but can't be pressed.
   const act = onAct ? { tap: onAct, enabled: display.acts === true && !display.locked } : null;
+  // A card with nothing to show (a timers strip with no timers) isn't drawn, and the rows only it
+  // used go to the cards around it.
+  const shown = scene.cards.filter((c) => c.unbound || !c.view || !emptyView(c.view));
   return (
     <Act.Provider value={act}>
       <Showing.Provider value={display.acts === true ? (onShowing ?? null) : null}>
@@ -94,10 +97,10 @@ export function Display({
           class="grid"
           style={{
             gridTemplateColumns: `repeat(${positive(scene.grid.columns)}, minmax(0, 1fr))`,
-            gridTemplateRows: `repeat(${positive(scene.grid.rows)}, minmax(0, 1fr))`,
+            gridTemplateRows: gridRows(positive(scene.grid.rows), shown),
           }}
         >
-          {scene.cards.map((card) => (
+          {shown.map((card) => (
             <section
               key={card.id}
               class={`card card-${cssIdent(card.kind)}`}
@@ -169,6 +172,36 @@ export function UndoBar({ undo, onUndo }: { undo: UndoOffer; onUndo: (u: UndoOff
   );
 }
 
+/** A view that shows nothing at all: a stack with no children (a card's template left it all out). */
+export function emptyView(v: View): boolean {
+  return v.type === "stack" && v.children.length === 0;
+}
+
+/** The grid's rows: an equal share each, except a row no drawn card uses, which takes none (its card
+ * had nothing to show), so the cards around it fill the screen. All rows when no card is drawn. */
+export function gridRows(rows: number, cards: { y: number; h: number }[]): string {
+  const used = (r: number) => cards.some((c) => r >= positive(c.y + 1) - 1 && r < positive(c.y + 1) - 1 + positive(c.h));
+  const any = Array.from({ length: rows }, (_, r) => used(r));
+  if (!any.some(Boolean)) return `repeat(${rows}, minmax(0, 1fr))`;
+  return any.map((u) => (u ? "minmax(0, 1fr)" : "0px")).join(" ");
+}
+
+/** A small padlock, closed or open, in the text's colour. */
+function LockIcon({ open = false }: { open?: boolean }) {
+  return (
+    <svg class="dd-lock-icon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
+      <path
+        d={open ? "M8 11V7a4 4 0 0 1 7.8-1.2" : "M8 11V7a4 4 0 0 1 8 0v4"}
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+      />
+      <rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor" />
+    </svg>
+  );
+}
+
 /** A whole number of at least 1, whatever the server sent. */
 export function positive(n: number): number {
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
@@ -237,17 +270,31 @@ export function SafeMode({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   });
+  // Quiet in the bar: a small padlock. What it means is said when it's tapped, and to a screen
+  // reader always.
   if (!locked) {
     return (
-      <button type="button" class="dd-lock" onClick={() => onLock?.()}>
-        unlocked: lock
+      <button
+        type="button"
+        class="dd-lock"
+        aria-label="Unlocked: tap to lock this screen again"
+        title="Unlocked: tap to lock"
+        onClick={() => onLock?.()}
+      >
+        <LockIcon open />
       </button>
     );
   }
   if (!open || !onUnlock) {
     return (
-      <button type="button" class="dd-lock badge" onClick={() => setOpen(true)}>
-        safe mode: read-only
+      <button
+        type="button"
+        class="dd-lock"
+        aria-label="Safe mode: this screen is read-only. Tap to unlock it with the PIN."
+        title="Safe mode: read-only"
+        onClick={() => setOpen(true)}
+      >
+        <LockIcon />
       </button>
     );
   }
@@ -272,6 +319,7 @@ export function UnlockPad({
 }) {
   return (
     <div class="dd-unlock" role="dialog" aria-label="Unlock with the PIN" data-dd-keys="off">
+      <p class="dd-unlock-why">Safe mode: this screen is read-only. Enter the display's PIN to use its buttons.</p>
       <p class="dd-unlock-dots" aria-label="PIN entered">
         {pin.length ? "\u2022".repeat(pin.length) : "PIN"}
       </p>

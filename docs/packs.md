@@ -7,9 +7,9 @@ Dash that pushes data in). The built-in packs already use both: six integrations
 pack's webhook is a connector ([integrations](capabilities.md#an-integration)). A pack you install can't bring its
 own component or connector yet; only its `static` integrations are accepted.
 
-The two packs inside the binary, [`packs/basic-cards`](../packs/basic-cards) and
-[`packs/sample-theme`](../packs/sample-theme), use exactly this format and go through the same checks. They are the
-best examples to copy.
+The packs inside the binary, such as [`packs/basic-cards`](../packs/basic-cards) and the two themes
+[`packs/sample-theme`](../packs/sample-theme) and [`packs/casita-theme`](../packs/casita-theme) (id `casita`), use
+exactly this format and go through the same checks. They are the best examples to copy.
 
 ## The manifest: `den-pack.toml`
 
@@ -147,6 +147,10 @@ limits keep a screen in a dark room dark: the fixed palette's brightest colour i
 The page doesn't draw the art or play the sounds yet; that comes next, along with a vocabulary file for renaming scenes
 and cards.
 
+Keep text readable. Every built-in theme is tested for a contrast of 4.5:1 or better on each pair the page draws
+text with: `text` on `background`, `surface` and `border`; `muted`, `accent` (links) and `warning` (errors) on
+`background` and `surface`; and `on-accent` on `accent` and `warning`. Check your own theme's pairs the same way.
+
 ## Cards
 
 A card's template describes its face as a **view tree** built from Den Dash's own widgets. Den Dash renders the tree
@@ -168,12 +172,14 @@ Any widget can take a `when` condition, and it is left out when the condition is
 
 | Widget | Fields |
 |---|---|
-| `stack` | `children`; `direction`: `column` (default) or `row` |
+| `stack` | `children`; `direction`: `column` (default) or `row`. A card whose whole view is a stack with nothing in it (everything left out by `when`) isn't drawn on a screen, and grid rows only it used go to the cards around it |
 | `text` | `text`; `style`: `display`, `title`, `body` (default) or `caption` |
 | `badge` | `text`; `tone`: `neutral` (default), `accent` or `warning` |
 | `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path), `empty` (text shown when there is nothing to list), `plain` (`true`: a column without bullets, and no "+N more" when it doesn't fit; for picking items out, or a list nested in a list) and `rotate` (seconds, usually a binding such as `"{{ settings.every_secs | default 30 }}"`: the items one at a time, in order, the next every that many seconds, from 5 seconds to a day; 0 stays on the first; a screen loads the next picture before it shows it) |
 | `chat` | `name` (who the screen talks to) and `binding` (the assistant binding, usually `{{ source.binding }}`): a box to type in and the reply as it streams, from [the assistant](assistant.md). Only the browser renderer draws it; the server-drawn page shows the name |
 | `button` | `text`; `intent` (a capability's intent by name, written as it is: a device or a list, never a setting); optional `params` (that intent's parameters, each text with bindings; a parameter the intent takes as a number, such as a volume, is sent as one when its text reads as a number) and `binding` (the binding it acts on, usually `{{ source.binding }}`; the capability's default otherwise). A tap asks for the intent as the display. See [buttons](#buttons) |
+| `countdown` | `until` (a binding that gives a moment, RFC 3339, such as a timer's `ends_at`), optional `now` (the server's time, such as `{{ timers.now }}`: the screen then counts from how long was left by it, whatever its own clock says) and optional `chime` (a chime key): the time left, counted down second by second, then "done"; at zero the screen plays the chime, on time, if it saw the countdown running, once per end (a timer run again chimes again), and doesn't play it again when the next refresh brings the same key. A `until` that isn't a moment leaves the widget out |
+| `slider` | `label` (what it sets, for a screen reader), `value` (a binding: where it stands now, 0 to 100), `intent` and `param` (a capability's intent and its 0-100 parameter, such as `lights.set_brightness` and `brightness`), optional `params` (the intent's other parameters), `binding` and `step` (1 to 50, 5 if unset). Letting go asks for the intent with the value, as a button's tap does: the same safe mode and grants, and it isn't drawn where a button for that intent wouldn't be. A `value` that isn't a number leaves it out |
 | `image` | `src`: a binding that gives a picture on this portal's media route, `/media/<binding>/<id>` with at most `?size=<size>`; optional `alt` (text) and `fit`: `cover` (default) or `contain` |
 
 An image comes only from the portal's own `/media/` route, which checks on every request that the display may see
@@ -222,7 +228,9 @@ takes an optional `binding` setting to pick a binding other than the default one
 | `groceries` | tasks | `list` (required), `max_items` | what's left to buy on one tasks list |
 | `dinner` | calendar | `calendar` (required), `max_items` | the next dinners on one calendar, tonight's and tomorrow's marked |
 | `countdown` | calendar | `calendar` (required), `max_items` | "14 days until …" for each next event on one calendar, today's and tomorrow's by name |
-| `timers` | timers | none | running and paused timers, with when they end or how long is left |
+| `timers` | timers | `hide_empty` (`true`: nothing at all while there are no timers, and the screen gives the card's rows to the cards around it) | running timers counting down to the second, chiming on time at zero; paused ones with how long is left |
+| `lights` | lights | `area` (one area's lights and scenes), `title` | the lights, by area, each a button that turns it on or off, a brightness slider for one that dims, and the scenes as buttons |
+| `presence` | presence | `title` | who's home: each person home or away (or not known) and since when; never where |
 | `now-playing` | media_player | `player` (the first playing or paused one if unset) | the track, the artist and the album art |
 | `music` | media_player | `player` (the speaker it plays on; the first one listed if unset) | the library (playlists, albums, artists, stations) as tiles; a tap plays that item on the speaker |
 | `photo` | photos | `album`, `caption` (`false` hides it), `every_secs` (30 in a slideshow, else 120; 0 stays on one picture), `show = "slideshow"` (with `hour_cycle`) | the pictures the portal serves, one at a time, the next every `every_secs` seconds, with a **Hide photo** button (`photos.hide`; not in a slideshow); a slideshow with nothing to show shows the time and date |
