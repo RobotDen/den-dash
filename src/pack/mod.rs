@@ -568,7 +568,23 @@ const BUILTIN: &[(&str, BuiltinFiles)] = &[
         ]
     ),
     builtin_pack!("sample-theme", ["den-pack.toml", "theme/tokens.toml"]),
-    builtin_pack!("casita" in "casita-theme", ["den-pack.toml", "theme/tokens.toml"]),
+    builtin_pack!(
+        "casita" in "casita-theme",
+        [
+            "den-pack.toml",
+            "theme/tokens.toml",
+            "fonts/fraunces.woff2",
+            "fonts/atkinson-hyperlegible-400.woff2",
+            "fonts/atkinson-hyperlegible-700.woff2",
+            "fonts/OFL-fraunces.txt",
+            "fonts/OFL-atkinson-hyperlegible.txt",
+            "art/roof-tiles.svg",
+            "art/arch.svg",
+            "art/butterfly.svg",
+            "art/candle.svg",
+            "sounds/chime.wav"
+        ]
+    ),
     builtin_pack!(
         "sample-data",
         ["den-pack.toml", "data/household.toml", "data/lab.toml"]

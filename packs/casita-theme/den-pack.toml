@@ -1,12 +1,45 @@
-# A first-party theme pack: design tokens only (D11). Nothing in it runs or loads from the network.
+# A first-party theme pack (D11, format 1: docs/adr/0002-theme-pack-format-1.md). Nothing in it runs or
+# loads from the network: Den Dash checks each file and serves it itself.
 # "Casita" is Spanish for "little house": a sunlit house with limewashed walls, a painted door and a
-# candle always lit. Friendly, a little warm, never busy.
-format = "den-dash/pack@0"
+# candle's glow. Friendly, a little warm, never busy. Every picture here is drawn for this pack from
+# plain shapes, and the chime is made by sounds/make-chime.py.
+format = "den-dash/pack@1"
 id = "casita"
 name = "Casita"
-version = "0.1.0"
+version = "0.2.0"
 description = "A sunlit little house: limewash walls, a teal painted door, terracotta tile and a candle's glow."
 license = "Apache-2.0"
 
 [theme]
 tokens = "theme/tokens.toml"
+
+# Both fonts are under the SIL Open Font License 1.1 (the text is beside each), as Latin subsets.
+[[theme.fonts]]
+family = "Fraunces"
+file = "fonts/fraunces.woff2"
+weight = "100 900"
+license = "OFL-1.1"
+license_file = "fonts/OFL-fraunces.txt"
+
+[[theme.fonts]]
+family = "Atkinson Hyperlegible"
+file = "fonts/atkinson-hyperlegible-400.woff2"
+weight = "400"
+license = "OFL-1.1"
+license_file = "fonts/OFL-atkinson-hyperlegible.txt"
+
+[[theme.fonts]]
+family = "Atkinson Hyperlegible"
+file = "fonts/atkinson-hyperlegible-700.woff2"
+weight = "700"
+license = "OFL-1.1"
+license_file = "fonts/OFL-atkinson-hyperlegible.txt"
+
+[theme.art]
+top-bar-edge = "art/roof-tiles.svg"
+card-top = "art/arch.svg"
+transition = "art/butterfly.svg"
+listening = "art/candle.svg"
+
+[theme.sounds]
+timer-done = "sounds/chime.wav"

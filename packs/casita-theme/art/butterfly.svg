@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>A small yellow butterfly</title>
+  <g transform="rotate(-12 32 32)">
+    <ellipse cx="20" cy="24" rx="14" ry="11" fill="#f2b43a"/>
+    <ellipse cx="44" cy="24" rx="14" ry="11" fill="#f2b43a"/>
+    <ellipse cx="23" cy="42" rx="9" ry="8" fill="#f6c95e"/>
+    <ellipse cx="41" cy="42" rx="9" ry="8" fill="#f6c95e"/>
+    <rect x="30.5" y="16" width="3" height="34" rx="1.5" fill="#2b1d16"/>
+    <path d="M31 17 Q26 8 22 6 M33 17 Q38 8 42 6" fill="none" stroke="#2b1d16" stroke-width="1.2" stroke-linecap="round"/>
+  </g>
+</svg>
