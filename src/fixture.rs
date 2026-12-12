@@ -384,6 +384,60 @@ fn card_kind_ok(kind: &str) -> bool {
     }
 }
 
+/// What adding a template's new scenes to a display would do ([`plan_template_scenes`]).
+#[derive(Debug, Clone)]
+pub struct TemplatePlan {
+    /// Every scene id in its new order: the display's own, in their order, with each added one
+    /// after the scene before it in the template (or before the template's next one).
+    pub order: Vec<String>,
+    /// The template's scenes the display lacks, as the template has them.
+    pub added: Vec<Scene>,
+    /// The display's scene rules, then the template's rules for the added scenes that it lacks.
+    pub rules: Vec<SceneRule>,
+}
+
+/// Plan adding a template's scenes to a display that has `have` (in order) and `rules`: only the
+/// scenes it lacks, and the template's rules that show one of those. Nothing of the display's own
+/// changes. Planning again after it has been done adds nothing.
+pub fn plan_template_scenes(
+    have: &[String],
+    rules: &[SceneRule],
+    template_scenes: &[Scene],
+    template_rules: &[SceneRule],
+) -> TemplatePlan {
+    let mut order: Vec<String> = have.to_vec();
+    let mut added = Vec::new();
+    for (i, t) in template_scenes.iter().enumerate() {
+        if order.contains(&t.id) {
+            continue;
+        }
+        let after = template_scenes[..i]
+            .iter()
+            .rev()
+            .find_map(|p| order.iter().position(|o| *o == p.id))
+            .map(|at| at + 1);
+        let before = || {
+            template_scenes[i + 1..]
+                .iter()
+                .find_map(|n| order.iter().position(|o| *o == n.id))
+        };
+        let at = after.or_else(before).unwrap_or(order.len());
+        order.insert(at, t.id.clone());
+        added.push(t.clone());
+    }
+    let mut out = rules.to_vec();
+    for r in template_rules {
+        if added.iter().any(|s| s.id == r.show) && !out.contains(r) {
+            out.push(r.clone());
+        }
+    }
+    TemplatePlan {
+        order,
+        added,
+        rules: out,
+    }
+}
+
 /// Check one display: its profile, audience, scenes, cards and rules. `place_ids`, when given,
 /// are the places it may be in; `list_ids` the lists its list cards may name.
 pub fn check_display(
@@ -560,6 +614,67 @@ mod tests {
 
     fn stub() -> Fixture {
         parse(crate::samples::SAMPLE_HOUSEHOLD).expect("the sample household is valid")
+    }
+
+    fn scene(id: &str) -> Scene {
+        Scene {
+            id: id.into(),
+            name: id.into(),
+            grid: Grid {
+                columns: 1,
+                rows: 1,
+            },
+            cards: vec![],
+            dim: false,
+        }
+    }
+
+    fn rule(when: &str, show: &str) -> SceneRule {
+        SceneRule {
+            when: when.into(),
+            show: show.into(),
+            back: Back::Touch,
+        }
+    }
+
+    #[test]
+    fn a_template_s_new_scenes_go_where_it_has_them_with_their_rules_once() {
+        let have: Vec<String> = ["board", "pictures", "night", "mine"]
+            .map(String::from)
+            .into();
+        let own = vec![
+            rule("hour >= 21", "night"),
+            rule("idle_seconds >= 300", "pictures"),
+        ];
+        let t = ["board", "music", "pictures", "night", "late"].map(scene);
+        let t_rules = [
+            rule("hour >= 21", "night"),
+            rule("idle_seconds >= 600", "music"),
+            rule("hour < 5", "late"),
+        ];
+        let p = plan_template_scenes(&have, &own, &t, &t_rules);
+        // Music after the board, as the template has it; late after night; the display's own last.
+        assert_eq!(
+            p.order,
+            ["board", "music", "pictures", "night", "late", "mine"]
+        );
+        assert_eq!(
+            p.added.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["music", "late"]
+        );
+        // The display's rules first and unchanged; then the template's for the scenes added.
+        assert_eq!(p.rules[..2], own[..]);
+        assert_eq!(p.rules[2..], [t_rules[1].clone(), t_rules[2].clone()]);
+
+        // Done once, there is nothing more to add.
+        let again = plan_template_scenes(&p.order, &p.rules, &t, &t_rules);
+        assert!(again.added.is_empty());
+        assert_eq!(again.order, p.order);
+        assert_eq!(again.rules, p.rules);
+
+        // A scene first in the template goes before the next one the display has.
+        let p = plan_template_scenes(&["b".into()], &[], &[scene("a"), scene("b")], &[]);
+        assert_eq!(p.order, ["a", "b"]);
     }
 
     #[test]
