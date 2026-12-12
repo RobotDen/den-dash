@@ -436,7 +436,7 @@ fn attributes(e: &BytesStart, element: &str, out: &mut String) -> Result<(), Str
             ));
         }
         let value = a
-            .unescape_value()
+            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map_err(|e| format!("<{element} {key}>: {e}"))?;
         check_value(element, key, &value)?;
         let _ = write!(out, " {key}=\"{}\"", escape(&value));
