@@ -845,3 +845,83 @@ async fn wrong_admin_codes_pause_the_sign_in_and_a_right_one_before_the_limit_st
         "not used up by the paused try"
     );
 }
+
+#[tokio::test]
+async fn only_a_calendar_that_takes_new_events_can_be_picked_for_them() {
+    let (app, st) = sample_app();
+    let admin = sign_in(&app, &st).await;
+    let origin = Some("http://den.example");
+
+    // The sample calendar is read-only: nothing to pick, and the page says why.
+    let page = send(&app, get("/settings", Some(&admin))).await;
+    assert!(
+        page.body.contains("<h2>New calendar events</h2>"),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body
+            .contains("No calendar here can take new events yet"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("action=\"/settings/event-calendar\""));
+
+    // A calendar that isn't offered, or a target that isn't one: refused, and nothing stored.
+    for bad in [
+        "sample-calendar%7Cfamily",
+        "house%7Ccalendar.family",
+        "nothing",
+    ] {
+        let r = send(
+            &app,
+            post(
+                "/settings/event-calendar",
+                Some(&admin),
+                &format!("target={bad}"),
+                origin,
+            ),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.body);
+    }
+    assert_eq!(st.store.event_calendar().unwrap(), None);
+
+    // Only the admin, from Den Dash's own pages, may change it.
+    st.store
+        .set_event_calendar(Some(("house", "calendar.family")), "test")
+        .unwrap();
+    for (cookie, from) in [
+        (None, origin),
+        (Some(admin.as_str()), Some("http://elsewhere.example")),
+    ] {
+        let r = send(
+            &app,
+            post("/settings/event-calendar", cookie, "target=", from),
+        )
+        .await;
+        assert!(
+            !r.status.is_success() && !r.status.is_redirection(),
+            "{}",
+            r.status
+        );
+    }
+    assert!(st.store.event_calendar().unwrap().is_some());
+
+    // Nowhere: new events are refused again, and the change is logged.
+    let r = send(
+        &app,
+        post("/settings/event-calendar", Some(&admin), "target=", origin),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(st.store.event_calendar().unwrap(), None);
+    let logged = st
+        .store
+        .recent_events(50)
+        .unwrap()
+        .iter()
+        .filter(|e| e.action == "settings.event_calendar")
+        .count();
+    assert_eq!(logged, 2);
+}

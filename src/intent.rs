@@ -667,13 +667,15 @@ fn binding_for(
         };
         if named.is_some_and(|n| n != chosen) {
             return Ok(Err(
-                "new events go only to the calendar picked on Settings".into(),
+                "new events go only to the calendar picked on Settings".into()
             ));
         }
-        return Ok(match store.binding(&chosen)?.filter(|b| b.capability == cap) {
-            Some(b) => Ok(Some(b)),
-            None => Err(NO_EVENT_CALENDAR.into()),
-        });
+        return Ok(
+            match store.binding(&chosen)?.filter(|b| b.capability == cap) {
+                Some(b) => Ok(Some(b)),
+                None => Err(NO_EVENT_CALENDAR.into()),
+            },
+        );
     }
     let b = match named {
         Some(id) => store.binding(id)?.filter(|b| b.capability == cap),
@@ -715,7 +717,7 @@ fn complete_event(
         .is_some_and(|c| c != calendar)
     {
         return Ok(Err(
-            "new events go only to the calendar picked on Settings".into(),
+            "new events go only to the calendar picked on Settings".into()
         ));
     }
     params.insert("calendar".into(), calendar.into());
@@ -745,7 +747,7 @@ fn complete_event(
         }
         _ => {
             return Ok(Err(
-                "start and end are both days (all day) or both times".into(),
+                "start and end are both days (all day) or both times".into()
             ));
         }
     };

@@ -1057,6 +1057,181 @@ async fn a_reminder_is_an_item_with_a_due_time_in_the_household_s_zone() {
     );
 }
 
+/// An executor that keeps each intent's parameters and binding, as the provider would get them.
+#[derive(Default, Clone)]
+struct Events(Arc<Mutex<Vec<Sent>>>);
+
+/// The binding an intent went through, and its parameters.
+type Sent = (Option<String>, Map<String, Value>);
+
+impl Executor for Events {
+    fn execute(
+        &self,
+        _: &Registry,
+        b: Option<&Binding>,
+        _: &Intent,
+        params: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .push((b.map(|b| b.id.clone()), params.clone()));
+        Ok(json!({ "ok": true }))
+    }
+}
+
+#[tokio::test]
+async fn a_new_event_goes_to_the_picked_calendar_and_says_it_can_t_be_undone() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    settings::bind_samples(&store, "test").unwrap();
+    store.set_time_zone(Some("America/Denver"), "test").unwrap();
+    let events = Events::default();
+    let st = web::AppState::with_executor(store, None, None, Box::new(events.clone()));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["calendar.*".to_string()], "test")
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+
+    // The tool asks for a title and a start; the calendar is never the agent's to name.
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let tool = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "calendar_add_event")
+        .unwrap()
+        .clone();
+    let props = &tool["inputSchema"]["properties"];
+    assert!(props.get("calendar").is_none(), "{tool}");
+    assert!(
+        props.get("title").is_some() && props.get("end").is_some(),
+        "{tool}"
+    );
+    assert_eq!(
+        tool["inputSchema"]["required"],
+        json!(["title", "start"]),
+        "{tool}"
+    );
+    let about = tool["description"].as_str().unwrap();
+    assert!(about.contains("family calendar"), "{about}");
+    assert!(about.contains("can't be undone"), "{about}");
+
+    // No calendar picked yet: refused in words a screen can show, and nothing is sent.
+    let add = |args: Value| call(&app, &token, "calendar_add_event", args);
+    let r = add(json!({ "title": "Dentist", "start": "2026-12-07" })).await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    assert_eq!(
+        r["structuredContent"]["reason"],
+        den_dash::intent::NO_EVENT_CALENDAR,
+        "{r}"
+    );
+    assert!(events.0.lock().unwrap().is_empty());
+
+    // A calendar through a binding that can write, picked on Settings.
+    st.store
+        .save_binding(
+            &Binding {
+                id: "house-calendar".into(),
+                capability: den_dash::capability::Capability::Calendar,
+                provider: "home-assistant/hub".into(),
+                label: "House".into(),
+                settings: Default::default(),
+                is_default: false,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    st.store
+        .set_event_calendar(Some(("house-calendar", "calendar.family")), "test")
+        .unwrap();
+
+    // A day is all day, ending the next day; a time is the household's, an hour long.
+    let r = add(json!({ "title": "Dentist", "start": "2026-12-07" })).await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    assert_eq!(
+        r["structuredContent"]["result"]["note"],
+        den_dash::intent::EVENT_NO_UNDO,
+        "{r}"
+    );
+    let r = add(json!({ "title": "Recital", "start": "2026-12-07T19:30" })).await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    let r = add(json!({ "title": "Trip", "start": "2026-12-20", "end": "2026-12-23" })).await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    {
+        let sent = events.0.lock().unwrap();
+        let got: Vec<(Option<&str>, &Value, &Value, &Value)> = sent
+            .iter()
+            .map(|(b, p)| (b.as_deref(), &p["calendar"], &p["start"], &p["end"]))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    Some("house-calendar"),
+                    &json!("calendar.family"),
+                    &json!("2026-12-07"),
+                    &json!("2026-12-08")
+                ),
+                (
+                    Some("house-calendar"),
+                    &json!("calendar.family"),
+                    &json!("2026-12-07T19:30:00-07:00"),
+                    &json!("2026-12-07T20:30:00-07:00")
+                ),
+                (
+                    Some("house-calendar"),
+                    &json!("calendar.family"),
+                    &json!("2026-12-20"),
+                    &json!("2026-12-23")
+                ),
+            ]
+        );
+    }
+
+    // Refused, and nothing sent: a day with a time, an end before the start, another calendar,
+    // another binding.
+    for (args, why) in [
+        (
+            json!({ "title": "x", "start": "2026-12-07", "end": "2026-12-07T10:00" }),
+            "both days",
+        ),
+        (
+            json!({ "title": "x", "start": "2026-12-07T10:00", "end": "2026-12-07T09:00" }),
+            "ends after it starts",
+        ),
+        (
+            json!({ "title": "x", "start": "2026-12-07", "end": "2026-12-07" }),
+            "ends after it starts",
+        ),
+        (
+            json!({ "title": "x", "start": "2026-12-07", "calendar": "calendar.work" }),
+            "picked on Settings",
+        ),
+        (
+            json!({ "title": "x", "start": "2026-12-07", "binding": "sample-calendar" }),
+            "picked on Settings",
+        ),
+    ] {
+        let r = add(args.clone()).await;
+        assert_eq!(r["structuredContent"]["status"], "denied", "{args}: {r}");
+        assert!(
+            r["structuredContent"]["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains(why),
+            "{args}: {r}"
+        );
+    }
+    assert_eq!(events.0.lock().unwrap().len(), 3);
+}
+
 /// An executor that keeps each intent with the player it got, as the provider would get it.
 #[derive(Default, Clone)]
 struct Players(Arc<Mutex<Vec<(String, String)>>>);

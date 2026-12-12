@@ -7,6 +7,16 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Add an event to the family calendar** (`calendar.add_event`: a title, a start and an optional end) through Home
+  Assistant's `calendar.create_event`. A day is an all-day event; a time is the household's, an hour long unless an end
+  is given. It goes only to the calendar an adult picks on **Settings → New calendar events**; with none picked it is
+  refused in plain words. Agents get it as `calendar_add_event` ("add an event to the family calendar"), and the
+  assistant through them. It can't be undone from Den Dash yet, and the answer says so. Home Assistant calendars and
+  their next 14 days of events are now read too ([Home Assistant](docs/home-assistant.md),
+  [the agent surface](docs/mcp.md)).
+
 ## [0.1.0-beta.19] - 2026-12-12
 
 Never show this picture again (a tap on a photo card, or said to a display's assistant), Immich without screenshots,
