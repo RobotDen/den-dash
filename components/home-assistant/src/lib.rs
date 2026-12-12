@@ -21,9 +21,14 @@ use serde_json::{Map, Value, json};
 mod component;
 
 /// The capabilities this integration provides.
-pub const PROVIDES: [&str; 7] = [
-    "weather", "lights", "sensors", "presence", "tasks", "timers", "voice",
+pub const PROVIDES: [&str; 8] = [
+    "weather", "lights", "sensors", "presence", "tasks", "timers", "voice", "calendar",
 ];
+
+/// How far ahead a calendar's events are read.
+const EVENT_DAYS: u64 = 14;
+/// The most events kept for one calendar.
+const MAX_EVENTS: usize = 100;
 
 /// Handle one call. Never panics on bad input: anything unexpected comes back as `error`.
 pub fn handle(input: &str) -> String {
@@ -140,6 +145,8 @@ struct State {
     todo: Map<String, Value>,
     /// weather entity_id -> daily forecast
     forecast: Map<String, Value>,
+    /// calendar entity_id -> its events in the next EVENT_DAYS days
+    events: Map<String, Value>,
 }
 
 /// The attributes kept for an entity of a domain: only what its capability reads.
@@ -170,6 +177,7 @@ const DOMAINS: &[&str] = &[
     "todo",
     "timer",
     "assist_satellite",
+    "calendar",
 ];
 
 impl State {
@@ -194,6 +202,7 @@ impl State {
             devices: map("devices"),
             todo: map("todo"),
             forecast: map("forecast"),
+            events: map("events"),
         }
     }
 
@@ -209,6 +218,7 @@ impl State {
             "devices": self.devices,
             "todo": self.todo,
             "forecast": self.forecast,
+            "events": self.events,
         })
     }
 
@@ -287,6 +297,15 @@ impl State {
             return false;
         }
         let result = msg.get("result").cloned().unwrap_or(Value::Null);
+        // An event added: read that calendar again, so the new event shows.
+        if kind == "call"
+            && let Some(entity) = purpose.get("refresh").and_then(Value::as_str)
+            && self.entities.contains_key(entity)
+        {
+            let entity = entity.to_string();
+            send.push(self.events_request(&entity));
+            return false;
+        }
         match kind {
             "states" => {
                 self.entities = Map::new();
@@ -295,6 +314,9 @@ impl State {
                 }
                 for id in self.entity_ids("todo") {
                     send.push(self.items_request(&id));
+                }
+                for id in self.entity_ids("calendar") {
+                    send.push(self.events_request(&id));
                 }
                 for id in self.entity_ids("weather") {
                     send.push(self.forecast_request(&id));
@@ -353,6 +375,17 @@ impl State {
                 self.todo.insert(entity.into(), items);
                 true
             }
+            "events" => {
+                let entity = purpose.get("entity").and_then(Value::as_str).unwrap_or("");
+                let mut events = result
+                    .pointer(&format!("/response/{}/events", json_pointer_escape(entity)))
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                events.truncate(MAX_EVENTS);
+                self.events.insert(entity.into(), Value::Array(events));
+                true
+            }
             "forecast" => {
                 let entity = purpose.get("entity").and_then(Value::as_str).unwrap_or("");
                 let days = result
@@ -407,12 +440,15 @@ impl State {
                 self.entities.remove(id);
                 self.todo.remove(id);
                 self.forecast.remove(id);
+                self.events.remove(id);
             }
         }
         // A to-do list's state is its open-item count; a weather entity's forecast moves with it.
         match domain(id) {
             "todo" if self.entities.contains_key(id) => send.push(self.items_request(id)),
             "weather" if self.entities.contains_key(id) => send.push(self.forecast_request(id)),
+            // A calendar's state turns on and off as its events start and end: read it again.
+            "calendar" if self.entities.contains_key(id) => send.push(self.events_request(id)),
             _ => {}
         }
         true
@@ -464,6 +500,18 @@ impl State {
             json!({
                 "type": "call_service", "domain": "todo", "service": "get_items",
                 "target": { "entity_id": entity }, "return_response": true,
+            }),
+        )
+    }
+
+    fn events_request(&mut self, entity: &str) -> Value {
+        self.request(
+            json!({ "kind": "events", "entity": entity }),
+            json!({
+                "type": "call_service", "domain": "calendar", "service": "get_events",
+                "target": { "entity_id": entity },
+                "service_data": { "duration": { "days": EVENT_DAYS } },
+                "return_response": true,
             }),
         )
     }
@@ -542,8 +590,65 @@ impl State {
             "tasks" => Some(self.tasks()),
             "timers" => Some(self.timers(now)),
             "voice" => Some(self.voice()),
+            "calendar" => Some(self.calendar()),
             _ => None,
         }
+    }
+
+    /// Home Assistant's calendars and their events ahead, in the calendar capability's shape: a
+    /// timed event with its offset as Home Assistant gives it, an all-day one as dates (the end
+    /// the day after, as both have it).
+    fn calendar(&self) -> Value {
+        let mut ids = self.entity_ids("calendar");
+        ids.sort();
+        let calendars: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({ "id": id, "name": self.name(id) }))
+            .collect();
+        let mut events = Vec::new();
+        for id in &ids {
+            for (n, e) in self
+                .events
+                .get(id)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let (Some(start), Some(end)) = (
+                    e.get("start").and_then(Value::as_str),
+                    e.get("end").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                let Some(title) = e
+                    .get("summary")
+                    .and_then(Value::as_str)
+                    .map(|t| t.trim().chars().take(500).collect::<String>())
+                    .filter(|t| !t.is_empty())
+                else {
+                    continue;
+                };
+                let mut ev = json!({
+                    "id": format!("{id}/{n}"),
+                    "calendar": id,
+                    "title": title,
+                    "start": start,
+                    "end": end,
+                    "all_day": start.len() == 10,
+                });
+                if let Some(l) = e
+                    .get("location")
+                    .and_then(Value::as_str)
+                    .map(|l| l.trim().chars().take(500).collect::<String>())
+                    .filter(|l| !l.is_empty())
+                {
+                    ev["location"] = l.into();
+                }
+                events.push(ev);
+            }
+        }
+        json!({ "calendars": calendars, "events": events })
     }
 
     fn weather(&self) -> Option<Value> {
@@ -914,6 +1019,27 @@ impl State {
                 known(need("timer")?, "timer")?,
                 json!({}),
             ),
+            // An event on the calendar the household picked (Den Dash fills `calendar` and `end`):
+            // a day is an all-day event (its end the day after), a time a timed one.
+            "calendar.add_event" => {
+                let title = need("title")?;
+                let (start, end) = (need("start")?, need("end")?);
+                let data = match (start.len() == 10, end.len() == 10) {
+                    (true, true) => {
+                        json!({ "summary": title, "start_date": start, "end_date": end })
+                    }
+                    (false, false) => json!({
+                        "summary": title, "start_date_time": start, "end_date_time": end,
+                    }),
+                    _ => return Err("start and end are both days or both times".into()),
+                };
+                (
+                    "calendar",
+                    "create_event",
+                    known(need("calendar")?, "calendar")?,
+                    data,
+                )
+            }
             _ => return Err(format!("Home Assistant doesn't carry out {intent}")),
         };
         let mut frame = json!({
@@ -923,7 +1049,13 @@ impl State {
         if data.as_object().is_some_and(|d| !d.is_empty()) {
             frame["service_data"] = data;
         }
-        Ok(self.request(json!({ "kind": "call" }), frame))
+        // An added event shows once its calendar is read again.
+        let purpose = if dom == "calendar" {
+            json!({ "kind": "call", "refresh": frame["target"]["entity_id"] })
+        } else {
+            json!({ "kind": "call" })
+        };
+        Ok(self.request(purpose, frame))
     }
 }
 

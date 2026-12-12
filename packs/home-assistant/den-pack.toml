@@ -12,10 +12,10 @@ license = "Apache-2.0"
 [[integrations]]
 id = "hub"
 name = "Home Assistant"
-provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "voice"]
+provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "voice", "calendar"]
 source = "component"
 component = "home-assistant.wasm"
-component_sha256 = "43468756923a2314ee0a7d3c8db6f328735317a9532e37191bc7204d91489801"
+component_sha256 = "cb887b205ca552a4afb1cb762ec373303284bdc49d8e5520fce40ecda153f07f"
 
 # The connection the host holds. On events the component may send only these read-only requests;
 # service calls that change anything go out only through actions, behind intents (D44), and each
@@ -33,6 +33,7 @@ on_events = [
   { type = "subscribe_events", event_type = "state_changed" },
   { type = "call_service", domain = "todo", service = "get_items" },
   { type = "call_service", domain = "weather", service = "get_forecasts" },
+  { type = "call_service", domain = "calendar", service = "get_events" },
 ]
 
 # What each action may send: one service call, in the domain and with the service the action names,
@@ -49,6 +50,9 @@ on_events = [
 "tasks.complete_item" = [{ type = "call_service", domain = "todo", service = "update_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}", "service_data.status" = "completed" }]
 "tasks.reopen_item" = [{ type = "call_service", domain = "todo", service = "update_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}", "service_data.status" = "needs_action" }]
 "tasks.remove_item" = [{ type = "call_service", domain = "todo", service = "remove_item", "target.entity_id" = "{params.list}", "service_data.item" = "{params.item}" }]
+# An event on the calendar the household picked on Settings (Den Dash fills calendar and end): a day
+# is an all-day event, a time a timed one. Nothing else rides along.
+"calendar.add_event" = [{ type = "call_service", domain = "calendar", service = "create_event", "target.entity_id" = "{params.calendar}", "service_data.summary" = "{params.title}", "service_data.start_date" = "{params.start}", "service_data.end_date" = "{params.end}" }, { type = "call_service", domain = "calendar", service = "create_event", "target.entity_id" = "{params.calendar}", "service_data.summary" = "{params.title}", "service_data.start_date_time" = "{params.start}", "service_data.end_date_time" = "{params.end}" }]
 "timers.start" = [{ type = "call_service", domain = "timer", service = "start", "target.entity_id" = "{any}", "service_data.duration" = "{params.seconds}" }]
 "timers.pause" = [{ type = "call_service", domain = "timer", service = "pause", "target.entity_id" = "{params.timer}" }]
 "timers.cancel" = [{ type = "call_service", domain = "timer", service = "cancel", "target.entity_id" = "{params.timer}" }]

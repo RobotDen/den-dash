@@ -177,7 +177,8 @@ describe("display", () => {
   });
 
   it("shows safe mode and a button per scene, the current one pressed", () => {
-    expect(out).toContain("safe mode: read-only");
+    expect(out).toContain('aria-label="Safe mode: this screen is read-only. Tap to unlock it with the PIN."');
+    expect(out).not.toContain("safe mode: read-only"); // a padlock, not words on every screen
     expect(out).toContain('class="dd-scene current" aria-pressed="true"');
     expect(out).toContain(">Night</button>");
   });
@@ -665,7 +666,7 @@ describe("safe mode", () => {
         onScene={() => {}}
       />,
     );
-    expect(locked).toContain("safe mode: read-only");
+    expect(locked).toContain("Safe mode: this screen is read-only");
     const open = renderToString(
       <Display
         display={{ ...base, locked: false }}
@@ -674,7 +675,7 @@ describe("safe mode", () => {
         onScene={() => {}}
       />,
     );
-    expect(open).toContain("unlocked: lock");
+    expect(open).toContain("Unlocked: tap to lock");
   });
 });
 

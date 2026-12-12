@@ -65,8 +65,13 @@ fn texts(v: &View) -> String {
             View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
             View::Image { src, .. } => out.push(format!("[img {src}]")),
             View::Chime { key } => out.push(format!("[chime {key}]")),
+            View::Countdown { until, chime, .. } => out.push(match chime {
+                Some(c) => format!("[countdown {until} chime {c}]"),
+                None => format!("[countdown {until}]"),
+            }),
             View::Chat { name, binding } => out.push(format!("[chat {name} via {binding}]")),
             View::Button { text, .. } => out.push(format!("[{text}]")),
+            View::Slider { label, value, .. } => out.push(format!("[{label}: {value}]")),
             View::List { items } | View::Slides { items, .. } => {
                 items.iter().for_each(|c| walk(c, out))
             }
@@ -277,9 +282,32 @@ fn status_marks_stale_data() {
 #[test]
 fn timers() {
     let t = texts(&on("timers", "timers", json!({})));
+    // A running timer counts down on the screen to its end, and chimes there at zero.
+    let ends = sample("timers")["timers"][0]["ends_at"]
+        .as_str()
+        .unwrap()
+        .parse::<jiff::Timestamp>()
+        .unwrap();
     assert_eq!(
         t,
-        "Timers | Pasta | ends 18:12 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
+        format!(
+            "Timers | Pasta | [countdown {ends} chime timer:pasta] | ends 18:12 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
+        )
+    );
+    // A strip that hides when empty: nothing at all with no timers, the same card with some.
+    let none = json!({ "timers": { "timers": [] }, "source": connected() });
+    assert_eq!(
+        texts(&render("timers", json!({}), none.clone())),
+        "Timers | No timers."
+    );
+    let hidden = render("timers", json!({ "hide_empty": true }), none);
+    assert_eq!(
+        serde_json::to_value(&hidden).unwrap(),
+        json!({ "type": "stack", "direction": "column", "children": [] })
+    );
+    assert_eq!(
+        texts(&on("timers", "timers", json!({ "hide_empty": true }))),
+        t
     );
     assert_eq!(
         unbound("timers", "timers", json!({})),
@@ -299,6 +327,71 @@ fn timers() {
         texts(&v).contains("Pasta | done | [chime timer:pasta]"),
         "{}",
         texts(&v)
+    );
+}
+
+#[test]
+fn lights() {
+    // By area; each light a button that turns it the other way, with a slider for one that dims,
+    // then the scenes.
+    let v = on("lights", "lights", json!({}));
+    assert_eq!(
+        texts(&v),
+        "Lights | [Hallway lamp] | off | [Kitchen ceiling] | on | [Kitchen ceiling brightness: 80] | [Sofa lamp] | on | [Sofa lamp brightness: 35] | [Dinner] | [Movie night] | [All off]"
+    );
+    let json = serde_json::to_value(&v).unwrap();
+    let mut asks = Vec::new();
+    fn walk(v: &Value, out: &mut Vec<Value>) {
+        if v["type"] == "button" || v["type"] == "slider" {
+            out.push(json!({ "type": v["type"], "intent": v["intent"], "params": v["params"], "param": v["param"] }));
+        }
+        for k in ["children", "items"] {
+            if let Some(a) = v[k].as_array() {
+                a.iter().for_each(|c| walk(c, out));
+            }
+        }
+    }
+    walk(&json, &mut asks);
+    assert_eq!(
+        asks[0],
+        json!({ "type": "button", "intent": "lights.turn_on", "params": { "light": "hallway-lamp" }, "param": null })
+    );
+    assert_eq!(
+        asks[1],
+        json!({ "type": "button", "intent": "lights.turn_off", "params": { "light": "kitchen-ceiling" }, "param": null })
+    );
+    assert_eq!(
+        asks[2],
+        json!({ "type": "slider", "intent": "lights.set_brightness", "params": { "light": "kitchen-ceiling" }, "param": "brightness" })
+    );
+    assert_eq!(asks[5]["intent"], "lights.activate_scene");
+    assert!(json.to_string().contains("\"binding\":\"sample\""));
+    // One area.
+    assert_eq!(
+        texts(&on(
+            "lights",
+            "lights",
+            json!({ "area": "kitchen", "title": "Kitchen" })
+        )),
+        "Kitchen | [Kitchen ceiling] | on | [Kitchen ceiling brightness: 80] | [Dinner] | [All off]"
+    );
+    assert_eq!(
+        unbound("lights", "lights", json!({})),
+        "Lights | No lights are connected."
+    );
+}
+
+#[test]
+fn presence() {
+    // Home or away and since when; never where.
+    let t = texts(&on("presence", "presence", json!({})));
+    assert!(t.starts_with("Who's home | Ada | home | since "), "{t}");
+    assert!(t.contains("| Rowan | away |"), "{t}");
+    assert!(!t.contains("Work"), "a place is never shown: {t}");
+    assert!(t.ends_with("Juniper | home | Pip | home"), "{t}");
+    assert_eq!(
+        unbound("presence", "presence", json!({})),
+        "Who's home | No presence is connected."
     );
 }
 
