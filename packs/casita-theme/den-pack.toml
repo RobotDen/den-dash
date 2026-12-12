@@ -38,7 +38,7 @@ license_file = "fonts/OFL-atkinson-hyperlegible.txt"
 [theme.art]
 top-bar-edge = "art/roof-tiles.svg"
 card-top = "art/arch.svg"
-transition = "art/butterfly.svg"
+transition = "art/swallow.svg"
 listening = "art/candle.svg"
 
 [theme.sounds]

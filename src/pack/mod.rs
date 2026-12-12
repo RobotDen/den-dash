@@ -580,7 +580,7 @@ const BUILTIN: &[(&str, BuiltinFiles)] = &[
             "fonts/OFL-atkinson-hyperlegible.txt",
             "art/roof-tiles.svg",
             "art/arch.svg",
-            "art/butterfly.svg",
+            "art/swallow.svg",
             "art/candle.svg",
             "sounds/chime.wav"
         ]

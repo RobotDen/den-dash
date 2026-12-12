@@ -13,7 +13,7 @@ checks all three.
   painted-door accent, terracotta tile for warnings and rounder corners. `den-dash theme use casita` chooses it. Every
   built-in theme is now tested for text at 4.5:1 or better on each background it is drawn on ([packs](docs/packs.md)).
   Casita is a format-1 pack: Fraunces for titles and Atkinson Hyperlegible for text (both under the SIL Open Font
-  License, shipped with it), a roof-tile edge under the top bar, an arch over the clock, a small yellow butterfly that
+  License, shipped with it), a roof-tile edge under the top bar, an arch over the clock, a swallow that
   crosses a new photo, a lit candle while the display listens, a warm three-note timer chime, and a night palette of
   ember and candle gold for dim scenes.
 - **Theme packs can carry fonts, art, sounds and a night palette** (`den-dash/pack@1`,
