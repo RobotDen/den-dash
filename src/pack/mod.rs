@@ -8,6 +8,7 @@
 //! sample data, display templates and integrations (static, component and connector).
 //! Others are installed from a Git URL pinned to a commit ([`install`]).
 
+pub mod assets;
 pub mod display;
 pub mod install;
 pub mod integration;
@@ -27,6 +28,8 @@ pub use theme::Theme;
 pub use view::{Template, View};
 
 pub const FORMAT_V0: &str = "den-dash/pack@0";
+/// Format 1 (ADR 0002): a theme may also carry fonts, art, sounds, words and a night palette.
+pub const FORMAT_V1: &str = "den-dash/pack@1";
 pub const MANIFEST_FILE: &str = "den-pack.toml";
 
 /// The theme used when none is chosen, or when the chosen one can't be loaded.
@@ -62,6 +65,74 @@ pub struct Manifest {
 pub struct ThemeEntry {
     /// The tokens file, relative to the pack's root.
     pub tokens: String,
+    /// Format 1: words that rename defaults (assets::Vocabulary).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vocabulary: Option<String>,
+    /// Format 1: fonts, at most assets::MAX_FONTS.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fonts: Vec<assets::FontEntry>,
+    /// Format 1: art by slot (assets::ART_SLOTS), each an SVG file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub art: BTreeMap<String, String>,
+    /// Format 1: sounds by event (assets::SOUND_EVENTS), each an Opus or WAV file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sounds: BTreeMap<String, String>,
+}
+
+impl ThemeEntry {
+    /// Whether the theme uses anything format 1 added (besides a night palette, which is in the
+    /// tokens file).
+    fn uses_format_1(&self) -> bool {
+        self.vocabulary.is_some()
+            || !self.fonts.is_empty()
+            || !self.art.is_empty()
+            || !self.sounds.is_empty()
+    }
+
+    fn validate(&self, format: &str) -> Result<(), String> {
+        check_file_path(&self.tokens).map_err(|e| format!("theme.tokens: {e}"))?;
+        if self.uses_format_1() && format != FORMAT_V1 {
+            return Err(format!(
+                "a theme with fonts, art, sounds or words needs format = \"{FORMAT_V1}\""
+            ));
+        }
+        if let Some(v) = &self.vocabulary {
+            check_file_path(v).map_err(|e| format!("theme.vocabulary: {e}"))?;
+        }
+        if self.fonts.len() > assets::MAX_FONTS {
+            return Err(format!(
+                "a theme carries at most {} fonts",
+                assets::MAX_FONTS
+            ));
+        }
+        for f in &self.fonts {
+            f.validate()?;
+            check_asset_path(&f.file, &["woff2"])
+                .map_err(|e| format!("font {}: file: {e}", f.family))?;
+            check_asset_path(&f.license_file, &["txt", "md"])
+                .map_err(|e| format!("font {}: license_file: {e}", f.family))?;
+        }
+        for (slot, path) in &self.art {
+            if !assets::ART_SLOTS.contains(&slot.as_str()) {
+                return Err(format!(
+                    "theme.art.{slot} is not a place for art (known: {})",
+                    assets::ART_SLOTS.join(", ")
+                ));
+            }
+            check_asset_path(path, &["svg"]).map_err(|e| format!("theme.art.{slot}: {e}"))?;
+        }
+        for (event, path) in &self.sounds {
+            if !assets::SOUND_EVENTS.contains(&event.as_str()) {
+                return Err(format!(
+                    "theme.sounds.{event} is not an event with a sound (known: {})",
+                    assets::SOUND_EVENTS.join(", ")
+                ));
+            }
+            check_asset_path(path, &["opus", "ogg", "wav"])
+                .map_err(|e| format!("theme.sounds.{event}: {e}"))?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -133,9 +204,9 @@ impl Manifest {
     }
 
     fn validate(&self) -> Result<(), String> {
-        if self.format != FORMAT_V0 {
+        if self.format != FORMAT_V0 && self.format != FORMAT_V1 {
             return Err(format!(
-                "format is {:?}; this build reads {FORMAT_V0}",
+                "format is {:?}; this build reads {FORMAT_V0} and {FORMAT_V1}",
                 self.format
             ));
         }
@@ -202,7 +273,7 @@ impl Manifest {
             }
         }
         if let Some(t) = &self.theme {
-            check_file_path(&t.tokens).map_err(|e| format!("theme.tokens: {e}"))?;
+            t.validate(&self.format)?;
         }
         let mut seen = std::collections::HashSet::new();
         for c in &self.cards {
@@ -225,6 +296,19 @@ impl Manifest {
         let mut out = vec![MANIFEST_FILE];
         if let Some(t) = &self.theme {
             out.push(&t.tokens);
+            out.extend(t.vocabulary.as_deref());
+            for f in &t.fonts {
+                for p in [&f.file, &f.license_file] {
+                    if !out.contains(&p.as_str()) {
+                        out.push(p);
+                    }
+                }
+            }
+            for p in t.art.values().chain(t.sounds.values()) {
+                if !out.contains(&p.as_str()) {
+                    out.push(p);
+                }
+            }
         }
         for c in &self.cards {
             if !out.contains(&c.template.as_str()) {
@@ -275,6 +359,35 @@ pub fn check_file_path(p: &str) -> Result<(), String> {
     }
 }
 
+/// Every extension a theme's other files may have (check_asset_path, by kind).
+const ASSET_EXTENSIONS: &[&str] = &["woff2", "txt", "md", "svg", "opus", "ogg", "wav"];
+
+/// A file a theme names that isn't TOML (format 1): a relative path of plain names with one of
+/// the extensions its kind allows. Its content is checked too; the extension alone proves nothing.
+pub fn check_asset_path(p: &str, extensions: &[&str]) -> Result<(), String> {
+    let plain = !p.is_empty()
+        && p.len() <= 200
+        && p.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        });
+    let ext_ok = p
+        .rsplit_once('.')
+        .is_some_and(|(_, e)| extensions.contains(&e));
+    if plain && ext_ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "{p:?}: a file is a relative path of names (letters, digits, . - _) ending in .{}",
+            extensions.join(" or .")
+        ))
+    }
+}
+
 /// Where a pack came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -297,6 +410,8 @@ pub struct Pack {
     pub displays: BTreeMap<String, DisplayTemplateEntry>,
     /// Ledger rules (D16), parsed.
     pub ledger_rules: Vec<ledger::Rule>,
+    /// A theme's fonts, art, sounds and words (format 1), each checked.
+    pub assets: assets::ThemeAssets,
 }
 
 /// A loaded display template.
@@ -313,17 +428,31 @@ pub struct Card {
 }
 
 impl Pack {
-    /// Load a pack from its files. `read` returns a file's text by its path in the pack, or `None`
-    /// if it's missing.
-    pub fn load(source: Source, read: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let text = read(MANIFEST_FILE).ok_or(format!("there is no {MANIFEST_FILE}"))?;
+    /// Load a pack from its files. `read` returns a file's bytes by its path in the pack, or
+    /// `None` if it's missing. The TOML files must be UTF-8 text; a theme's fonts, art and sounds
+    /// are checked by their content (assets).
+    pub fn load(source: Source, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Self, String> {
+        let file = |p: &str| -> Result<String, String> {
+            let bytes = read(p).ok_or(format!("{p} is missing"))?;
+            String::from_utf8(bytes).map_err(|_| format!("{p} is not UTF-8 text"))
+        };
+        let text = file(MANIFEST_FILE).map_err(|_| format!("there is no {MANIFEST_FILE}"))?;
         let manifest = Manifest::parse(&text).map_err(|e| format!("{MANIFEST_FILE}: {e}"))?;
-        let file = |p: &str| read(p).ok_or(format!("{p} is missing"));
+        let read_text = |p: &str| read(p).and_then(|b| String::from_utf8(b).ok());
         let theme = match &manifest.theme {
             Some(t) => {
                 Some(Theme::parse(&file(&t.tokens)?).map_err(|e| format!("{}: {e}", t.tokens))?)
             }
             None => None,
+        };
+        if theme.as_ref().is_some_and(|t| t.night().is_some()) && manifest.format != FORMAT_V1 {
+            return Err(format!(
+                "a theme with a night palette needs format = \"{FORMAT_V1}\""
+            ));
+        }
+        let assets = match &manifest.theme {
+            Some(t) => assets::ThemeAssets::load(t, read, &file)?,
+            None => assets::ThemeAssets::default(),
         };
         let mut cards = BTreeMap::new();
         for c in &manifest.cards {
@@ -348,7 +477,7 @@ impl Pack {
                 )
                 .to_lowercase());
             }
-            integrations.insert(i.id.clone(), Integration::load(i, read)?);
+            integrations.insert(i.id.clone(), Integration::load(i, &read_text)?);
         }
         let mut displays = BTreeMap::new();
         for d in &manifest.displays {
@@ -374,6 +503,7 @@ impl Pack {
             integrations,
             displays,
             ledger_rules,
+            assets,
         })
     }
 
@@ -381,13 +511,16 @@ impl Pack {
     /// treated as missing.
     pub fn load_dir(source: Source, dir: &Path) -> Result<Self, String> {
         Self::load(source, &|p| {
-            check_file_path(p).ok()?;
+            // A path the manifest's checks allow: a TOML file, or a theme's file of a known kind.
+            check_file_path(p)
+                .or_else(|_| check_asset_path(p, ASSET_EXTENSIONS))
+                .ok()?;
             let path = dir.join(p);
             let meta = std::fs::symlink_metadata(&path).ok()?;
             if !meta.is_file() || meta.len() > install::MAX_FILE_BYTES {
                 return None;
             }
-            std::fs::read_to_string(path).ok()
+            std::fs::read(path).ok()
         })
     }
 }
@@ -396,13 +529,16 @@ macro_rules! builtin_pack {
     ($dir:literal, [$($file:literal),* $(,)?]) => {
         (
             $dir,
-            &[$(($file, include_str!(concat!("../../packs/", $dir, "/", $file)))),*] as &[(&str, &str)],
+            &[$(($file, include_bytes!(concat!("../../packs/", $dir, "/", $file)) as &[u8])),*] as &[(&str, &[u8])],
         )
     };
 }
 
 /// The packs inside the binary: (id, [(path, text)]).
-const BUILTIN: &[(&str, &[(&str, &str)])] = &[
+/// A built-in pack's files: (path, bytes).
+type BuiltinFiles = &'static [(&'static str, &'static [u8])];
+
+const BUILTIN: &[(&str, BuiltinFiles)] = &[
     builtin_pack!(
         "basic-cards",
         [
@@ -522,7 +658,7 @@ pub fn builtin() -> Vec<Pack> {
                 files
                     .iter()
                     .find(|(path, _)| *path == p)
-                    .map(|(_, t)| t.to_string())
+                    .map(|(_, b)| b.to_vec())
             })
             .unwrap_or_else(|e| panic!("built-in pack {id}: {e}"));
             assert_eq!(
@@ -618,6 +754,13 @@ impl Registry {
 
     pub fn theme_id(&self) -> &str {
         &self.theme
+    }
+
+    /// The pack whose theme is in use: its fonts, art, sounds and words (format 1).
+    pub fn theme_pack(&self) -> &Pack {
+        self.packs
+            .get(&self.theme)
+            .expect("the registry always holds its theme")
     }
 
     /// The theme in use.
@@ -808,7 +951,7 @@ mod tests {
                 files
                     .iter()
                     .find(|(n, _)| *n == p)
-                    .map(|(_, t)| t.to_string())
+                    .map(|(_, t)| t.as_bytes().to_vec())
             },
         )
     }

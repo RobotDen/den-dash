@@ -53,6 +53,62 @@ pub const SEMANTIC: &[(&str, Group, bool)] = &[
 struct TokensFile {
     base: Base,
     semantic: BTreeMap<String, String>,
+    /// Format 1: the palette a dim (night) scene uses instead of the fixed dark one.
+    #[serde(default)]
+    night: Option<BTreeMap<String, String>>,
+}
+
+/// The colours a night palette gives, each pointing at a base colour, and the most each may
+/// light (relative luminance): a screen in a dark room stays dark (ADR 0002).
+pub const NIGHT: &[(&str, f64)] = &[
+    ("background", 0.015),
+    ("surface", 0.015),
+    ("border", 0.10),
+    ("accent", 0.10),
+    ("warning", 0.10),
+    ("text", 0.45),
+    ("muted", 0.45),
+    ("on-accent", 0.45),
+];
+
+/// The pairs a dim scene draws text with: (text, what it sits on). Links and errors (accent and
+/// warning as text) only appear on the settings pages, which are never dim.
+pub const NIGHT_TEXT_ON: &[(&str, &str)] = &[
+    ("text", "background"),
+    ("text", "surface"),
+    ("text", "border"),
+    ("muted", "background"),
+    ("muted", "surface"),
+    ("on-accent", "accent"),
+    ("on-accent", "warning"),
+];
+
+/// The least contrast any text may have, by day or at night (WCAG AA for body text).
+pub const MIN_CONTRAST: f64 = 4.5;
+
+/// A colour's relative luminance (WCAG), for an opaque #rgb or #rrggbb.
+pub fn luminance(hex: &str) -> Option<f64> {
+    let h = hex.strip_prefix('#')?;
+    let full: String = match h.len() {
+        3 => h.chars().flat_map(|c| [c, c]).collect(),
+        6 => h.to_string(),
+        _ => return None,
+    };
+    let c = |i: usize| -> Option<f64> {
+        let v = f64::from(u8::from_str_radix(full.get(i..i + 2)?, 16).ok()?) / 255.0;
+        Some(if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        })
+    };
+    Some(0.2126 * c(0)? + 0.7152 * c(2)? + 0.0722 * c(4)?)
+}
+
+/// The WCAG contrast ratio of two opaque colours.
+pub fn contrast(a: &str, b: &str) -> Option<f64> {
+    let (x, y) = (luminance(a)?, luminance(b)?);
+    Some((x.max(y) + 0.05) / (x.min(y) + 0.05))
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +127,7 @@ struct Base {
 pub struct Theme {
     css: String,
     resolved: BTreeMap<String, String>,
+    night: Option<BTreeMap<String, String>>,
 }
 
 impl Theme {
@@ -160,7 +217,20 @@ impl Theme {
             resolved.insert(name.to_string(), value.clone());
         }
         css.push('}');
-        Ok(Self { css, resolved })
+        let night = match &file.night {
+            Some(n) => Some(night_palette(n, &base, &mut css)?),
+            None => None,
+        };
+        Ok(Self {
+            css,
+            resolved,
+            night,
+        })
+    }
+
+    /// The night palette's colours, when the theme gives one.
+    pub fn night(&self) -> Option<&BTreeMap<String, String>> {
+        self.night.as_ref()
     }
 
     /// The `:root { --dd-... }` rule that carries the theme into the page.
@@ -172,6 +242,58 @@ impl Theme {
     pub fn resolved(&self) -> &BTreeMap<String, String> {
         &self.resolved
     }
+}
+
+/// Check a night palette against the darkness and contrast rules, and add its rule to the CSS: on
+/// a dim page it takes the place of the fixed dark palette (ui/src/style.css, html.dd-dim).
+fn night_palette(
+    night: &BTreeMap<String, String>,
+    base: &BTreeMap<(&'static str, String), String>,
+    css: &mut String,
+) -> Result<BTreeMap<String, String>, String> {
+    for name in night.keys() {
+        if !NIGHT.iter().any(|(n, _)| n == name) {
+            return Err(format!(
+                "night.{name} is not a night colour (known: {})",
+                NIGHT.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+    let mut resolved = BTreeMap::new();
+    // Specific enough to win over the fixed palette whichever style sheet comes last.
+    css.push_str("html.dd-dim:root{");
+    for (name, most) in NIGHT {
+        let target = night.get(*name).ok_or_else(|| {
+            format!("night.{name} is missing: a night palette gives all eight colours")
+        })?;
+        let n = target.strip_prefix("color.").ok_or_else(|| {
+            format!("night.{name} must point at a color token (like \"color.name\")")
+        })?;
+        let value = base
+            .get(&("color", n.to_string()))
+            .ok_or_else(|| format!("night.{name}: there is no base token {target}"))?;
+        let lum = luminance(value).ok_or_else(|| {
+            format!("night.{name}: {value} must be an opaque colour, #rgb or #rrggbb")
+        })?;
+        if lum > *most {
+            return Err(format!(
+                "night.{name} {value} is too bright for a dim scene: luminance {lum:.3}, at most {most}"
+            ));
+        }
+        let _ = write!(css, "--dd-{name}:var(--dd-base-color-{n});");
+        resolved.insert(name.to_string(), value.clone());
+    }
+    css.push('}');
+    for (fg, bg) in NIGHT_TEXT_ON {
+        let ratio = contrast(&resolved[*fg], &resolved[*bg]).unwrap_or(0.0);
+        if ratio < MIN_CONTRAST {
+            return Err(format!(
+                "night: {fg} {} on {bg} {} is {ratio:.2}:1, under {MIN_CONTRAST}:1",
+                resolved[*fg], resolved[*bg]
+            ));
+        }
+    }
+    Ok(resolved)
 }
 
 fn bad(group: &str, name: &str, value: &str) -> String {
@@ -352,6 +474,97 @@ mod tests {
             let text = GOOD.replacen(from, to, 1);
             assert_ne!(text, GOOD, "{from} must be in the sample");
             assert!(Theme::parse(&text).is_err(), "{to} must be refused");
+        }
+    }
+
+    const NIGHT_OK: &str = r##"
+        [night]
+        background = "color.ember"
+        surface = "color.hearth"
+        text = "color.gold"
+        muted = "color.dusk"
+        border = "color.seam-dark"
+        accent = "color.door-dark"
+        on-accent = "color.wick"
+        warning = "color.tile-dark"
+    "##;
+
+    fn with_night(night: &str) -> String {
+        let colours = r##"
+        ember = "#1a120d"
+        hearth = "#211812"
+        gold = "#c9ab78"
+        dusk = "#a88f68"
+        seam-dark = "#3a2c22"
+        door-dark = "#2c4644"
+        wick = "#c2ad86"
+        tile-dark = "#4e2a19"
+        "##;
+        GOOD.replace("[base.color]", &format!("[base.color]{colours}")) + night
+    }
+
+    #[test]
+    fn a_night_palette_takes_the_place_of_the_fixed_dark_one() {
+        let t = Theme::parse(&with_night(NIGHT_OK)).unwrap();
+        assert!(
+            t.css()
+                .contains("html.dd-dim:root{--dd-background:var(--dd-base-color-ember);"),
+            "{}",
+            t.css()
+        );
+        assert_eq!(t.night().unwrap()["text"], "#c9ab78");
+        assert!(Theme::parse(GOOD).unwrap().night().is_none());
+    }
+
+    #[test]
+    fn a_night_palette_must_be_dark_and_readable() {
+        for (from, to, why) in [
+            // The asked-for #e9c88f reads well but lights a dark room (luminance 0.61).
+            (
+                "gold = \"#c9ab78\"",
+                "gold = \"#e9c88f\"",
+                "too bright for a dim scene",
+            ),
+            (
+                "ember = \"#1a120d\"",
+                "ember = \"#30241b\"",
+                "night.background #30241b is too bright",
+            ),
+            (
+                "dusk = \"#a88f68\"",
+                "dusk = \"#5a4d3a\"",
+                "muted #5a4d3a on background",
+            ),
+            (
+                "ember = \"#1a120d\"",
+                "ember = \"#1a120d80\"",
+                "opaque colour",
+            ),
+            ("text = \"color.gold\"", "", "night.text is missing"),
+            (
+                "text = \"color.gold\"",
+                "text = \"spacing.s\"",
+                "must point at a color token",
+            ),
+            (
+                "text = \"color.gold\"",
+                "text = \"color.nope\"",
+                "no base token",
+            ),
+            (
+                "text = \"color.gold\"",
+                "text = \"color.gold\"\nglow = \"color.gold\"",
+                "not a night colour",
+            ),
+        ] {
+            // A night line changes in the night table, a colour in the base table.
+            let text = match with_night(&NIGHT_OK.replacen(from, to, 1)) {
+                t if t != with_night(NIGHT_OK) => t,
+                _ => with_night(NIGHT_OK).replacen(from, to, 1),
+            };
+            assert_ne!(text, with_night(NIGHT_OK), "{from}");
+            let e = Theme::parse(&text).unwrap_err();
+            assert!(e.contains(why), "{to}: {e}");
         }
     }
 

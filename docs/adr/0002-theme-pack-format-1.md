@@ -1,4 +1,4 @@
-# ADR 0001: Theme packs, format 1: fonts, art, sounds, words and a night palette
+# ADR 0002: Theme packs, format 1: fonts, art, sounds, words and a night palette
 
 - Status: proposed
 - Date: 2026-12-12
@@ -86,7 +86,7 @@ An SVG is parsed as XML (`quick-xml`, a new dependency, MIT) and refused unless 
   stop clipPath mask symbol use`.
 - **Attributes:** geometry and painting attributes from a fixed list, such as `d`, `x`, `y`, `width`, `height`,
   `viewBox`, `fill`, `stroke`, `opacity`, `transform`, `id` and gradient stops (the full list is in the code,
-  with a test for each). Colours are values of the same grammar as tokens, or `currentColor` and `none`.
+  with a test for each). Values are plain: no scheme (no `:`), no `;`, `\` or control characters.
 - **References only inside the file:** `href` and `xlink:href` only as `#id`, and `url(#id)` only.
 
 Refused outright, with the reason: `script`, `foreignObject`, `image`, `a`, `style` elements and `style` attributes,
@@ -211,7 +211,11 @@ page `#1a120d`, surface `#211812`, text `#c9ab78`, muted `#a88f68`, border `#3a2
 
 ## Plan
 
-1. **This PR:** this ADR, then the core: `@1` parsing, the binary kinds and their checks, the SVG sanitiser, serving,
-   the policy, the slots in the page, the sounds, the vocabulary, the night palette, and a test fixture pack that uses
-   each.
-2. **The next PR:** casita's fonts, art and sound, as a `@1` pack, with screenshots.
+1. **This PR, the server:** this ADR; `@1` parsing; the binary kinds and their checks on install and on every load;
+   the SVG sanitiser; serving, with the policy; `@font-face` and the art's custom properties in `/theme.css`; the
+   art and sound addresses in a scene's JSON; and the night palette. Fonts and the night palette work from this PR on.
+   A test pack uses each kind.
+2. **The page:** the slots drawn (top-bar edge, card top, the picture show's transition, empty state, listening
+   mark), the sounds played, and the vocabulary (each key checked against the card kinds and scenes there are) with
+   screenshots.
+3. **Casita's files:** its fonts, art and sound, as a `@1` pack, with screenshots.
