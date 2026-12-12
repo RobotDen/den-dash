@@ -691,6 +691,47 @@ impl Store {
             .optional()?)
     }
 
+    /// Where new calendar events go (Settings): a binding and one of its calendars.
+    pub fn event_calendar(&self) -> Result<Option<(String, String)>> {
+        let raw: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'event_calendar'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw.and_then(|r| {
+            let v: serde_json::Value = serde_json::from_str(&r).ok()?;
+            Some((
+                v["binding"].as_str()?.to_string(),
+                v["calendar"].as_str()?.to_string(),
+            ))
+        }))
+    }
+
+    /// Choose where new calendar events go (checked by the caller), or none with `None`.
+    pub fn set_event_calendar(&self, to: Option<(&str, &str)>, actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        match to {
+            Some((b, c)) => tx.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('event_calendar', ?1)",
+                [serde_json::json!({ "binding": b, "calendar": c }).to_string()],
+            )?,
+            None => tx.execute("DELETE FROM meta WHERE key = 'event_calendar'", [])?,
+        };
+        log_event(
+            &tx,
+            actor,
+            "settings.event_calendar",
+            to.map(|(b, _)| b).unwrap_or(""),
+            &serde_json::json!({ "calendar": to.map(|(_, c)| c) }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Choose the household's time zone (already checked by the caller), or go back to the
     /// machine's with `None`.
     pub fn set_time_zone(&self, name: Option<&str>, actor: &str) -> Result<()> {

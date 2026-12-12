@@ -369,8 +369,8 @@ fn reads_answer_from_the_state() {
     let mut s = loaded();
     let out = s.call(json!({ "op": "read", "capability": "timers" }));
     assert_eq!(out["data"]["timers"]["timers"].as_array().unwrap().len(), 3);
-    let out = s.call(json!({ "op": "read", "capability": "calendar" }));
-    assert!(out["error"].as_str().unwrap().contains("calendar"));
+    let out = s.call(json!({ "op": "read", "capability": "status" }));
+    assert!(out["error"].as_str().unwrap().contains("status"));
 }
 
 #[test]
@@ -689,4 +689,91 @@ fn a_voice_satellite_s_state_follows_home_assistant() {
         let want = if st == "unknown" { "unavailable" } else { st };
         assert_eq!(s.data["voice"]["satellites"][0]["state"], want, "{st}");
     }
+}
+
+#[test]
+fn a_calendar_lists_its_events_and_takes_new_ones() {
+    let mut s = loaded();
+    s.sent.clear();
+    // A calendar appears: its events ahead are read.
+    s.message(
+        json!({ "type": "event", "event": { "event_type": "state_changed", "data": {
+            "entity_id": "calendar.family",
+            "new_state": state("calendar.family", "off", json!({ "friendly_name": "Family" })),
+        }}}),
+    );
+    let ask = s
+        .sent
+        .iter()
+        .find(|f| f["service"] == "get_events")
+        .cloned()
+        .unwrap();
+    assert_eq!(ask["target"]["entity_id"], "calendar.family");
+    assert_eq!(ask["return_response"], true);
+    s.answer_service("get_events", "calendar.family", json!({ "events": [
+        { "start": "2026-12-05", "end": "2026-12-06", "summary": "Bake sale" },
+        { "start": "2026-12-04T17:00:00+00:00", "end": "2026-12-04T18:00:00+00:00", "summary": "Swim", "location": "Pool" },
+        { "start": "2026-12-06", "end": "2026-12-07", "summary": "   " },
+    ]}));
+    let cal = &s.data["calendar"];
+    assert_eq!(
+        cal["calendars"],
+        json!([{ "id": "calendar.family", "name": "Family" }])
+    );
+    let ev = cal["events"].as_array().unwrap();
+    assert_eq!(ev.len(), 2, "an event with no title is left out: {cal}");
+    assert_eq!(ev[0]["all_day"], true);
+    assert_eq!(ev[0]["calendar"], "calendar.family");
+    assert_eq!(ev[1]["all_day"], false);
+    assert_eq!(ev[1]["location"], "Pool");
+
+    // An all-day event, and a timed one.
+    let mut act = |params: Value| {
+        s.sent.clear();
+        let out = s.call(json!({ "op": "act", "intent": "calendar.add_event", "params": params }));
+        (out, s.sent.first().cloned())
+    };
+    let (_, f) = act(
+        json!({ "calendar": "calendar.family", "title": "Dentist", "start": "2026-12-08", "end": "2026-12-09" }),
+    );
+    let f = f.unwrap();
+    assert_eq!(
+        (f["domain"].as_str(), f["service"].as_str()),
+        (Some("calendar"), Some("create_event"))
+    );
+    assert_eq!(f["target"]["entity_id"], "calendar.family");
+    assert_eq!(
+        f["service_data"],
+        json!({ "summary": "Dentist", "start_date": "2026-12-08", "end_date": "2026-12-09" })
+    );
+    let (_, f) = act(
+        json!({ "calendar": "calendar.family", "title": "Call", "start": "2026-12-08T09:00:00-07:00", "end": "2026-12-08T10:00:00-07:00" }),
+    );
+    assert_eq!(
+        f.unwrap()["service_data"],
+        json!({ "summary": "Call", "start_date_time": "2026-12-08T09:00:00-07:00", "end_date_time": "2026-12-08T10:00:00-07:00" })
+    );
+    // A day and a time mixed, or a calendar Home Assistant doesn't have: refused, nothing sent.
+    let (out, f) = act(
+        json!({ "calendar": "calendar.family", "title": "X", "start": "2026-12-08", "end": "2026-12-08T10:00:00-07:00" }),
+    );
+    assert!(out["error"].is_string() && f.is_none(), "{out}");
+    let (out, f) = act(
+        json!({ "calendar": "calendar.work", "title": "X", "start": "2026-12-08", "end": "2026-12-09" }),
+    );
+    assert!(out["error"].is_string() && f.is_none(), "{out}");
+
+    // Once Home Assistant has added it, the calendar is read again, so the new event shows.
+    s.sent.clear();
+    s.call(json!({ "op": "act", "intent": "calendar.add_event", "params": { "calendar": "calendar.family", "title": "Dentist", "start": "2026-12-08", "end": "2026-12-09" } }));
+    let id = s.sent[0]["id"].as_u64().unwrap();
+    s.sent.clear();
+    s.message(json!({ "id": id, "type": "result", "success": true, "result": null }));
+    assert!(
+        s.sent
+            .iter()
+            .any(|f| f["service"] == "get_events" && f["target"]["entity_id"] == "calendar.family"),
+        "{:?}",
+        s.sent
+    );
 }

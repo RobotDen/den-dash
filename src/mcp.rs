@@ -306,6 +306,10 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
         let player = |p: &str| i.capability == Some(Capability::MediaPlayer) && p == "player";
         let mut props = Map::new();
         for (p, kind) in &i.params {
+            // A new event's calendar is the one the household picked: Den Dash fills it.
+            if i.name == crate::intent::ADD_EVENT && p == "calendar" {
+                continue;
+            }
             props.insert(
                 p.clone(),
                 if task_list(p) {
@@ -343,12 +347,20 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
             .params
             .iter()
             .filter(|(p, kind)| !kind.ends_with('?') && !task_list(p))
+            .filter(|(p, _)| !(i.name == crate::intent::ADD_EVENT && p == "calendar"))
             .map(|(p, _)| p.as_str())
             .collect();
         let what = if *sensitive {
             "Sensitive: this only proposes it. Nothing happens until an adult confirms it in Den Dash's \
              settings, or, when you propose it while answering a question on a display, with that \
              display's PIN there; the answer is a proposal id to check with proposal."
+        } else if i.name == crate::intent::ADD_EVENT {
+            "Add an event to the family calendar (the one the household picked for new events). \
+             start is a day (2026-12-07: all day) or a time (2026-12-07T19:30, the household's time \
+             unless it has an offset); end is optional (an all-day event ends the next day, a timed \
+             one an hour later). Carried out at once. It can't be undone from Den Dash yet: say so \
+             rather than offering to take it back; an adult removes a wrong event in the calendar \
+             itself."
         } else if i.name == crate::intent::HIDE_PHOTO {
             "Hide the picture a display is showing now (leave photo out while you answer on that \
              display), or a photo by its id: no display shows it again. Nothing changes in the photo \
