@@ -9,6 +9,9 @@ checks all three.
 
 ### Added
 
+- **A second built-in theme, `casita`**: a sunlit little house, with limewash walls, plaster cards, cocoa text, a teal
+  painted-door accent, terracotta tile for warnings and rounder corners. `den-dash theme use casita` chooses it. Every
+  built-in theme is now tested for text at 4.5:1 or better on each background it is drawn on ([packs](docs/packs.md)).
 - **Update a scene from its template.** On **Settings → Displays**, a scene that differs from its template's version
   (a night scene from before it showed what's next) has a link to a comparison of the two and an **Update** that takes
   the template's version while keeping what the display set: its cards' settings, the Assistant's chat card, whether the

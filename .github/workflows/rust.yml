@@ -246,6 +246,19 @@ jobs:
           name: day-board-12h-1920x860
           path: ${{ runner.temp }}/12h-shots/*.png
           if-no-files-found: error
+      # The day board in the casita theme: every text as readable as in the sample theme.
+      - name: The day board in the casita theme
+        run: bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/casita-shots"
+        env:
+          CHROME: google-chrome
+          SHOT_GLANCE: "1"
+          SHOT_THEME: casita
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: day-board-casita-1920x860
+          path: ${{ runner.temp }}/casita-shots/*.png
+          if-no-files-found: error
       # The picture show and the day board with a portrait album and with a panorama album: each photo
       # loaded and shown whole on the 1920x860 panel, never cropped.
       - name: A portrait and a panorama, shown whole
