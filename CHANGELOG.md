@@ -7,8 +7,40 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 13 to 15** on the first start: the template each display was started from (14),
-and the photos the household hid (15).
+### Fixed
+
+- **Timers count down, and chime on time.** Found on 0.1.0-beta.18: a 1-minute timer chimed about 20 seconds late (at
+  the screen's next read), and its card showed only when it ends, with no seconds. A running timer now counts down on
+  the screen, second by second, from the screen's own clock, and the screen chimes at zero, then says "done"; the read
+  that follows doesn't chime again. A timer that ended before the page loaded stays quiet, as before. Templates gain a
+  `countdown` widget ([packs](docs/packs.md)).
+- **No empty Timers strip under the picture show.** With no timers the strip shows nothing, and the picture takes its
+  row (the timers card's new `hide_empty` setting; a row only an empty card used goes to the cards around it).
+- **A quieter safe mode.** The bar shows a small padlock instead of "safe mode: read-only" on every screen; tapping it
+  says why the screen is read-only and opens the PIN pad, and an open padlock locks it again
+  ([displays](docs/displays.md#safe-mode)).
+- **The night clock fits.** It is centred in a card only as tall as it needs, and what's next and the timers have the
+  rest (up to three events).
+
+## [0.1.0-beta.19] - 2026-12-12
+
+Never show this picture again (a tap on a photo card, or said to a display's assistant), Immich without screenshots,
+and the day board's new scenes, such as Music, on a display you already have.
+
+**Upgrading from 0.1.0-beta.18.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.19` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.19` image or chart. **The database schema goes from version 13 to
+15** on the first start: the template each display was started from (14), and the photos the household hid (15).
+0.1.0-beta.18 refuses the upgraded database, and an export from this version, so going back means restoring the
+export you took first. Screens reload by themselves after the upgrade.
+
+- **To get the Music scene on a display started before 0.1.0-beta.18,** open **Settings → Displays** and choose **Add
+  the template's new scenes** under the display. For a display started before Den Dash recorded its template, it names
+  the template the display fits. Nothing else on the display changes ([displays](docs/displays.md#starting-a-display)).
+- **Immich now leaves screenshots out**, existing bindings included. To keep them, turn off the binding's **Leave out
+  screenshots** setting.
+- **A photo card on a board has a Hide photo button.** Adults may use it by default; a hidden photo comes back with
+  Unhide on **Settings → Photos** ([displays](docs/displays.md#hiding-a-photo)).
 
 ### Added
 
@@ -32,21 +64,6 @@ and the photos the household hid (15).
   by what Immich already lists, with no extra request per photo: no place (no GPS, city or country) and a screen's
   shape, taller than 9:16 (a phone's screen is 18:9 to 9:20) or wider than 16:9; on this day also by a `Screenshot…`
   file name or a PNG with no camera make. A camera photo of a usual shape stays. See `docs/immich.md`, Screenshots.
-
-### Fixed
-
-- **Timers count down, and chime on time.** Found on 0.1.0-beta.18: a 1-minute timer chimed about 20 seconds late (at
-  the screen's next read), and its card showed only when it ends, with no seconds. A running timer now counts down on
-  the screen, second by second, from the screen's own clock, and the screen chimes at zero, then says "done"; the read
-  that follows doesn't chime again. A timer that ended before the page loaded stays quiet, as before. Templates gain a
-  `countdown` widget ([packs](docs/packs.md)).
-- **No empty Timers strip under the picture show.** With no timers the strip shows nothing, and the picture takes its
-  row (the timers card's new `hide_empty` setting; a row only an empty card used goes to the cards around it).
-- **A quieter safe mode.** The bar shows a small padlock instead of "safe mode: read-only" on every screen; tapping it
-  says why the screen is read-only and opens the PIN pad, and an open padlock locks it again
-  ([displays](docs/displays.md#safe-mode)).
-- **The night clock fits.** It is centred in a card only as tall as it needs, and what's next and the timers have the
-  rest (up to three events).
 
 ## [0.1.0-beta.18] - 2026-12-11
 
