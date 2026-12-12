@@ -7,6 +7,14 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Update a scene from its template.** On **Settings → Displays**, a scene that differs from its template's version
+  (a night scene from before it showed what's next) has a link to a comparison of the two and an **Update** that takes
+  the template's version while keeping what the display set: its cards' settings, the Assistant's chat card, whether the
+  scene is drawn dark and dim, and its paired screens, voice keys, PIN and ear. It updates only the scene as it was
+  shown, and is logged ([displays](docs/displays.md#starting-a-display)).
+
 ### Changed
 
 - **The kiosk recipe keeps the board up** (`kiosk-setup.sh`, [kiosk](docs/kiosk.md)). Chromium starts again 3 seconds
