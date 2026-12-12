@@ -7,6 +7,17 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 13 to 14** on the first start: the template each display was started from.
+
+### Added
+
+- **Add a template's new scenes to a display you already have.** On **Settings → Displays**, a display whose
+  template has gained scenes (the day board's Music scene) offers **Add the template's new scenes**: those scenes,
+  where the template has them, and their scene rules, and nothing else changes (its paired screens, voice keys, PIN,
+  ear, assistant, dims, card settings and own scenes stay). Running it again adds nothing. Den Dash now records the
+  template a new display is started from; for an older display, choose its template once
+  ([displays](docs/displays.md#starting-a-display)).
+
 ## [0.1.0-beta.18] - 2026-12-11
 
 Media through Music Assistant (D47): the library, search and playing an item from either, a **Music** card of tiles on

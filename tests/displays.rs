@@ -2469,3 +2469,128 @@ async fn the_displays_page_tells_paired_screens_apart_and_forgets_one() {
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.body);
     assert_eq!(st.store.paired_devices("kitchen-panel").unwrap(), 1);
 }
+
+#[tokio::test]
+async fn a_display_gains_its_template_s_new_scenes_and_keeps_everything_else() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    // A day board as an earlier version made it: no Music scene, and no template recorded.
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    let mut old = t.template.display("hall-board", "Hall board", "kitchen");
+    old.scenes.retain(|s| s.id != "music");
+    st.store.create_display(&old, "test").unwrap();
+    assert_eq!(st.store.display_template("hall-board").unwrap(), None);
+
+    // Its own state: a paired screen, a PIN, a voice key, a scene drawn dim.
+    let screen = pair(&app, "hall-board").await;
+    let r = admin_form(&app, "/settings/displays/hall-board/pin", "pin=2468").await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let r = admin_form(&app, "/settings/displays/hall-board/voice-keys", "").await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let r = admin_form(
+        &app,
+        "/settings/displays/hall-board/scenes/board/dim",
+        "dim=on",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let keys_before = st.store.voice_keys("hall-board").unwrap();
+    let rules_before = st.store.display_rules("hall-board").unwrap();
+
+    // Settings offers a choice of template, since none is recorded.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        page.body
+            .contains("/settings/displays/hall-board/template-scenes"),
+        "{}",
+        page.body
+    );
+
+    // Only the admin may add.
+    let r = send(
+        &app,
+        Request::post("/settings/displays/hall-board/template-scenes")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("template=day-board/day-board"))
+            .unwrap(),
+    )
+    .await;
+    assert!(!r.status.is_success(), "{}", r.body);
+    assert!(st.store.display_template("hall-board").unwrap().is_none());
+
+    let r = admin_form(
+        &app,
+        "/settings/displays/hall-board/template-scenes",
+        "template=day-board/day-board",
+    )
+    .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert!(r.body.contains("Hall board: added Music."), "{}", r.body);
+
+    // The Music scene, where the template has it; everything else as it was.
+    let d = st.store.display("hall-board").unwrap().unwrap();
+    let ids: Vec<&str> = d.scenes.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["board", "music", "pictures", "night"]);
+    assert!(d.scenes[0].layout.dim, "the board stays dim");
+    assert_eq!(
+        st.store.display_template("hall-board").unwrap().as_deref(),
+        Some("day-board/day-board")
+    );
+    assert!(st.store.display_pin("hall-board").unwrap().is_some());
+    assert_eq!(st.store.voice_keys("hall-board").unwrap(), keys_before);
+    assert_eq!(st.store.display_rules("hall-board").unwrap(), rules_before);
+    assert_eq!(st.store.paired_devices("hall-board").unwrap(), 1);
+    let still = get(&app, "/d/hall-board", Some(&format!("dd_display={screen}"))).await;
+    assert_eq!(still.status, StatusCode::OK);
+    assert!(
+        still.cookie("dd_pairing").is_none(),
+        "the screen stays paired"
+    );
+
+    // Again: nothing to add, nothing logged, and the button is gone.
+    let logged = |st: &AppState| {
+        st.store
+            .recent_events(500)
+            .unwrap()
+            .iter()
+            .filter(|e| e.action == "display.template_scenes_added")
+            .count()
+    };
+    assert_eq!(logged(&st), 1);
+    let r = admin_form(
+        &app,
+        "/settings/displays/hall-board/template-scenes",
+        "template=day-board/day-board",
+    )
+    .await;
+    assert!(r.body.contains("nothing to add"), "{}", r.body);
+    assert_eq!(logged(&st), 1);
+    assert!(
+        !r.body
+            .contains("/settings/displays/hall-board/template-scenes"),
+        "{}",
+        r.body
+    );
+    // Once recorded, another template can't be named for it.
+    let r = admin_form(
+        &app,
+        "/settings/displays/hall-board/template-scenes",
+        "template=picture-frame/picture-frame",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+
+    // A display started from a template now records it.
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Porch+board&place=kitchen&template=day-board/day-board&assistant=none",
+    )
+    .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert_eq!(
+        st.store.display_template("porch-board").unwrap().as_deref(),
+        Some("day-board/day-board")
+    );
+}
