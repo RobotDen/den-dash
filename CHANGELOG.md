@@ -9,6 +9,35 @@ checks all three.
 
 ### Added
 
+- **Undo an event a display just added.** For 10 seconds after a display adds an event to the family calendar, its
+  screen offers **Undo**, as after ticking off a chore. Undo removes that event at once, with no adult's confirmation,
+  on Home Assistant 2026.5 or later. A removal proposed any other way now shows the event's title and start, read
+  from the calendar, to the adult who confirms it ([displays](docs/displays.md)).
+- **Theme packs can carry fonts, art, sounds and a night palette** (`den-dash/pack@1`,
+  [ADR 0002](docs/adr/0002-theme-pack-format-1.md)). A font is WOFF2 under OFL-1.1 or Apache-2.0 with its licence in
+  the pack. A sound is a short Ogg Opus or WAV cue. Art is SVG that Den Dash checks against an allowlist and writes out
+  again, so a pack's art can't run or load anything. Each file is checked by its content on install and on every
+  load, and served from Den Dash's own address. Fonts and the night palette take effect now: a dim scene uses the
+  theme's own dark colours, within darkness limits and at 4.5:1 or better. The page draws the art and plays the sounds
+  in a later release ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
+- **A theme's art and sounds on the page.** Den Dash draws a format-1 theme's art in four places: along the top bar's
+  foot, above the clock, once across a new photo in the picture show (not at night, nor with reduced motion), and in the
+  listening mark. It plays the theme's timer chime in place of the built-in one, and its cues when the display's ear
+  starts listening and when an answer is done ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
+- **Remove an event from the family calendar** (`calendar.remove_event`, sensitive: an adult confirms it), on the
+  calendar picked for new events and nowhere else, by the event's id as `read` shows it. It needs **Home Assistant
+  2026.5 or later**, the first to give events' uids: Den Dash now subscribes to a calendar's events there, so changes
+  arrive as they happen. On an older Home Assistant, events are read as before and removing one is refused, naming
+  the version. A repeating event is removed in the calendar itself. Confirming an addition or a removal is refused if
+  an adult picked another calendar since it was proposed ([Home Assistant](docs/home-assistant.md),
+  [the agent surface](docs/mcp.md)).
+- **A second built-in theme, `casita`**: a sunlit little house, with limewash walls, plaster cards, cocoa text, a teal
+  painted-door accent, terracotta tile for warnings and rounder corners. `den-dash theme use casita` chooses it. Every
+  built-in theme is now tested for text at 4.5:1 or better on each background it is drawn on ([packs](docs/packs.md)).
+  Casita is a format-1 pack: Fraunces for titles and Atkinson Hyperlegible for text (both under the SIL Open Font
+  License, shipped with it), a roof-tile edge under the top bar, an arch over the clock, a swallow that crosses a new
+  photo, a lit candle while the display listens, a warm three-note timer chime, and a night palette of ember and candle
+  gold for dim scenes.
 - **Update a scene from its template.** On **Settings → Displays**, a scene that differs from its template's version
   (a night scene from before it showed what's next) has a link to a comparison of the two and an **Update** that takes
   the template's version while keeping what the display set: its cards' settings, the Assistant's chat card, whether the
@@ -39,6 +68,11 @@ checks all three.
   and the tiles play there (it lasts on that screen until the scene changes). Templates gain a `choose` widget and a
   button's `choose`.
 - **"Not shown on this display" says who can change it**: an adult on Settings, the binding's audience.
+
+- **A theme's words.** A format-1 theme may rename scenes, card titles and a card's empty line ("Nothing on the
+  stove.") with a vocabulary file, and put art beside empty lines. Only defaults change: a scene an adult renamed and a
+  card with its own title keep theirs. A word for a scene or card kind that doesn't exist is refused on install
+  ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
 - **Add to the calendar from the board.** The agenda card with `add = true` (the day board's has it) adds an event:
   a title, today or tomorrow, all day, into the calendar the household picked for new events (`calendar.add_event`,
   so safe mode and the display's grants apply). Templates' `date` formatter gives `"day"` and `"next-day"`, and an

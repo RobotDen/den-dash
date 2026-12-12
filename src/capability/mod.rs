@@ -167,16 +167,26 @@ const ASSISTANT_ACTIONS: &[Action] = &[Action::new("ask", &[("message", "text")]
 // Add an event to the calendar the household picked for new events (Settings): a day (all day) or
 // a time, in the household's zone unless it carries an offset. Den Dash fills `calendar` (that
 // calendar; an agent can't aim elsewhere) and `end` when it's left out (the next day, or an hour on).
-const CALENDAR_ACTIONS: &[Action] = &[Action::new(
-    "add_event",
-    &[
-        ("title", "text"),
-        ("start", "when"),
-        ("end", "when?"),
-        ("calendar", "id?"),
-    ],
-    false,
-)];
+const CALENDAR_ACTIONS: &[Action] = &[
+    Action::new(
+        "add_event",
+        &[
+            ("title", "text"),
+            ("start", "when"),
+            ("end", "when?"),
+            ("calendar", "id?"),
+        ],
+        false,
+    ),
+    // Remove an event from that same calendar, by its id as read shows it (Home Assistant 2026.5
+    // and later name events by uid). Sensitive: an adult confirms it. Den Dash fills `calendar`
+    // and `uid` from the event's id.
+    Action::new(
+        "remove_event",
+        &[("event", "id"), ("calendar", "id?"), ("uid", "id?")],
+        true,
+    ),
+];
 
 const PHOTO_ACTIONS: &[Action] = &[Action::new("hide", &[("photo", "id?")], false)];
 

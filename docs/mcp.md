@@ -131,8 +131,10 @@ all-day event that ends the next day unless `end` says otherwise; a time is read
 has no offset) and ends an hour later. `start` and `end` are both days or both times, and the end comes after the
 start. The event goes to the calendar an adult picked on **Settings → New calendar events**, and nowhere else: the tool
 has no calendar to name, and naming another binding is `denied`, as is every call while no calendar is picked. The
-result carries a `note` saying the event can't be undone from Den Dash yet, so an assistant doesn't offer to take it
-back.
+result carries a `note`: Den Dash doesn't undo it by itself, and a wrong one is taken back with
+`calendar_remove_event`. That tool takes `event`, an event's id from `read` (`calendar.family/<uid>`), on the same
+calendar only. It is sensitive, so the answer is a proposal an adult confirms. An event with no uid (a repeating one,
+or one from a Home Assistant before 2026.5) can't be removed this way, and the call is `denied`, saying so.
 
 **What each intent tool says (D39).** Its description names the related tools of the same capability and the read
 tool, says when not to call it, and says whether it is sensitive. `_meta` carries `den-dash/intent` (the intent's

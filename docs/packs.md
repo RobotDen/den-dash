@@ -7,9 +7,10 @@ Dash that pushes data in). The built-in packs already use both: six integrations
 pack's webhook is a connector ([integrations](capabilities.md#an-integration)). A pack you install can't bring its
 own component or connector yet; only its `static` integrations are accepted.
 
-The two packs inside the binary, [`packs/basic-cards`](../packs/basic-cards) and
-[`packs/sample-theme`](../packs/sample-theme), use exactly this format and go through the same checks. They are the
-best examples to copy.
+The packs inside the binary, such as [`packs/basic-cards`](../packs/basic-cards) and the two themes
+[`packs/sample-theme`](../packs/sample-theme) and [`packs/casita-theme`](../packs/casita-theme) (id `casita`), use
+exactly this format and go through the same checks. They are the best examples to copy. Casita uses format 1 (fonts,
+art, a sound and a night palette, below).
 
 ## The manifest: `den-pack.toml`
 
@@ -84,8 +85,105 @@ text = "color.ink"
 
 Each token becomes a CSS custom property: `--dd-base-color-paper` for a base token, `--dd-background` for a semantic one.
 Values must match the grammar shown in the comments above, so a theme can't load anything (no `url()` or
-`@import`), and it can't break out of the style sheet. Font files, art, sounds and a vocabulary file belong to
-themes too (D11), but they come in a later format version.
+`@import`), and it can't break out of the style sheet.
+
+### Fonts, art, sounds and a night palette (format 1)
+
+A theme may carry more than tokens when its manifest says `format = "den-dash/pack@1"`
+([ADR 0002](adr/0002-theme-pack-format-1.md) has the reasons). A `@0` pack keeps working as it is.
+
+```toml
+format = "den-dash/pack@1"
+# id, name, ... as above
+[theme]
+tokens = "theme/tokens.toml"
+
+[[theme.fonts]]                  # at most 4
+family = "Sample Serif"          # the name base.font uses
+file = "fonts/sample.woff2"      # WOFF2 only, at most 512 KiB
+weight = "100 900"               # a weight, or a range for a variable font
+style = "normal"                 # or italic
+license = "OFL-1.1"              # OFL-1.1 or Apache-2.0 only
+license_file = "fonts/OFL.txt"   # the licence's text, in the pack
+
+[theme.art]                      # SVG, at most 64 KiB each
+card-top = "art/arch.svg"        # also: top-bar-edge, transition, empty-state, listening
+
+[theme.sounds]                   # Ogg Opus or PCM WAV, at most 3 seconds and 256 KiB
+timer-done = "sounds/chime.wav"  # also: turn-start, turn-end
+```
+
+Every file is checked by what it contains, not by its name, when the pack is installed and each time it loads:
+
+- **A font** must be WOFF2.
+- **A sound** must be Ogg Opus or PCM WAV (8 or 16 bit, mono or stereo, at most 48 kHz), no longer than 3 seconds.
+- **Art** is SVG drawn with shapes, paths and gradients only. A file with a script, `foreignObject`, an image, a link,
+  styles, event attributes, animation, entities, or a reference to anything outside itself (`href` and `url()` only
+  as `#id`) is refused, and the reason says which. Den Dash writes the accepted drawing out again, without
+  comments, so what it serves is never the file as given.
+
+Den Dash serves the files from its own address. `/theme.css` gets an `@font-face` rule for each font and a
+`--dd-art-<slot>` property for each piece of art; the pack writes no CSS of its own. A display page may load fonts,
+pictures and sounds only from Den Dash.
+
+**A night palette** (in the tokens file) gives a dim scene the theme's own dark colours, in place of the fixed ones.
+All eight colours are required, each pointing at a base colour, as `[semantic]` does:
+
+```toml
+[night]
+background = "color.ember"       # these two at most 0.015 relative luminance
+surface = "color.hearth"
+border = "color.seam-dark"       # these three at most 0.10
+accent = "color.door-dark"
+warning = "color.tile-dark"
+text = "color.gold"              # these three at most 0.45
+muted = "color.dusk"
+on-accent = "color.wick"
+```
+
+The text pairs must also reach 4.5:1: text on background, surface and border; muted on background and surface; and
+on-accent on accent and warning. A palette that breaks a rule is refused, with the colour or pair at fault. The
+limits keep a screen in a dark room dark: the fixed palette's brightest colour is 0.43.
+
+**Where the art goes** is Den Dash's choice, not the theme's:
+
+| Slot | Drawn |
+|---|---|
+| `top-bar-edge` | along the foot of the top bar, repeated across, 10 px high, behind the bar's buttons; not on a dim scene |
+| `card-top` | above the time on the clock card, centred, 32 px high and at most 30% of the card's width; not on a dim scene |
+| `transition` | crossing a new photo once, left to right, in 1.6 s, when the picture show changes photo; never on a dim scene or with reduced motion |
+| `listening` | in the bar's listening mark, before its word |
+| `empty-state` | above a card's empty line ("No timers."), at most 96 px wide and 64 px high, faint |
+
+**Sounds:** `timer-done` takes the place of the built-in two-tone chime. `turn-start` plays when the display's ear
+starts listening, and `turn-end` when its answer is done. A theme without one keeps the chime, or silence for the
+turns.
+
+**Words.** A theme may rename what Den Dash calls things by default, with a vocabulary file:
+
+```toml
+[theme]
+tokens = "theme/tokens.toml"
+vocabulary = "theme/words.toml"
+```
+
+```toml
+[scenes]          # a template's scene names, by scene id
+night = "Candlelight"
+[cards]           # a card kind's title (a card from another pack: "ledger/balances")
+timers = "Pots on the stove"
+[empty]           # a card kind's empty line
+timers = "Nothing on the stove."
+```
+
+Only defaults change. A scene keeps a name an adult gave it on Settings; the theme's word only replaces the name its
+template gave it. A card with a `title` setting keeps that title. Each word is plain text, at most 60 characters (an
+empty line 120), and is never read as markup. A key that names no scene of a display template, or no card kind, is
+refused when the pack is installed, so a typo doesn't quietly do nothing.
+
+Keep text readable. Every built-in theme is tested for a contrast of 4.5:1 or better on each pair the page draws
+text with: `text` on `background`, `surface` and `border`; `muted`, `accent` (links) and `warning` (errors) on
+`background` and `surface`; and `on-accent` on `accent` and `warning`. Check your own theme's pairs the same way.
 
 ## Cards
 

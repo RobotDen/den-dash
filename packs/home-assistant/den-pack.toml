@@ -15,7 +15,7 @@ name = "Home Assistant"
 provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "voice", "calendar"]
 source = "component"
 component = "home-assistant.wasm"
-component_sha256 = "cb887b205ca552a4afb1cb762ec373303284bdc49d8e5520fce40ecda153f07f"
+component_sha256 = "3c6cca8ea5301b08f8a8be3bb2e91521f1a2ab2f9ced9abc9fafbe5c3739ead3"
 
 # The connection the host holds. On events the component may send only these read-only requests;
 # service calls that change anything go out only through actions, behind intents (D44), and each
@@ -34,6 +34,10 @@ on_events = [
   { type = "call_service", domain = "todo", service = "get_items" },
   { type = "call_service", domain = "weather", service = "get_forecasts" },
   { type = "call_service", domain = "calendar", service = "get_events" },
+  # A calendar's events with their uids (Home Assistant 2026.5 and later), in a window that moves
+  # on each day; reading only.
+  { type = "calendar/event/subscribe" },
+  { type = "unsubscribe_events" },
 ]
 
 # What each action may send: one service call, in the domain and with the service the action names,
@@ -53,6 +57,9 @@ on_events = [
 # An event on the calendar the household picked on Settings (Den Dash fills calendar and end): a day
 # is an all-day event, a time a timed one. Nothing else rides along.
 "calendar.add_event" = [{ type = "call_service", domain = "calendar", service = "create_event", "target.entity_id" = "{params.calendar}", "service_data.summary" = "{params.title}", "service_data.start_date" = "{params.start}", "service_data.end_date" = "{params.end}" }, { type = "call_service", domain = "calendar", service = "create_event", "target.entity_id" = "{params.calendar}", "service_data.summary" = "{params.title}", "service_data.start_date_time" = "{params.start}", "service_data.end_date_time" = "{params.end}" }]
+# An event removed by its uid, on the calendar picked on Settings (Den Dash fills calendar and uid
+# from the event's id). Nothing else rides along.
+"calendar.remove_event" = [{ type = "calendar/event/delete", entity_id = "{params.calendar}", uid = "{params.uid}" }]
 "timers.start" = [{ type = "call_service", domain = "timer", service = "start", "target.entity_id" = "{any}", "service_data.duration" = "{params.seconds}" }]
 "timers.pause" = [{ type = "call_service", domain = "timer", service = "pause", "target.entity_id" = "{params.timer}" }]
 "timers.cancel" = [{ type = "call_service", domain = "timer", service = "cancel", "target.entity_id" = "{params.timer}" }]

@@ -2649,8 +2649,70 @@ async fn lock(
     Ok(Json(serde_json::json!({ "locked": true })).into_response())
 }
 
-/// How long a display may undo a chore it ticked off itself, in seconds.
+/// How long a display may undo a chore it ticked off, or an event it added, itself, in seconds.
 pub const UNDO_SECS: i64 = 10;
+
+/// Events displays added themselves, by the token each one's Undo carries, for UNDO_SECS. Kept
+/// in memory only: an undo is a few seconds' second thought, not a record. The event's uid isn't
+/// known when the add answers; by the time someone taps Undo, the calendar's data has it.
+#[derive(Default)]
+pub struct RecentAdds(std::sync::Mutex<std::collections::HashMap<String, RecentAdd>>);
+
+#[derive(Clone)]
+struct RecentAdd {
+    display: String,
+    calendar: String,
+    title: String,
+    start: String,
+    at: std::time::Instant,
+}
+
+impl RecentAdds {
+    fn prune(m: &mut std::collections::HashMap<String, RecentAdd>) {
+        m.retain(|_, r| r.at.elapsed().as_secs() <= UNDO_SECS as u64);
+    }
+
+    fn add(&self, r: RecentAdd) -> String {
+        let token = crate::settings::new_token()[..24].to_string();
+        let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        Self::prune(&mut m);
+        m.insert(token.clone(), r);
+        token
+    }
+
+    /// The add `token` names, if `display` made it within UNDO_SECS.
+    fn get(&self, token: &str, display: &str) -> Option<RecentAdd> {
+        let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        Self::prune(&mut m);
+        m.get(token).filter(|r| r.display == display).cloned()
+    }
+
+    fn forget(&self, token: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(token);
+    }
+}
+
+/// Whether calendar event `e` is the one added as `r`: the same calendar, title and start (a day
+/// as written; a time as the same moment, read in the household's zone when it has no offset).
+fn is_added(r: &RecentAdd, e: &crate::capability::model::Event, tz: &jiff::tz::TimeZone) -> bool {
+    let moment = |s: &str| {
+        s.parse::<jiff::Timestamp>().ok().or_else(|| {
+            s.parse::<jiff::civil::DateTime>()
+                .ok()
+                .and_then(|dt| dt.to_zoned(tz.clone()).ok())
+                .map(|z| z.timestamp())
+        })
+    };
+    let same_start = if r.start.len() == 10 {
+        e.start == r.start
+    } else {
+        moment(&r.start).is_some_and(|a| moment(&e.start) == Some(a))
+    };
+    e.calendar == r.calendar && e.title.trim() == r.title.trim() && same_start
+}
 
 #[derive(Deserialize)]
 struct IntentBody {
@@ -2700,6 +2762,45 @@ async fn display_intent(
     };
     if acc.locked(&d) {
         return deny("this display is in safe mode: unlock it with its PIN first");
+    }
+    // The Undo of an event this display just added: found on the calendar by what was added, and
+    // removed at once (crate::intent::undo_added_event).
+    if body.intent == crate::intent::REMOVE_EVENT
+        && let Some(token) = body.params.get("added").and_then(|v| v.as_str())
+    {
+        let Some(added) = st.recent_adds.get(token, &id) else {
+            return deny("too late to undo that here: remove it in the calendar");
+        };
+        let Some((bid, _)) = st.store.event_calendar()? else {
+            return deny(crate::intent::NO_EVENT_CALENDAR);
+        };
+        let Some(b) = st.store.binding(&bid)? else {
+            return deny(crate::intent::NO_EVENT_CALENDAR);
+        };
+        if !crate::web::audience_may_see(&st.store, &d, &b)? {
+            return deny("that is not shown on this display");
+        }
+        let reg = st.registry()?;
+        let tz = crate::zone::household(&st.store)?.tz;
+        let found = st
+            .executor
+            .calendar_events(&reg, &b)
+            .into_iter()
+            .find(|e| is_added(&added, e, &tz));
+        let Some(e) = found else {
+            return deny("that event isn't on the calendar yet: try again in a moment");
+        };
+        let o = crate::intent::undo_added_event(&st.store, &reg, st.executor.as_ref(), &id, &e.id)?;
+        let status = match &o {
+            Outcome::Executed { .. } => {
+                st.recent_adds.forget(token);
+                StatusCode::OK
+            }
+            Outcome::Proposed { .. } => StatusCode::ACCEPTED,
+            Outcome::Failed { .. } => StatusCode::BAD_GATEWAY,
+            Outcome::Denied { .. } => StatusCode::FORBIDDEN,
+        };
+        return Ok((status, Json(o)).into_response());
     }
     // The binding it would act on: the one named, or the capability's default.
     let target = match body.binding.as_deref() {
@@ -2763,6 +2864,16 @@ async fn display_intent(
     };
     let intent_name = body.intent.clone();
     let binding_id = target.as_ref().map(|b| b.id.clone());
+    // What an event added here was, for its Undo.
+    let text = |k: &str| {
+        body.params
+            .get(k)
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    };
+    let added = (body.intent == crate::intent::ADD_EVENT)
+        .then(|| text("title").zip(text("start")))
+        .flatten();
     let o = intent::request(
         &st.store,
         &reg,
@@ -2785,6 +2896,24 @@ async fn display_intent(
         // Undone: the coins the tick proposed are withdrawn while they still wait for an adult.
         if let Some(seq) = undoing {
             answer["withdrawn"] = st.store.undo_completion(seq, &actor.log_name())?.into();
+        }
+        // An event added here: the screen offers to take it back for a short while.
+        if let Some((title, start)) = added
+            && let Some((_, calendar)) = st.store.event_calendar()?
+        {
+            let token = st.recent_adds.add(RecentAdd {
+                display: id.clone(),
+                calendar,
+                title: title.clone(),
+                start,
+                at: std::time::Instant::now(),
+            });
+            answer["undo"] = serde_json::json!({
+                "intent": crate::intent::REMOVE_EVENT,
+                "params": { "added": token },
+                "label": title,
+                "seconds": UNDO_SECS,
+            });
         }
         // Ticked off: the screen offers to undo it for a short while.
         if intent_name == "tasks.complete_item"

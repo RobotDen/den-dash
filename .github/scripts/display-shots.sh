@@ -6,6 +6,7 @@
 # with nothing connected yet; SHOT_SCREEN=1 pairs a screen and draws as it, not as the admin's
 # preview (which shows the cards a screen leaves out). The cards are drawn at a fixed moment (DEN_DASH_NOW, a Saturday morning of the sample
 # household's week unless set), so the pictures show the same day whenever they are taken.
+# SHOT_THEME names the theme pack every display uses (den-dash theme use), the sample theme if unset.
 # usage: display-shots.sh BINARY OUTDIR   (CHROME names a Chrome or Chromium binary)
 set -e
 B=$1
@@ -25,6 +26,7 @@ SCENES=${SHOT_SCENES:-board music home night pictures}
 EXTRA=${SHOT_EXTRA-dinner_calendar=dinners groceries_list=groceries countdown_calendar=countdowns}
 FORM=()
 for f in $EXTRA; do FORM+=(--data-urlencode "$f"); done
+if [ -n "${SHOT_THEME:-}" ]; then DEN_DASH_LOG=warn $B --data-dir "$D" theme use "$SHOT_THEME"; fi
 DEN_DASH_NOW=${DEN_DASH_NOW:-2026-12-05T09:30:00Z} DEN_DASH_LOG=warn $B --data-dir "$D" --listen 127.0.0.1:$PORT --fixture "$FIXTURE" > "$D.log" 2>&1 &
 SRV=$!
 trap 'kill $SRV $CHR 2>/dev/null || true' EXIT
