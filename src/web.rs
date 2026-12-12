@@ -986,8 +986,37 @@ fn card_view(
     if let Some(d) = display {
         let actor = crate::intent::Actor::Display(d.id.clone());
         keep_usable(store, &actor, &mut view, &mut Default::default())?;
+        drop_unused_choices(&mut view);
     }
     Ok(Some(view))
+}
+
+/// Leave out a card's on-screen choice options that no button or entry left on it uses (they were
+/// for one this display may not use): Today or Tomorrow with no Add field, Play on with no tiles.
+fn drop_unused_choices(v: &mut View) {
+    fn used(v: &View, out: &mut std::collections::BTreeSet<String>) {
+        match v {
+            View::Button { choose, .. } | View::Entry { choose, .. } => {
+                out.extend(choose.values().cloned())
+            }
+            View::Stack { children: vs, .. }
+            | View::List { items: vs }
+            | View::Slides { items: vs, .. } => vs.iter().for_each(|c| used(c, out)),
+            _ => {}
+        }
+    }
+    fn drop(v: &mut View, keep: &std::collections::BTreeSet<String>) {
+        if let View::Stack { children: vs, .. }
+        | View::List { items: vs }
+        | View::Slides { items: vs, .. } = v
+        {
+            vs.retain(|c| !matches!(c, View::Choose { name, .. } if !keep.contains(name)));
+            vs.iter_mut().for_each(|c| drop(c, keep));
+        }
+    }
+    let mut keep = Default::default();
+    used(v, &mut keep);
+    drop(v, &keep);
 }
 
 /// Leave out the buttons a display may not use: an intent the roles its audience lets act there
@@ -1963,5 +1992,43 @@ mod tests {
             esc("<a href=\"x\">'&'</a>"),
             "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
         );
+    }
+
+    #[test]
+    fn a_choice_with_nothing_left_to_use_it_goes() {
+        use crate::pack::view::Direction;
+        let choose = |name: &str, value: &str| View::Choose {
+            name: name.into(),
+            value: value.into(),
+            text: value.into(),
+            initial: value.into(),
+        };
+        let button = |choose: &[(&str, &str)]| View::Button {
+            text: "x".into(),
+            intent: "media_player.play_item".into(),
+            binding: None,
+            params: Default::default(),
+            choose: choose
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        };
+        let mut v = View::Stack {
+            direction: Direction::Column,
+            children: vec![
+                View::Stack {
+                    direction: Direction::Row,
+                    children: vec![choose("speaker", "a"), choose("day", "today")],
+                },
+                View::List {
+                    items: vec![button(&[("player", "speaker")])],
+                },
+            ],
+        };
+        drop_unused_choices(&mut v);
+        let j = serde_json::to_value(&v).unwrap();
+        // The speaker choice stays (a tile uses it); the day choice goes (nothing left uses it).
+        assert_eq!(j["children"][0]["children"].as_array().unwrap().len(), 1);
+        assert_eq!(j["children"][0]["children"][0]["name"], "speaker");
     }
 }

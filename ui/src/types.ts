@@ -26,6 +26,8 @@ export type View =
       param: string;
       binding?: string;
       params: Record<string, string | number>;
+      /** A parameter taken from the card's on-screen choice of that name, once made. */
+      choose?: Record<string, string>;
     }
   | { type: "choose"; name: string; value: string; text: string; initial: string }
   | { type: "list"; items: View[] }

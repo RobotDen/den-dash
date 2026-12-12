@@ -35,7 +35,7 @@ An argument is one of:
 | Formatter | Does |
 |---|---|
 | `time` | a time as `14:05`, or with the argument `"12h"`, as `2:05 PM`, in the household's time zone; `"12h-short"` gives `2:05` and `"ampm"` gives `PM`, for a clock that sets them apart |
-| `date` | a time (its day in the household's time zone) or a plain date (`2026-12-03`, shown as it is) as `Thursday, 3 December 2026`; with `"short"` as `Thu 3 Dec`, with `"weekday"` as `Thursday` |
+| `date` | a time (its day in the household's time zone) or a plain date (`2026-12-03`, shown as it is) as `Thursday, 3 December 2026`; with `"short"` as `Thu 3 Dec`, with `"weekday"` as `Thursday`; with `"day"` as the day itself, `2026-12-03`, as an intent takes it, and with `"next-day"` the day after |
 | `duration` | a number of seconds as `4:05`, or `1:02:05` from an hour up |
 | `number` | a number, optionally with a number of decimal places |
 | `plural "one" "many"` | the first word for 1, the second otherwise |
