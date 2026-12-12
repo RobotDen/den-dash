@@ -7,6 +7,18 @@ checks all three.
 
 ## [Unreleased]
 
+### Changed
+
+- **The kiosk recipe keeps the board up** (`kiosk-setup.sh`, [kiosk](docs/kiosk.md)). Chromium starts again 3 seconds
+  after it ends, a crash included: under a systemd user unit (`Restart=always`) on a system with a user manager, else
+  in a loop of the launcher the autostart entry now runs. It also starts with `--overscroll-history-navigation=0`,
+  `--disable-pinch`, `--disable-session-crashed-bubble` and `--check-for-update-interval=31536000`, so a swipe
+  doesn't go back, two fingers don't zoom, and no "Restore pages?" or update notice covers the board. `--profile DIR`
+  keeps a browser profile a screen already uses, so it needn't pair again, and an executable
+  `~/.config/den-dash-kiosk-pre-start` runs before the browser at each desktop start (to pin the sound output, say).
+  Alt+F4 now closes Chromium only until it starts again; to stop the kiosk for now, `systemctl --user stop
+  den-dash-kiosk`. Run `kiosk-setup.sh` from this release again to get it.
+
 **The database schema goes from version 13 to 15** on the first start: the template each display was started from (14),
 and the photos the household hid (15).
 

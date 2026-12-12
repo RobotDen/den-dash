@@ -384,8 +384,9 @@ jobs:
 
   kiosk-setup:
     # The Pi kiosk script (docs/kiosk.md): POSIX sh, documented as `sh kiosk-setup.sh`. Checked as sh, and
-    # run under dash and bash with stand-ins for Chromium and nmcli: a dry run writes nothing, a run writes
-    # the autostart entry, and a second run changes nothing.
+    # run under dash and bash with stand-ins for Chromium, systemctl and nmcli: a dry run writes nothing, a
+    # run writes the autostart entry, the launcher and the user unit, and a second run changes nothing.
+    # The launcher runs the pre-start step first, and restarts Chromium itself without systemd.
     name: kiosk-setup
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -403,7 +404,20 @@ jobs:
           for shell in dash bash; do
             home="$RUNNER_TEMP/home-$shell"; bin="$RUNNER_TEMP/bin-$shell"
             mkdir -p "$home" "$bin"
-            printf '#!/bin/sh\nexit 0\n' > "$bin/chromium"
+            # Stand-ins: Chromium notes how it was started and ends at once (as a crash would); systemctl
+            # notes each call and has a user manager unless $HOME/no-systemd exists.
+            cat > "$bin/chromium" <<'EOF'
+          #!/bin/sh
+          printf '%s\n' "$@" > "$HOME/chromium-args"
+          echo start >> "$HOME/chromium-starts"
+          exit 1
+          EOF
+            cat > "$bin/systemctl" <<'EOF'
+          #!/bin/sh
+          echo "systemctl $*" >> "$HOME/systemctl.log"
+          if [ -e "$HOME/no-systemd" ]; then exit 1; fi
+          EOF
+            chmod +x "$bin/systemctl"
             cat > "$bin/nmcli" <<'EOF'
           #!/bin/sh
           f="$HOME/powersave"
@@ -417,15 +431,39 @@ jobs:
             pol="$RUNNER_TEMP/policies-$shell"
             run() { HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$pol" "$shell" packaging/kiosk-setup.sh --display kitchen-panel --ssid example-ssid "$@"; }
             entry="$home/.config/autostart/den-dash-kiosk.desktop"
+            launcher="$home/.local/share/den-dash-kiosk/kiosk"
+            unit="$home/.config/systemd/user/den-dash-kiosk.service"
             run --dry-run | tee out.txt
             grep -q 'would write' out.txt && grep -q 'would turn Wi-Fi power save off' out.txt
-            test ! -e "$entry" && test ! -e "$home/powersave" && test ! -e "$pol"
+            test ! -e "$entry" && test ! -e "$launcher" && test ! -e "$unit" && test ! -e "$home/powersave" && test ! -e "$pol"
             grep -q "would write $pol/den-dash-kiosk.json" out.txt
             run | tee out.txt
-            grep -q '/d/kitchen-panel' "$entry"
+            # The autostart entry starts the launcher; the launcher starts Chromium on the display's page,
+            # with its own lasting profile and the kiosk's flags; a systemd user unit restarts it.
             desktop-file-validate "$entry"
-            grep -q 'user-data-dir=' "$entry"
-            if grep -q -- '--incognito' "$entry"; then exit 1; fi
+            grep -qx "Exec=/bin/sh $launcher" "$entry"
+            HOME="$home" PATH="$bin:$PATH" sh "$launcher" browser || true
+            args="$home/chromium-args"
+            grep -qx 'http://127.0.0.1:8080/d/kitchen-panel' "$args"
+            grep -qx -- "--user-data-dir=$home/.config/den-dash-kiosk" "$args"
+            for flag in --kiosk --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble \
+              --check-for-update-interval=31536000 --password-store=basic --force-device-scale-factor=1; do
+              grep -qx -- "$flag" "$args" || { echo "Chromium started without $flag"; exit 1; }
+            done
+            if grep -q -- '--incognito' "$args"; then exit 1; fi
+            grep -qx 'Restart=always' "$unit"
+            grep -qx 'ExecStart=/bin/sh %h/.local/share/den-dash-kiosk/kiosk browser' "$unit"
+            grep -q 'systemctl --user daemon-reload' "$home/systemctl.log"
+            # At desktop start: the pre-start step first, then the display's environment and the unit.
+            # shellcheck disable=SC2016 # the $HOME is the pre-start file's own
+            printf '#!/bin/sh\necho pre-start >> "$HOME/systemctl.log"\n' > "$home/.config/den-dash-kiosk-pre-start"
+            chmod +x "$home/.config/den-dash-kiosk-pre-start"
+            : > "$home/systemctl.log"
+            HOME="$home" PATH="$bin:$PATH" sh "$launcher"
+            cat "$home/systemctl.log"
+            test "$(sed -n 1p "$home/systemctl.log")" = pre-start
+            grep -q 'systemctl --user import-environment WAYLAND_DISPLAY' "$home/systemctl.log"
+            test "$(tail -n 1 "$home/systemctl.log")" = 'systemctl --user restart den-dash-kiosk.service'
             grep -q '^2' "$home/powersave"
             # A household screen never offers to save a PIN: Chromium's password manager is off by policy.
             test "$(cat "$pol/den-dash-kiosk.json")" = '{ "PasswordManagerEnabled": false }'
@@ -471,6 +509,21 @@ jobs:
               t > out.txt; grep -q 'touch is native already' out.txt && grep -q 'nothing to change' out.txt
               rm -f rc-before.xml
             done
+            # Without a systemd user manager the launcher's own loop starts Chromium again when it ends.
+            lh="$RUNNER_TEMP/home-$shell-loop"; mkdir -p "$lh"; touch "$lh/no-systemd"
+            HOME="$lh" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$pol" "$shell" packaging/kiosk-setup.sh --display kitchen-panel > out.txt
+            grep -q 'the launcher restarts the browser itself' out.txt
+            test ! -e "$lh/.config/systemd/user/den-dash-kiosk.service"
+            HOME="$lh" PATH="$bin:$PATH" timeout 8 sh "$lh/.local/share/den-dash-kiosk/kiosk" || true
+            test "$(wc -l < "$lh/chromium-starts")" -ge 2
+            # --profile keeps a profile a screen already uses; one that isn't there, or a relative path, is refused.
+            prof="$RUNNER_TEMP/profile-$shell"; mkdir -p "$prof"
+            run --profile "$prof/" > out.txt
+            HOME="$home" PATH="$bin:$PATH" sh "$launcher" browser || true
+            grep -qx -- "--user-data-dir=$prof" "$args"
+            run > out.txt  # back to its own profile
+            if run --profile "$RUNNER_TEMP/no-such-profile" --dry-run 2>/dev/null; then exit 1; fi
+            if run --profile relative/profile --dry-run 2>/dev/null; then exit 1; fi
             # Refusals: a bad display id, a URL an Exec line can't hold as is, and running as root.
             if run --display 'x;y' 2>/dev/null; then exit 1; fi
             # shellcheck disable=SC2016 # the $ is meant literally: a URL the script must refuse
