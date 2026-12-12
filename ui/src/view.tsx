@@ -187,6 +187,30 @@ export function playChime(): void {
   }
 }
 
+/** The theme's sound for an event (format 1), when it has one: only ever Den Dash's own
+ * /theme/ address, whatever the scene says. */
+export function themeSound(
+  sounds: Record<string, string> | undefined,
+  event: "timer-done" | "turn-start" | "turn-end",
+): string | null {
+  const url = sounds?.[event];
+  return typeof url === "string" && /^\/theme\/\d+\/sound\/[a-z-]+$/.test(url) ? url : null;
+}
+
+/** Play the theme's sound for an event, or `fallback` (the built-in chime) when it has none or
+ * the screen can't play it. */
+export function playThemeSound(url: string | null, fallback?: () => void): void {
+  if (!url || typeof Audio === "undefined") {
+    fallback?.();
+    return;
+  }
+  try {
+    void new Audio(url).play().catch(() => fallback?.());
+  } catch {
+    fallback?.();
+  }
+}
+
 /** Told when a picture couldn't be loaded: the screen reads its scene again (see `missRefreshDue`),
  * and the server, which now leaves that picture out for a while, sends the next one. */
 export const pictureMisses = new EventTarget();

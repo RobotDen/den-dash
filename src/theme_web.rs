@@ -36,7 +36,38 @@ pub fn css(rev: i64, reg: &Registry) -> String {
         }
         out.push('}');
     }
+    for slot in assets.art.keys() {
+        if let Some(rule) = slot_rule(slot) {
+            out.push_str(rule);
+        }
+    }
     out
+}
+
+/// Where Den Dash draws each slot's art (ADR 0002, "The slots"): beside or under what it
+/// decorates, never over text, as an image only, and still on a dim scene or with reduced motion.
+fn slot_rule(slot: &str) -> Option<&'static str> {
+    Some(match slot {
+        // Along the foot of the top bar, repeated across, behind what the bar holds: its words sit
+        // in the middle of its 48 px, clear of a 10 px edge, and its buttons cover the edge.
+        "top-bar-edge" => {
+            "html.dd-app .dd-bar{background:var(--dd-art-top-bar-edge) repeat-x left bottom/auto 10px}\
+             html.dd-dim .dd-bar{background:none}"
+        }
+        // Above the clock, centred: a crown for the clock card, in the card's own top padding.
+        "card-top" => {
+            "html.dd-app .card-clock::before{content:\"\";display:block;flex:none;height:32px;width:30%;             margin:0 auto 4px;background:var(--dd-art-card-top) no-repeat center/contain;pointer-events:none}             html.dd-dim .card-clock::before{opacity:.35}"
+        }
+        // Once across a new photo, left to right; not on a dim scene, nor with reduced motion.
+        "transition" => {
+            "@media (prefers-reduced-motion:no-preference){html.dd-app:not(.dd-dim) .v-slide-in{position:relative}             html.dd-app:not(.dd-dim) .v-slide-in::after{content:\"\";position:absolute;top:38%;left:0;width:64px;             height:64px;background:var(--dd-art-transition) no-repeat center/contain;pointer-events:none;             animation:dd-art-cross 1.6s ease-in-out 1 both}             @keyframes dd-art-cross{from{transform:translate(-80px,0)}50%{transform:translate(45vw,-24px)}             to{transform:translate(100vw,0)}}}"
+        }
+        // In the bar's listening mark, before its word.
+        "listening" => {
+            "html.dd-app .dd-voice-listening::before{content:\"\";display:inline-block;width:1.4em;height:1.4em;             background:var(--dd-art-listening) no-repeat center/contain}"
+        }
+        _ => return None,
+    })
 }
 
 /// The theme as a scene's JSON carries it: its id, its semantic tokens, and where its art and

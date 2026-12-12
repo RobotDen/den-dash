@@ -219,7 +219,12 @@ page `#1a120d`, surface `#211812`, text `#c9ab78`, muted `#a88f68`, border `#3a2
    the SVG sanitiser; serving, with the policy; `@font-face` and the art's custom properties in `/theme.css`; the
    art and sound addresses in a scene's JSON; and the night palette. Fonts and the night palette work from this PR on.
    A test pack uses each kind.
-2. **The page:** the slots drawn (top-bar edge, card top, the picture show's transition, empty state, listening
-   mark), the sounds played, and the vocabulary (each key checked against the card kinds and scenes there are) with
-   screenshots.
-3. **Casita's files:** its fonts, art and sound, as a `@1` pack, with screenshots.
+2. **The page:** four slots drawn (top-bar edge, card top, the picture show's transition, listening mark), all by
+   rules Den Dash writes into `/theme.css` for the slots a theme fills, and the three sounds played.
+3. **Words:** the vocabulary (each key checked against the card kinds and scenes there are) and the empty-state art,
+   which both need the empty line to be its own kind of text in the view tree.
+4. **Casita's files:** its fonts, art and sound, as a `@1` pack, with screenshots.
+
+Two placements changed while building step 2. The top-bar edge sits inside the bar's foot (10 px) rather than below
+it, so it changes no layout. The listening art goes in the bar's listening mark, which every display with an ear has,
+rather than in a chat card, which not every scene has.

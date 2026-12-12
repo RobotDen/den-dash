@@ -88,4 +88,11 @@ export interface Scene {
   cards: SceneCard[];
   /** The display's ear (D46), when it has one: which satellite, and what it is doing now. */
   voice?: { satellite: string; state: string };
+  /** The theme in use: its semantic tokens, and where its art and sounds are (format 1). */
+  theme?: {
+    id: string;
+    tokens: Record<string, string>;
+    art?: Record<string, string>;
+    sounds?: Record<string, string>;
+  };
 }

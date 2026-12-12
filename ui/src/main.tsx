@@ -11,6 +11,7 @@ import {
   chatBindings,
   dropPendingVoice,
   keepOpen,
+  voiceCue,
 } from "./voice";
 import {
   afterAnswer,
@@ -30,6 +31,8 @@ import {
   missRefreshDue,
   pictureMisses,
   playChime,
+  playThemeSound,
+  themeSound,
   undoOffer,
 } from "./view";
 import { ServerWatch, act, afterRefresh, backoff, probeServer, type WatchEvent } from "./server";
@@ -83,7 +86,9 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   const chimes = useRef<Set<string> | null>(null);
   useEffect(() => {
     const keys = chimeKeys(data.scene.cards.map((c) => c.view));
-    if (chimesToPlay(chimes.current, keys).length > 0) playChime();
+    if (chimesToPlay(chimes.current, keys).length > 0) {
+      playThemeSound(themeSound(data.scene.theme?.sounds, "timer-done"), playChime);
+    }
     chimes.current = new Set(keys);
   }, [data]);
   // A night scene darkens the whole page, the margins around the board too.
@@ -262,6 +267,16 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     if (data.scene.voice) setVoice(data.scene.voice);
   }, [data.scene.voice?.state, data.scene.voice?.satellite]);
   const [voiceTurn, setVoiceTurn] = useState<VoiceTurn | null>(null);
+  // The theme's cues for a voice turn (format 1): when the ear starts listening, and when its
+  // answer is done (back to idle after thinking or speaking). No theme sound, no cue.
+  const lastVoice = useRef(voice?.state ?? "idle");
+  useEffect(() => {
+    const was = lastVoice.current;
+    const now = voice?.state ?? "idle";
+    lastVoice.current = now;
+    const event = voiceCue(was, now);
+    if (event) playThemeSound(themeSound(data.scene.theme?.sounds, event));
+  }, [voice?.state, data.scene.theme?.sounds]);
   const sceneRef = useRef(data.scene);
   sceneRef.current = data.scene;
   useEffect(() => {
