@@ -356,7 +356,8 @@ den-dash pack install https://example.com/den-packs/night --commit 0123456789abc
 Den Dash shows what the pack is, what it provides and which files it will store, and asks once before installing.
 Pass `--yes` to skip the question, for example in a script. An install never changes silently. To move an installed
 pack to another commit, run the install again with `--replace`. `den-dash pack list` shows what is installed, and
-`den-dash theme use <id>` chooses the theme. A running server picks the change up on the next page it serves.
+`den-dash theme use <id>` chooses the theme (on the one-line install, `sudo den-dash-admin theme use <id>`, and
+`sudo den-dash-admin pack list`). A running server picks the change up on the next page it serves.
 
 A pasted link is untrusted input, so an install is deliberately narrow:
 

@@ -9,6 +9,9 @@ checks all three.
 
 ### Added
 
+- **Choose a theme on the one-line install with `den-dash-admin`:** `sudo den-dash-admin theme use casita` (and
+  `sudo den-dash-admin pack list` to see the packs), run as the service's own user like its other commands, in place
+  of the long `systemd-run` line the 0.1.0-beta.20 upgrade note gives ([install](docs/install.md)).
 - **Add to the calendar from the board.** The agenda card with `add = true` (the day board's has it) adds an event:
   a title, today or tomorrow, all day, into the calendar the household picked for new events (`calendar.add_event`,
   so safe mode and the display's grants apply). Templates' `date` formatter gives `"day"` and `"next-day"`, and an
