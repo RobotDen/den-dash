@@ -146,6 +146,15 @@ the scene it shows. Browsers only play sound after someone has touched the page,
 `--autoplay-policy=no-user-gesture-required`, and give the device a speaker or HDMI audio. Without sound, the timer
 still shows "done". Writing a template of your own is covered in [packs](packs.md#display-templates).
 
+**A template's new scenes, on a display you already have.** A template can gain scenes in a later version (the day
+board's Music scene, say). On **Settings → Displays**, a display whose template has scenes it lacks offers **Add the
+template's new scenes**. It adds just those scenes, where the template has them, with the template's scene rules for
+them, and keeps everything else as it is: the display's id and its own scenes, their cards and card settings, dims,
+its paired screens, voice keys, PIN, ear and assistant. Running it again adds nothing. Den Dash records the template a
+display was started from; for one started before it did, it offers only the templates the display fits (the same
+screen size, and every scene the display has is one of the template's), names the one when only one fits, and
+records it from then on. The change is written to the event log (`display.template_scenes_added`).
+
 ## Pairing a screen
 
 A display shows only to the screens paired with it, and to the signed-in admin (as a preview).

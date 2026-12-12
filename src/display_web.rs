@@ -232,6 +232,10 @@ pub fn routes() -> Router<Arc<AppState>> {
             post(clear_codes_submit),
         )
         .route("/settings/displays/{id}/pin", post(pin_submit))
+        .route(
+            "/settings/displays/{id}/template-scenes",
+            post(template_scenes_submit),
+        )
         .route("/settings/displays/{id}/voice", post(voice_submit))
         .route(
             "/settings/displays/{id}/scenes/{scene}/dim",
@@ -910,6 +914,7 @@ fn displays_html_with(
                 ""
             },
         );
+        body.push_str(&template_scenes_html(st, &reg, &d)?);
         body.push_str(&voice_html(st, &d.id, &voices)?);
         body.push_str(&voice_keys_html(
             &d.id,
@@ -984,6 +989,181 @@ fn displays_html_with(
     } else {
         html
     })
+}
+
+#[derive(Deserialize)]
+struct TemplateScenesForm {
+    template: String,
+}
+
+/// Whether display `d` could have been started from template `t`: the same screen size, and
+/// every scene it has is one of the template's.
+fn template_fits(d: &DisplayView, t: &crate::pack::DisplayTemplateEntry) -> bool {
+    d.profile.width == t.template.profile.width
+        && d.profile.height == t.template.profile.height
+        && d.scenes
+            .iter()
+            .all(|s| t.template.scenes.iter().any(|ts| ts.id == s.id))
+}
+
+/// A display's "Add the template's new scenes" (a template gains scenes over time, Music, say):
+/// for a display whose template is known and has scenes it lacks, the button and what it adds;
+/// for one made before Den Dash recorded templates, a choice of template to add from.
+fn template_scenes_html(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    d: &DisplayView,
+) -> Result<String, StoreError> {
+    let id = esc(&d.id);
+    let action = format!("/settings/displays/{id}/template-scenes");
+    match st.store.display_template(&d.id)? {
+        Some(t) => {
+            let Some(entry) = reg.display_template(&t) else {
+                return Ok(String::new());
+            };
+            let have: Vec<String> = d.scenes.iter().map(|s| s.id.clone()).collect();
+            let plan = crate::fixture::plan_template_scenes(
+                &have,
+                &[],
+                &entry.template.scenes,
+                &entry.template.rules,
+            );
+            if plan.added.is_empty() {
+                return Ok(String::new());
+            }
+            let names: Vec<String> = plan.added.iter().map(|s| esc(&s.name)).collect();
+            Ok(format!(
+                "<form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"template\" \
+                 value=\"{t}\"><button type=\"submit\">Add the {tname} template's new scenes</button> \
+                 <span class=\"muted\">{scenes}: everything else on this display stays as it is.</span></form>",
+                t = esc(&t),
+                tname = esc(&entry.entry.name),
+                scenes = names.join(", "),
+            ))
+        }
+        None => {
+            // Only templates this display could have come from: one of a picture frame's shape
+            // never offers the day board's scenes.
+            let have: Vec<String> = d.scenes.iter().map(|s| s.id.clone()).collect();
+            let templates: Vec<_> = reg
+                .display_templates()
+                .into_iter()
+                .filter(|(_, t)| template_fits(d, t))
+                .filter(|(_, t)| {
+                    !crate::fixture::plan_template_scenes(&have, &[], &t.template.scenes, &[])
+                        .added
+                        .is_empty()
+                })
+                .collect();
+            if let [(tid, t)] = templates.as_slice() {
+                return Ok(format!(
+                    "<form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"template\" \
+                     value=\"{tid}\"><button type=\"submit\">Add the {tname} template's new scenes</button> \
+                     <span class=\"muted\">This display looks started from {tname}: Den Dash remembers that from \
+                     then on, and everything else on it stays as it is.</span></form>",
+                    tid = esc(tid),
+                    tname = esc(&t.entry.name),
+                ));
+            }
+            if templates.is_empty() {
+                return Ok(String::new());
+            }
+            let mut out = format!(
+                "<form method=\"post\" action=\"{action}\"><label>Started from \
+                 <select name=\"template\">"
+            );
+            for (tid, t) in &templates {
+                let _ = write!(
+                    out,
+                    "<option value=\"{}\">{}</option>",
+                    esc(tid),
+                    esc(&t.entry.name)
+                );
+            }
+            out.push_str(
+                "</select></label> <button type=\"submit\">Add the template's new scenes</button> \
+                 <span class=\"muted\">Den Dash remembers the template from then on. Only scenes \
+                 this display lacks are added; everything else stays as it is.</span></form>",
+            );
+            Ok(out)
+        }
+    }
+}
+
+/// Add the scenes a display's template has and it lacks (D36), keeping everything else: its
+/// pairings, keys, PIN, ear, assistant, dims, cards and own scenes. A display made before
+/// templates were recorded names its template here, and it is recorded. Running it again adds
+/// nothing.
+async fn template_scenes_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<TemplateScenesForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let Some(d) = st.store.display(&id)? else {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    };
+    let bad = |msg: &str| -> Result<Response, AppError> {
+        Ok((
+            StatusCode::BAD_REQUEST,
+            Html(displays_html(&st, Some(("error", msg)))?),
+        )
+            .into_response())
+    };
+    let template = form.template.trim();
+    let recorded = st.store.display_template(&id)?;
+    if let Some(r) = &recorded
+        && r != template
+    {
+        return bad("That isn't the template this display was started from.");
+    }
+    let reg = st.registry()?;
+    let Some(t) = reg.display_template(template) else {
+        return bad("There is no such template.");
+    };
+    // Named for the first time: it must be one this display could have come from.
+    if recorded.is_none() && !template_fits(&d, t) {
+        return bad(
+            "This display can't have come from that template: its screen size or its scenes differ.",
+        );
+    }
+    let added = match st.store.add_template_scenes(
+        &id,
+        template,
+        &t.template.scenes,
+        &t.template.rules,
+        "admin",
+    ) {
+        Ok(a) => a,
+        Err(StoreError::Invalid(e)) => return bad(&e),
+        Err(e) => return Err(e.into()),
+    };
+    let msg = if added.is_empty() {
+        format!(
+            "{}: nothing to add, it has every scene of its template.",
+            d.name
+        )
+    } else {
+        tracing::info!(
+            "display {id}: added {} scene(s) from {template}",
+            added.len()
+        );
+        let names: Vec<&str> = added
+            .iter()
+            .map(|a| {
+                t.template
+                    .scenes
+                    .iter()
+                    .find(|s| s.id == *a)
+                    .map_or(a.as_str(), |s| s.name.as_str())
+            })
+            .collect();
+        format!("{}: added {}.", d.name, names.join(", "))
+    };
+    Ok(Html(displays_html(&st, Some(("muted", &msg)))?).into_response())
 }
 
 #[derive(Deserialize)]
@@ -1601,7 +1781,10 @@ async fn new_display(
             }
         }
     }
-    match st.store.create_display(&display, "admin") {
+    match st
+        .store
+        .create_display_from(&display, Some(&form.template), "admin")
+    {
         Ok(()) => {}
         Err(StoreError::Invalid(e)) => return bad(&e),
         Err(e) => return Err(e.into()),
