@@ -10,7 +10,8 @@ checks all three.
 ### Changed
 
 - **"Play Sample Band" is one call.** `media_player.play_item` given a name the library doesn't have searches Music
-  Assistant and plays the best match: an item called exactly that, an artist before an album, a playlist, a track.
+  Assistant and plays the best match: an item called exactly that (an artist first); else one called that with a
+  version, like "- Remastered" (a track first); else the search's first result.
   The agent's answer says what was played (`played`: kind, name, id), so the assistant can say it. It needs the
   search's grant too; still only items from the library or a search are played, never an address. A name the search
   finds nothing for is refused with the library's choices ([the agent surface](docs/mcp.md)).

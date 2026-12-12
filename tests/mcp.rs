@@ -1227,10 +1227,18 @@ impl Executor for Params {
                     item("album", "a1", "Sample Band"),
                     item("artist", "r1", "Sample Band"),
                 ] }),
-                    // No name the same: an album before a track.
+                    // No name the same, nor one with a version: the search's first result.
                     "quiet evening" => json!({ "items": [
                     item("track", "t3", "A quiet evening in"),
                     item("album", "a2", "Quiet evenings"),
+                ] }),
+                    // As catalogs name songs: with a version. An unrelated artist, found too and
+                    // first, must not win.
+                    "sample song" => json!({ "items": [
+                    item("artist", "r2", "Unrelated Artist"),
+                    item("album", "a3", "Sample Song (Deluxe)"),
+                    item("track", "t4", "Sample Song - Remastered 2015"),
+                    item("track", "t5", "Sample Songbook"),
                 ] }),
                     _ => json!({ "items": [] }),
                 },
@@ -1365,8 +1373,8 @@ async fn an_agent_plays_a_library_item_by_name_or_id() {
 
 /// A name the library doesn't have is searched for and the best match played, in one call:
 /// "play Sample Band" (field report: four tool calls and fifteen seconds). An item called exactly
-/// that wins, an artist before an album, a playlist or a track; with no such name, the most
-/// preferred kind. The answer says what was played. Without the search's grant, no search.
+/// that wins, an artist before an album, a playlist or a track; else one called that with a version
+/// (a track first, never an unrelated artist the search also found); else the search's first. The answer says what was played. Without the search's grant, no search.
 #[tokio::test]
 async fn a_name_not_in_the_library_is_searched_for_and_the_best_match_played() {
     let store = Store::open_in_memory().unwrap();
@@ -1394,7 +1402,11 @@ async fn a_name_not_in_the_library_is_searched_for_and_the_best_match_played() {
         ),
         (
             "quiet evening",
-            json!({ "kind": "album", "name": "Quiet evenings", "id": "spotify://album/a2" }),
+            json!({ "kind": "track", "name": "A quiet evening in", "id": "spotify://track/t3" }),
+        ),
+        (
+            "sample song",
+            json!({ "kind": "track", "name": "Sample Song - Remastered 2015", "id": "spotify://track/t4" }),
         ),
     ] {
         let before = got.0.lock().unwrap().len();

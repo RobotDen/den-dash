@@ -321,7 +321,7 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
                 } else if i.name == "media_player.play_item" && p == "item" {
                     json!({
                         "type": "string", "minLength": 1, "maxLength": 500,
-                        "description": "What to play: an item's id from read's library or a search (like library://playlist/12), or a name. A name the library has (any case) plays that item; any other name is searched for and the best match is played (an item called exactly that, preferring an artist, then an album, a playlist, a track), and the answer's `played` says what it was (kind, name, id). Only items from the library or a search are ever played, never a web address.",
+                        "description": "What to play: an item's id from read's library or a search (like library://playlist/12), or a name. A name the library has (any case) plays that item; any other name is searched for and the best match is played (an item called exactly that, an artist first; else one called that with a version, like 'Sample Song - Remastered', a track first; else the search's first result), and the answer's `played` says what it was (kind, name, id). Only items from the library or a search are ever played, never a web address.",
                     })
                 } else if player(p) {
                     json!({
@@ -355,8 +355,9 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
              service; an adult can show it again in Den Dash's settings. Carried out at once."
         } else if i.name == "media_player.play_item" {
             "Play an item on a player, in one call: by its id, or by a name (\"play Sample Band\"). A \
-             name not in the library is searched for and the best match played (an artist before an \
-             album, a playlist, a track); the answer's played says what it was, to say back. Only \
+             name not in the library is searched for and the best match played (the exact name, an \
+             artist first; else the name with a version, a track first; else the search's first); the \
+             answer's played says what it was, to say back. Only \
              items from the library or a search are played. Carried out at once."
         } else {
             "Carried out at once."
@@ -739,7 +740,8 @@ fn resolve_media(
 /// result's, `<catalog>://<kind>/<id>`: model::is_item_id) as it is, an address refused, else a
 /// name as `read` shows it in the library, in any case. A name no library item has is searched
 /// for (`media_player.search`, as this actor, so its grant applies) and the best match played
-/// (best_found), so "play Sample Band" is one call. A name more than one library item has is refused
+/// (best_found: the exact name, else the name with a version, else the search's first), so "play
+/// Sample Band" is one call. A name more than one library item has is refused
 /// with the choices (at most 20 listed), so the agent can try again once; so is a name the search
 /// finds nothing for. Without an `item`, nothing to do. Only ever an item id is played: a search
 /// gives only those (the host checks its answer).
@@ -873,33 +875,52 @@ fn resolve_item(
     })
 }
 
-/// The search result to play for a name: one called exactly that (any case) if there is one,
-/// else any; of those, an artist before an album, a playlist, a track, then a radio station, and
-/// within a kind the search's own order (its best first).
+/// The search result to play for a name, in three tiers:
+/// 1. one called exactly that (any case): an artist before an album, a playlist, a track, then a
+///    radio station ("Sample Band" is the band, not its album of the same name);
+/// 2. else one whose name is that and then a version ("Sample Song - Remastered 2015", "Sample Song
+///    (Live)", "[Deluxe]"): a track before an album, a playlist, an artist, then a radio station,
+///    as a decorated name is nearly always a song's or an album's;
+/// 3. else the search's own first result, its best guess.
+///
+/// Within a tier and kind, the search's own order (its best first). Catalogs decorate names, so
+/// tier 2 is the usual case for songs; ranking every result by kind there would let an unrelated
+/// artist the search also found win.
 fn best_found<'a>(
     found: &'a [crate::capability::model::FoundItem],
     given: &str,
 ) -> Option<&'a crate::capability::model::FoundItem> {
-    use crate::capability::model::FoundKind;
-    let rank = |k: FoundKind| match k {
-        FoundKind::Artist => 0,
-        FoundKind::Album => 1,
-        FoundKind::Playlist => 2,
-        FoundKind::Track => 3,
-        FoundKind::Radio => 4,
-    };
+    use crate::capability::model::{FoundItem, FoundKind};
     let wanted = given.trim().to_lowercase();
-    let exact: Vec<&crate::capability::model::FoundItem> = found
-        .iter()
-        .filter(|f| f.name.trim().to_lowercase() == wanted)
-        .collect();
-    let pool: Vec<&crate::capability::model::FoundItem> = if exact.is_empty() {
-        found.iter().collect()
-    } else {
-        exact
-    };
+    let name = |f: &FoundItem| f.name.trim().to_lowercase();
     // min_by_key keeps the first of equals: the search's order within a kind.
-    pool.into_iter().min_by_key(|f| rank(f.kind))
+    let exact = found
+        .iter()
+        .filter(|f| name(f) == wanted)
+        .min_by_key(|f| match f.kind {
+            FoundKind::Artist => 0,
+            FoundKind::Album => 1,
+            FoundKind::Playlist => 2,
+            FoundKind::Track => 3,
+            FoundKind::Radio => 4,
+        });
+    let versioned = || {
+        found
+            .iter()
+            .filter(|f| {
+                name(f)
+                    .strip_prefix(wanted.as_str())
+                    .is_some_and(|rest| [" - ", " (", " ["].iter().any(|sep| rest.starts_with(sep)))
+            })
+            .min_by_key(|f| match f.kind {
+                FoundKind::Track => 0,
+                FoundKind::Album => 1,
+                FoundKind::Playlist => 2,
+                FoundKind::Artist => 3,
+                FoundKind::Radio => 4,
+            })
+    };
+    exact.or_else(versioned).or_else(|| found.first())
 }
 
 /// The id of the library item `given` names among `items` (id, name), in any case; refused, with
