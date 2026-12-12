@@ -106,7 +106,7 @@ pub struct Fetched {
     pub url: String,
     pub commit: String,
     pub pack: Pack,
-    files: BTreeMap<String, String>,
+    files: BTreeMap<String, Vec<u8>>,
 }
 
 impl Fetched {
@@ -134,7 +134,7 @@ pub fn fetch(url: &str, commit: &str, work_dir: &Path, opts: &Options) -> Result
     let tree = list_tree(&repo, id)?;
     let mut total = 0u64;
     let mut files = BTreeMap::new();
-    let mut read = |path: &str| -> Result<String, String> {
+    let mut read = |path: &str| -> Result<Vec<u8>, String> {
         let entry = tree
             .get(path)
             .ok_or_else(|| format!("{path} is not in commit {commit}"))?;
@@ -158,13 +158,13 @@ pub fn fetch(url: &str, commit: &str, work_dir: &Path, opts: &Options) -> Result
         if blob.data.len() as u64 > MAX_FILE_BYTES {
             return Err(format!("{path} is larger than {MAX_FILE_BYTES} bytes"));
         }
-        let text = String::from_utf8(blob.data.clone())
-            .map_err(|_| format!("{path} is not UTF-8 text"))?;
-        files.insert(path.to_string(), text.clone());
-        Ok(text)
+        files.insert(path.to_string(), blob.data.clone());
+        Ok(blob.data.clone())
     };
-    let manifest = super::Manifest::parse(&read(MANIFEST_FILE)?)
-        .map_err(|e| format!("{MANIFEST_FILE}: {e}"))?;
+    let manifest_text = String::from_utf8(read(MANIFEST_FILE)?)
+        .map_err(|_| format!("{MANIFEST_FILE} is not UTF-8 text"))?;
+    let manifest =
+        super::Manifest::parse(&manifest_text).map_err(|e| format!("{MANIFEST_FILE}: {e}"))?;
     for p in manifest.files().into_iter().skip(1) {
         read(p)?;
     }
@@ -255,13 +255,13 @@ fn write_files(packs_dir: &Path, f: &Fetched) -> Result<PathBuf, String> {
     let pack_dir = packs_dir.join(id);
     make_private_dir(&pack_dir)?;
     let staging = Scratch::new(&pack_dir)?;
-    for (path, text) in &f.files {
+    for (path, bytes) in &f.files {
         // Every path was checked by the manifest (`check_file_path`): relative, plain names.
         let dest = staging.0.join(path);
         if let Some(parent) = dest.parent() {
             make_private_dir(parent)?;
         }
-        write_private(&dest, text.as_bytes())?;
+        write_private(&dest, bytes)?;
     }
     let dest = install_dir(packs_dir, id, &f.commit);
     if dest.exists() {
