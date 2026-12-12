@@ -395,8 +395,8 @@ const CHOICE_KEYS: &[(&str, &[&str])] = &[
     ("clock", &["hour_cycle"]),
 ];
 
-/// A display's scene brought up to its template's version: the template's name, grid, dim and
-/// cards in the template's places, keeping what the display set. A card the display has (the same
+/// A display's scene brought up to its template's version: the template's name, grid and cards in
+/// the template's places, keeping what the display set (dark and dim is its own choice, kept). A card the display has (the same
 /// id and kind) keeps its settings, with any key only the template has added. A new card takes the
 /// display's choices from a card of the same kind elsewhere on it (`others`). A chat card that took
 /// a template card's place (the Assistant) keeps it, at that card's new place. Other cards of the
@@ -475,7 +475,8 @@ pub fn merge_template_scene(current: &Scene, template: &Scene, others: &[Card]) 
         name: template.name.clone(),
         grid: template.grid,
         cards,
-        dim: template.dim,
+        // Dark and dim is the display's own choice (Draw dark and dim, on Settings): kept.
+        dim: current.dim,
     }
 }
 
@@ -788,7 +789,8 @@ mod tests {
             json!({ "max_items": 4, "skip_calendar": "dinners" }),
         )];
         let m = merge_template_scene(&old, &tpl, &others);
-        assert!(m.dim);
+        // Dark and dim stays the display's own choice.
+        assert!(!m.dim);
         assert_eq!(m.grid.columns, 3);
         let ids: Vec<&str> = m.cards.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["night-clock", "night-next", "night-timers"]);
