@@ -2594,3 +2594,61 @@ async fn a_display_gains_its_template_s_new_scenes_and_keeps_everything_else() {
         Some("day-board/day-board")
     );
 }
+
+#[tokio::test]
+async fn a_display_of_another_shape_is_never_offered_or_given_the_day_board_s_scenes() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    // A picture frame made before templates were recorded.
+    let reg = st.registry().unwrap();
+    let frame = reg
+        .display_template("picture-frame/picture-frame")
+        .unwrap()
+        .template
+        .display("hall-frame", "Hall frame", "kitchen");
+    st.store.create_display(&frame, "test").unwrap();
+    let scenes_before: Vec<String> = st
+        .store
+        .display("hall-frame")
+        .unwrap()
+        .unwrap()
+        .scenes
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+
+    // It has every scene of its own template, and fits no other: nothing is offered.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        !page
+            .body
+            .contains("/settings/displays/hall-frame/template-scenes"),
+        "{}",
+        page.body
+    );
+    // Naming the day board anyway is refused, and nothing changes or is recorded.
+    let r = admin_form(
+        &app,
+        "/settings/displays/hall-frame/template-scenes",
+        "template=day-board/day-board",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert!(
+        r.body.contains("can&#39;t have come from that template")
+            || r.body.contains("can't have come from that template"),
+        "{}",
+        r.body
+    );
+    let after: Vec<String> = st
+        .store
+        .display("hall-frame")
+        .unwrap()
+        .unwrap()
+        .scenes
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    assert_eq!(after, scenes_before);
+    assert_eq!(st.store.display_template("hall-frame").unwrap(), None);
+}

@@ -1786,9 +1786,18 @@ impl Store {
             stmt.query_map([id], |r| r.get(0))?
                 .collect::<std::result::Result<_, _>>()?
         };
-        if now != have {
+        let rules_now: Option<String> = tx
+            .query_row("SELECT rules FROM displays WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let rules_now: Vec<fixture::SceneRule> = match rules_now {
+            Some(r) => serde_json::from_str(&r)?,
+            None => Vec::new(),
+        };
+        if now != have || rules_now != current_rules {
             return Err(StoreError::Invalid(
-                "the display's scenes changed meanwhile: try again".into(),
+                "the display changed meanwhile: try again".into(),
             ));
         }
         for s in &plan.added {

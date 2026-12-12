@@ -996,6 +996,16 @@ struct TemplateScenesForm {
     template: String,
 }
 
+/// Whether display `d` could have been started from template `t`: the same screen size, and
+/// every scene it has is one of the template's.
+fn template_fits(d: &DisplayView, t: &crate::pack::DisplayTemplateEntry) -> bool {
+    d.profile.width == t.template.profile.width
+        && d.profile.height == t.template.profile.height
+        && d.scenes
+            .iter()
+            .all(|s| t.template.scenes.iter().any(|ts| ts.id == s.id))
+}
+
 /// A display's "Add the template's new scenes" (a template gains scenes over time, Music, say):
 /// for a display whose template is known and has scenes it lacks, the button and what it adds;
 /// for one made before Den Dash recorded templates, a choice of template to add from.
@@ -1032,7 +1042,29 @@ fn template_scenes_html(
             ))
         }
         None => {
-            let templates = reg.display_templates();
+            // Only templates this display could have come from: one of a picture frame's shape
+            // never offers the day board's scenes.
+            let have: Vec<String> = d.scenes.iter().map(|s| s.id.clone()).collect();
+            let templates: Vec<_> = reg
+                .display_templates()
+                .into_iter()
+                .filter(|(_, t)| template_fits(d, t))
+                .filter(|(_, t)| {
+                    !crate::fixture::plan_template_scenes(&have, &[], &t.template.scenes, &[])
+                        .added
+                        .is_empty()
+                })
+                .collect();
+            if let [(tid, t)] = templates.as_slice() {
+                return Ok(format!(
+                    "<form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"template\" \
+                     value=\"{tid}\"><button type=\"submit\">Add the {tname} template's new scenes</button> \
+                     <span class=\"muted\">This display looks started from {tname}: Den Dash remembers that from \
+                     then on, and everything else on it stays as it is.</span></form>",
+                    tid = esc(tid),
+                    tname = esc(&t.entry.name),
+                ));
+            }
             if templates.is_empty() {
                 return Ok(String::new());
             }
@@ -1082,8 +1114,9 @@ async fn template_scenes_submit(
             .into_response())
     };
     let template = form.template.trim();
-    if let Some(recorded) = st.store.display_template(&id)?
-        && recorded != template
+    let recorded = st.store.display_template(&id)?;
+    if let Some(r) = &recorded
+        && r != template
     {
         return bad("That isn't the template this display was started from.");
     }
@@ -1091,6 +1124,12 @@ async fn template_scenes_submit(
     let Some(t) = reg.display_template(template) else {
         return bad("There is no such template.");
     };
+    // Named for the first time: it must be one this display could have come from.
+    if recorded.is_none() && !template_fits(&d, t) {
+        return bad(
+            "This display can't have come from that template: its screen size or its scenes differ.",
+        );
+    }
     let added = match st.store.add_template_scenes(
         &id,
         template,

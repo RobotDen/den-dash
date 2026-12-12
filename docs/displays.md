@@ -151,8 +151,9 @@ board's Music scene, say). On **Settings → Displays**, a display whose templat
 template's new scenes**. It adds just those scenes, where the template has them, with the template's scene rules for
 them, and keeps everything else as it is: the display's id and its own scenes, their cards and card settings, dims,
 its paired screens, voice keys, PIN, ear and assistant. Running it again adds nothing. Den Dash records the template a
-display was started from; for one started before it did, choose the template it came from (**Started from**), and it
-is recorded from then on. The change is written to the event log (`display.template_scenes_added`).
+display was started from; for one started before it did, it offers only the templates the display fits (the same
+screen size, and every scene the display has is one of the template's), names the one when only one fits, and
+records it from then on. The change is written to the event log (`display.template_scenes_added`).
 
 ## Pairing a screen
 
