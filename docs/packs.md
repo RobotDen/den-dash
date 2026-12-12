@@ -9,7 +9,8 @@ own component or connector yet; only its `static` integrations are accepted.
 
 The packs inside the binary, such as [`packs/basic-cards`](../packs/basic-cards) and the two themes
 [`packs/sample-theme`](../packs/sample-theme) and [`packs/casita-theme`](../packs/casita-theme) (id `casita`), use
-exactly this format and go through the same checks. They are the best examples to copy.
+exactly this format and go through the same checks. They are the best examples to copy. Casita uses format 1 (fonts,
+art, a sound and a night palette, below).
 
 ## The manifest: `den-pack.toml`
 
