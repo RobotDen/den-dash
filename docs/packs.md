@@ -153,13 +153,33 @@ limits keep a screen in a dark room dark: the fixed palette's brightest colour i
 | `card-top` | above the time on the clock card, centred, 32 px high and at most 30% of the card's width; faint on a dim scene |
 | `transition` | crossing a new photo once, left to right, in 1.6 s, when the picture show changes photo; never on a dim scene or with reduced motion |
 | `listening` | in the bar's listening mark, before its word |
-| `empty-state` | accepted, not drawn yet |
+| `empty-state` | above a card's empty line ("No timers."), at most 96 px wide and 64 px high, faint |
 
 **Sounds:** `timer-done` takes the place of the built-in two-tone chime. `turn-start` plays when the display's ear
 starts listening, and `turn-end` when its answer is done. A theme without one keeps the chime, or silence for the
 turns.
 
-A vocabulary file for renaming scenes and cards, and the empty-state art, come next.
+**Words.** A theme may rename what Den Dash calls things by default, with a vocabulary file:
+
+```toml
+[theme]
+tokens = "theme/tokens.toml"
+vocabulary = "theme/words.toml"
+```
+
+```toml
+[scenes]          # a template's scene names, by scene id
+night = "Candlelight"
+[cards]           # a card kind's title (a card from another pack: "ledger/balances")
+timers = "Pots on the stove"
+[empty]           # a card kind's empty line
+timers = "Nothing on the stove."
+```
+
+Only defaults change. A scene keeps a name an adult gave it on Settings; the theme's word only replaces the name its
+template gave it. A card with a `title` setting keeps that title. Each word is plain text, at most 60 characters (an
+empty line 120), and is never read as markup. A key that names no scene of a display template, or no card kind, is
+refused when the pack is installed, so a typo doesn't quietly do nothing.
 
 Keep text readable. Every built-in theme is tested for a contrast of 4.5:1 or better on each pair the page draws
 text with: `text` on `background`, `surface` and `border`; `muted`, `accent` (links) and `warning` (errors) on

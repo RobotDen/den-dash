@@ -182,6 +182,7 @@ pub fn fetch(url: &str, commit: &str, work_dir: &Path, opts: &Options) -> Result
         },
         &|p| files.get(p).cloned(),
     )?;
+    super::check_words(&pack, &super::builtin())?;
     Ok(Fetched {
         url: url.to_string(),
         commit,

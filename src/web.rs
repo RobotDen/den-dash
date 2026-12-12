@@ -619,13 +619,14 @@ async fn display_page(
     uri: axum::http::Uri,
 ) -> Result<Response, AppError> {
     let reg = st.registry()?;
-    let Some(d) = st.store.display(&id)? else {
+    let Some(mut d) = st.store.display(&id)? else {
         return Ok((
             StatusCode::NOT_FOUND,
             Html(page(&reg, "Not found", "<p>No such display.</p>")),
         )
             .into_response());
     };
+    crate::theme_web::words_for_scenes(&st.store, &reg, &mut d)?;
     // Only this display's paired screens and the admin see it; anyone else is shown a code (D32).
     let Some(access) = crate::display_web::access(&st, &headers, &id)? else {
         let back = uri
@@ -978,6 +979,7 @@ fn card_view(
     };
     let data = pack::card_data(&card.id, &card.settings, extra);
     let mut view = c.template.render_in(&data, tz);
+    crate::theme_web::words_for_card(reg, &card.kind, &card.settings, &mut view);
     if let Some(d) = display {
         let actor = crate::intent::Actor::Display(d.id.clone());
         keep_usable(store, &actor, &mut view, &mut Default::default())?;
@@ -1240,6 +1242,7 @@ fn draw(v: &View, out: &mut String) {
                 TextStyle::Title => "title",
                 TextStyle::Body => "body",
                 TextStyle::Caption => "caption",
+                TextStyle::Empty => "caption v-empty",
             };
             let _ = write!(out, "<p class=\"v-text v-{style}\">{}</p>", esc(text));
         }
@@ -1365,13 +1368,14 @@ async fn api_display(
     let Some(access) = crate::display_web::access(&st, &headers, &id)? else {
         return Ok(crate::display_web::not_paired());
     };
-    let Some(d) = st.store.display(&id)? else {
+    let Some(mut d) = st.store.display(&id)? else {
         return Ok((
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": "no such display" })),
         )
             .into_response());
     };
+    crate::theme_web::words_for_scenes(&st.store, &*st.registry()?, &mut d)?;
     let mut v = serde_json::to_value(&d).map_err(|e| AppError(e.into()))?;
     v["locked"] = access.locked(&d).into();
     // Only a paired screen acts as the display; the admin's browser previews it.
@@ -1409,9 +1413,10 @@ async fn api_scene(
     let Some(access) = crate::display_web::access(&st, &headers, &display)? else {
         return Ok(crate::display_web::not_paired());
     };
-    let Some(d) = st.store.display(&display)? else {
+    let Some(mut d) = st.store.display(&display)? else {
         return Ok(not_found("display"));
     };
+    crate::theme_web::words_for_scenes(&st.store, &*st.registry()?, &mut d)?;
     let Some(s) = d.scenes.iter().find(|s| s.id == scene) else {
         return Ok(not_found("scene"));
     };

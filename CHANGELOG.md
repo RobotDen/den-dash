@@ -27,6 +27,10 @@ checks all three.
   foot, above the clock, once across a new photo in the picture show (not at night, nor with reduced motion), and in the
   listening mark. It plays the theme's timer chime in place of the built-in one, and its cues when the display's ear
   starts listening and when an answer is done ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
+- **A theme's words.** A format-1 theme may rename scenes, card titles and a card's empty line ("Nothing on the
+  stove.") with a vocabulary file, and put art beside empty lines. Only defaults change: a scene an adult renamed and a
+  card with its own title keep theirs. A word for a scene or card kind that doesn't exist is refused on install
+  ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
 
 ## [0.1.0-beta.19] - 2026-12-12
 

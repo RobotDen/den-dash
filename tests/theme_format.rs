@@ -24,6 +24,7 @@ license = "Apache-2.0"
 
 [theme]
 tokens = "tokens.toml"
+vocabulary = "words.toml"
 
 [[theme.fonts]]
 family = "Sample Serif"
@@ -34,6 +35,7 @@ license_file = "fonts/OFL.txt"
 
 [theme.art]
 card-top = "art/arch.svg"
+empty-state = "art/arch.svg"
 
 [theme.sounds]
 timer-done = "sounds/chime.wav"
@@ -94,6 +96,15 @@ const ARCH: &str = r#"<?xml version="1.0"?>
   <path d="M0 20 Q20 -10 40 20" fill="currentColor"/>
 </svg>"#;
 
+const WORDS: &str = r#"
+[scenes]
+night = "Candlelight"
+[cards]
+timers = "Pots on the stove"
+[empty]
+timers = "Nothing on the stove."
+"#;
+
 /// A minimal WOFF2 header: the signature, a flavour, the file's length and one table.
 fn woff2(len: usize) -> Vec<u8> {
     let mut b = vec![0u8; len];
@@ -136,6 +147,7 @@ fn files() -> Vec<(&'static str, Vec<u8>)> {
             b"SIL Open Font License, Version 1.1 (the text, in a real pack)".to_vec(),
         ),
         ("art/arch.svg", ARCH.as_bytes().to_vec()),
+        ("words.toml", WORDS.as_bytes().to_vec()),
         ("sounds/chime.wav", wav(400)),
     ]
 }
@@ -324,6 +336,52 @@ async fn a_format_1_theme_is_installed_checked_and_served_from_den_dash() {
     );
     assert_eq!(v["theme"]["night"]["text"], "#c9ab78");
 
+    // The theme's words: a scene still called what its template calls it, and a card without a
+    // title of its own, take the theme's word; a scene an adult renamed keeps its name.
+    let tpl = den_dash::pack::Registry::builtin_only()
+        .display_template("day-board/day-board")
+        .unwrap()
+        .template
+        .clone();
+    state
+        .store
+        .add_template_scenes(
+            "kitchen-panel",
+            "day-board/day-board",
+            &tpl.scenes,
+            &tpl.rules,
+            "test",
+        )
+        .unwrap();
+    let (_, _, json) = get(&app, "/api/v0/displays/kitchen-panel").await;
+    let v: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    let names: Vec<(String, String)> = v["scenes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["id"].as_str().unwrap().into(),
+                s["name"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    assert!(
+        names.contains(&("night".into(), "Candlelight".into())),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&("board".into(), "Day board".into())),
+        "{names:?}"
+    );
+    let (_, _, json) = get(&app, "/api/v0/displays/kitchen-panel/scenes/board").await;
+    let board = String::from_utf8(json).unwrap();
+    assert!(
+        board.contains("Pots on the stove") && !board.contains("\"Timers\""),
+        "{board}"
+    );
+    assert!(css.contains(".v-empty::before"), "{css}");
+
     // The display page may load fonts, pictures and sounds only from this server.
     let (_, h, _) = get(&app, "/d/kitchen-panel").await;
     let csp = h[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
@@ -378,6 +436,8 @@ fn a_theme_that_breaks_a_rule_is_refused_with_the_reason() {
         (manifest("art/arch.svg", "../arch.svg"), "relative path"),
         (swap("tokens.toml", TOKENS.replace("gold = \"#c9ab78\"", "gold = \"#e9c88f\"").into_bytes()), "too bright for a dim scene"),
         (files().into_iter().filter(|(p, _)| *p != "fonts/OFL.txt").collect(), "fonts/OFL.txt is not in commit"),
+        (swap("words.toml", b"[scenes]\nnite = \"Candlelight\"\n".to_vec()), "words.toml: [scenes] nite: there is no such scene"),
+        (swap("words.toml", b"[cards]\ntimer = \"Pots\"\n".to_vec()), "no such card kind"),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let store = Store::open_in_memory().unwrap();

@@ -174,6 +174,9 @@ pub enum TextStyle {
     #[default]
     Body,
     Caption,
+    /// A list's empty line: drawn as a caption, and a theme may rename it or put art beside it
+    /// (ADR 0002, "words").
+    Empty,
 }
 
 /// How a picture fills its space: all of it, cropping the picture (`cover`), or all of the
@@ -943,7 +946,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
             match (rendered.is_empty(), empty) {
                 (true, Some(e)) => View::Text {
                     text: interp(e, scope),
-                    style: TextStyle::Caption,
+                    style: TextStyle::Empty,
                 },
                 _ if rotate.is_some() => View::Slides {
                     every_secs: rotate.as_ref().map_or(0, |r| slide_secs(&interp(r, scope))),
@@ -1494,14 +1497,14 @@ params = { player = "{{ settings.id }}", volume = "{{ settings.volume | add 10 |
             tpl.render(&json!({ "list": { "name": "Shopping", "items": [] } })),
             View::Text {
                 text: "Nothing on Shopping".into(),
-                style: TextStyle::Caption
+                style: TextStyle::Empty
             }
         );
         assert_eq!(
             tpl.render(&json!({})),
             View::Text {
                 text: "Nothing on ".into(),
-                style: TextStyle::Caption
+                style: TextStyle::Empty
             }
         );
     }
@@ -1614,7 +1617,7 @@ params = { player = "{{ settings.id }}", volume = "{{ settings.volume | add 10 |
             slides(json!([]), json!({})),
             View::Text {
                 text: "Nothing yet.".into(),
-                style: TextStyle::Caption
+                style: TextStyle::Empty
             }
         );
         assert_eq!(
