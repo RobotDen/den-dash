@@ -7,10 +7,17 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 13 to 14** on the first start: the photos the household hid.
+**The database schema goes from version 13 to 15** on the first start: the template each display was started from (14),
+and the photos the household hid (15).
 
 ### Added
 
+- **Add a template's new scenes to a display you already have.** On **Settings → Displays**, a display whose
+  template has gained scenes (the day board's Music scene) offers **Add the template's new scenes**: those scenes,
+  where the template has them, and their scene rules, and nothing else changes (its paired screens, voice keys, PIN,
+  ear, assistant, dims, card settings and own scenes stay). Running it again adds nothing. Den Dash now records the
+  template a new display is started from; for an older display, choose its template once
+  ([displays](docs/displays.md#starting-a-display)).
 - **Never show this picture again.** `photos.hide` hides a photo from every photo card and the picture show, on
   every display. Said to a display's assistant, "this picture" is the one the display's screen showed when the
   question was asked: each screen now tells Den Dash which photo it shows (`POST /api/v0/displays/<id>/showing`).
