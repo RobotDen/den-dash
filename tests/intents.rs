@@ -764,3 +764,114 @@ fn play_item_never_takes_an_address() {
     );
     assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
 }
+
+#[test]
+fn an_event_is_removed_only_from_the_picked_calendar_and_only_once_an_adult_confirms() {
+    let s = household();
+    let exec = Recorder::default();
+    let reg = Registry::builtin_only();
+    let gone = json!({ "event": "calendar.family/dentist@family" });
+    // Nothing picked for new events: refused in plain words.
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "calendar.remove_event",
+        gone.clone(),
+    );
+    assert_eq!(denied(&o), intent::NO_EVENT_CALENDAR);
+
+    s.save_binding(
+        &Binding {
+            id: "house-calendar".into(),
+            capability: den_dash::capability::Capability::Calendar,
+            provider: "home-assistant/hub".into(),
+            label: "House".into(),
+            settings: Default::default(),
+            is_default: false,
+            secret_keys: vec![],
+        },
+        "test",
+    )
+    .unwrap();
+    s.set_event_calendar(Some(("house-calendar", "calendar.family")), "test")
+        .unwrap();
+
+    // Refused, and nothing proposed: an event with no uid (a repeating one, or from a Home
+    // Assistant before 2026.5), another calendar, a calendar or uid other than the event's.
+    for (p, why) in [
+        (json!({ "event": "calendar.family#0" }), "2026.5"),
+        (json!({ "event": "bins" }), "2026.5"),
+        (
+            json!({ "event": "calendar.work/x" }),
+            "only from the calendar picked",
+        ),
+        (
+            json!({ "event": "calendar.family/x", "calendar": "calendar.work" }),
+            "comes from the event",
+        ),
+        (
+            json!({ "event": "calendar.family/x", "uid": "y" }),
+            "comes from the event",
+        ),
+    ] {
+        let o = ask(
+            &s,
+            &exec,
+            &person("ada"),
+            "calendar.remove_event",
+            p.clone(),
+        );
+        assert!(denied(&o).contains(why), "{p}: {o:?}");
+    }
+    // Through another calendar binding: refused.
+    let o = intent::request(
+        &s,
+        &reg,
+        &exec,
+        Request {
+            actor: &person("ada"),
+            intent: "calendar.remove_event",
+            binding: Some("sample-calendar"),
+            params: params(gone.clone()),
+        },
+    )
+    .unwrap();
+    assert!(denied(&o).contains("picked on Settings"), "{o:?}");
+    assert!(s.waiting_proposals().unwrap().is_empty());
+
+    // Sensitive: proposed, then carried out once an adult confirms, on the picked calendar.
+    let Outcome::Proposed { id, .. } = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "calendar.remove_event",
+        gone.clone(),
+    ) else {
+        panic!("a removal must be proposed");
+    };
+    assert!(exec.ran().is_empty());
+    let o = intent::decide(&s, &reg, &exec, &person("rowan"), &id, true).unwrap();
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    assert_eq!(
+        exec.ran(),
+        [format!(
+            "calendar.remove_event via house-calendar {}",
+            json!({ "calendar": "calendar.family", "event": "calendar.family/dentist@family", "uid": "dentist@family" })
+        )]
+    );
+
+    // An adult picked another calendar after it was proposed: confirming it is refused, and it
+    // still waits (to be declined, or to expire).
+    let Outcome::Proposed { id, .. } =
+        ask(&s, &exec, &person("ada"), "calendar.remove_event", gone)
+    else {
+        panic!("a removal must be proposed");
+    };
+    s.set_event_calendar(Some(("house-calendar", "calendar.work")), "test")
+        .unwrap();
+    let o = intent::decide(&s, &reg, &exec, &person("rowan"), &id, true).unwrap();
+    assert!(denied(&o).contains("has changed"), "{o:?}");
+    assert_eq!(exec.ran().len(), 1);
+    assert_eq!(s.waiting_proposals().unwrap().len(), 1);
+}

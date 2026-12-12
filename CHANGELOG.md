@@ -9,6 +9,13 @@ checks all three.
 
 ### Added
 
+- **Remove an event from the family calendar** (`calendar.remove_event`, sensitive: an adult confirms it), on the
+  calendar picked for new events and nowhere else, by the event's id as `read` shows it. It needs **Home Assistant
+  2026.5 or later**, the first to give events' uids: Den Dash now subscribes to a calendar's events there, so changes
+  arrive as they happen. On an older Home Assistant, events are read as before and removing one is refused, naming
+  the version. A repeating event is removed in the calendar itself. Confirming an addition or a removal is refused if
+  an adult picked another calendar since it was proposed ([Home Assistant](docs/home-assistant.md),
+  [the agent surface](docs/mcp.md)).
 - **Update a scene from its template.** On **Settings → Displays**, a scene that differs from its template's version
   (a night scene from before it showed what's next) has a link to a comparison of the two and an **Update** that takes
   the template's version while keeping what the display set: its cards' settings, the Assistant's chat card, whether the

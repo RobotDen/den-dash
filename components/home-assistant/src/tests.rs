@@ -7,6 +7,7 @@ const NOW: &str = "2026-12-04T08:00:00+00:00";
 
 /// Calls the component the way the host does, carrying its state from call to call.
 struct Session {
+    now: String,
     state: Value,
     sent: Vec<Value>,
     data: Value,
@@ -16,6 +17,7 @@ struct Session {
 impl Session {
     fn new() -> Self {
         let mut s = Session {
+            now: NOW.into(),
             state: Value::Null,
             sent: vec![],
             data: Value::Null,
@@ -26,7 +28,7 @@ impl Session {
     }
 
     fn call(&mut self, mut input: Value) -> Value {
-        input["now"] = NOW.into();
+        input["now"] = self.now.clone().into();
         input["state"] = self.state.clone();
         let out: Value = serde_json::from_str(&handle(&input.to_string())).unwrap();
         if let Some(st) = out.get("state") {
@@ -695,13 +697,22 @@ fn a_voice_satellite_s_state_follows_home_assistant() {
 fn a_calendar_lists_its_events_and_takes_new_ones() {
     let mut s = loaded();
     s.sent.clear();
-    // A calendar appears: its events ahead are read.
+    // A calendar appears: Den Dash subscribes to its events. This Home Assistant is older than
+    // 2026.5 and doesn't know the command, so they are read with get_events instead.
     s.message(
         json!({ "type": "event", "event": { "event_type": "state_changed", "data": {
             "entity_id": "calendar.family",
             "new_state": state("calendar.family", "off", json!({ "friendly_name": "Family" })),
         }}}),
     );
+    let sub = s
+        .sent
+        .iter()
+        .find(|f| f["type"] == "calendar/event/subscribe")
+        .cloned()
+        .unwrap();
+    s.message(json!({ "id": sub["id"], "type": "result", "success": false,
+        "error": { "code": "unknown_command", "message": "Unknown command." } }));
     let ask = s
         .sent
         .iter()
@@ -726,6 +737,11 @@ fn a_calendar_lists_its_events_and_takes_new_ones() {
     assert_eq!(ev[0]["calendar"], "calendar.family");
     assert_eq!(ev[1]["all_day"], false);
     assert_eq!(ev[1]["location"], "Pool");
+    // Without uids, events are named by their place and can't be removed.
+    assert_eq!(ev[0]["id"], "calendar.family#0");
+    let out = s.call(json!({ "op": "act", "intent": "calendar.remove_event",
+        "params": { "calendar": "calendar.family", "uid": "anything" } }));
+    assert_eq!(out["error"], NEEDS_SUBSCRIBE, "{out}");
 
     // An all-day event, and a timed one.
     let mut act = |params: Value| {
@@ -776,4 +792,142 @@ fn a_calendar_lists_its_events_and_takes_new_ones() {
         "{:?}",
         s.sent
     );
+}
+
+#[test]
+fn a_subscribed_calendar_names_events_by_uid_and_removes_one() {
+    let mut s = loaded();
+    s.sent.clear();
+    s.message(
+        json!({ "type": "event", "event": { "event_type": "state_changed", "data": {
+            "entity_id": "calendar.family",
+            "new_state": state("calendar.family", "off", json!({ "friendly_name": "Family" })),
+        }}}),
+    );
+    // Subscribed for the next 14 days from now; no get_events.
+    let sub = s
+        .sent
+        .iter()
+        .find(|f| f["type"] == "calendar/event/subscribe")
+        .cloned()
+        .unwrap();
+    assert_eq!(sub["entity_id"], "calendar.family");
+    assert_eq!(sub["start"], NOW);
+    assert_eq!(sub["end"], "2026-12-18T08:00:00+00:00");
+    assert!(!s.sent.iter().any(|f| f["service"] == "get_events"));
+    s.message(json!({ "id": sub["id"], "type": "result", "success": true, "result": null }));
+    let push = |s: &mut Session, events: Value| {
+        s.message(json!({ "id": sub["id"], "type": "event", "event": { "events": events } }));
+    };
+    push(
+        &mut s,
+        json!([
+            { "start": "2026-12-05", "end": "2026-12-06", "summary": "Bake sale", "uid": "bake@family", "all_day": true },
+            { "start": "2026-12-07T09:00:00+00:00", "end": "2026-12-07T10:00:00+00:00", "summary": "Swim",
+              "uid": "swim@family", "rrule": "FREQ=WEEKLY", "all_day": false },
+        ]),
+    );
+    let ev = s.data["calendar"]["events"].as_array().unwrap().clone();
+    assert_eq!(ev[0]["id"], "calendar.family/bake@family");
+    // A repeating event is named by its place: removing it here would take the whole series.
+    assert_eq!(ev[1]["id"], "calendar.family#1");
+
+    // Removed by uid, on that calendar only.
+    let mut act = |s: &mut Session, params: Value| {
+        s.sent.clear();
+        let out =
+            s.call(json!({ "op": "act", "intent": "calendar.remove_event", "params": params }));
+        (out, s.sent.first().cloned())
+    };
+    let (_, f) = act(
+        &mut s,
+        json!({ "calendar": "calendar.family", "uid": "bake@family" }),
+    );
+    let f = f.unwrap();
+    assert_eq!(f["type"], "calendar/event/delete");
+    assert_eq!(f["entity_id"], "calendar.family");
+    assert_eq!(f["uid"], "bake@family");
+    assert_eq!(
+        f.as_object().unwrap().len(),
+        4,
+        "type, id, entity_id and uid only: {f}"
+    );
+    for (params, why) in [
+        (
+            json!({ "calendar": "calendar.family", "uid": "swim@family" }),
+            "repeating",
+        ),
+        (
+            json!({ "calendar": "calendar.family", "uid": "gone@family" }),
+            "isn't on the calendar",
+        ),
+        (
+            json!({ "calendar": "calendar.work", "uid": "bake@family" }),
+            "has no calendar",
+        ),
+    ] {
+        let (out, f) = act(&mut s, params.clone());
+        assert!(
+            out["error"].as_str().is_some_and(|e| e.contains(why)) && f.is_none(),
+            "{params}: {out}"
+        );
+    }
+    // The answer doesn't ask for the calendar again: the subscription brings the change.
+    s.sent.clear();
+    s.call(json!({ "op": "act", "intent": "calendar.remove_event",
+        "params": { "calendar": "calendar.family", "uid": "bake@family" } }));
+    let id = s.sent[0]["id"].clone();
+    s.sent.clear();
+    s.message(json!({ "id": id, "type": "result", "success": true, "result": null }));
+    assert!(s.sent.is_empty(), "{:?}", s.sent);
+    push(&mut s, json!([]));
+    assert_eq!(s.data["calendar"]["events"], json!([]));
+
+    // The next day, the window moves on: unsubscribed and subscribed again from the new now.
+    s.now = "2026-12-05T00:00:01+00:00".into();
+    s.sent.clear();
+    s.message(json!({ "type": "event", "event": { "event_type": "state_changed", "data": {
+        "entity_id": "light.reading_lamp", "new_state": state("light.reading_lamp", "on", json!({})) }}}));
+    let unsub = s
+        .sent
+        .iter()
+        .find(|f| f["type"] == "unsubscribe_events")
+        .cloned()
+        .unwrap();
+    assert_eq!(unsub["subscription"], sub["id"]);
+    let again = s
+        .sent
+        .iter()
+        .find(|f| f["type"] == "calendar/event/subscribe")
+        .cloned()
+        .unwrap();
+    assert_eq!(again["end"], "2026-12-19T00:00:01+00:00");
+    // Its old subscription's events no longer count; the new one's do.
+    push(
+        &mut s,
+        json!([{ "start": "2026-12-09", "end": "2026-12-10", "summary": "Old", "uid": "old" }]),
+    );
+    assert_eq!(s.data["calendar"]["events"], json!([]));
+
+    // The calendar goes: unsubscribed.
+    s.message(json!({ "id": again["id"], "type": "result", "success": true, "result": null }));
+    s.sent.clear();
+    s.message(
+        json!({ "type": "event", "event": { "event_type": "state_changed", "data": {
+        "entity_id": "calendar.family", "new_state": null }}}),
+    );
+    assert!(
+        s.sent
+            .iter()
+            .any(|f| f["type"] == "unsubscribe_events" && f["subscription"] == again["id"])
+    );
+}
+
+#[test]
+fn days_are_added_across_months_and_years() {
+    assert_eq!(add_days("2026-12-04", 14).as_deref(), Some("2026-12-18"));
+    assert_eq!(add_days("2026-12-25", 14).as_deref(), Some("2027-01-08"));
+    assert_eq!(add_days("2028-02-20", 14).as_deref(), Some("2028-03-05"));
+    assert_eq!(add_days("2027-02-20", 14).as_deref(), Some("2027-03-06"));
+    assert_eq!(add_days("2026-13-01", 1), None);
 }
