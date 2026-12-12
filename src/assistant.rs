@@ -67,6 +67,9 @@ struct OpenEntry {
     /// Proposals made before this ask that the agent asked for again while answering it (the
     /// same one still waiting): the turn shows them as its own.
     again: Vec<String>,
+    /// The photo the display showed when the question was asked (binding, photo): what "this
+    /// picture" means for photos.hide, however the show has moved on since.
+    showing: Option<(String, String)>,
 }
 
 impl Asks {
@@ -81,7 +84,12 @@ impl Asks {
     /// conversation, so a proposal can't say which turn it came from; while the agent answers one
     /// display, another waits, and a proposal made meanwhile belongs to that one display (its PIN
     /// pad shows there) rather than to nobody.
-    fn try_open(&self, agent: Option<&str>, display: &str) -> Result<u64, Busy> {
+    fn try_open(
+        &self,
+        agent: Option<&str>,
+        display: &str,
+        showing: Option<(String, String)>,
+    ) -> Result<u64, Busy> {
         let mut open = self.lock();
         if open.iter().any(|e| e.answering && e.display == display) {
             return Err(Busy::Here);
@@ -99,6 +107,7 @@ impl Asks {
             display: display.to_string(),
             answering: true,
             again: Vec::new(),
+            showing,
         });
         Ok(id)
     }
@@ -158,6 +167,18 @@ impl Asks {
                 Duration::from_millis(l)
             },
         )
+    }
+
+    /// The photo the display `agent` is answering on showed when the question was asked: the one
+    /// it is answering now, else the latest it answered that is still held.
+    pub fn showing_for(&self, agent: &str) -> Option<(String, String)> {
+        let open = self.lock();
+        let mine = || open.iter().filter(|e| e.agent.as_deref() == Some(agent));
+        mine()
+            .filter(|e| e.answering)
+            .max_by_key(|e| e.id)
+            .or_else(|| mine().max_by_key(|e| e.id))
+            .and_then(|e| e.showing.clone())
     }
 
     /// The displays `agent` is held to now (answering, or still lingering), each once.
@@ -974,7 +995,7 @@ fn start_turn(
         .map(|p| p.id)
         .collect();
 
-    let ask_id = match st.asks.try_open(agent.as_deref(), &id) {
+    let ask_id = match st.asks.try_open(agent.as_deref(), &id, st.showing(&id)) {
         Ok(a) => a,
         Err(Busy::Here) => return deny(StatusCode::TOO_MANY_REQUESTS, BUSY_HERE),
         Err(Busy::Elsewhere(other)) => {
@@ -1358,32 +1379,32 @@ mod tests {
     #[test]
     fn asks_are_one_per_display_and_known_by_their_agent() {
         let a = Asks::default();
-        let one = a.try_open(Some("helper"), "kitchen").unwrap();
-        assert_eq!(a.try_open(Some("helper"), "kitchen"), Err(Busy::Here));
+        let one = a.try_open(Some("helper"), "kitchen", None).unwrap();
+        assert_eq!(a.try_open(Some("helper"), "kitchen", None), Err(Busy::Here));
         // One display at a time per agent: another display waits while it answers.
         assert_eq!(
-            a.try_open(Some("helper"), "porch"),
+            a.try_open(Some("helper"), "porch", None),
             Err(Busy::Elsewhere("kitchen".into()))
         );
         // Another agent, or none (the sample), isn't held up.
-        let other = a.try_open(Some("other"), "porch").unwrap();
-        let two = a.try_open(None, "hall").unwrap();
+        let other = a.try_open(Some("other"), "porch", None).unwrap();
+        let two = a.try_open(None, "hall", None).unwrap();
         assert_eq!(a.displays_for("helper"), vec!["kitchen".to_string()]);
         a.close(one);
         assert!(a.displays_for("helper").is_empty());
-        let again = a.try_open(Some("helper"), "kitchen").unwrap();
+        let again = a.try_open(Some("helper"), "kitchen", None).unwrap();
         a.close(two);
         a.close(other);
-        assert!(a.try_open(None, "hall").is_ok());
+        assert!(a.try_open(None, "hall", None).is_ok());
         // Settled: any display may ask again, but the hold stays until it is closed.
         a.settle(again);
-        let three = a.try_open(Some("helper"), "porch").unwrap();
+        let three = a.try_open(Some("helper"), "porch", None).unwrap();
         assert_eq!(
             a.displays_for("helper"),
             vec!["kitchen".to_string(), "porch".to_string()]
         );
         a.settle(three);
-        assert!(a.try_open(None, "porch").is_ok());
+        assert!(a.try_open(None, "porch", None).is_ok());
         a.close(three);
         assert_eq!(a.displays_for("helper"), vec!["kitchen".to_string()]);
     }

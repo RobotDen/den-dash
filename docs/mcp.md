@@ -106,6 +106,12 @@ album, artist, playlist or radio, and the item's own id (`library://playlist/12`
 `http://…`, `https://…`, `file://…` and the like are refused, from any caller, so nobody (and no assistant talked into
 it) can make the media server fetch an address on the house network or the internet.
 
+**Hiding a photo.** `photos_hide` takes `photo`, a photo's id as `read` shows it, and hides it: no card shows it again.
+While the agent answers a question on a display, it may leave `photo` out: then it is the photo that display's screen
+was showing when the question was asked ("never show this picture again"), as the screen reported it, even if the
+picture show has moved on since. With no such photo, the call is `denied`. Nothing changes in the photo service, and
+an adult can show the photo again on **Settings → Photos**.
+
 **Reminders.** `tasks_add_item` takes an optional `due`: a day (`2026-12-08`), or a time. A time with no offset
 (`2026-12-07T21:30`) is the household's, as `discover`'s `time` gives it, so "remind me in an hour" is `time.now`
 plus an hour, written without the offset. A time with an offset (RFC 3339) is taken as it says. Den Dash passes it on

@@ -114,13 +114,13 @@ impl Capability {
             Capability::Timers => TIMER_ACTIONS,
             Capability::MediaPlayer => MEDIA_ACTIONS,
             Capability::Assistant => ASSISTANT_ACTIONS,
+            Capability::Photos => PHOTO_ACTIONS,
             // Read-only in this milestone. Locks, doors and alarms are not sensors: they come as
             // their own capability, sensitive by default (D44).
             Capability::Weather
             | Capability::Sensors
             | Capability::Presence
             | Capability::Calendar
-            | Capability::Photos
             | Capability::Status
             | Capability::Voice => &[],
         }
@@ -161,6 +161,10 @@ const TIMER_ACTIONS: &[Action] = &[
 // Asking the assistant is everyday; what the assistant then does goes through its own grants, and
 // sensitive actions wait for an adult (D18, D44).
 const ASSISTANT_ACTIONS: &[Action] = &[Action::new("ask", &[("message", "text")], false)];
+
+// "Never show this picture again": Den Dash keeps the list (nothing changes in the photo
+// service), so a card leaves it out. Without `photo`, the picture the asking display shows now.
+const PHOTO_ACTIONS: &[Action] = &[Action::new("hide", &[("photo", "id?")], false)];
 
 const MEDIA_ACTIONS: &[Action] = &[
     Action::new("play", &[("player", "id")], false),

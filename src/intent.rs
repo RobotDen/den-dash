@@ -668,6 +668,28 @@ fn binding_for(
     })
 }
 
+/// "Never show this picture again": kept by Den Dash, not the photo service.
+pub const HIDE_PHOTO: &str = "photos.hide";
+
+/// Hide a photo of the binding: every card leaves it out from now on (web::capability_data).
+fn hide_photo(
+    store: &Store,
+    binding: Option<&Binding>,
+    params: &serde_json::Map<String, serde_json::Value>,
+    who: &str,
+) -> Result<serde_json::Value, String> {
+    let Some(b) = binding else {
+        return Err("no photos are bound".into());
+    };
+    let Some(photo) = params.get("photo").and_then(|v| v.as_str()) else {
+        return Err("say which photo: its id, as read shows it".into());
+    };
+    let newly = store
+        .hide_photo(&b.id, photo, who)
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "hidden": photo, "binding": b.id, "already": !newly }))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run(
     store: &Store,
@@ -690,6 +712,8 @@ fn run(
     let binding = if timer_here { None } else { binding };
     let result = if core_runs(&i.name) {
         crate::ledger::execute(store, reg, &i.name, params, proposal, who)
+    } else if i.name == HIDE_PHOTO {
+        hide_photo(store, binding, params, who)
     } else if timer_here {
         crate::timers::execute(store, &i.name, params, who)
     } else {

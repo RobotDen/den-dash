@@ -78,6 +78,9 @@ pub fn until_shutdown<S: futures_util::Stream>(
 
 pub struct AppState {
     pub store: Store,
+    /// The photo each display's screen shows now (binding, photo), as its page reports it: the
+    /// picture "this picture" means. Kept in memory; a restart forgets it until the next report.
+    showing: Mutex<std::collections::HashMap<String, (String, String)>>,
     /// Set when the server is stopping: long-lived responses (a display's event stream, an
     /// assistant's answer) end at once, so the process can exit and screens reconnect to the next.
     shutdown: tokio::sync::watch::Sender<bool>,
@@ -113,6 +116,24 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Display `display`'s screen shows photo `photo` of binding `binding` now, or (`None`) none.
+    pub fn set_showing(&self, display: &str, photo: Option<(String, String)>) {
+        let mut m = self.showing.lock().unwrap_or_else(|p| p.into_inner());
+        match photo {
+            Some(p) => m.insert(display.to_string(), p),
+            None => m.remove(display),
+        };
+    }
+
+    /// The photo display `display`'s screen shows now: (binding, photo).
+    pub fn showing(&self, display: &str) -> Option<(String, String)> {
+        self.showing
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(display)
+            .cloned()
+    }
+
     /// The server is stopping: end every long-lived response now (see [`until_shutdown`]).
     pub fn begin_shutdown(&self) {
         self.shutdown.send_replace(true);
@@ -184,6 +205,7 @@ impl AppState {
             display_events: Default::default(),
             clock: Mutex::new(None),
             shutdown: tokio::sync::watch::channel(false).0,
+            showing: Mutex::default(),
             voice: Default::default(),
         })
     }
@@ -313,6 +335,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::assistant::routes())
         .merge(crate::display_events::routes())
         .merge(crate::agents_web::routes())
+        .merge(crate::photos_web::routes())
         .merge(crate::push::routes())
         .with_state(state)
 }
@@ -1047,6 +1070,20 @@ pub(crate) fn capability_data(
     let (mut data, mut source) = (data, source);
     if cap == Capability::Timers {
         crate::timers::merge_into(store, now, &mut data, &mut source)?;
+    }
+    // A photo the household hid never shows again, on any card (photos.hide).
+    if cap == Capability::Photos
+        && let Some(b) = &binding
+        && let Some(photos) = data.get_mut("photos").and_then(|p| p.as_array_mut())
+    {
+        let hidden = store.hidden_photo_ids(&b.id)?;
+        if !hidden.is_empty() {
+            photos.retain(|p| {
+                p.get("id")
+                    .and_then(|i| i.as_str())
+                    .is_none_or(|i| !hidden.contains(i))
+            });
+        }
     }
     let mut out = serde_json::Map::new();
     out.insert(cap.id().into(), data);

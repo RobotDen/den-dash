@@ -74,7 +74,69 @@ fn voice_event(data: &Value) -> Bytes {
 }
 
 pub fn routes() -> Router<Arc<AppState>> {
-    Router::new().route("/api/v0/displays/{id}/events", get(events))
+    Router::new()
+        .route("/api/v0/displays/{id}/events", get(events))
+        .route(
+            "/api/v0/displays/{id}/showing",
+            axum::routing::post(showing),
+        )
+}
+
+/// What a screen says it shows: a photo (its binding and id), or nothing.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Showing {
+    #[serde(default)]
+    binding: Option<String>,
+    #[serde(default)]
+    photo: Option<String>,
+}
+
+/// `POST /api/v0/displays/{id}/showing`: a paired screen says which photo it shows now (`{binding,
+/// photo}`), or none (`{}`), so "hide this picture" said to the display means that one. Kept in
+/// memory only.
+async fn showing(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Response, AppError> {
+    if !crate::settings::same_origin(&headers) {
+        return Ok((StatusCode::FORBIDDEN, "cross-site request refused\n").into_response());
+    }
+    if !matches!(
+        access(&st, &headers, &id)?,
+        Some(crate::display_web::Access::Device { .. })
+    ) {
+        return Ok((
+            StatusCode::UNAUTHORIZED,
+            "not one of this display's screens\n",
+        )
+            .into_response());
+    }
+    let Ok(s) = serde_json::from_slice::<Showing>(&body) else {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            "send {\"binding\", \"photo\"}, or {} for none\n",
+        )
+            .into_response());
+    };
+    let ok_id = |s: &str| !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control);
+    let photo = match (s.binding, s.photo) {
+        (None, None) => None,
+        (Some(b), Some(p)) if crate::capability::provider::is_binding_id(&b) && ok_id(&p) => {
+            Some((b, p))
+        }
+        _ => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                "send a photos binding's id and a photo id, or {} for none\n",
+            )
+                .into_response());
+        }
+    };
+    st.set_showing(&id, photo);
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn events(

@@ -361,9 +361,21 @@ const SCHEMA_V14: &str = r#"
 ALTER TABLE displays ADD COLUMN template TEXT;
 "#;
 
-const MIGRATIONS: [&str; 14] = [
+/// Version 15: photos the household hid ("never show this picture again"), by binding and the
+/// photo's id there. Nothing changes in the photo service; Den Dash leaves them out of every card.
+const SCHEMA_V15: &str = r#"
+CREATE TABLE hidden_photos (
+    binding   TEXT NOT NULL,
+    photo     TEXT NOT NULL,
+    hidden_at INTEGER NOT NULL,
+    hidden_by TEXT NOT NULL,
+    PRIMARY KEY (binding, photo)
+);
+"#;
+
+const MIGRATIONS: [&str; 15] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
-    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
+    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -1454,6 +1466,78 @@ impl Store {
         Ok(())
     }
 
+    // --- hidden photos ---------------------------------------------------------------------------
+
+    /// Hide photo `photo` of binding `binding`: no card shows it again. Whether it was shown until
+    /// now (hiding it twice changes nothing and logs nothing).
+    pub fn hide_photo(&self, binding: &str, photo: &str, who: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "INSERT INTO hidden_photos (binding, photo, hidden_at, hidden_by) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (binding, photo) DO NOTHING",
+            params![binding, photo, now_unix(), who],
+        )?;
+        if n == 1 {
+            log_event(
+                &tx,
+                who,
+                "photo.hidden",
+                binding,
+                &serde_json::json!({ "photo": photo }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(n == 1)
+    }
+
+    /// Show photo `photo` of binding `binding` again. Whether it was hidden.
+    pub fn unhide_photo(&self, binding: &str, photo: &str, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "DELETE FROM hidden_photos WHERE binding = ?1 AND photo = ?2",
+            params![binding, photo],
+        )?;
+        if n == 1 {
+            log_event(
+                &tx,
+                actor,
+                "photo.unhidden",
+                binding,
+                &serde_json::json!({ "photo": photo }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(n == 1)
+    }
+
+    /// Every hidden photo, newest first.
+    pub fn hidden_photos(&self) -> Result<Vec<HiddenPhoto>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT binding, photo, hidden_at, hidden_by FROM hidden_photos \
+             ORDER BY hidden_at DESC, rowid DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(HiddenPhoto {
+                binding: r.get(0)?,
+                photo: r.get(1)?,
+                hidden_at: r.get(2)?,
+                hidden_by: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// The ids of binding `binding`'s hidden photos.
+    pub fn hidden_photo_ids(&self, binding: &str) -> Result<std::collections::HashSet<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT photo FROM hidden_photos WHERE binding = ?1")?;
+        let rows = stmt.query_map([binding], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     // --- voice keys (D46) -----------------------------------------------------------------------------
 
     /// Make a voice key for `display` (D46): `key` is shown once and only its hash is kept.
@@ -2498,6 +2582,16 @@ fn binding_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Binding>> {
             secret_keys: serde_json::from_str(&r.get::<_, String>(6)?)?,
         })
     })())
+}
+
+/// A photo the household hid, as Settings lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenPhoto {
+    pub binding: String,
+    pub photo: String,
+    pub hidden_at: i64,
+    /// Who hid it, as the log names them (`display:kitchen-panel`, `person:ada`).
+    pub hidden_by: String,
 }
 
 /// A display's voice key (D46), as Settings lists it: never the key itself.

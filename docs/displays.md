@@ -245,6 +245,19 @@ room. The display then shows what the satellite is doing while someone speaks to
   ([the assistant](assistant.md)).
 - **What it is not.** Choosing an ear doesn't route what is said there through Den Dash; it shows the satellite's state.
 
+## Hiding a photo
+
+"Never show this picture again": a hidden photo is left out of every photo card and the picture show, on every
+display, until an adult unhides it on **Settings → Photos** (which lists each one with its picture, when and by whom it
+was hidden). Den Dash keeps the list; nothing changes in the photo service.
+
+- **By asking.** Said to a display's assistant (typed or spoken), "this picture" is the one that display's screen
+  showed when the question was asked. Each screen tells Den Dash which photo it shows as it changes
+  (`POST /api/v0/displays/<id>/showing` with `{binding, photo}`, or `{}` for none; a paired screen only, kept in memory).
+  The assistant's service actor needs the grant `photos.hide` (on **Settings → Intents**).
+- **By a tap**, on a photo card's hide button: the intent `photos.hide`, like any tap, so safe mode and the display's
+  grants apply. Adults have it by default; give it to children on **Settings → Intents** if they should too.
+
 ## What a display may show
 
 A display's `audience.see` is who may be standing in front of it. Every binding has an audience too: the roles that
