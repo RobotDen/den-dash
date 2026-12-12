@@ -7,6 +7,36 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.20] - 2026-12-12
+
+Themes with their own fonts, art, sounds and night colours, and casita, a second built-in theme; the lights and who's
+home on a new Home scene; adding to the groceries and the family calendar from the board, with Undo; timers that count
+down and chime on time, with presets; Play on another speaker; and a kiosk that starts its browser again if it ends.
+
+**Upgrading from 0.1.0-beta.19.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.20` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.20` image or chart. The database schema is unchanged (version 15).
+Screens reload by themselves after the upgrade.
+
+- **Casita, the second built-in theme:** `den-dash theme use casita`, and `den-dash theme use sample-theme` goes
+  back. On the one-line install, run it as the service's own user:
+  `sudo systemd-run --quiet --pipe --wait --collect -p DynamicUser=yes -p User=den-dash -p StateDirectory=den-dash
+  -p StateDirectoryMode=0700 /usr/local/bin/den-dash --data-dir /var/lib/den-dash theme use casita`. The next page a
+  screen loads uses it ([packs](docs/packs.md)).
+- **Theme packs in format 1** (`den-dash/pack@1`: fonts, art, sounds, words and a night palette) need this version
+  or later ([ADR 0002](docs/adr/0002-theme-pack-format-1.md)).
+- **On a display you already have,** **Add the template's new scenes** on **Settings → Displays** brings the day
+  board's Home scene (the lights, who's home), and **Update a scene from its template** brings a scene's newer cards,
+  such as the board's timer presets, keeping what the display set ([displays](docs/displays.md#starting-a-display)).
+  Who's home is the household's by default, so on a day board, which also shows to guests, it says **Not shown on
+  this display** until an adult lets guests see the presence binding.
+- **The family calendar through Home Assistant:** adding an event goes to the calendar an adult picks on **Settings →
+  New calendar events**, and is refused until one is picked. Removing one, and a display's **Undo** of an event it
+  added, need **Home Assistant 2026.5 or later** ([Home Assistant](docs/home-assistant.md)).
+- **On a kiosk, run `kiosk-setup.sh` from this release again** (`--dry-run` first). Chromium then starts again if it
+  ends, so Alt+F4 no longer gets out of the kiosk: `systemctl --user stop den-dash-kiosk` does, for now. A screen set
+  up with `--profile` keeps that profile ([kiosk](docs/kiosk.md)).
+
 ### Added
 
 - **Undo an event a display just added.** For 10 seconds after a display adds an event to the family calendar, its
@@ -57,9 +87,10 @@ checks all three.
   parameter ([packs](docs/packs.md)). A display started from the day board before this gets the scene with **Add the
   template's new scenes** on **Settings → Displays**. Who's home and away is the household's by default (adults,
   children and service actors): a guest-facing screen, the day board included, says **Not shown on this display**
-  until an adult lets guests see the presence binding on **Settings** ([displays](docs/displays.md#what-a-display-may-show)).
-- **Add to the groceries from the panel.** The groceries card has an Add field above its list (the page's own keyboard on
-  a touch screen); it adds the item to that list (`tasks.add_item`, so safe mode and the display's grants apply).
+  until an adult lets guests see the presence binding on **Settings**
+  ([displays](docs/displays.md#what-a-display-may-show)).
+- **Add to the groceries from the panel.** The groceries card has an Add field above its list (the page's own keyboard
+  on a touch screen); it adds the item to that list (`tasks.add_item`, so safe mode and the display's grants apply).
   Templates gain an `entry` widget ([packs](docs/packs.md)).
 - **Timer presets.** A timers card with `presets = true` starts a 5, 10, 15 or 30 minute timer with one tap
   (`timers.start`); the day board's Timers cards on the board and the Home scene have them. A display started from
@@ -68,7 +99,6 @@ checks all three.
   and the tiles play there (it lasts on that screen until the scene changes). Templates gain a `choose` widget and a
   button's `choose`.
 - **"Not shown on this display" says who can change it**: an adult on Settings, the binding's audience.
-
 - **A theme's words.** A format-1 theme may rename scenes, card titles and a card's empty line ("Nothing on the
   stove.") with a vocabulary file, and put art beside empty lines. Only defaults change: a scene an adult renamed and a
   card with its own title keep theirs. A word for a scene or card kind that doesn't exist is refused on install
