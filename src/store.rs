@@ -354,9 +354,16 @@ CREATE TABLE display_ears (
 );
 "#;
 
-const MIGRATIONS: [&str; 13] = [
+/// Version 14: the template a display was started from (`pack/template`), so Settings can add
+/// the scenes that template gains later. Unknown for a display made before this, until the admin
+/// names it.
+const SCHEMA_V14: &str = r#"
+ALTER TABLE displays ADD COLUMN template TEXT;
+"#;
+
+const MIGRATIONS: [&str; 14] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
-    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13,
+    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -1625,6 +1632,16 @@ impl Store {
     /// Add a display (from a template, D36). It must be valid for this install: a known place,
     /// lists that exist, and an id not taken.
     pub fn create_display(&self, d: &fixture::Display, actor: &str) -> Result<()> {
+        self.create_display_from(d, None, actor)
+    }
+
+    /// Like [`Self::create_display`], recording the template it was started from.
+    pub fn create_display_from(
+        &self,
+        d: &fixture::Display,
+        template: Option<&str>,
+        actor: &str,
+    ) -> Result<()> {
         let places: Vec<String> = self.places()?.into_iter().map(|p| p.id).collect();
         let lists: Vec<String> = {
             let conn = self.conn();
@@ -1661,6 +1678,12 @@ impl Store {
             )));
         }
         insert_display(&tx, d)?;
+        if let Some(t) = template {
+            tx.execute(
+                "UPDATE displays SET template = ?2 WHERE id = ?1",
+                params![d.id, t],
+            )?;
+        }
         log_event(
             &tx,
             actor,
@@ -1670,6 +1693,143 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The template display `id` was started from (`pack/template`), if it is known.
+    pub fn display_template(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT template FROM displays WHERE id = ?1", [id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .flatten())
+    }
+
+    /// Add to display `id` the scenes template `template` has and it lacks, with the template's
+    /// scene rules for them, and record the template. Everything else stays: the display's own
+    /// scenes and their cards, its pairings, keys, PIN, ear and assistant. The scenes go where the
+    /// template has them, after the scene before them there. Nothing to add (and the template
+    /// already recorded) changes nothing. Returns the scenes added.
+    pub fn add_template_scenes(
+        &self,
+        id: &str,
+        template: &str,
+        scenes: &[fixture::Scene],
+        rules: &[fixture::SceneRule],
+        actor: &str,
+    ) -> Result<Vec<String>> {
+        let Some(view) = self.display(id)? else {
+            return Err(StoreError::Invalid(format!("no display {id}")));
+        };
+        let current_rules: Vec<fixture::SceneRule> = match self.display_rules(id)? {
+            Some(v) => serde_json::from_value(v)?,
+            None => Vec::new(),
+        };
+        let have: Vec<String> = view.scenes.iter().map(|s| s.id.clone()).collect();
+        let plan = fixture::plan_template_scenes(&have, &current_rules, scenes, rules);
+        let recorded = self.display_template(id)?;
+        if plan.added.is_empty() && recorded.as_deref() == Some(template) {
+            return Ok(Vec::new());
+        }
+        // The display as it would be, checked as a new one is.
+        let mut all: Vec<fixture::Scene> = view
+            .scenes
+            .iter()
+            .map(|s| fixture::Scene {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                grid: s.layout.grid,
+                cards: s.layout.cards.clone(),
+                dim: s.layout.dim,
+            })
+            .chain(plan.added.iter().cloned())
+            .collect();
+        all.sort_by_key(|s| plan.order.iter().position(|o| *o == s.id));
+        let candidate = fixture::Display {
+            id: view.id.clone(),
+            name: view.name.clone(),
+            place: view.place.clone(),
+            purpose: view.purpose.clone(),
+            home_scene: view.home_scene.clone(),
+            safe_mode: view.safe_mode,
+            profile: view.profile.clone(),
+            audience: view.audience.clone(),
+            scenes: all,
+            rules: plan.rules.clone(),
+        };
+        let places: Vec<String> = self.places()?.into_iter().map(|p| p.id).collect();
+        let lists: Vec<String> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare("SELECT id FROM lists")?;
+            stmt.query_map([], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        let mut errs = Vec::new();
+        fixture::check_display(
+            &candidate,
+            Some(&places.iter().map(String::as_str).collect()),
+            &lists.iter().map(String::as_str).collect(),
+            fixture::CardKinds::AnyPackCard,
+            &mut errs,
+        );
+        if !errs.is_empty() {
+            return Err(StoreError::Invalid(errs.join("; ")));
+        }
+        let added: Vec<String> = plan.added.iter().map(|s| s.id.clone()).collect();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        // The scenes are as they were read: a change made meanwhile isn't overwritten.
+        let now: Vec<String> = {
+            let mut stmt =
+                tx.prepare("SELECT id FROM scenes WHERE display = ?1 ORDER BY position")?;
+            stmt.query_map([id], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        let rules_now: Option<String> = tx
+            .query_row("SELECT rules FROM displays WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let rules_now: Vec<fixture::SceneRule> = match rules_now {
+            Some(r) => serde_json::from_str(&r)?,
+            None => Vec::new(),
+        };
+        if now != have || rules_now != current_rules {
+            return Err(StoreError::Invalid(
+                "the display changed meanwhile: try again".into(),
+            ));
+        }
+        for s in &plan.added {
+            let layout = Layout {
+                grid: s.grid,
+                cards: s.cards.clone(),
+                dim: s.dim,
+            };
+            tx.execute(
+                "INSERT INTO scenes (display, id, name, position, layout) VALUES (?1, ?2, ?3, 0, ?4)",
+                params![id, s.id, s.name, serde_json::to_string(&layout)?],
+            )?;
+        }
+        for (pos, scene) in plan.order.iter().enumerate() {
+            tx.execute(
+                "UPDATE scenes SET position = ?3 WHERE display = ?1 AND id = ?2",
+                params![id, scene, pos as i64],
+            )?;
+        }
+        tx.execute(
+            "UPDATE displays SET rules = ?2, template = ?3 WHERE id = ?1",
+            params![id, serde_json::to_string(&plan.rules)?, template],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "display.template_scenes_added",
+            id,
+            &serde_json::json!({ "template": template, "scenes": added }),
+        )?;
+        tx.commit()?;
+        Ok(added)
     }
 
     // --- pairing and paired screens (D32) ------------------------------------------------------
