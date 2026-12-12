@@ -327,7 +327,7 @@ export function chimeOnTime(
   until: string,
   now: number,
   log: Map<string, OnTimeChime> = chimedOnTime,
-  play = playChime,
+  play = playTimerChime,
 ): boolean {
   for (const [k, c] of log) if (now - c.playedAt >= ON_TIME_CHIME_MS) log.delete(k);
   if (log.get(key)?.until === until) return false;
@@ -425,6 +425,41 @@ export function playChime(): void {
     setTimeout(() => void ctx.close(), 1500);
   } catch {
     // No sound on this screen: the "done" badge still shows.
+  }
+}
+
+/** The theme's sound for an event (format 1), when it has one: only ever Den Dash's own
+ * /theme/ address, whatever the scene says. */
+export function themeSound(
+  sounds: Record<string, string> | undefined,
+  event: "timer-done" | "turn-start" | "turn-end",
+): string | null {
+  const url = sounds?.[event];
+  return typeof url === "string" && /^\/theme\/\d+\/sound\/[a-z-]+$/.test(url) ? url : null;
+}
+
+/** The theme's timer-done sound for this page (format 1), set by the app with each scene. */
+let timerSound: string | null = null;
+export function setTimerSound(url: string | null): void {
+  timerSound = url;
+}
+
+/** A timer is done: the theme's sound, or the built-in chime. */
+export function playTimerChime(): void {
+  playThemeSound(timerSound, playChime);
+}
+
+/** Play the theme's sound for an event, or `fallback` (the built-in chime) when it has none or
+ * the screen can't play it. */
+export function playThemeSound(url: string | null, fallback?: () => void): void {
+  if (!url || typeof Audio === "undefined") {
+    fallback?.();
+    return;
+  }
+  try {
+    void new Audio(url).play().catch(() => fallback?.());
+  } catch {
+    fallback?.();
   }
 }
 

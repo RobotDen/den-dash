@@ -16,6 +16,10 @@ checks all three.
   load, and served from Den Dash's own address. Fonts and the night palette take effect now: a dim scene uses the
   theme's own dark colours, within darkness limits and at 4.5:1 or better. The page draws the art and plays the sounds
   in a later release ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
+- **A theme's art and sounds on the page.** Den Dash draws a format-1 theme's art in four places: along the top bar's
+  foot, above the clock, once across a new photo in the picture show (not at night, nor with reduced motion), and in the
+  listening mark. It plays the theme's timer chime in place of the built-in one, and its cues when the display's ear
+  starts listening and when an answer is done ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
 - **Remove an event from the family calendar** (`calendar.remove_event`, sensitive: an adult confirms it), on the
   calendar picked for new events and nowhere else, by the event's id as `read` shows it. It needs **Home Assistant
   2026.5 or later**, the first to give events' uids: Den Dash now subscribes to a calendar's events there, so changes

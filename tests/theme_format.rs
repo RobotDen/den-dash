@@ -259,8 +259,19 @@ async fn a_format_1_theme_is_installed_checked_and_served_from_den_dash() {
         ),
         format!("--dd-art-card-top:url(/theme/{rev}/art/card-top);"),
         "html.dd-dim:root{--dd-background:var(--dd-base-color-ember);".to_string(),
+        // Den Dash's own rule for the slot, drawing the art above the clock as an image.
+        "html.dd-app .card-clock::before{content:\"\";".to_string(),
+        "background:var(--dd-art-card-top) no-repeat center/contain".to_string(),
     ] {
         assert!(css.contains(&want), "{want} in {css}");
+    }
+    // Only the slots the theme fills get a rule.
+    for absent in [
+        ".dd-bar{background",
+        ".v-slide-in::after",
+        ".dd-voice-listening::before",
+    ] {
+        assert!(!css.contains(absent), "{absent} in {css}");
     }
 
     let (status, h, svg) = get(&app, &format!("/theme/{rev}/art/card-top")).await;
