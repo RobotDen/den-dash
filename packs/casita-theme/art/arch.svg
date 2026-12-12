@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 32">
+  <title>An arched doorway's top</title>
+  <path d="M8 32 V22 Q60 -14 112 22 V32" fill="none" stroke="#0e6e73" stroke-width="5" stroke-linecap="round"/>
+  <path d="M22 32 V25 Q60 0 98 25 V32" fill="none" stroke="#eadbc4" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="60" cy="6" r="3" fill="#f2b43a"/>
+</svg>

@@ -46,7 +46,7 @@ license_file = "fonts/OFL.txt"         # must be in the pack
 [theme.art]                            # optional; each slot is one SVG file
 top-bar-edge = "art/roof-tiles.svg"
 card-top = "art/arch.svg"
-transition = "art/butterfly.svg"
+transition = "art/swallow.svg"
 empty-state = "art/doorway.svg"
 listening = "art/candle.svg"
 
@@ -152,7 +152,8 @@ night = "Candlelight"
 
 Anything a household has named itself (a scene renamed in Settings, a card's `title` setting) wins over the theme.
 Strings are text, never markup, at most 60 characters (empty lines 120), and drawn escaped. An unknown key is refused
-on install, so a typo doesn't silently do nothing.
+on install, so a typo doesn't silently do nothing. "Known" means a scene of a display template, or a card kind, in the
+built-in packs or the pack itself.
 
 ### A night palette
 
@@ -181,8 +182,8 @@ The same check moves into a test for the day tokens of every built-in theme (it 
 ### Casita, once this exists
 
 Casita becomes a `@1` pack: Fraunces (display) and Atkinson Hyperlegible (body), both OFL-1.1, the WOFF2 files and
-the licence text in the pack. The art: a scalloped roof-tile top-bar edge, an arched clock-card top, a small yellow
-butterfly crossing on photo change, and a lit candle as the listening mark. The sound: a warm, marimba-like timer
+the licence text in the pack. The art: a scalloped roof-tile top-bar edge, an arched clock-card top, a small swallow
+crossing on photo change, and a lit candle as the listening mark. The sound: a warm, marimba-like timer
 chime. All of the art is drawn for this pack from generic shapes. The chime is synthesised by a script kept beside it
 (a few decaying partials), so its making is reproducible. Nothing is traced, sampled or copied from any film or
 product.
@@ -219,7 +220,12 @@ page `#1a120d`, surface `#211812`, text `#c9ab78`, muted `#a88f68`, border `#3a2
    the SVG sanitiser; serving, with the policy; `@font-face` and the art's custom properties in `/theme.css`; the
    art and sound addresses in a scene's JSON; and the night palette. Fonts and the night palette work from this PR on.
    A test pack uses each kind.
-2. **The page:** the slots drawn (top-bar edge, card top, the picture show's transition, empty state, listening
-   mark), the sounds played, and the vocabulary (each key checked against the card kinds and scenes there are) with
-   screenshots.
-3. **Casita's files:** its fonts, art and sound, as a `@1` pack, with screenshots.
+2. **The page:** four slots drawn (top-bar edge, card top, the picture show's transition, listening mark), all by
+   rules Den Dash writes into `/theme.css` for the slots a theme fills, and the three sounds played.
+3. **Words:** the vocabulary (each key checked against the card kinds and scenes there are) and the empty-state art,
+   which both need the empty line to be its own kind of text in the view tree.
+4. **Casita's files:** its fonts, art and sound, as a `@1` pack, with screenshots.
+
+Two placements changed while building step 2. The top-bar edge sits inside the bar's foot (10 px) rather than below
+it, so it changes no layout. The listening art goes in the bar's listening mark, which every display with an ear has,
+rather than in a chat card, which not every scene has.

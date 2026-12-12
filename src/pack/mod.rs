@@ -570,7 +570,23 @@ const BUILTIN: &[(&str, BuiltinFiles)] = &[
         ]
     ),
     builtin_pack!("sample-theme", ["den-pack.toml", "theme/tokens.toml"]),
-    builtin_pack!("casita" in "casita-theme", ["den-pack.toml", "theme/tokens.toml"]),
+    builtin_pack!(
+        "casita" in "casita-theme",
+        [
+            "den-pack.toml",
+            "theme/tokens.toml",
+            "fonts/fraunces.woff2",
+            "fonts/atkinson-hyperlegible-400.woff2",
+            "fonts/atkinson-hyperlegible-700.woff2",
+            "fonts/OFL-fraunces.txt",
+            "fonts/OFL-atkinson-hyperlegible.txt",
+            "art/roof-tiles.svg",
+            "art/arch.svg",
+            "art/swallow.svg",
+            "art/candle.svg",
+            "sounds/chime.wav"
+        ]
+    ),
     builtin_pack!(
         "sample-data",
         ["den-pack.toml", "data/household.toml", "data/lab.toml"]
@@ -651,6 +667,39 @@ pub fn builtin_component(pack: &str, path: &str) -> Option<&'static [u8]> {
         .iter()
         .find(|(p, f, _)| *p == pack && *f == path)
         .map(|(_, _, b)| *b)
+}
+
+/// Check a theme's words against what they may rename: the scenes of the display templates and the
+/// card kinds of `others` (the built-in packs) and of the pack itself. A key that names nothing
+/// is refused (assets::Vocabulary::check).
+pub fn check_words(pack: &Pack, others: &[Pack]) -> Result<(), String> {
+    let Some(words) = &pack.assets.vocabulary else {
+        return Ok(());
+    };
+    let mut scenes = Vec::new();
+    let mut kinds = Vec::new();
+    for p in others.iter().chain(std::iter::once(pack)) {
+        for d in p.displays.values() {
+            scenes.extend(d.template.scenes.iter().map(|s| s.id.clone()));
+        }
+        for id in p.cards.keys() {
+            kinds.push(if p.manifest.id == DEFAULT_CARDS {
+                id.clone()
+            } else {
+                format!("{}/{id}", p.manifest.id)
+            });
+        }
+    }
+    words.check(&scenes, &kinds).map_err(|e| {
+        format!(
+            "{}: {e}",
+            pack.manifest
+                .theme
+                .as_ref()
+                .and_then(|t| t.vocabulary.as_deref())
+                .unwrap_or("vocabulary")
+        )
+    })
 }
 
 /// The ids of the packs inside the binary; an installed pack can't take one of these ids.

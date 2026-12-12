@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 40">
+  <title>A swallow in flight</title>
+  <path d="M4 14 Q20 10 30 18 Q40 6 60 2 Q46 14 38 22 Q34 26 28 26 L18 36 L20 26 Q10 24 4 14 Z" fill="#2b1d16"/>
+  <path d="M28 26 Q32 28 36 24 Q33 22 30 22 Z" fill="#a8431f"/>
+  <circle cx="35" cy="17" r="1.2" fill="#fff8ec"/>
+</svg>
