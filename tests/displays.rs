@@ -636,6 +636,51 @@ async fn data_outside_a_displays_audience_is_never_sent() {
 }
 
 #[tokio::test]
+async fn who_is_home_never_shows_to_a_guest_facing_screen_unless_an_adult_says_so() {
+    let (st, _app) = household();
+    let reg = st.registry().unwrap();
+    let presence = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability == den_dash::capability::Capability::Presence)
+        .expect("the sample's presence binding");
+    // The household's own (adults and children) and service actors, by default.
+    assert_eq!(
+        web::default_audience(den_dash::capability::Capability::Presence),
+        Some(vec![Role::Adult, Role::Child, Role::Service])
+    );
+    // A day board shows to guests too: who's home and away isn't sent to it...
+    let t = reg.display_template("day-board/day-board").unwrap();
+    let board = t.template.display("hall-board", "Hall board", "kitchen");
+    assert!(board.audience.see.contains(&Role::Guest));
+    st.store.create_display(&board, "test").unwrap();
+    let d = st.store.display("hall-board").unwrap().unwrap();
+    assert!(!web::audience_may_see(&st.store, &d, &presence).unwrap());
+    // ...until an adult lets guests see it (the binding's audience on Settings).
+    st.store
+        .set_binding_audience(
+            &presence.id,
+            Some(&[Role::Adult, Role::Child, Role::Guest]),
+            "test",
+        )
+        .unwrap();
+    assert!(web::audience_may_see(&st.store, &d, &presence).unwrap());
+    // A display for the household alone shows it by default.
+    st.store
+        .set_binding_audience(&presence.id, None, "test")
+        .unwrap();
+    let mut family = t
+        .template
+        .display("family-board", "Family board", "kitchen");
+    family.audience.see = vec![Role::Adult, Role::Child];
+    st.store.create_display(&family, "test").unwrap();
+    let d = st.store.display("family-board").unwrap().unwrap();
+    assert!(web::audience_may_see(&st.store, &d, &presence).unwrap());
+}
+
+#[tokio::test]
 async fn scene_rules_are_data_and_the_server_says_which_hold() {
     let (_, app) = household();
     let device = pair(&app, "kitchen-panel").await;

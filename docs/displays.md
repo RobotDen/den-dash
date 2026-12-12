@@ -267,9 +267,12 @@ Otherwise the card says **Not shown on this display**, and none of the binding's
 
 By default:
 - lab status (the `status` capability) is for adults and service actors;
+- who's home and away (the `presence` capability) is for the household, adults and children, and service actors;
 - everything else is for everyone.
 
-So a guest-facing screen never shows lab detail.
+So a guest-facing screen never shows lab detail, or who is away and since when. The day board shows to guests too, so
+its **Who's home** card says **Not shown on this display** until an adult lets guests see the presence binding
+(**Settings**, the binding's audience); a display for the household alone shows it.
 
 **Lists are not audience-checked.** List cards show the install's own lists (from the setup fixture), which have no
 audience. Don't put anything on a list that a display's audience shouldn't see.

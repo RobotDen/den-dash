@@ -1092,10 +1092,16 @@ pub(crate) fn capability_data(
 }
 
 /// Who may see a capability's data when an admin hasn't said (D37): lab status only adults and
-/// service actors; everything else, anyone the display shows to.
+/// service actors; who's home and away (presence) the household (adults, children) and service
+/// actors, never a guest-facing screen; everything else, anyone the display shows to.
 pub fn default_audience(cap: Capability) -> Option<Vec<fixture::Role>> {
     match cap {
         Capability::Status => Some(vec![fixture::Role::Adult, fixture::Role::Service]),
+        Capability::Presence => Some(vec![
+            fixture::Role::Adult,
+            fixture::Role::Child,
+            fixture::Role::Service,
+        ]),
         _ => None,
     }
 }

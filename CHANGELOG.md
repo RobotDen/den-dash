@@ -14,7 +14,9 @@ checks all three.
   mode and the display's grants apply); beside it who's home, each person home or away and since when, never where.
   The cards are `lights` (`area`, `title`) and `presence`; templates gain a `slider` widget for an intent's 0-100
   parameter ([packs](docs/packs.md)). A display started from the day board before this gets the scene with **Add the
-  template's new scenes** on **Settings → Displays**.
+  template's new scenes** on **Settings → Displays**. Who's home and away is the household's by default (adults,
+  children and service actors): a guest-facing screen, the day board included, says **Not shown on this display**
+  until an adult lets guests see the presence binding on **Settings** ([displays](docs/displays.md#what-a-display-may-show)).
 
 ## [0.1.0-beta.19] - 2026-12-12
 
