@@ -39,6 +39,16 @@ checks all three.
   template's new scenes** on **Settings → Displays**. Who's home and away is the household's by default (adults,
   children and service actors): a guest-facing screen, the day board included, says **Not shown on this display**
   until an adult lets guests see the presence binding on **Settings** ([displays](docs/displays.md#what-a-display-may-show)).
+- **Add to the groceries from the panel.** The groceries card has an Add field above its list (the page's own keyboard on
+  a touch screen); it adds the item to that list (`tasks.add_item`, so safe mode and the display's grants apply).
+  Templates gain an `entry` widget ([packs](docs/packs.md)).
+- **Timer presets.** A timers card with `presets = true` starts a 5, 10, 15 or 30 minute timer with one tap
+  (`timers.start`); the day board's Timers cards on the board and the Home scene have them. A display started from
+  the day board earlier gets them with **Update a scene from its template** on **Settings → Displays**.
+- **Play on another speaker.** With more than one speaker, the Music card has **Play on**: pick a speaker on the screen
+  and the tiles play there (it lasts on that screen until the scene changes). Templates gain a `choose` widget and a
+  button's `choose`.
+- **"Not shown on this display" says who can change it**: an adult on Settings, the binding's audience.
 
 ### Changed
 

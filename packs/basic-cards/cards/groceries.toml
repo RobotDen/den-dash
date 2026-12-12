@@ -1,7 +1,9 @@
 # The groceries still to buy: a tasks list the admin picks (no capability of its own). From whichever
 # tasks binding the card is bound to (the default, or settings.binding).
+# An Add field above the list adds an item to it (tasks.add_item, as the display: safe mode and the
+# display's grants apply; a touch screen types with the page's own keyboard).
 # settings: list = the list's id (required for this card to show anything); binding (optional);
-# max_items (optional).
+# max_items (optional); add = false to leave out the Add field.
 [view]
 type = "stack"
 children = [
@@ -10,5 +12,8 @@ children = [
   { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
   { type = "text", style = "caption", when = "source.connected && !has(settings.list)", text = "Choose a list for this card." },
   { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
-  { type = "list", when = "source.connected && has(settings.list)", each = "tasks.lists", plain = true, empty = "No lists.", item = { type = "list", when = "item.id == settings.list", each = "item.items", limit = "settings.max_items", empty = "Nothing to buy.", item = { type = "text", when = "!has(item.done) || !item.done", text = "{{ item.text }}" } } },
+  { type = "list", when = "source.connected && has(settings.list)", each = "tasks.lists", plain = true, empty = "No lists.", item = { type = "stack", when = "item.id == settings.list", children = [
+    { type = "entry", when = "!has(settings.add) || settings.add", label = "Add to {{ item.name }}", placeholder = "Add an item", intent = "tasks.add_item", param = "text", binding = "{{ source.binding }}", params = { list = "{{ item.id }}" } },
+    { type = "list", each = "item.items", limit = "settings.max_items", empty = "Nothing to buy.", item = { type = "text", when = "!has(item.done) || !item.done", text = "{{ item.text }}" } },
+  ] } },
 ]

@@ -985,7 +985,7 @@ fn keep_usable(
     allowed: &mut std::collections::HashMap<String, bool>,
 ) -> Result<bool, StoreError> {
     match v {
-        View::Button { intent, .. } | View::Slider { intent, .. } => {
+        View::Button { intent, .. } | View::Slider { intent, .. } | View::Entry { intent, .. } => {
             if let Some(&ok) = allowed.get(intent.as_str()) {
                 return Ok(ok);
             }
@@ -1125,9 +1125,20 @@ pub fn audience_may_see(
 
 /// The face of a card whose data this display's audience may not see.
 fn not_shown_here() -> View {
-    View::Text {
-        text: "Not shown on this display.".into(),
-        style: crate::pack::view::TextStyle::Caption,
+    use crate::pack::view::{Direction, TextStyle};
+    View::Stack {
+        direction: Direction::Column,
+        children: vec![
+            View::Text {
+                text: "Not shown on this display.".into(),
+                style: TextStyle::Caption,
+            },
+            View::Text {
+                text: "An adult can allow it on Settings: the binding's audience, who may see it."
+                    .into(),
+                style: TextStyle::Caption,
+            },
+        ],
     }
 }
 
@@ -1252,7 +1263,7 @@ fn draw(v: &View, out: &mut String) {
         // A still page can't count; the card says when it ends beside it.
         View::Countdown { .. } => {}
         // The server-drawn page is read-only: a button needs the browser renderer.
-        View::Button { .. } | View::Slider { .. } => {}
+        View::Button { .. } | View::Slider { .. } | View::Entry { .. } | View::Choose { .. } => {}
         // A conversation needs the browser renderer; the server-drawn page names who it is with.
         View::Chat { name, .. } => {
             let _ = write!(out, "<p class=\"v-text v-caption\">{}</p>", esc(name));

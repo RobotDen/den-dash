@@ -150,6 +150,37 @@ enum RawNode {
         #[serde(default)]
         step: Option<u8>,
     },
+    /// A text field and a button that asks for an intent with what was typed (an item for the
+    /// groceries), as a button's tap does: `param` is the intent's text parameter that takes it,
+    /// `params` its other parameters. A touch screen types into it with the page's own keyboard.
+    /// `label` names the field for a screen reader; `button` is the button's text ("Add" if unset).
+    Entry {
+        #[serde(default)]
+        when: Option<String>,
+        label: String,
+        #[serde(default)]
+        placeholder: Option<String>,
+        #[serde(default)]
+        button: Option<String>,
+        intent: String,
+        param: String,
+        #[serde(default)]
+        binding: Option<String>,
+        #[serde(default)]
+        params: std::collections::BTreeMap<String, String>,
+    },
+    /// One of a card's on-screen choices (which speaker to play on): a button that makes `value`
+    /// the card's choice `name` on this screen, pressed while it is. `initial` is the choice
+    /// before anyone picks (a binding, the same for every option of one name). A button whose
+    /// `choose` names `name` takes the choice as that parameter. Nothing is asked of the server.
+    Choose {
+        #[serde(default)]
+        when: Option<String>,
+        name: String,
+        value: String,
+        text: String,
+        initial: String,
+    },
     /// A button that asks for an intent when tapped (D13), as the display: `intent` is an intent's
     /// name, written as it is (no bindings), and only a capability's intent (a device or a list,
     /// never a setting). `params` are that intent's parameters, each text with bindings; `binding`
@@ -164,6 +195,10 @@ enum RawNode {
         binding: Option<String>,
         #[serde(default)]
         params: std::collections::BTreeMap<String, String>,
+        /// Parameters taken from the card's on-screen choices (`{ player = "speaker" }`): when the
+        /// screen has made that choice, its value goes in place of the parameter's own.
+        #[serde(default)]
+        choose: std::collections::BTreeMap<String, String>,
     },
     List {
         #[serde(default)]
@@ -275,13 +310,35 @@ pub enum View {
         name: String,
         binding: String,
     },
-    /// Ask for `intent` with `params` on `binding` when tapped.
+    /// Ask for `intent` with `params` on `binding` when tapped; a parameter in `choose` takes
+    /// the card's on-screen choice of that name, once made.
     Button {
         text: String,
         intent: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         binding: Option<String>,
         params: serde_json::Map<String, Value>,
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        choose: std::collections::BTreeMap<String, String>,
+    },
+    /// A text field: ask for `intent` with what was typed as `param`, and `params`, on `binding`.
+    Entry {
+        label: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        placeholder: Option<String>,
+        button: String,
+        intent: String,
+        param: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        binding: Option<String>,
+        params: serde_json::Map<String, Value>,
+    },
+    /// Make `value` the card's choice `name` on this screen (`initial` until one is made).
+    Choose {
+        name: String,
+        value: String,
+        text: String,
+        initial: String,
     },
     /// Set `param` (0 to 100, now `value`) by asking for `intent` with it and `params`, on
     /// `binding`, when let go.
@@ -357,6 +414,24 @@ enum Node {
         intent: String,
         binding: Option<Interp>,
         params: Vec<(String, Interp)>,
+        choose: std::collections::BTreeMap<String, String>,
+    },
+    Entry {
+        when: Option<Cond>,
+        label: Interp,
+        placeholder: Option<Interp>,
+        button: Interp,
+        intent: String,
+        param: String,
+        binding: Option<Interp>,
+        params: Vec<(String, Interp)>,
+    },
+    Choose {
+        when: Option<Cond>,
+        name: String,
+        value: Interp,
+        text: Interp,
+        initial: Interp,
     },
     Slider {
         when: Option<Cond>,
@@ -554,6 +629,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             intent,
             binding,
             params,
+            choose,
         } => {
             let i = crate::intent::find(intent)
                 .filter(|i| i.capability.is_some())
@@ -565,10 +641,13 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             if params.len() > MAX_PARAMS {
                 return Err(format!("a button has at most {MAX_PARAMS} params"));
             }
-            for k in params.keys() {
+            for k in params.keys().chain(choose.keys()) {
                 if !i.params.iter().any(|(p, _)| p == k) {
                     return Err(format!("button intent \"{intent}\" takes no parameter {k}"));
                 }
+            }
+            for n in choose.values() {
+                choice_name(n)?;
             }
             Node::Button {
                 when: cond(when)?,
@@ -582,6 +661,83 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
                     .iter()
                     .map(|(k, p)| Ok((k.clone(), parse_interp(p, in_each)?)))
                     .collect::<Result<_, String>>()?,
+                choose: choose.clone(),
+            }
+        }
+        RawNode::Entry {
+            when,
+            label,
+            placeholder,
+            button,
+            intent,
+            param,
+            binding,
+            params,
+        } => {
+            let i = crate::intent::find(intent)
+                .filter(|i| i.capability.is_some())
+                .ok_or_else(|| {
+                    format!(
+                        "entry intent \"{intent}\": not a capability's intent (a device or a list)"
+                    )
+                })?;
+            match i.params.iter().find(|(p, _)| p == param) {
+                Some((_, k)) if k.trim_end_matches('?') == "text" => {}
+                Some(_) => {
+                    return Err(format!(
+                        "entry intent \"{intent}\": {param} isn't a text parameter"
+                    ));
+                }
+                None => {
+                    return Err(format!(
+                        "entry intent \"{intent}\" takes no parameter {param}"
+                    ));
+                }
+            }
+            if params.len() > MAX_PARAMS {
+                return Err(format!("an entry has at most {MAX_PARAMS} params"));
+            }
+            for k in params.keys() {
+                if k == param || !i.params.iter().any(|(p, _)| p == k) {
+                    return Err(format!(
+                        "entry intent \"{intent}\" takes no other parameter {k}"
+                    ));
+                }
+            }
+            Node::Entry {
+                when: cond(when)?,
+                label: parse_interp(label, in_each)?,
+                placeholder: placeholder
+                    .as_deref()
+                    .map(|p| parse_interp(p, in_each))
+                    .transpose()?,
+                button: parse_interp(button.as_deref().unwrap_or("Add"), in_each)?,
+                intent: intent.clone(),
+                param: param.clone(),
+                binding: binding
+                    .as_deref()
+                    .map(|b| parse_interp(b, in_each))
+                    .transpose()?,
+                params: params
+                    .iter()
+                    .map(|(k, p)| Ok((k.clone(), parse_interp(p, in_each)?)))
+                    .collect::<Result<_, String>>()?,
+            }
+        }
+        RawNode::Choose {
+            when,
+            name,
+            value,
+            text,
+            initial,
+        } => {
+            choice_name(name)?;
+            Node::Choose {
+                when: cond(when)?,
+                name: name.clone(),
+                value: parse_interp(value, in_each)?,
+                text: parse_interp(text, in_each)?,
+                initial: parse_interp(initial, in_each)?,
             }
         }
         RawNode::Slider {
@@ -979,6 +1135,8 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         | Node::Countdown { when, .. }
         | Node::Chat { when, .. }
         | Node::Button { when, .. }
+        | Node::Entry { when, .. }
+        | Node::Choose { when, .. }
         | Node::Slider { when, .. }
         | Node::List { when, .. } => when,
     };
@@ -1051,13 +1209,51 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
             name: interp(name, scope),
             binding: interp(binding, scope),
         },
+        Node::Entry {
+            label,
+            placeholder,
+            button,
+            intent,
+            param,
+            binding,
+            params,
+            ..
+        } => View::Entry {
+            label: interp(label, scope),
+            placeholder: placeholder.as_ref().map(|p| interp(p, scope)),
+            button: interp(button, scope),
+            intent: intent.clone(),
+            param: param.clone(),
+            binding: binding
+                .as_ref()
+                .map(|b| interp(b, scope))
+                .filter(|b| !b.is_empty()),
+            params: params
+                .iter()
+                .map(|(k, p)| (k.clone(), button_param(intent, k, interp(p, scope))))
+                .collect(),
+        },
+        Node::Choose {
+            name,
+            value,
+            text,
+            initial,
+            ..
+        } => View::Choose {
+            name: name.clone(),
+            value: interp(value, scope),
+            text: interp(text, scope),
+            initial: interp(initial, scope),
+        },
         Node::Button {
             text,
             intent,
             binding,
             params,
+            choose,
             ..
         } => View::Button {
+            choose: choose.clone(),
             text: interp(text, scope),
             intent: intent.clone(),
             binding: binding
@@ -1347,6 +1543,21 @@ fn whole_or(n: f64) -> Value {
 /// A button's parameter as the intent takes it: a number for a number kind ("0-100", "number",
 /// "integer") when the text reads as one, so a button can set a volume; else the text. The intent
 /// checks it either way.
+/// A card's on-screen choice is named with a-z, 0-9 and _, at most 32 characters.
+fn choice_name(n: &str) -> Result<(), String> {
+    if !n.is_empty()
+        && n.len() <= 32
+        && n.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "a choice's name is a-z, 0-9 and _ (at most 32): \"{n}\""
+        ))
+    }
+}
+
 fn button_param(intent: &str, key: &str, text: String) -> Value {
     let kind = crate::intent::find(intent)
         .and_then(|i| {
@@ -1910,5 +2121,51 @@ params = { player = "{{ settings.id }}", volume = "{{ settings.volume | add 10 |
         // Not a moment: no countdown at all (the card's other widgets still show).
         let v = tpl.render(&json!({ "settings": { "until": "in a minute", "id": "t1" } }));
         assert!(!matches!(v, View::Countdown { .. }), "{v:?}");
+    }
+
+    #[test]
+    fn an_entry_and_a_choice_are_checked_like_a_button() {
+        let tpl = t(r#"
+            [view]
+            type = "stack"
+            children = [
+              { type = "entry", label = "Add to {{ settings.name }}", intent = "tasks.add_item", param = "text", params = { list = "{{ settings.id }}" } },
+              { type = "choose", name = "speaker", value = "a", text = "A", initial = "{{ settings.p }}" },
+              { type = "button", text = "Play", intent = "media_player.play", params = { player = "{{ settings.p }}" }, choose = { player = "speaker" } },
+            ]
+        "#);
+        let v = serde_json::to_value(
+            tpl.render(&json!({ "settings": { "name": "Groceries", "id": "g", "p": "b" } })),
+        )
+        .unwrap();
+        assert_eq!(
+            v["children"][0],
+            json!({ "type": "entry", "label": "Add to Groceries", "button": "Add", "intent": "tasks.add_item", "param": "text", "params": { "list": "g" } })
+        );
+        assert_eq!(
+            v["children"][1],
+            json!({ "type": "choose", "name": "speaker", "value": "a", "text": "A", "initial": "b" })
+        );
+        assert_eq!(v["children"][2]["choose"], json!({ "player": "speaker" }));
+        let bad = |node: &str| {
+            Template::parse(&format!("[view]\ntype = \"stack\"\nchildren = [{node}]\n"))
+                .expect_err("refused")
+        };
+        assert!(
+            bad(r#"{ type = "entry", label = "x", intent = "tasks.add_item", param = "list" }"#)
+                .contains("isn't a text parameter")
+        );
+        assert!(bad(r#"{ type = "entry", label = "x", intent = "tasks.add_item", param = "text", params = { text = "y" } }"#).contains("no other parameter"));
+        assert!(
+            bad(r#"{ type = "entry", label = "x", intent = "settings.bind", param = "text" }"#)
+                .contains("not a capability's intent")
+        );
+        assert!(
+            bad(
+                r#"{ type = "choose", name = "Speaker!", value = "a", text = "A", initial = "a" }"#
+            )
+            .contains("a choice's name")
+        );
+        assert!(bad(r#"{ type = "button", text = "x", intent = "media_player.play", choose = { volume = "s" } }"#).contains("takes no parameter volume"));
     }
 }
