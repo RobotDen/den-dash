@@ -57,18 +57,43 @@ export function mediaPhoto(src: string | undefined): ShownPhoto | null {
  * provides it; the admin's preview reports nothing. */
 export const Showing = createContext<((s: ShownPhoto | null) => void) | null>(null);
 
-/** Tells the server what a screen shows: in order, and only when it changed. `send` posts it. */
+/** The first wait before a report that didn't arrive is sent again; it doubles up to a minute. */
+export const SHOWING_RETRY_MS = 5_000;
+
+/** Tells the server what a screen shows: in order, and only when it changed. `send` posts it and
+ * rejects when it didn't arrive (an HTTP error too). A report that didn't arrive is sent again,
+ * after 5 s, then 10, 20, up to a minute, until it does or a newer one replaces it: "this picture"
+ * must never mean the photo before. */
 export function showingReporter(send: (body: ShownPhoto | Record<string, never>) => Promise<unknown>) {
   let last = "{}";
+  let current: ShownPhoto | Record<string, never> = {};
   let queue: Promise<unknown> = Promise.resolve();
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let wait = SHOWING_RETRY_MS;
+  const push = (body: ShownPhoto | Record<string, never>) => {
+    queue = queue.then(() => send(body)).then(
+      () => {
+        if (body === current) wait = SHOWING_RETRY_MS;
+      },
+      () => {
+        if (body !== current) return; // a newer report is on its way
+        clearTimeout(retry);
+        retry = setTimeout(() => {
+          if (body === current) push(body);
+        }, wait);
+        wait = Math.min(wait * 2, 60_000);
+      },
+    );
+  };
   return (s: ShownPhoto | null) => {
     const body = s ?? {};
     const key = JSON.stringify(body);
     if (key === last) return;
     last = key;
-    queue = queue.then(() => send(body)).catch(() => {
-      last = ""; // not known to the server: say it again next time
-    });
+    current = body;
+    clearTimeout(retry);
+    wait = SHOWING_RETRY_MS;
+    push(body);
   };
 }
 

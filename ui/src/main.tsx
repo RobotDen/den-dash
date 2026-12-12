@@ -326,7 +326,11 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
 
   // The photo this screen shows (photos.hide's "this picture"): told to the server as it changes.
   const onShowing = useMemo(
-    () => showingReporter((body) => post("showing", body)),
+    () =>
+      showingReporter(async (body) => {
+        const r = await post("showing", body);
+        if (!r.ok) throw new Error(`showing: ${r.status}`);
+      }),
     [displayId],
   );
 

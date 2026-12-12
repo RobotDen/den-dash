@@ -6,6 +6,7 @@ import {
   SlideShow,
   Slides,
   forgetShows,
+  SHOWING_RETRY_MS,
   mediaPhoto,
   showingReporter,
   slideKey,
@@ -161,9 +162,7 @@ describe("what a screen shows", () => {
 
   it("tells the server each change once, in order, and none when the show goes", async () => {
     const sent: unknown[] = [];
-    let fail = false;
     const report = showingReporter(async (body) => {
-      if (fail) throw new Error("down");
       sent.push(body);
     });
     report(null); // nothing on screen to start with: the server knows that already
@@ -173,13 +172,44 @@ describe("what a screen shows", () => {
     report(null);
     await new Promise((r) => setTimeout(r, 0));
     expect(sent).toEqual([{ binding: "photos", photo: "a" }, { binding: "photos", photo: "b" }, {}]);
-    // A report that didn't arrive is sent again next time, even if it's the same.
-    fail = true;
-    report({ binding: "photos", photo: "c" });
-    await new Promise((r) => setTimeout(r, 0));
-    fail = false;
-    report({ binding: "photos", photo: "c" });
-    await new Promise((r) => setTimeout(r, 0));
-    expect(sent[sent.length - 1]).toEqual({ binding: "photos", photo: "c" });
+  });
+
+  it("sends a report that didn't arrive again until it does, unless a newer one replaces it", async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: unknown[] = [];
+      let down = true;
+      const report = showingReporter(async (body) => {
+        sent.push(body);
+        if (down) throw new Error("503");
+      });
+      report({ binding: "photos", photo: "c" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(SHOWING_RETRY_MS);
+      expect(sent).toHaveLength(2); // again after 5 s
+      await vi.advanceTimersByTimeAsync(SHOWING_RETRY_MS);
+      expect(sent).toHaveLength(2); // then waits 10 s
+      down = false;
+      await vi.advanceTimersByTimeAsync(SHOWING_RETRY_MS);
+      expect(sent).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(sent).toHaveLength(3); // arrived: no more
+      expect(sent[2]).toEqual({ binding: "photos", photo: "c" });
+
+      // A newer report replaces one still failing: only the newer is sent from then on.
+      down = true;
+      report({ binding: "photos", photo: "d" });
+      await vi.advanceTimersByTimeAsync(0);
+      down = false;
+      report({ binding: "photos", photo: "e" });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(sent.slice(3)).toEqual([
+        { binding: "photos", photo: "d" },
+        { binding: "photos", photo: "e" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
