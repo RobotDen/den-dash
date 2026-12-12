@@ -7,9 +7,9 @@ Dash that pushes data in). The built-in packs already use both: six integrations
 pack's webhook is a connector ([integrations](capabilities.md#an-integration)). A pack you install can't bring its
 own component or connector yet; only its `static` integrations are accepted.
 
-The two packs inside the binary, [`packs/basic-cards`](../packs/basic-cards) and
-[`packs/sample-theme`](../packs/sample-theme), use exactly this format and go through the same checks. They are the
-best examples to copy.
+The packs inside the binary, such as [`packs/basic-cards`](../packs/basic-cards) and the two themes
+[`packs/sample-theme`](../packs/sample-theme) and [`packs/casita-theme`](../packs/casita-theme) (id `casita`), use
+exactly this format and go through the same checks. They are the best examples to copy.
 
 ## The manifest: `den-pack.toml`
 
@@ -159,6 +159,10 @@ starts listening, and `turn-end` when its answer is done. A theme without one ke
 turns.
 
 A vocabulary file for renaming scenes and cards, and the empty-state art, come next.
+
+Keep text readable. Every built-in theme is tested for a contrast of 4.5:1 or better on each pair the page draws
+text with: `text` on `background`, `surface` and `border`; `muted`, `accent` (links) and `warning` (errors) on
+`background` and `surface`; and `on-accent` on `accent` and `warning`. Check your own theme's pairs the same way.
 
 ## Cards
 

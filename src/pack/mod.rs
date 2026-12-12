@@ -526,6 +526,13 @@ impl Pack {
 }
 
 macro_rules! builtin_pack {
+    // A pack whose id differs from its directory's name.
+    ($id:literal in $dir:literal, [$($file:literal),* $(,)?]) => {
+        (
+            $id,
+            &[$(($file, include_bytes!(concat!("../../packs/", $dir, "/", $file)) as &[u8])),*] as &[(&str, &[u8])],
+        )
+    };
     ($dir:literal, [$($file:literal),* $(,)?]) => {
         (
             $dir,
@@ -561,6 +568,7 @@ const BUILTIN: &[(&str, BuiltinFiles)] = &[
         ]
     ),
     builtin_pack!("sample-theme", ["den-pack.toml", "theme/tokens.toml"]),
+    builtin_pack!("casita" in "casita-theme", ["den-pack.toml", "theme/tokens.toml"]),
     builtin_pack!(
         "sample-data",
         ["den-pack.toml", "data/household.toml", "data/lab.toml"]
@@ -663,7 +671,7 @@ pub fn builtin() -> Vec<Pack> {
             .unwrap_or_else(|e| panic!("built-in pack {id}: {e}"));
             assert_eq!(
                 pack.manifest.id, *id,
-                "built-in pack directory and id differ"
+                "built-in pack's id and its manifest's differ"
             );
             pack
         })

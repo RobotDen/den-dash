@@ -1,0 +1,46 @@
+# Base tokens are raw values; semantic tokens say what each is for (D40). Every text colour here
+# reads at 4.5:1 or better on each background it is drawn on (src/pack/theme.rs checks it).
+
+[base.color]
+limewash = "#fbf3e4"       # the walls: the page
+plaster = "#fffaf0"        # fresh plaster: cards
+cocoa = "#2b1d16"          # text
+adobe = "#76604f"          # quieter text
+door = "#0e6e73"           # the painted door: the accent
+candle = "#fff8ec"         # candlelight: text on the door and on tile
+tile = "#a8431f"           # terracotta tile: warnings
+seam = "#eadbc4"           # the seams between: borders
+# For later (art, the night palette): flowers and leaves.
+marigold = "#f2b43a"
+bougainvillea = "#b8296f"
+leaf = "#2e7d4f"
+
+[base.font]
+body = ["system-ui", "sans-serif"]
+display = ["ui-serif", "Georgia", "serif"]
+
+[base.spacing]
+s = "0.5rem"
+m = "0.75rem"
+
+[base.radius]
+card = "1rem"
+
+[base.motion]
+easy = "200ms"
+
+[semantic]
+background = "color.limewash"
+surface = "color.plaster"
+text = "color.cocoa"
+muted = "color.adobe"
+accent = "color.door"
+on-accent = "color.candle"
+warning = "color.tile"
+border = "color.seam"
+font-body = "font.body"
+font-display = "font.display"
+gap = "spacing.s"
+padding = "spacing.m"
+radius = "radius.card"
+motion = "motion.easy"

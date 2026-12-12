@@ -568,6 +568,50 @@ mod tests {
         }
     }
 
+    /// Every pair of semantic colours the page draws text with: (text, the background it sits on).
+    /// The cards and the settings pages draw text, muted text, links (accent) and errors (warning) on
+    /// the page and on cards, a badge's text on the border colour, and on-accent on accent and
+    /// warning buttons and badges (ui/src/style.css, src/web.rs).
+    const TEXT_ON: &[(&str, &str)] = &[
+        ("text", "background"),
+        ("text", "surface"),
+        ("text", "border"),
+        ("muted", "background"),
+        ("muted", "surface"),
+        ("accent", "background"),
+        ("accent", "surface"),
+        ("warning", "background"),
+        ("warning", "surface"),
+        ("on-accent", "accent"),
+        ("on-accent", "warning"),
+    ];
+
+    #[test]
+    fn contrast_matches_known_ratios() {
+        assert!((contrast("#000000", "#ffffff").unwrap() - 21.0).abs() < 0.01);
+        assert!((contrast("#777", "#ffffff").unwrap() - 4.48).abs() < 0.01);
+        assert_eq!(contrast("#7777", "#ffffff"), None, "a colour with alpha");
+    }
+
+    #[test]
+    fn every_built_in_theme_keeps_text_readable() {
+        let mut themes = 0;
+        for pack in crate::pack::builtin() {
+            let Some(theme) = &pack.theme else { continue };
+            themes += 1;
+            for (fg, bg) in TEXT_ON {
+                let (f, b) = (&theme.resolved()[*fg], &theme.resolved()[*bg]);
+                let ratio = contrast(f, b).unwrap();
+                assert!(
+                    ratio >= 4.5,
+                    "{}: {fg} {f} on {bg} {b} is {ratio:.2}:1, under 4.5:1",
+                    pack.manifest.id
+                );
+            }
+        }
+        assert!(themes >= 2, "the sample theme and casita");
+    }
+
     #[test]
     fn semantic_tokens_must_resolve_into_the_right_group() {
         let e = Theme::parse(&GOOD.replace("background = \"color.paper\"", "")).unwrap_err();
