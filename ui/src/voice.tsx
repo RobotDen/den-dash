@@ -12,6 +12,14 @@ import type { Scene, View } from "./types";
 /** A satellite's state, as the voice capability reads it; "unavailable" when it can't be read. */
 export type VoiceStateName = "idle" | "listening" | "processing" | "responding" | "unavailable";
 
+/** The theme cue (format 1) for the ear going from one state to another: a turn starts when it
+ * begins listening, and ends when it is idle again after thinking or speaking. */
+export function voiceCue(was: string, now: string): "turn-start" | "turn-end" | null {
+  if (now === "listening" && was !== "listening") return "turn-start";
+  if (now === "idle" && (was === "processing" || was === "responding")) return "turn-end";
+  return null;
+}
+
 /** The display's ear: which satellite, and what it is doing. */
 export interface VoiceInfo {
   satellite: string;

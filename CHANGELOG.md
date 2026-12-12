@@ -16,6 +16,10 @@ checks all three.
   load, and served from Den Dash's own address. Fonts and the night palette take effect now: a dim scene uses the
   theme's own dark colours, within darkness limits and at 4.5:1 or better. The page draws the art and plays the sounds
   in a later release ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
+- **A theme's art and sounds on the page.** Den Dash draws a format-1 theme's art in four places: along the top bar's
+  foot, above the clock, once across a new photo in the picture show (not at night, nor with reduced motion), and in the
+  listening mark. It plays the theme's timer chime in place of the built-in one, and its cues when the display's ear
+  starts listening and when an answer is done ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
 
 ## [0.1.0-beta.19] - 2026-12-12
 

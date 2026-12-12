@@ -144,8 +144,21 @@ The text pairs must also reach 4.5:1: text on background, surface and border; mu
 on-accent on accent and warning. A palette that breaks a rule is refused, with the colour or pair at fault. The
 limits keep a screen in a dark room dark: the fixed palette's brightest colour is 0.43.
 
-The page doesn't draw the art or play the sounds yet; that comes next, along with a vocabulary file for renaming scenes
-and cards.
+**Where the art goes** is Den Dash's choice, not the theme's:
+
+| Slot | Drawn |
+|---|---|
+| `top-bar-edge` | along the foot of the top bar, repeated across, 10 px high, behind the bar's buttons; not on a dim scene |
+| `card-top` | above the time on the clock card, centred, 32 px high and at most 30% of the card's width; faint on a dim scene |
+| `transition` | crossing a new photo once, left to right, in 1.6 s, when the picture show changes photo; never on a dim scene or with reduced motion |
+| `listening` | in the bar's listening mark, before its word |
+| `empty-state` | accepted, not drawn yet |
+
+**Sounds:** `timer-done` takes the place of the built-in two-tone chime. `turn-start` plays when the display's ear
+starts listening, and `turn-end` when its answer is done. A theme without one keeps the chime, or silence for the
+turns.
+
+A vocabulary file for renaming scenes and cards, and the empty-state art, come next.
 
 ## Cards
 
