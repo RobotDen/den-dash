@@ -264,6 +264,12 @@ html.dd-app .card-music .v-button {
   white-space: nowrap;
 }
 
+/* The lights card's scenes: one row of buttons under the lights, wrapping when they don't fit. */
+html.dd-app .card-lights > .v-stack > .v-stack.v-column:last-child {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
 /* A slider (a light's brightness): a wide track and a 40px thumb, easy to hit on a wall panel. */
 html.dd-app .v-slider {
   flex: 1 1 10rem;
