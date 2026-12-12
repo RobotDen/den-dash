@@ -9,6 +9,26 @@ checks all three.
 
 ### Added
 
+- **Update a scene from its template.** On **Settings → Displays**, a scene that differs from its template's version
+  (a night scene from before it showed what's next) has a link to a comparison of the two and an **Update** that takes
+  the template's version while keeping what the display set: its cards' settings, the Assistant's chat card, whether the
+  scene is drawn dark and dim, and its paired screens, voice keys, PIN and ear. It updates only the scene as it was
+  shown, and is logged ([displays](docs/displays.md#starting-a-display)).
+- **Add an event to the family calendar** (`calendar.add_event`: a title, a start and an optional end) through Home
+  Assistant's `calendar.create_event`. A day is an all-day event; a time is the household's, an hour long unless an end
+  is given. It goes only to the calendar an adult picks on **Settings → New calendar events**; with none picked it is
+  refused in plain words. Agents get it as `calendar_add_event` ("add an event to the family calendar"), and the
+  assistant through them. It can't be undone from Den Dash yet, and the answer says so. Home Assistant calendars and
+  their next 14 days of events are now read too ([Home Assistant](docs/home-assistant.md),
+  [the agent surface](docs/mcp.md)).
+- **Lights and Who's home on the day board.** A new **Home** scene: the lights, by area, each a button that turns it
+  on or off, a brightness slider for one that dims, and the scenes as buttons, all through the lights intents (safe
+  mode and the display's grants apply); beside it who's home, each person home or away and since when, never where.
+  The cards are `lights` (`area`, `title`) and `presence`; templates gain a `slider` widget for an intent's 0-100
+  parameter ([packs](docs/packs.md)). A display started from the day board before this gets the scene with **Add the
+  template's new scenes** on **Settings → Displays**. Who's home and away is the household's by default (adults,
+  children and service actors): a guest-facing screen, the day board included, says **Not shown on this display**
+  until an adult lets guests see the presence binding on **Settings** ([displays](docs/displays.md#what-a-display-may-show)).
 - **Add to the groceries from the panel.** The groceries card has an Add field above its list (the page's own keyboard on
   a touch screen); it adds the item to that list (`tasks.add_item`, so safe mode and the display's grants apply).
   Templates gain an `entry` widget ([packs](docs/packs.md)).
@@ -33,6 +53,28 @@ checks all three.
 - **Memory on a Pi, from a home:** [operations](docs/operations.md#results) gains a row measured on a Raspberry Pi 5
   (16 GB) running 0.1.0-beta.18 with nine integrations: 47 MB resident 85 minutes after start, at most 52 MB. It isn't
   the 2 GB board D25 is about, so the D25 rows stay to be measured.
+- **"Play Sample Band" is one call.** `media_player.play_item` given a name the library doesn't have searches Music
+  Assistant and plays the best match: an item called exactly that (an artist first); else one called that with a
+  version, like "- Remastered" (a track first); else the search's first result.
+  The agent's answer says what was played (`played`: kind, name, id), so the assistant can say it. It needs the
+  search's grant too; still only items from the library or a search are played, never an address. A name the search
+  finds nothing for is refused with the library's choices ([the agent surface](docs/mcp.md)).
+
+### Fixed
+
+- **Timers count down, and chime on time.** Found on 0.1.0-beta.18: a 1-minute timer chimed about 20 seconds late (at
+  the screen's next read), and its card showed only when it ends, with no seconds. A running timer now counts down on
+  the screen, second by second, from how long was left by Den Dash's clock (so a screen whose clock is off still counts
+  right), and the screen chimes at zero, then says "done"; the read that follows doesn't chime again, and a timer run
+  again chimes again. A timer that ended before the page loaded stays quiet, as before. Templates gain a `countdown`
+  widget ([packs](docs/packs.md)).
+- **No empty Timers strip under the picture show.** With no timers the strip shows nothing, and the picture takes its
+  row (the timers card's new `hide_empty` setting; a row only an empty card used goes to the cards around it).
+- **A quieter safe mode.** The bar shows a small padlock instead of "safe mode: read-only" on every screen; tapping it
+  says why the screen is read-only and opens the PIN pad, and an open padlock locks it again
+  ([displays](docs/displays.md#safe-mode)).
+- **The night clock fits.** It is centred in a card only as tall as it needs, and what's next and the timers have the
+  rest (up to three events).
 
 ## [0.1.0-beta.19] - 2026-12-12
 

@@ -691,6 +691,47 @@ impl Store {
             .optional()?)
     }
 
+    /// Where new calendar events go (Settings): a binding and one of its calendars.
+    pub fn event_calendar(&self) -> Result<Option<(String, String)>> {
+        let raw: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'event_calendar'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw.and_then(|r| {
+            let v: serde_json::Value = serde_json::from_str(&r).ok()?;
+            Some((
+                v["binding"].as_str()?.to_string(),
+                v["calendar"].as_str()?.to_string(),
+            ))
+        }))
+    }
+
+    /// Choose where new calendar events go (checked by the caller), or none with `None`.
+    pub fn set_event_calendar(&self, to: Option<(&str, &str)>, actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        match to {
+            Some((b, c)) => tx.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('event_calendar', ?1)",
+                [serde_json::json!({ "binding": b, "calendar": c }).to_string()],
+            )?,
+            None => tx.execute("DELETE FROM meta WHERE key = 'event_calendar'", [])?,
+        };
+        log_event(
+            &tx,
+            actor,
+            "settings.event_calendar",
+            to.map(|(b, _)| b).unwrap_or(""),
+            &serde_json::json!({ "calendar": to.map(|(_, c)| c) }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Choose the household's time zone (already checked by the caller), or go back to the
     /// machine's with `None`.
     pub fn set_time_zone(&self, name: Option<&str>, actor: &str) -> Result<()> {
@@ -1916,6 +1957,117 @@ impl Store {
         Ok(added)
     }
 
+    /// Replace display `id`'s scene `scene` with `new` (its template's version, as
+    /// `fixture::merge_template_scene` makes it), if the scene is still the one shown (`shown`, its
+    /// [`scene_digest`] when the admin looked), and record the template. The rest of the display
+    /// stays. Checked as a new display is; logged.
+    pub fn update_scene_from_template(
+        &self,
+        id: &str,
+        new: &fixture::Scene,
+        shown: &str,
+        template: &str,
+        actor: &str,
+    ) -> Result<()> {
+        let Some(view) = self.display(id)? else {
+            return Err(StoreError::Invalid(format!("no display {id}")));
+        };
+        let Some(current) = view.scenes.iter().find(|s| s.id == new.id) else {
+            return Err(StoreError::Invalid(format!("no scene {}", new.id)));
+        };
+        if scene_digest(&current.name, &current.layout) != shown {
+            return Err(StoreError::Invalid(
+                "the scene changed since it was shown: look at it again".into(),
+            ));
+        }
+        let rules: Vec<fixture::SceneRule> = match self.display_rules(id)? {
+            Some(v) => serde_json::from_value(v)?,
+            None => Vec::new(),
+        };
+        let candidate = fixture::Display {
+            id: view.id.clone(),
+            name: view.name.clone(),
+            place: view.place.clone(),
+            purpose: view.purpose.clone(),
+            home_scene: view.home_scene.clone(),
+            safe_mode: view.safe_mode,
+            profile: view.profile.clone(),
+            audience: view.audience.clone(),
+            scenes: view
+                .scenes
+                .iter()
+                .map(|s| {
+                    if s.id == new.id {
+                        new.clone()
+                    } else {
+                        fixture::Scene {
+                            id: s.id.clone(),
+                            name: s.name.clone(),
+                            grid: s.layout.grid,
+                            cards: s.layout.cards.clone(),
+                            dim: s.layout.dim,
+                        }
+                    }
+                })
+                .collect(),
+            rules,
+        };
+        let places: Vec<String> = self.places()?.into_iter().map(|p| p.id).collect();
+        let lists: Vec<String> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare("SELECT id FROM lists")?;
+            stmt.query_map([], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        let mut errs = Vec::new();
+        fixture::check_display(
+            &candidate,
+            Some(&places.iter().map(String::as_str).collect()),
+            &lists.iter().map(String::as_str).collect(),
+            fixture::CardKinds::AnyPackCard,
+            &mut errs,
+        );
+        if !errs.is_empty() {
+            return Err(StoreError::Invalid(errs.join("; ")));
+        }
+        let layout = Layout {
+            grid: new.grid,
+            cards: new.cards.clone(),
+            dim: new.dim,
+        };
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        // Still as shown, inside the write: a change made meanwhile isn't overwritten.
+        let (name, raw): (String, String) = tx.query_row(
+            "SELECT name, layout FROM scenes WHERE display = ?1 AND id = ?2",
+            params![id, new.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let now: Layout = serde_json::from_str(&raw)?;
+        if scene_digest(&name, &now) != shown {
+            return Err(StoreError::Invalid(
+                "the scene changed since it was shown: look at it again".into(),
+            ));
+        }
+        tx.execute(
+            "UPDATE scenes SET name = ?3, layout = ?4 WHERE display = ?1 AND id = ?2",
+            params![id, new.id, new.name, serde_json::to_string(&layout)?],
+        )?;
+        tx.execute(
+            "UPDATE displays SET template = ?2 WHERE id = ?1",
+            params![id, template],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "display.scene_updated",
+            id,
+            &serde_json::json!({ "template": template, "scene": new.id }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     // --- pairing and paired screens (D32) ------------------------------------------------------
 
     /// Remember a pairing code shown on an unpaired screen of `display`, by its hash and the hash
@@ -2713,6 +2865,11 @@ fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// A scene as it is now (its name and layout), for "update it, as you showed it to me".
+pub fn scene_digest(name: &str, layout: &Layout) -> String {
+    sha256_hex(&serde_json::json!({ "name": name, "layout": layout }).to_string())
 }
 
 fn sha256_hex(s: &str) -> String {

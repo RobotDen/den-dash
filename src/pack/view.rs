@@ -103,6 +103,22 @@ enum RawNode {
         when: Option<String>,
         key: String,
     },
+    /// How long until `until` (a moment, RFC 3339: a running timer's end), counted down on the
+    /// screen second by second from its own clock, and "done" at zero. With `chime`, the screen
+    /// plays that chime at zero, on time, rather than at its next refresh. A `until` that isn't a
+    /// moment leaves the widget out.
+    Countdown {
+        #[serde(default)]
+        when: Option<String>,
+        until: String,
+        /// The server's time now (a binding such as `{{ timers.now }}`): the screen counts the
+        /// time left from when it got the card, not from its own clock's idea of `until`, so a
+        /// screen whose clock is off still counts right.
+        #[serde(default)]
+        now: Option<String>,
+        #[serde(default)]
+        chime: Option<String>,
+    },
     /// A conversation with the assistant bound as `binding` (D18): a box to type in and the
     /// reply as it streams. The screen keeps the conversation; the portal keeps none of it.
     Chat {
@@ -112,6 +128,27 @@ enum RawNode {
         name: String,
         /// The assistant binding's id (`{{ source.binding }}`).
         binding: String,
+    },
+    /// A slider for an intent's 0-100 parameter (a light's brightness, a speaker's volume), as the
+    /// display: `param` is that parameter, `value` (a binding) where the slider stands now, and
+    /// `params` the intent's other parameters. Letting go asks for the intent with the value, as a
+    /// button's tap does, and the server leaves it out where a button for that intent would be.
+    /// `label` says what it sets, for a screen reader. A `value` that isn't a number leaves the
+    /// widget out.
+    Slider {
+        #[serde(default)]
+        when: Option<String>,
+        label: String,
+        value: String,
+        intent: String,
+        param: String,
+        #[serde(default)]
+        binding: Option<String>,
+        #[serde(default)]
+        params: std::collections::BTreeMap<String, String>,
+        /// How far one step moves it (1 to 50; 5 if unset).
+        #[serde(default)]
+        step: Option<u8>,
     },
     /// A text field and a button that asks for an intent with what was typed (an item for the
     /// groceries), as a button's tap does: `param` is the intent's text parameter that takes it,
@@ -258,6 +295,16 @@ pub enum View {
     Chime {
         key: String,
     },
+    /// Count down to `until` (RFC 3339, UTC) on the screen; at zero, "done", and chime `chime`.
+    /// `left_ms`: how long was left by the server's clock when it rendered the card; the screen
+    /// counts from that rather than from `until` by its own clock.
+    Countdown {
+        until: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        left_ms: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chime: Option<String>,
+    },
     /// Talk with the assistant bound as `binding`.
     Chat {
         name: String,
@@ -292,6 +339,18 @@ pub enum View {
         value: String,
         text: String,
         initial: String,
+    },
+    /// Set `param` (0 to 100, now `value`) by asking for `intent` with it and `params`, on
+    /// `binding`, when let go.
+    Slider {
+        label: String,
+        value: u8,
+        step: u8,
+        intent: String,
+        param: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        binding: Option<String>,
+        params: serde_json::Map<String, Value>,
     },
     List {
         items: Vec<View>,
@@ -338,6 +397,12 @@ enum Node {
         when: Option<Cond>,
         key: Interp,
     },
+    Countdown {
+        when: Option<Cond>,
+        until: Interp,
+        now: Option<Interp>,
+        chime: Option<Interp>,
+    },
     Chat {
         when: Option<Cond>,
         name: Interp,
@@ -367,6 +432,16 @@ enum Node {
         value: Interp,
         text: Interp,
         initial: Interp,
+    },
+    Slider {
+        when: Option<Cond>,
+        label: Interp,
+        value: Interp,
+        step: u8,
+        intent: String,
+        param: String,
+        binding: Option<Interp>,
+        params: Vec<(String, Interp)>,
     },
     List {
         when: Option<Cond>,
@@ -522,6 +597,23 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             when: cond(when)?,
             key: parse_interp(key, in_each)?,
         },
+        RawNode::Countdown {
+            when,
+            until,
+            now,
+            chime,
+        } => Node::Countdown {
+            when: cond(when)?,
+            until: parse_interp(until, in_each)?,
+            now: now
+                .as_deref()
+                .map(|n| parse_interp(n, in_each))
+                .transpose()?,
+            chime: chime
+                .as_deref()
+                .map(|c| parse_interp(c, in_each))
+                .transpose()?,
+        },
         RawNode::Chat {
             when,
             name,
@@ -646,6 +738,67 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
                 value: parse_interp(value, in_each)?,
                 text: parse_interp(text, in_each)?,
                 initial: parse_interp(initial, in_each)?,
+            }
+        }
+        RawNode::Slider {
+            when,
+            label,
+            value,
+            intent,
+            param,
+            binding,
+            params,
+            step,
+        } => {
+            let i = crate::intent::find(intent)
+                .filter(|i| i.capability.is_some())
+                .ok_or_else(|| {
+                    format!(
+                        "slider intent \"{intent}\": not a capability's intent (a device or a list)"
+                    )
+                })?;
+            match i.params.iter().find(|(p, _)| p == param) {
+                Some((_, k)) if k.trim_end_matches('?') == "0-100" => {}
+                Some(_) => {
+                    return Err(format!(
+                        "slider intent \"{intent}\": {param} isn't a 0-100 parameter"
+                    ));
+                }
+                None => {
+                    return Err(format!(
+                        "slider intent \"{intent}\" takes no parameter {param}"
+                    ));
+                }
+            }
+            if params.len() > MAX_PARAMS {
+                return Err(format!("a slider has at most {MAX_PARAMS} params"));
+            }
+            for k in params.keys() {
+                if k == param || !i.params.iter().any(|(p, _)| p == k) {
+                    return Err(format!(
+                        "slider intent \"{intent}\" takes no other parameter {k}"
+                    ));
+                }
+            }
+            let step = step.unwrap_or(5);
+            if !(1..=50).contains(&step) {
+                return Err("a slider's step is 1 to 50".into());
+            }
+            Node::Slider {
+                when: cond(when)?,
+                label: parse_interp(label, in_each)?,
+                value: parse_interp(value, in_each)?,
+                step,
+                intent: intent.clone(),
+                param: param.clone(),
+                binding: binding
+                    .as_deref()
+                    .map(|b| parse_interp(b, in_each))
+                    .transpose()?,
+                params: params
+                    .iter()
+                    .map(|(k, p)| Ok((k.clone(), parse_interp(p, in_each)?)))
+                    .collect::<Result<_, String>>()?,
             }
         }
         RawNode::Image {
@@ -979,10 +1132,12 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         | Node::Badge { when, .. }
         | Node::Image { when, .. }
         | Node::Chime { when, .. }
+        | Node::Countdown { when, .. }
         | Node::Chat { when, .. }
         | Node::Button { when, .. }
         | Node::Entry { when, .. }
         | Node::Choose { when, .. }
+        | Node::Slider { when, .. }
         | Node::List { when, .. } => when,
     };
     if !holds(when, scope) {
@@ -994,6 +1149,30 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
     {
         return None;
     }
+    // A slider only at a number (0 to 100).
+    let slider_value = match node {
+        Node::Slider { value, .. } => match interp(value, scope).trim().parse::<f64>() {
+            Ok(v) if v.is_finite() => Some(v.round().clamp(0.0, 100.0) as u8),
+            _ => return None,
+        },
+        _ => None,
+    };
+    // A countdown only to a moment.
+    let until = match node {
+        Node::Countdown { until, now, .. } => {
+            match interp(until, scope).trim().parse::<jiff::Timestamp>() {
+                Ok(t) => {
+                    let left = now
+                        .as_ref()
+                        .and_then(|n| interp(n, scope).trim().parse::<jiff::Timestamp>().ok())
+                        .map(|n| t.as_millisecond() - n.as_millisecond());
+                    Some((t.to_string(), left))
+                }
+                Err(_) => return None,
+            }
+        }
+        _ => None,
+    };
     *budget -= 1;
     Some(match node {
         Node::Stack {
@@ -1018,6 +1197,14 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         Node::Chime { key, .. } => View::Chime {
             key: interp(key, scope),
         },
+        Node::Countdown { chime, .. } => {
+            let (until, left_ms) = until.unwrap_or_default();
+            View::Countdown {
+                until,
+                left_ms,
+                chime: chime.as_ref().map(|c| interp(c, scope)),
+            }
+        }
         Node::Chat { name, binding, .. } => View::Chat {
             name: interp(name, scope),
             binding: interp(binding, scope),
@@ -1069,6 +1256,29 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
             choose: choose.clone(),
             text: interp(text, scope),
             intent: intent.clone(),
+            binding: binding
+                .as_ref()
+                .map(|b| interp(b, scope))
+                .filter(|b| !b.is_empty()),
+            params: params
+                .iter()
+                .map(|(k, p)| (k.clone(), button_param(intent, k, interp(p, scope))))
+                .collect(),
+        },
+        Node::Slider {
+            label,
+            step,
+            intent,
+            param,
+            binding,
+            params,
+            ..
+        } => View::Slider {
+            label: interp(label, scope),
+            value: slider_value.unwrap_or_default(),
+            step: *step,
+            intent: intent.clone(),
+            param: param.clone(),
             binding: binding
                 .as_ref()
                 .map(|b| interp(b, scope))
@@ -1832,6 +2042,85 @@ params = { player = "{{ settings.id }}", volume = "{{ settings.volume | add 10 |
             serde_json::to_value(slides(json!(["a"]), json!({}))).unwrap()["type"],
             json!("slides")
         );
+    }
+
+    #[test]
+    fn a_slider_sets_a_0_100_parameter_with_the_others_as_a_button_would() {
+        let tpl = t(r#"
+            [view]
+            type = "slider"
+            label = "{{ settings.name }} brightness"
+            value = "{{ settings.level }}"
+            intent = "lights.set_brightness"
+            param = "brightness"
+            binding = "{{ settings.b }}"
+            params = { light = "{{ settings.id }}" }
+        "#);
+        let v = tpl.render(
+            &json!({ "settings": { "name": "Lamp", "level": 42.4, "b": "ha", "id": "lamp" } }),
+        );
+        assert_eq!(
+            serde_json::to_value(&v).unwrap(),
+            json!({ "type": "slider", "label": "Lamp brightness", "value": 42, "step": 5,
+                    "intent": "lights.set_brightness", "param": "brightness", "binding": "ha",
+                    "params": { "light": "lamp" } })
+        );
+        // Held between 0 and 100; not a number: no slider.
+        let v = tpl.render(&json!({ "settings": { "name": "L", "level": 140, "id": "l" } }));
+        assert!(matches!(v, View::Slider { value: 100, .. }), "{v:?}");
+        let v = tpl.render(&json!({ "settings": { "name": "L", "level": "bright", "id": "l" } }));
+        assert!(!matches!(v, View::Slider { .. }), "{v:?}");
+        // Only a capability's 0-100 parameter, and only that intent's other parameters.
+        let bad = |extra: &str| {
+            Template::parse(&format!(
+                "[view]\ntype = \"slider\"\nlabel = \"x\"\nvalue = \"1\"\n{extra}\n"
+            ))
+            .expect_err("refused")
+        };
+        assert!(
+            bad("intent = \"lights.set_brightness\"\nparam = \"light\"").contains("isn't a 0-100")
+        );
+        assert!(bad("intent = \"lights.set_brightness\"\nparam = \"brightness\"\nparams = { brightness = \"1\" }").contains("no other parameter"));
+        assert!(
+            bad("intent = \"lights.turn_on\"\nparam = \"level\"").contains("no parameter level")
+        );
+        assert!(
+            bad("intent = \"lights.set_brightness\"\nparam = \"brightness\"\nstep = 0")
+                .contains("step")
+        );
+    }
+
+    #[test]
+    fn a_countdown_is_to_a_moment_with_its_chime() {
+        let tpl = t(r#"
+            [view]
+            type = "countdown"
+            until = "{{ settings.until }}"
+            now = "{{ settings.now }}"
+            chime = "timer:{{ settings.id }}"
+        "#);
+        // How long is left by the server's clock goes along, so the screen counts from that.
+        let v = tpl.render(&json!({ "settings": {
+            "until": "2026-12-11T21:35:41+00:00", "now": "2026-12-11T21:35:00Z", "id": "t1"
+        } }));
+        assert_eq!(
+            v,
+            View::Countdown {
+                until: "2026-12-11T21:35:41Z".into(),
+                left_ms: Some(41_000),
+                chime: Some("timer:t1".into())
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&v).unwrap(),
+            json!({ "type": "countdown", "until": "2026-12-11T21:35:41Z", "left_ms": 41000, "chime": "timer:t1" })
+        );
+        // Without the server's time, the screen counts by its own clock.
+        let v = tpl.render(&json!({ "settings": { "until": "2026-12-11T21:35:41Z", "id": "t1" } }));
+        assert!(matches!(v, View::Countdown { left_ms: None, .. }), "{v:?}");
+        // Not a moment: no countdown at all (the card's other widgets still show).
+        let v = tpl.render(&json!({ "settings": { "until": "in a minute", "id": "t1" } }));
+        assert!(!matches!(v, View::Countdown { .. }), "{v:?}");
     }
 
     #[test]

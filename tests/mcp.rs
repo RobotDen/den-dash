@@ -1057,6 +1057,181 @@ async fn a_reminder_is_an_item_with_a_due_time_in_the_household_s_zone() {
     );
 }
 
+/// An executor that keeps each intent's parameters and binding, as the provider would get them.
+#[derive(Default, Clone)]
+struct Events(Arc<Mutex<Vec<Sent>>>);
+
+/// The binding an intent went through, and its parameters.
+type Sent = (Option<String>, Map<String, Value>);
+
+impl Executor for Events {
+    fn execute(
+        &self,
+        _: &Registry,
+        b: Option<&Binding>,
+        _: &Intent,
+        params: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .push((b.map(|b| b.id.clone()), params.clone()));
+        Ok(json!({ "ok": true }))
+    }
+}
+
+#[tokio::test]
+async fn a_new_event_goes_to_the_picked_calendar_and_says_it_can_t_be_undone() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    settings::bind_samples(&store, "test").unwrap();
+    store.set_time_zone(Some("America/Denver"), "test").unwrap();
+    let events = Events::default();
+    let st = web::AppState::with_executor(store, None, None, Box::new(events.clone()));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants("person:house-helper", &["calendar.*".to_string()], "test")
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+
+    // The tool asks for a title and a start; the calendar is never the agent's to name.
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let tool = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "calendar_add_event")
+        .unwrap()
+        .clone();
+    let props = &tool["inputSchema"]["properties"];
+    assert!(props.get("calendar").is_none(), "{tool}");
+    assert!(
+        props.get("title").is_some() && props.get("end").is_some(),
+        "{tool}"
+    );
+    assert_eq!(
+        tool["inputSchema"]["required"],
+        json!(["title", "start"]),
+        "{tool}"
+    );
+    let about = tool["description"].as_str().unwrap();
+    assert!(about.contains("family calendar"), "{about}");
+    assert!(about.contains("can't be undone"), "{about}");
+
+    // No calendar picked yet: refused in words a screen can show, and nothing is sent.
+    let add = |args: Value| call(&app, &token, "calendar_add_event", args);
+    let r = add(json!({ "title": "Dentist", "start": "2026-12-07" })).await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    assert_eq!(
+        r["structuredContent"]["reason"],
+        den_dash::intent::NO_EVENT_CALENDAR,
+        "{r}"
+    );
+    assert!(events.0.lock().unwrap().is_empty());
+
+    // A calendar through a binding that can write, picked on Settings.
+    st.store
+        .save_binding(
+            &Binding {
+                id: "house-calendar".into(),
+                capability: den_dash::capability::Capability::Calendar,
+                provider: "home-assistant/hub".into(),
+                label: "House".into(),
+                settings: Default::default(),
+                is_default: false,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    st.store
+        .set_event_calendar(Some(("house-calendar", "calendar.family")), "test")
+        .unwrap();
+
+    // A day is all day, ending the next day; a time is the household's, an hour long.
+    let r = add(json!({ "title": "Dentist", "start": "2026-12-07" })).await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    assert_eq!(
+        r["structuredContent"]["result"]["note"],
+        den_dash::intent::EVENT_NO_UNDO,
+        "{r}"
+    );
+    let r = add(json!({ "title": "Recital", "start": "2026-12-07T19:30" })).await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    let r = add(json!({ "title": "Trip", "start": "2026-12-20", "end": "2026-12-23" })).await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    {
+        let sent = events.0.lock().unwrap();
+        let got: Vec<(Option<&str>, &Value, &Value, &Value)> = sent
+            .iter()
+            .map(|(b, p)| (b.as_deref(), &p["calendar"], &p["start"], &p["end"]))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    Some("house-calendar"),
+                    &json!("calendar.family"),
+                    &json!("2026-12-07"),
+                    &json!("2026-12-08")
+                ),
+                (
+                    Some("house-calendar"),
+                    &json!("calendar.family"),
+                    &json!("2026-12-07T19:30:00-07:00"),
+                    &json!("2026-12-07T20:30:00-07:00")
+                ),
+                (
+                    Some("house-calendar"),
+                    &json!("calendar.family"),
+                    &json!("2026-12-20"),
+                    &json!("2026-12-23")
+                ),
+            ]
+        );
+    }
+
+    // Refused, and nothing sent: a day with a time, an end before the start, another calendar,
+    // another binding.
+    for (args, why) in [
+        (
+            json!({ "title": "x", "start": "2026-12-07", "end": "2026-12-07T10:00" }),
+            "both days",
+        ),
+        (
+            json!({ "title": "x", "start": "2026-12-07T10:00", "end": "2026-12-07T09:00" }),
+            "ends after it starts",
+        ),
+        (
+            json!({ "title": "x", "start": "2026-12-07", "end": "2026-12-07" }),
+            "ends after it starts",
+        ),
+        (
+            json!({ "title": "x", "start": "2026-12-07", "calendar": "calendar.work" }),
+            "picked on Settings",
+        ),
+        (
+            json!({ "title": "x", "start": "2026-12-07", "binding": "sample-calendar" }),
+            "picked on Settings",
+        ),
+    ] {
+        let r = add(args.clone()).await;
+        assert_eq!(r["structuredContent"]["status"], "denied", "{args}: {r}");
+        assert!(
+            r["structuredContent"]["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains(why),
+            "{args}: {r}"
+        );
+    }
+    assert_eq!(events.0.lock().unwrap().len(), 3);
+}
+
 /// An executor that keeps each intent with the player it got, as the provider would get it.
 #[derive(Default, Clone)]
 struct Players(Arc<Mutex<Vec<(String, String)>>>);
@@ -1209,6 +1384,41 @@ impl Executor for Params {
             .lock()
             .unwrap()
             .push((i.name.clone(), params.clone()));
+        // A search finds what an invented catalog has (Music Assistant's answer, as checked).
+        if i.name == "media_player.search" {
+            let item = |kind: &str, id: &str, name: &str| json!({ "id": format!("spotify://{kind}/{id}"), "name": name, "kind": kind });
+            return Ok(
+                match params["query"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .as_str()
+                {
+                    // The search's own order puts tracks first: the artist must still win.
+                    "sample band" => json!({ "items": [
+                    item("track", "t1", "Sample Band"),
+                    item("track", "t2", "Sample Song"),
+                    item("playlist", "p1", "Sample Band essentials"),
+                    item("album", "a1", "Sample Band"),
+                    item("artist", "r1", "Sample Band"),
+                ] }),
+                    // No name the same, nor one with a version: the search's first result.
+                    "quiet evening" => json!({ "items": [
+                    item("track", "t3", "A quiet evening in"),
+                    item("album", "a2", "Quiet evenings"),
+                ] }),
+                    // As catalogs name songs: with a version. An unrelated artist, found too and
+                    // first, must not win.
+                    "sample song" => json!({ "items": [
+                    item("artist", "r2", "Unrelated Artist"),
+                    item("album", "a3", "Sample Song (Deluxe)"),
+                    item("track", "t4", "Sample Song - Remastered 2015"),
+                    item("track", "t5", "Sample Songbook"),
+                ] }),
+                    _ => json!({ "items": [] }),
+                },
+            );
+        }
         Ok(json!({ "ok": true }))
     }
 }
@@ -1249,7 +1459,15 @@ async fn an_agent_plays_a_library_item_by_name_or_id() {
     let d = tool["inputSchema"]["properties"]["item"]["description"]
         .as_str()
         .unwrap();
-    assert!(d.contains("or its name as read shows it"), "{d}");
+    assert!(
+        d.contains("any other name is searched for and the best match is played"),
+        "{d}"
+    );
+    let what = tool["description"].as_str().unwrap();
+    assert!(
+        what.contains("in one call") && what.contains("played says what it was"),
+        "{what}"
+    );
 
     for (item, want) in [
         ("SUNDAY MORNING", "library://playlist/1"),
@@ -1273,6 +1491,20 @@ async fn an_agent_plays_a_library_item_by_name_or_id() {
         assert_eq!(params["player"], "kitchen-speaker", "{item}");
         assert_eq!(params["item"], want, "{item}");
     }
+
+    // From the library by name: what it played comes back, to say.
+    let r = call(
+        &app,
+        &token,
+        "media_player_play_item",
+        json!({ "player": "kitchen speaker", "item": "sunday morning" }),
+    )
+    .await;
+    assert_eq!(
+        r["structuredContent"]["played"],
+        json!({ "kind": "playlist", "name": "Sunday morning", "id": "library://playlist/1" }),
+        "{r}"
+    );
 
     let before = got.0.lock().unwrap().len();
     // An address is never something to play.
@@ -1302,8 +1534,99 @@ async fn an_agent_plays_a_library_item_by_name_or_id() {
     let reason = r["structuredContent"]["reason"].as_str().unwrap();
     assert!(
         reason.contains("nothing in the library is called Jazz night")
-            && reason.contains("Sunday morning (library://playlist/1)"),
+            && reason.contains("Sunday morning (library://playlist/1)")
+            && reason.contains("a search found nothing for it"),
         "{reason}"
     );
-    assert_eq!(got.0.lock().unwrap().len(), before);
+    // It was searched for, and nothing was played.
+    let asked: Vec<String> = got.0.lock().unwrap()[before..]
+        .iter()
+        .map(|a| a.0.clone())
+        .collect();
+    assert_eq!(asked, ["media_player.search"]);
+}
+
+/// A name the library doesn't have is searched for and the best match played, in one call:
+/// "play Sample Band" (field report: four tool calls and fifteen seconds). An item called exactly
+/// that wins, an artist before an album, a playlist or a track; else one called that with a version
+/// (a track first, never an unrelated artist the search also found); else the search's first. The answer says what was played. Without the search's grant, no search.
+#[tokio::test]
+async fn a_name_not_in_the_library_is_searched_for_and_the_best_match_played() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    settings::bind_samples(&store, "test").unwrap();
+    let got = Params::default();
+    let st = web::AppState::with_executor(store, None, None, Box::new(got.clone()));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants(
+            "person:house-helper",
+            &["media_player.*".to_string()],
+            "test",
+        )
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+
+    for (name, played) in [
+        (
+            "sample band",
+            json!({ "kind": "artist", "name": "Sample Band", "id": "spotify://artist/r1" }),
+        ),
+        (
+            "quiet evening",
+            json!({ "kind": "track", "name": "A quiet evening in", "id": "spotify://track/t3" }),
+        ),
+        (
+            "sample song",
+            json!({ "kind": "track", "name": "Sample Song - Remastered 2015", "id": "spotify://track/t4" }),
+        ),
+    ] {
+        let before = got.0.lock().unwrap().len();
+        let r = call(
+            &app,
+            &token,
+            "media_player_play_item",
+            json!({ "player": "kitchen speaker", "item": name }),
+        )
+        .await;
+        assert_eq!(r["structuredContent"]["status"], "executed", "{name}: {r}");
+        assert_eq!(r["structuredContent"]["played"], played, "{name}");
+        // One tool call: the search, then the item played by its id.
+        let asked: Vec<Asked> = got.0.lock().unwrap()[before..].to_vec();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert_eq!(asked[0].0, "media_player.search");
+        assert_eq!(asked[0].1["query"], name);
+        assert_eq!(asked[1].0, "media_player.play_item");
+        assert_eq!(asked[1].1["item"], played["id"]);
+        assert_eq!(asked[1].1["player"], "kitchen-speaker");
+    }
+
+    // Allowed to play but not to search: no search, and the agent is told to give an id.
+    st.store
+        .set_grants(
+            "person:house-helper",
+            &["media_player.play_item".to_string()],
+            "test",
+        )
+        .unwrap();
+    let before = got.0.lock().unwrap().len();
+    let r = call(
+        &app,
+        &token,
+        "media_player_play_item",
+        json!({ "player": "kitchen-speaker", "item": "sample band" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    assert!(
+        r["structuredContent"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("searching isn't granted to you"),
+        "{r}"
+    );
+    assert_eq!(got.0.lock().unwrap().len(), before, "nothing asked");
 }

@@ -1,26 +1,32 @@
-# Timers: running, paused and done, with when they end or how long is left. A timer that is done
-# shows so; a screen with sound chimes when it becomes done (the chime widget's key appears). From whichever timers
-# binding the card is bound to (the default, or settings.binding), followed by the timers Den Dash keeps itself
-# (timers.start by duration), which need no binding. Buttons start one of 5, 10, 15 or 30 minutes (Den
-# Dash's own; safe mode and the display's grants apply). settings: binding (optional); presets = false
-# to leave out those buttons.
+# Timers: running, paused and done, with when they end or how long is left. A running timer counts
+# down on the screen, second by second, from how long was left by the server's clock when the card came
+# (so a screen whose clock is off still counts right), and chimes there when it reaches
+# zero (a screen with sound), on time rather than at the next refresh; one that is done shows so, and
+# chimes when it becomes done if the screen didn't count it down (the chime widget's key appears).
+# From whichever timers binding the card is bound to (the default, or settings.binding), followed by
+# the timers Den Dash keeps itself (timers.start by duration), which need no binding.
+# Buttons start one of 5, 10, 15 or 30 minutes (Den Dash's own; safe mode and the display's grants
+# apply). settings: binding (optional); presets = false to leave out those buttons; hide_empty =
+# true to show nothing at all while there are no timers (a strip of timers under a picture show: the
+# screen gives its row to the cards around it; no preset buttons then).
 [view]
 type = "stack"
 children = [
-  { type = "text", style = "title", text = "Timers" },
+  { type = "text", style = "title", when = "!(has(settings.hide_empty) && settings.hide_empty) || (source.connected && timers.timers.size() > 0)", text = "Timers" },
   { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No timers are connected." },
   { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
   { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
-  { type = "stack", direction = "row", when = "source.connected && (!has(settings.presets) || settings.presets)", children = [
+  { type = "stack", direction = "row", when = "source.connected && (!has(settings.presets) || settings.presets) && !(has(settings.hide_empty) && settings.hide_empty)", children = [
     { type = "button", text = "5 min", intent = "timers.start", params = { name = "5 minutes", seconds = "300" } },
     { type = "button", text = "10 min", intent = "timers.start", params = { name = "10 minutes", seconds = "600" } },
     { type = "button", text = "15 min", intent = "timers.start", params = { name = "15 minutes", seconds = "900" } },
     { type = "button", text = "30 min", intent = "timers.start", params = { name = "30 minutes", seconds = "1800" } },
   ] },
-  { type = "list", when = "source.connected", each = "timers.timers", empty = "No timers.", item = { type = "stack", direction = "row", children = [
+  { type = "list", when = "source.connected && (!(has(settings.hide_empty) && settings.hide_empty) || timers.timers.size() > 0)", each = "timers.timers", empty = "No timers.", item = { type = "stack", direction = "row", children = [
     { type = "text", text = "{{ item.name }}" },
     { type = "badge", tone = "warning", when = "item.state == \"done\"", text = "done" },
     { type = "chime", when = "item.state == \"done\"", key = "timer:{{ item.id }}" },
+    { type = "countdown", when = "item.state == \"running\" && has(item.ends_at)", until = "{{ item.ends_at }}", now = "{{ timers.now }}", chime = "timer:{{ item.id }}" },
     { type = "badge", tone = "accent", when = "item.state == \"running\" && has(item.ends_at)", text = "ends {{ item.ends_at | time }}" },
     { type = "badge", when = "item.state == \"paused\" && has(item.remaining_seconds)", text = "paused, {{ item.remaining_seconds | duration }} left" },
     { type = "text", style = "caption", text = "{{ item.duration_seconds | duration }}" },

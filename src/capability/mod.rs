@@ -115,12 +115,12 @@ impl Capability {
             Capability::MediaPlayer => MEDIA_ACTIONS,
             Capability::Assistant => ASSISTANT_ACTIONS,
             Capability::Photos => PHOTO_ACTIONS,
+            Capability::Calendar => CALENDAR_ACTIONS,
             // Read-only in this milestone. Locks, doors and alarms are not sensors: they come as
             // their own capability, sensitive by default (D44).
             Capability::Weather
             | Capability::Sensors
             | Capability::Presence
-            | Capability::Calendar
             | Capability::Status
             | Capability::Voice => &[],
         }
@@ -164,6 +164,20 @@ const ASSISTANT_ACTIONS: &[Action] = &[Action::new("ask", &[("message", "text")]
 
 // "Never show this picture again": Den Dash keeps the list (nothing changes in the photo
 // service), so a card leaves it out. Without `photo`, the picture the asking display shows now.
+// Add an event to the calendar the household picked for new events (Settings): a day (all day) or
+// a time, in the household's zone unless it carries an offset. Den Dash fills `calendar` (that
+// calendar; an agent can't aim elsewhere) and `end` when it's left out (the next day, or an hour on).
+const CALENDAR_ACTIONS: &[Action] = &[Action::new(
+    "add_event",
+    &[
+        ("title", "text"),
+        ("start", "when"),
+        ("end", "when?"),
+        ("calendar", "id?"),
+    ],
+    false,
+)];
+
 const PHOTO_ACTIONS: &[Action] = &[Action::new("hide", &[("photo", "id?")], false)];
 
 const MEDIA_ACTIONS: &[Action] = &[

@@ -636,6 +636,51 @@ async fn data_outside_a_displays_audience_is_never_sent() {
 }
 
 #[tokio::test]
+async fn who_is_home_never_shows_to_a_guest_facing_screen_unless_an_adult_says_so() {
+    let (st, _app) = household();
+    let reg = st.registry().unwrap();
+    let presence = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability == den_dash::capability::Capability::Presence)
+        .expect("the sample's presence binding");
+    // The household's own (adults and children) and service actors, by default.
+    assert_eq!(
+        web::default_audience(den_dash::capability::Capability::Presence),
+        Some(vec![Role::Adult, Role::Child, Role::Service])
+    );
+    // A day board shows to guests too: who's home and away isn't sent to it...
+    let t = reg.display_template("day-board/day-board").unwrap();
+    let board = t.template.display("hall-board", "Hall board", "kitchen");
+    assert!(board.audience.see.contains(&Role::Guest));
+    st.store.create_display(&board, "test").unwrap();
+    let d = st.store.display("hall-board").unwrap().unwrap();
+    assert!(!web::audience_may_see(&st.store, &d, &presence).unwrap());
+    // ...until an adult lets guests see it (the binding's audience on Settings).
+    st.store
+        .set_binding_audience(
+            &presence.id,
+            Some(&[Role::Adult, Role::Child, Role::Guest]),
+            "test",
+        )
+        .unwrap();
+    assert!(web::audience_may_see(&st.store, &d, &presence).unwrap());
+    // A display for the household alone shows it by default.
+    st.store
+        .set_binding_audience(&presence.id, None, "test")
+        .unwrap();
+    let mut family = t
+        .template
+        .display("family-board", "Family board", "kitchen");
+    family.audience.see = vec![Role::Adult, Role::Child];
+    st.store.create_display(&family, "test").unwrap();
+    let d = st.store.display("family-board").unwrap().unwrap();
+    assert!(web::audience_may_see(&st.store, &d, &presence).unwrap());
+}
+
+#[tokio::test]
 async fn scene_rules_are_data_and_the_server_says_which_hold() {
     let (_, app) = household();
     let device = pair(&app, "kitchen-panel").await;
@@ -733,7 +778,7 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
     // scene shows the timers, so a timer that finishes on any of them chimes.
     assert_eq!(
         d.scenes.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
-        ["board", "music", "pictures", "night"]
+        ["board", "music", "home", "pictures", "night"]
     );
     for s in &d.scenes {
         assert!(
@@ -2531,7 +2576,7 @@ async fn a_display_gains_its_template_s_new_scenes_and_keeps_everything_else() {
     // The Music scene, where the template has it; everything else as it was.
     let d = st.store.display("hall-board").unwrap().unwrap();
     let ids: Vec<&str> = d.scenes.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(ids, ["board", "music", "pictures", "night"]);
+    assert_eq!(ids, ["board", "music", "home", "pictures", "night"]);
     assert!(d.scenes[0].layout.dim, "the board stays dim");
     assert_eq!(
         st.store.display_template("hall-board").unwrap().as_deref(),
@@ -2651,4 +2696,238 @@ async fn a_display_of_another_shape_is_never_offered_or_given_the_day_board_s_sc
         .collect();
     assert_eq!(after, scenes_before);
     assert_eq!(st.store.display_template("hall-frame").unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_scene_drawn_dark_and_dim_stays_so_and_is_not_offered_an_update_for_it() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+
+    // A day board as its template has it, whose board the admin then draws dark and dim: no
+    // update is offered for that.
+    let d = t.template.display("hall-board", "Hall board", "kitchen");
+    st.store.create_display(&d, "test").unwrap();
+    let r = admin_form(
+        &app,
+        "/settings/displays/hall-board/scenes/board/dim",
+        "dim=on",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let board = st.store.display("hall-board").unwrap().unwrap();
+    assert!(
+        board
+            .scenes
+            .iter()
+            .find(|s| s.id == "board")
+            .unwrap()
+            .layout
+            .dim
+    );
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        !page
+            .body
+            .contains("/settings/displays/hall-board/scenes/board/update"),
+        "{}",
+        page.body
+    );
+
+    // A dimmed board with a card out of the template's place: the update puts the card back and
+    // keeps the board dark and dim.
+    let mut d = t.template.display("porch-board", "Porch board", "kitchen");
+    let board = d.scenes.iter_mut().find(|s| s.id == "board").unwrap();
+    board.dim = true;
+    let moved = board.cards.iter_mut().find(|c| c.w > 1).unwrap();
+    moved.w -= 1;
+    let moved_id = moved.id.clone();
+    st.store.create_display(&d, "test").unwrap();
+    let link = "/settings/displays/porch-board/scenes/board/update";
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(page.body.contains(link), "{}", page.body);
+    let cmp = get(&app, link, Some(&admin)).await;
+    assert_eq!(cmp.status, StatusCode::OK, "{}", cmp.body);
+    assert!(cmp.body.contains(&format!("({moved_id})")), "{}", cmp.body);
+    assert!(!cmp.body.contains("no longer dark and dim"), "{}", cmp.body);
+    assert!(cmp.body.contains("the update keeps it so"), "{}", cmp.body);
+    let shown = cmp
+        .body
+        .split("name=\"shown\" value=\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .unwrap()
+        .to_string();
+    let r = admin_form(&app, link, &format!("shown={shown}")).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let after = st.store.display("porch-board").unwrap().unwrap();
+    let board = after.scenes.iter().find(|s| s.id == "board").unwrap();
+    assert!(board.layout.dim);
+    let tpl_board = t.template.scenes.iter().find(|s| s.id == "board").unwrap();
+    let want = tpl_board.cards.iter().find(|c| c.id == moved_id).unwrap();
+    let got = board
+        .layout
+        .cards
+        .iter()
+        .find(|c| c.id == moved_id)
+        .unwrap();
+    assert_eq!(
+        (got.x, got.y, got.w, got.h),
+        (want.x, want.y, want.w, want.h)
+    );
+    // Now only its dim differs from the template: nothing more to update.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(!page.body.contains(link), "{}", page.body);
+}
+
+#[tokio::test]
+async fn an_old_night_scene_takes_its_template_s_version_and_the_display_keeps_its_settings() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    // A day board whose night scene is as it was before the template made it dark and added
+    // what's next: a clock alone, set to the household's 12-hour time.
+    let mut old = t.template.display("hall-board", "Hall board", "kitchen");
+    let night = old.scenes.iter_mut().find(|s| s.id == "night").unwrap();
+    night.dim = false;
+    night.cards.retain(|c| c.id == "night-clock");
+    night.cards[0].settings = serde_json::json!({ "hour_cycle": "12h" });
+    st.store.create_display(&old, "test").unwrap();
+    let screen = pair(&app, "hall-board").await;
+    let r = admin_form(&app, "/settings/displays/hall-board/pin", "pin=2468").await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let r = admin_form(&app, "/settings/displays/hall-board/voice-keys", "").await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let keys_before = st.store.voice_keys("hall-board").unwrap();
+    let board_before =
+        serde_json::to_value(&st.store.display("hall-board").unwrap().unwrap().scenes[0].layout)
+            .unwrap();
+
+    // Settings links the night scene (and only it) to its comparison.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    let link = "/settings/displays/hall-board/scenes/night/update";
+    assert!(page.body.contains(link), "{}", page.body);
+    assert!(
+        !page
+            .body
+            .contains("/settings/displays/hall-board/scenes/board/update"),
+        "{}",
+        page.body
+    );
+
+    // The comparison: what changes, and the confirmation carrying the scene as shown.
+    let cmp = get(&app, link, Some(&admin)).await;
+    assert_eq!(cmp.status, StatusCode::OK, "{}", cmp.body);
+    // Dark and dim stays the display's own choice; the comparison says how to change it.
+    assert!(!cmp.body.contains("drawn dark and dim"), "{}", cmp.body);
+    assert!(
+        cmp.body
+            .contains("The template draws this scene dark and dim"),
+        "{}",
+        cmp.body
+    );
+    assert!(
+        cmp.body.contains("adds agenda (night-next)"),
+        "{}",
+        cmp.body
+    );
+    let shown = cmp
+        .body
+        .split("name=\"shown\" value=\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .unwrap()
+        .to_string();
+    // Only the admin sees or confirms it.
+    assert_ne!(get(&app, link, None).await.status, StatusCode::OK);
+    let r = send(
+        &app,
+        Request::post(link)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!("shown={shown}")))
+            .unwrap(),
+    )
+    .await;
+    assert!(!r.status.is_success(), "{}", r.body);
+    // A confirmation of something other than what is there now is refused.
+    let r = admin_form(&app, link, "shown=0000").await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+
+    let r = admin_form(&app, link, &format!("shown={shown}")).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert!(
+        r.body.contains("Night is updated from its template"),
+        "{}",
+        r.body
+    );
+
+    // The template's night, with the display's own clock setting kept.
+    let d = st.store.display("hall-board").unwrap().unwrap();
+    let night = d.scenes.iter().find(|s| s.id == "night").unwrap();
+    assert!(!night.layout.dim);
+    let ids: Vec<&str> = night.layout.cards.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["night-clock", "night-next", "night-timers"]);
+    assert_eq!(night.layout.cards[0].settings["hour_cycle"], "12h");
+    assert_eq!(night.layout.cards[0].settings["show_date"], true);
+    // Everything else as it was.
+    assert_eq!(
+        serde_json::to_value(&d.scenes[0].layout).unwrap(),
+        board_before
+    );
+    assert!(st.store.display_pin("hall-board").unwrap().is_some());
+    assert_eq!(st.store.voice_keys("hall-board").unwrap(), keys_before);
+    let still = get(&app, "/d/hall-board", Some(&format!("dd_display={screen}"))).await;
+    assert_eq!(still.status, StatusCode::OK);
+    assert!(still.cookie("dd_pairing").is_none());
+    assert_eq!(
+        st.store.display_template("hall-board").unwrap().as_deref(),
+        Some("day-board/day-board")
+    );
+    let logged = st
+        .store
+        .recent_events(500)
+        .unwrap()
+        .iter()
+        .filter(|e| e.action == "display.scene_updated")
+        .count();
+    assert_eq!(logged, 1);
+
+    // Now as the template has it: no link, and confirming again changes nothing.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(!page.body.contains(link), "{}", page.body);
+    let r = admin_form(&app, link, &format!("shown={shown}")).await;
+    assert!(
+        r.body.contains("as its template has it already"),
+        "{}",
+        r.body
+    );
+    let logged_again = st
+        .store
+        .recent_events(500)
+        .unwrap()
+        .iter()
+        .filter(|e| e.action == "display.scene_updated")
+        .count();
+    assert_eq!(logged_again, 1);
+
+    // A display just started from the template, with choices and the Assistant's chat card, is
+    // as its template has it: nothing to update.
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Porch+board&place=kitchen&template=day-board/day-board&assistant=default&dinner_calendar=dinners&groceries_list=groceries&hour_cycle=12h&photo_album=garden",
+    )
+    .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    for scene in ["board", "music", "pictures", "night"] {
+        assert!(
+            !r.body.contains(&format!(
+                "/settings/displays/porch-board/scenes/{scene}/update"
+            )),
+            "{scene}: {}",
+            r.body
+        );
+    }
 }

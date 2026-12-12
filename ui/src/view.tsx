@@ -1,5 +1,5 @@
 import { createContext } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ActNote, ActRequest, UndoOffer, View } from "./types";
 import { FitList } from "./fit";
 import { Chat } from "./chat";
@@ -22,6 +22,8 @@ export function ViewNode({ view }: { view: View }) {
       return <p class={`v-text v-${textStyle(view.style)}`}>{view.text}</p>;
     case "badge":
       return <span class={`v-badge v-${tone(view.tone)}`}>{view.text}</span>;
+    case "countdown":
+      return <Countdown until={view.until} leftMs={view.left_ms} chime={view.chime} />;
     case "chime":
       // Played by the screen when the key appears between two refreshes (chimesToPlay), not here.
       return null;
@@ -29,6 +31,8 @@ export function ViewNode({ view }: { view: View }) {
       return <Chat name={view.name} binding={view.binding} />;
     case "button":
       return <ActButton view={view} />;
+    case "slider":
+      return <ActSlider view={view} />;
     case "entry":
       return <ActEntry view={view} />;
     case "choose":
@@ -62,6 +66,51 @@ export const Act = createContext<{
   tap: (req: ActRequest) => Promise<ActNote>;
   enabled: boolean;
 } | null>(null);
+
+/** A slider (a light's brightness): moves freely, and asks for its intent with the value when let go,
+ * once at a time, saying why when it was refused. A new value from the server moves it there. */
+function ActSlider({ view }: { view: Extract<View, { type: "slider" }> }) {
+  const act = useContext(Act);
+  const [value, setValue] = useState(view.value);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<ActNote>(null);
+  useEffect(() => setValue(view.value), [view.value]);
+  if (!act) return null;
+  const send = async (v: number) => {
+    if (busy || !act.enabled || v === view.value) return;
+    setBusy(true);
+    try {
+      setNote(
+        await act.tap({
+          intent: view.intent,
+          binding: view.binding,
+          params: { ...(view.params ?? {}), [view.param]: v },
+        }),
+      );
+    } catch {
+      setNote({ text: "that didn't work", tone: "warning" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span class="v-act v-slider">
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={view.step}
+        value={value}
+        aria-label={view.label}
+        disabled={busy || !act.enabled}
+        onInput={(e) => setValue(Number((e.target as HTMLInputElement).value))}
+        onChange={(e) => void send(Number((e.target as HTMLInputElement).value))}
+      />
+      <span class="v-slider-value">{value}%</span>
+      {note && <span class={`v-badge v-${tone(note.tone)}`}>{note.text}</span>}
+    </span>
+  );
+}
 
 /** A card's on-screen choices on this screen (which speaker to play on), by name. Each card has its
  * own; they last until the scene changes. Null outside a card. */
@@ -247,6 +296,106 @@ export function chimeKeys(views: (View | null)[]): string[] {
 export function chimesToPlay(before: Set<string> | null, now: string[]): string[] {
   if (before === null) return [];
   return [...new Set(now)].filter((k) => !before.has(k));
+}
+
+/** How long after a countdown chimed on time the same key's chime at a refresh is left out (the
+ * server says "done" at its next read, up to a poll later). */
+export const ON_TIME_CHIME_MS = 5 * 60_000;
+
+/** How long after an on-time chime a refresh that no longer shows its key (the timer runs again,
+ * or is gone) may still be the server catching up, rather than a new run. */
+export const CHIME_CATCH_UP_MS = 60_000;
+
+/** One on-time chime: when it played, and for which end (one run of the timer). */
+export type OnTimeChime = { playedAt: number; until: string };
+
+/** The chimes countdowns played on time, by key. */
+const chimedOnTime = new Map<string, OnTimeChime>();
+
+/** Whether `key`'s chime already played on time, at a countdown's zero, in `log` (the page's own
+ * by default), within ON_TIME_CHIME_MS of `now`: the refresh that brings "done" doesn't play it
+ * again. */
+export function chimedRecently(key: string, now: number, log: Map<string, OnTimeChime> = chimedOnTime): boolean {
+  const c = log.get(key);
+  return c !== undefined && now - c.playedAt < ON_TIME_CHIME_MS;
+}
+
+/** A countdown to `until` reached zero: play `key`'s chime now, once for that end, and remember
+ * it. A timer run again (the same key, a new end) chimes again. Returns whether it played. */
+export function chimeOnTime(
+  key: string,
+  until: string,
+  now: number,
+  log: Map<string, OnTimeChime> = chimedOnTime,
+  play = playChime,
+): boolean {
+  for (const [k, c] of log) if (now - c.playedAt >= ON_TIME_CHIME_MS) log.delete(k);
+  if (log.get(key)?.until === until) return false;
+  log.set(key, { playedAt: now, until });
+  play();
+  return true;
+}
+
+/** A refresh no longer shows `key`s that chimed on time a while ago: that run is over (the timer
+ * runs again, or is gone), so its next "done" chimes as usual. A key that chimed in the last
+ * CHIME_CATCH_UP_MS is kept: the server may not say "done" yet. */
+export function forgetEndedChimes(present: Set<string>, now: number, log: Map<string, OnTimeChime> = chimedOnTime) {
+  for (const [k, c] of log) if (!present.has(k) && now - c.playedAt >= CHIME_CATCH_UP_MS) log.delete(k);
+}
+
+/** What a countdown shows `ms` before its end: "4:05", "1:02:03", or null at zero (done). Whole
+ * seconds, rounded up, so it shows "0:01" until the very end. */
+export function remainingText(ms: number): string | null {
+  const s = Math.ceil(ms / 1000);
+  if (!(s > 0)) return null;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+}
+
+/** When a countdown ends by this screen's clock: from how long the server said was left when the
+ * card came (`leftMs`, at `receivedAt`), so a screen whose clock is off still counts right; else
+ * `until` by this screen's own clock. NaN when neither is usable. */
+export function countdownEnd(until: string, leftMs: number | undefined, receivedAt: number): number {
+  return typeof leftMs === "number" && Number.isFinite(leftMs) ? receivedAt + leftMs : Date.parse(until);
+}
+
+/** A running timer counting down, second by second. At zero it says "done" and plays its chime
+ * then, on time, if this screen saw it running (a timer that ended before the page loaded stays
+ * quiet, as a chime does on the first load). */
+function Countdown({ until, leftMs, chime }: { until: string; leftMs?: number; chime?: string }) {
+  // Worked out when the card's data comes (each read), not on every tick.
+  const end = useMemo(() => countdownEnd(until, leftMs, Date.now()), [until, leftMs]);
+  const [now, setNow] = useState(() => Date.now());
+  const sawRunning = useRef(false);
+  useEffect(() => {
+    if (!Number.isFinite(end)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      const t = Date.now();
+      setNow(t);
+      if (t < end) {
+        sawRunning.current = true;
+        // On the next whole second of what is left, so the last one ends exactly at zero.
+        const left = end - t;
+        timer = setTimeout(tick, Math.max(20, left % 1000 || 1000));
+      } else if (chime && sawRunning.current) {
+        chimeOnTime(chime, until, t);
+      }
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [end, chime]);
+  if (!Number.isFinite(end)) return null;
+  const text = remainingText(end - now);
+  return text ? (
+    <span class="v-countdown" role="timer">
+      {text}
+    </span>
+  ) : (
+    <span class="v-badge v-warning">done</span>
+  );
 }
 
 /**
