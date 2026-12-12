@@ -627,6 +627,11 @@ pub fn request_on(
     {
         return deny(e);
     }
+    if i.name == REMOVE_EVENT
+        && let Err(e) = complete_removal(store, &mut params)?
+    {
+        return deny(e);
+    }
     let binding = match binding_for(store, &i, r.binding, &params)? {
         Ok(b) => b,
         Err(e) => return deny(e),
@@ -660,8 +665,9 @@ fn binding_for(
     let Some(cap) = i.capability else {
         return Ok(Ok(None));
     };
-    // A new event goes to the calendar the household picked, through its binding, and only there.
-    if i.name == ADD_EVENT {
+    // A new event goes to the calendar the household picked, through its binding, and only there;
+    // an event is removed only from there too.
+    if i.name == ADD_EVENT || i.name == REMOVE_EVENT {
         let Some((chosen, _)) = store.event_calendar()? else {
             return Ok(Err(NO_EVENT_CALENDAR.into()));
         };
@@ -697,9 +703,73 @@ pub const ADD_EVENT: &str = "calendar.add_event";
 pub const NO_EVENT_CALENDAR: &str =
     "No calendar is chosen for new events: an adult picks one on Settings.";
 
-/// What an agent is told with an added event: it can't be taken back from Den Dash yet.
-pub const EVENT_NO_UNDO: &str =
-    "Added. Den Dash can't undo this yet: if it is wrong, remove it in the calendar itself.";
+/// What an agent is told with an added event: Den Dash doesn't take it back by itself.
+pub const EVENT_NO_UNDO: &str = "Added. Den Dash doesn't undo this by itself: to take it back, \
+     propose calendar.remove_event for it (an adult confirms that), or remove it in the calendar.";
+
+/// Remove an event from the calendar the household picked for new events (sensitive).
+pub const REMOVE_EVENT: &str = "calendar.remove_event";
+
+/// Why an event can't be removed through Den Dash: it has no uid to name it by.
+pub const EVENT_NOT_REMOVABLE: &str = "That event can't be removed from Den Dash: it repeats, or \
+     its calendar needs Home Assistant 2026.5 or later. Remove it in the calendar itself.";
+
+/// An event to remove, as its provider gets it: `event` is `<calendar>/<uid>` (as read shows
+/// it), on the calendar picked on Settings; `calendar` and `uid` are filled from it, and one
+/// named otherwise is refused.
+fn complete_removal(
+    store: &Store,
+    params: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<Result<(), String>, StoreError> {
+    let Some((_, picked)) = store.event_calendar()? else {
+        return Ok(Err(NO_EVENT_CALENDAR.into()));
+    };
+    let event = params
+        .get("event")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let Some((calendar, uid)) = event
+        .split_once('/')
+        .filter(|(c, u)| c.starts_with("calendar.") && !c.contains('#') && !u.is_empty())
+    else {
+        return Ok(Err(EVENT_NOT_REMOVABLE.into()));
+    };
+    if calendar != picked {
+        return Ok(Err(
+            "events are removed only from the calendar picked on Settings".into(),
+        ));
+    }
+    for (k, v) in [("calendar", calendar), ("uid", uid)] {
+        if params
+            .get(k)
+            .and_then(|g| g.as_str())
+            .is_some_and(|g| g != v)
+        {
+            return Ok(Err(format!("{k} comes from the event: leave it out")));
+        }
+        params.insert(k.into(), v.into());
+    }
+    Ok(Ok(()))
+}
+
+/// For a calendar intent's proposal: whether its binding and calendar are still the ones picked
+/// for new events on Settings (an adult may have picked another since it was proposed).
+fn calendar_still_picked(
+    store: &Store,
+    i: &Intent,
+    binding: Option<&str>,
+    params: &serde_json::Map<String, serde_json::Value>,
+) -> Result<bool, StoreError> {
+    if i.name != ADD_EVENT && i.name != REMOVE_EVENT {
+        return Ok(true);
+    }
+    let calendar = params.get("calendar").and_then(|v| v.as_str());
+    Ok(match (store.event_calendar()?, binding, calendar) {
+        (Some((b, c)), Some(pb), Some(pc)) => b == pb && c == pc,
+        _ => false,
+    })
+}
 
 /// A new event's parameters as its provider gets them: the calendar picked on Settings (one named
 /// otherwise is refused), and an end when none is given (the next day for an all-day event, an
@@ -991,6 +1061,9 @@ pub fn confirm_on_display(
     if !allowed(store, &actor, &i.name)? {
         return refuse("this display's audience may not do that");
     }
+    if !calendar_still_picked(store, &i, p.binding.as_deref(), &p.params)? {
+        return refuse("the calendar picked for new events has changed since this was proposed");
+    }
     let binding = match p.binding.as_deref() {
         Some(id) => store.binding(id)?,
         None => None,
@@ -1063,6 +1136,12 @@ pub fn decide(
         .is_some_and(|p| crate::timers::runs_here(&i.name, &p.params));
     if confirm && i.capability.is_some() && binding.is_none() && !core_timer {
         return refuse("the proposal's binding is gone");
+    }
+    if confirm
+        && let Some(p) = waiting.as_ref()
+        && !calendar_still_picked(store, &i, p.binding.as_deref(), &p.params)?
+    {
+        return refuse("the calendar picked for new events has changed since this was proposed");
     }
     // Claimed atomically: a proposal is decided once, and only while it is waiting.
     let Some(p) = store.claim_proposal(proposal, confirm, &who)? else {

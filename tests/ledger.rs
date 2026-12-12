@@ -357,7 +357,9 @@ fn the_balances_card_shows_everyone_and_what_waits() {
             | View::Countdown { .. }
             | View::Chat { .. }
             | View::Button { .. }
-            | View::Slider { .. } => {}
+            | View::Slider { .. }
+            | View::Entry { .. }
+            | View::Choose { .. } => {}
         }
     }
     walk(&card.template.render(&data), &mut out);

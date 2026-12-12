@@ -33,6 +33,10 @@ export function ViewNode({ view }: { view: View }) {
       return <ActButton view={view} />;
     case "slider":
       return <ActSlider view={view} />;
+    case "entry":
+      return <ActEntry view={view} />;
+    case "choose":
+      return <ChooseButton view={view} />;
     case "image":
       // Only the portal's own media route, whatever the server sent (the page's policy allows
       // nothing else either).
@@ -108,9 +112,96 @@ function ActSlider({ view }: { view: Extract<View, { type: "slider" }> }) {
   );
 }
 
+/** A card's on-screen choices on this screen (which speaker to play on), by name. Each card has its
+ * own; they last until the scene changes. Null outside a card. */
+export const CardChoices = createContext<{
+  get: (name: string) => string | undefined;
+  set: (name: string, value: string) => void;
+} | null>(null);
+
+/** A button's parameters with the card's choices in: a parameter its `choose` names takes the
+ * choice once one is made, else keeps its own value. */
+export function withChoices(
+  params: Record<string, string | number>,
+  choose: Record<string, string> | undefined,
+  get: (name: string) => string | undefined,
+): Record<string, string | number> {
+  const out = { ...params };
+  for (const [param, name] of Object.entries(choose ?? {})) {
+    const v = get(name);
+    if (v !== undefined) out[param] = v;
+  }
+  return out;
+}
+
+/** One option of a card's on-screen choice: pressed while it is the choice (or, before one is made,
+ * the initial one). Asks nothing of the server. */
+function ChooseButton({ view }: { view: Extract<View, { type: "choose" }> }) {
+  const choices = useContext(CardChoices);
+  const now = choices?.get(view.name) ?? view.initial;
+  const on = now === view.value;
+  return (
+    <button
+      type="button"
+      class={on ? "v-choose v-choose-on" : "v-choose"}
+      aria-pressed={on}
+      onClick={() => choices?.set(view.name, view.value)}
+    >
+      {view.text}
+    </button>
+  );
+}
+
+/** A text field and its button (an item for the groceries): asks for the intent with what was typed,
+ * once at a time; empties the field when it was done, and says why when it was refused. */
+function ActEntry({ view }: { view: Extract<View, { type: "entry" }> }) {
+  const act = useContext(Act);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<ActNote>(null);
+  if (!act) return null;
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    const t = text.trim();
+    if (busy || !act.enabled || !t) return;
+    setBusy(true);
+    try {
+      const n = await act.tap({
+        intent: view.intent,
+        binding: view.binding,
+        params: { ...(view.params ?? {}), [view.param]: t },
+      });
+      setNote(n);
+      if (!n || n.tone !== "warning") setText("");
+    } catch {
+      setNote({ text: "that didn't work", tone: "warning" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form class="v-act v-entry" onSubmit={submit}>
+      <input
+        type="text"
+        maxLength={200}
+        value={text}
+        aria-label={view.label}
+        placeholder={view.placeholder}
+        disabled={!act.enabled}
+        onInput={(e) => setText((e.target as HTMLInputElement).value)}
+      />
+      <button type="submit" class="v-button" disabled={busy || !act.enabled || !text.trim()}>
+        {view.button}
+      </button>
+      {note && <span class={`v-badge v-${tone(note.tone)}`}>{note.text}</span>}
+    </form>
+  );
+}
+
 /** A button (D13): asks for its intent, once at a time, and says why when it was refused. */
 function ActButton({ view }: { view: Extract<View, { type: "button" }> }) {
   const act = useContext(Act);
+  const choices = useContext(CardChoices);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<ActNote>(null);
   if (!act) return null;
@@ -118,7 +209,8 @@ function ActButton({ view }: { view: Extract<View, { type: "button" }> }) {
     if (busy || !act.enabled) return;
     setBusy(true);
     try {
-      setNote(await act.tap({ intent: view.intent, binding: view.binding, params: view.params ?? {} }));
+      const params = withChoices(view.params ?? {}, view.choose, (n) => choices?.get(n));
+      setNote(await act.tap({ intent: view.intent, binding: view.binding, params }));
     } catch {
       setNote({ text: "that didn't work", tone: "warning" });
     } finally {
