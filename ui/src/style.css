@@ -270,6 +270,37 @@ html.dd-app .card-music .v-button {
   white-space: nowrap;
 }
 
+/* The lights card's scenes: one row of buttons under the lights, wrapping when they don't fit. */
+html.dd-app .card-lights > .v-stack > .v-stack.v-column:last-child {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+/* A slider (a light's brightness): a wide track and a 40px thumb, easy to hit on a wall panel. */
+html.dd-app .v-slider {
+  flex: 1 1 10rem;
+  min-width: 8rem;
+}
+html.dd-app .v-slider input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 6rem;
+  height: 48px;
+  accent-color: var(--dd-accent);
+}
+html.dd-app .v-slider input[type="range"]::-webkit-slider-thumb {
+  width: 40px;
+  height: 40px;
+}
+html.dd-app .v-slider input[type="range"]::-moz-range-thumb {
+  width: 40px;
+  height: 40px;
+}
+html.dd-app .v-slider-value {
+  min-width: 3.5ch;
+  font-variant-numeric: tabular-nums;
+  color: var(--dd-muted);
+}
+
 /* Safe mode (D37): the lock is a large target; the PIN form fits in the bar. */
 /* A timer counting down: the seconds, in the text's colour, with figures that don't jump. */
 html.dd-app .v-countdown {

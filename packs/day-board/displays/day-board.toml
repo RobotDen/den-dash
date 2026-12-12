@@ -1,8 +1,8 @@
 # A day board for a wall touch panel of 1920x860 (it fills the screen at scale 1, with nothing to
 # scroll). Built from the first-party card pack: the time and date, the weather, the calendar, the
 # chores with who does each and the coins they have earned, what's for dinner, the groceries, the
-# timers (a timer that is done chimes on a screen with sound), now playing and a photo, and a Music
-# scene to choose what plays. Idle, it turns
+# timers (a timer that is done chimes on a screen with sound), now playing and a photo; a Music scene
+# to choose what plays; and a Home scene with the lights and who's home. Idle, it turns
 # to the picture show; at night, to a quiet clock, drawn dark and dim. Dinner and groceries need a
 # calendar and a list, and the countdowns a calendar of their own: the admin picks them when starting a
 # display from this template.
@@ -45,6 +45,18 @@ cards = [
   { id = "music-now", kind = "now-playing", x = 0, y = 0, w = 4, h = 6 },
   { id = "music", kind = "music", x = 4, y = 0, w = 8, h = 5 },
   { id = "music-timers", kind = "timers", x = 4, y = 5, w = 8, h = 1 },
+]
+
+# Home: the lights (each one on or off, a dimmer's brightness, the scenes) beside who's home, and the
+# timers.
+[[scenes]]
+id = "home"
+name = "Home"
+grid = { columns = 12, rows = 6 }
+cards = [
+  { id = "home-lights", kind = "lights", x = 0, y = 0, w = 8, h = 6 },
+  { id = "home-people", kind = "presence", x = 8, y = 0, w = 4, h = 3 },
+  { id = "home-timers", kind = "timers", x = 8, y = 3, w = 4, h = 3 },
 ]
 
 # The picture show keeps a strip of timers, so a timer that finishes while it shows still chimes. With

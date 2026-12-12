@@ -985,7 +985,7 @@ fn keep_usable(
     allowed: &mut std::collections::HashMap<String, bool>,
 ) -> Result<bool, StoreError> {
     match v {
-        View::Button { intent, .. } => {
+        View::Button { intent, .. } | View::Slider { intent, .. } => {
             if let Some(&ok) = allowed.get(intent.as_str()) {
                 return Ok(ok);
             }
@@ -1092,10 +1092,16 @@ pub(crate) fn capability_data(
 }
 
 /// Who may see a capability's data when an admin hasn't said (D37): lab status only adults and
-/// service actors; everything else, anyone the display shows to.
+/// service actors; who's home and away (presence) the household (adults, children) and service
+/// actors, never a guest-facing screen; everything else, anyone the display shows to.
 pub fn default_audience(cap: Capability) -> Option<Vec<fixture::Role>> {
     match cap {
         Capability::Status => Some(vec![fixture::Role::Adult, fixture::Role::Service]),
+        Capability::Presence => Some(vec![
+            fixture::Role::Adult,
+            fixture::Role::Child,
+            fixture::Role::Service,
+        ]),
         _ => None,
     }
 }
@@ -1246,7 +1252,7 @@ fn draw(v: &View, out: &mut String) {
         // A still page can't count; the card says when it ends beside it.
         View::Countdown { .. } => {}
         // The server-drawn page is read-only: a button needs the browser renderer.
-        View::Button { .. } => {}
+        View::Button { .. } | View::Slider { .. } => {}
         // A conversation needs the browser renderer; the server-drawn page names who it is with.
         View::Chat { name, .. } => {
             let _ = write!(out, "<p class=\"v-text v-caption\">{}</p>", esc(name));

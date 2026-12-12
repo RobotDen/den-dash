@@ -21,6 +21,14 @@ checks all three.
   assistant through them. It can't be undone from Den Dash yet, and the answer says so. Home Assistant calendars and
   their next 14 days of events are now read too ([Home Assistant](docs/home-assistant.md),
   [the agent surface](docs/mcp.md)).
+- **Lights and Who's home on the day board.** A new **Home** scene: the lights, by area, each a button that turns it
+  on or off, a brightness slider for one that dims, and the scenes as buttons, all through the lights intents (safe
+  mode and the display's grants apply); beside it who's home, each person home or away and since when, never where.
+  The cards are `lights` (`area`, `title`) and `presence`; templates gain a `slider` widget for an intent's 0-100
+  parameter ([packs](docs/packs.md)). A display started from the day board before this gets the scene with **Add the
+  template's new scenes** on **Settings → Displays**. Who's home and away is the household's by default (adults,
+  children and service actors): a guest-facing screen, the day board included, says **Not shown on this display**
+  until an adult lets guests see the presence binding on **Settings** ([displays](docs/displays.md#what-a-display-may-show)).
 
 ### Changed
 
