@@ -12,7 +12,7 @@ settings have been checked on a Pi 5 driving a 1920×860 panel:
 - Wi-Fi power save had to be turned off (below).
 
 The setup script is tested in CI on Linux, not on a Pi. If a step reads differently on yours, the manual commands are
-given with each step.
+given with each step. Restarting Chromium after a crash is checked there with a stand-in for it, not on a Pi.
 
 Placeholders in angle brackets are yours to fill in: `<display>` is the display's id (Settings → Displays), `<ssid>`
 is the Wi-Fi connection's name, and `<user>@<device>` is how you reach the Pi with SSH.
@@ -32,22 +32,45 @@ Releases from the next one on carry `kiosk-setup.sh`, with its checksum in `SHA2
 the installer ([install.md](install.md)): pre-releases never count as "latest". Until then, use
 `packaging/kiosk-setup.sh` from this repository. Read the script first, as with anything you download and run.
 
-It writes one XDG autostart entry, `~/.config/autostart/den-dash-kiosk.desktop`, which starts Chromium
-(`chromium`, or `chromium-browser` on older releases) as:
+It writes three files, and starts nothing until the desktop next starts:
+- **`~/.config/autostart/den-dash-kiosk.desktop`**, an XDG autostart entry: when the desktop starts, it runs the
+  launcher once.
+- **`~/.local/share/den-dash-kiosk/kiosk`**, the launcher. It runs [the pre-start step](#before-the-browser-starts) if
+  you have one, then keeps Chromium running: when Chromium ends (a crash, or Alt+F4), it starts again 3 seconds later.
+- **`~/.config/systemd/user/den-dash-kiosk.service`**, a systemd user unit with `Restart=always`, which does the
+  restarting where the desktop user has a systemd user manager (Raspberry Pi OS does). The launcher hands it the
+  desktop's display (`WAYLAND_DISPLAY`) and starts it. Without one, or with `--no-systemd`, the launcher restarts
+  Chromium itself, in a loop. The unit isn't enabled: it runs while the desktop it draws on does.
+
+Chromium (`chromium`, or `chromium-browser` on older releases) starts as:
 
 ```sh
 chromium --kiosk --noerrdialogs --disable-infobars --no-first-run --password-store=basic \
   --autoplay-policy=no-user-gesture-required --force-device-scale-factor=1 \
+  --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble \
+  --check-for-update-interval=31536000 \
   --user-data-dir=$HOME/.config/den-dash-kiosk http://127.0.0.1:8080/d/<display>
 ```
 
 - **`--user-data-dir`:** the screen gets a browser profile of its own, and it must persist.
   - The pairing cookie lives in it. Never use `--incognito`, or the screen asks to pair again after every restart.
   - Keep signing in to Settings out of this profile: a browser signed in as the admin can't pair itself.
+  - **`--profile DIR`** keeps a profile the screen already uses (its full path, such as `/home/<user>/.config/chromium`
+    for a Chromium you set up by hand), so a paired screen needn't pair again. The directory must be there: a typo
+    would quietly start a new, unpaired profile, so the script refuses it.
+  - **Running the script again** keeps the profile the launcher already names, so a later run without `--profile`
+    doesn't move the screen to a new one. It prints the profile it uses. **`--default-profile`** goes back to the
+    kiosk's own, `~/.config/den-dash-kiosk`.
 - **`--autoplay-policy=no-user-gesture-required`** lets the timer chime and media sound play without a tap first.
 - **`--force-device-scale-factor=1`** draws the page at scale 1, whatever the desktop's scale. The display's layout
   is made for the screen's real pixels.
 - **`--password-store=basic`** stops a keyring prompt from covering the page.
+- **`--overscroll-history-navigation=0`:** a swipe sideways doesn't go back a page.
+- **`--disable-pinch`:** two fingers don't zoom the board.
+- **`--disable-session-crashed-bubble`:** after a crash, Chromium starts again without a "Restore pages?" bubble over
+  the board.
+- **`--check-for-update-interval=31536000`:** Chromium doesn't put an update notice over the page (once a year). The
+  system's package manager updates it.
 - **`--url`:** when Den Dash runs on another machine, pass where it answers, for example
   `--url http://192.0.2.10:8080`.
 
@@ -76,19 +99,41 @@ plugged in, types as usual.
 
 **No "Save password?".** A household screen never offers to save a PIN. The unlock pad has no password field, so the
 browser has nothing to save, and `kiosk-setup.sh` also turns Chromium's password manager off with a managed policy:
-`/etc/chromium/policies/managed/den-dash-kiosk.json` (and the same under `/etc/chromium-browser/policies/managed` for a `chromium-browser` build, which may read either) holding
-`{ "PasswordManagerEnabled": false }`. The file needs root, so the script writes it with `sudo`, which may ask for your
-password once, and says what to run if it can't. It applies to Chromium on that machine from its next start.
+`/etc/chromium/policies/managed/den-dash-kiosk.json` (and the same under `/etc/chromium-browser/policies/managed`
+for a `chromium-browser` build, which may read either) holding `{ "PasswordManagerEnabled": false }`. The file
+needs root, so the script writes it with `sudo`, which may ask for your password once, and says what to run if it
+can't. It applies to Chromium on that machine from its next start.
 
 An autostart entry adds to the desktop rather than replacing it. A `~/.config/labwc/autostart` file would replace
 the system's own, which also starts the panel and the screen configuration, so the script doesn't use one.
 
-Restart the desktop (or reboot). The screen shows a pairing code: on another computer, open **Settings → Displays**
-(see step 5 for reaching it) and enter the code. The screen shows the display within a few seconds and stays paired
-across restarts.
+Restart the desktop (or reboot). With a new profile the screen shows a pairing code: on another computer, open
+**Settings → Displays** (see step 5 for reaching it) and enter the code. The screen shows the display within a few
+seconds and stays paired across restarts.
 
-To stop the kiosk, remove `~/.config/autostart/den-dash-kiosk.desktop` and restart the desktop. To get out of it for
-now, press Alt+F4.
+**To get out of it for now**, from a terminal (over SSH, say): `systemctl --user stop den-dash-kiosk`, or without
+systemd, `pkill -f den-dash-kiosk/kiosk` and then Alt+F4. Alt+F4 alone closes Chromium only until it starts again, 3
+seconds later. The next desktop start brings the kiosk back.
+
+**To stop the kiosk for good**, remove `~/.config/autostart/den-dash-kiosk.desktop`, stop it as above, and restart the
+desktop. `~/.local/share/den-dash-kiosk` and `~/.config/systemd/user/den-dash-kiosk.service` can go too.
+
+### Before the browser starts
+
+Something to do each time the desktop starts, before the screen shows the board (pinning the sound output, say), goes
+in **`~/.config/den-dash-kiosk-pre-start`**: an executable file of yours. The launcher runs it before it starts
+Chromium, and it doesn't depend on how Chromium is kept running: it runs once per desktop start, not on each restart
+after a crash. It may take up to 30 seconds; if it fails or takes longer, Chromium starts anyway. The setup script
+never writes or changes it, and says when it is there. For example, to keep the timer chime on the HDMI speaker:
+
+```sh
+cat > ~/.config/den-dash-kiosk-pre-start <<'EOF'
+#!/bin/sh
+# Pin the sound output by its name (wpctl's ids can change between starts; this lists the names: pactl list short sinks)
+pactl set-default-sink <sink name>
+EOF
+chmod +x ~/.config/den-dash-kiosk-pre-start
+```
 
 **After a restart or an upgrade** the screen needs no one. The display page asks the server every 15 seconds. While
 the server is away (the installer restarts it, say), the board keeps what it had with a calm **reconnecting…** and asks
@@ -117,6 +162,8 @@ wpctl set-default <id>    # the one the speaker is on
 
 The panel's volume icon does the same (right-click it), but in kiosk mode the panel is covered, so choose the output
 before starting the kiosk or over SSH.
+
+If the output doesn't stay chosen across restarts, set it in [the pre-start step](#before-the-browser-starts).
 
 ## 4. Wi-Fi power save off
 
