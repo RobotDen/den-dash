@@ -23,6 +23,10 @@ and the photos the household hid (15).
   question was asked: each screen now tells Den Dash which photo it shows (`POST /api/v0/displays/<id>/showing`).
   Den Dash keeps the list (nothing changes in the photo service), and **Settings → Photos** lists the hidden photos
   with their pictures, and Unhide ([displays](docs/displays.md#hiding-a-photo), [the agent surface](docs/mcp.md)).
+- **Hide photo on a photo card**: a button in the picture's corner hides that photo with a tap (`photos.hide`, so safe
+  mode and the display's grants apply), and the card moves on to the next one. A picture show has none: a touch there
+  only brings the board back. The screen reports the photo it shows as it changes, and none when it leaves the photos
+  ([displays](docs/displays.md#hiding-a-photo)).
 - **Immich leaves out screenshots**, from albums, the favourites, the whole library and on this day, unless the new
   binding setting **Leave out screenshots** says no (yes by default, existing bindings included). A screenshot is told
   by what Immich already lists, with no extra request per photo: no place (no GPS, city or country) and a screen's
