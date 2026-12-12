@@ -58,6 +58,9 @@ chromium --kiosk --noerrdialogs --disable-infobars --no-first-run --password-sto
   - **`--profile DIR`** keeps a profile the screen already uses (its full path, such as `/home/<user>/.config/chromium`
     for a Chromium you set up by hand), so a paired screen needn't pair again. The directory must be there: a typo
     would quietly start a new, unpaired profile, so the script refuses it.
+  - **Running the script again** keeps the profile the launcher already names, so a later run without `--profile`
+    doesn't move the screen to a new one. It prints the profile it uses. **`--default-profile`** goes back to the
+    kiosk's own, `~/.config/den-dash-kiosk`.
 - **`--autoplay-policy=no-user-gesture-required`** lets the timer chime and media sound play without a tap first.
 - **`--force-device-scale-factor=1`** draws the page at scale 1, whatever the desktop's scale. The display's layout
   is made for the screen's real pixels.

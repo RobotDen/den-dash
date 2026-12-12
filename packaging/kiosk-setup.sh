@@ -14,6 +14,7 @@ URL="http://127.0.0.1:8080"
 DISPLAY_ID=""
 SSID=""
 PROFILE=""
+DEFAULT_PROFILE=0
 NO_SYSTEMD=0
 DRY=0
 
@@ -37,7 +38,9 @@ with sudo), so the screen never offers to save a PIN.
   --display ID    the display's id, as in Settings -> Displays (for /d/<display>)
   --url URL       where Den Dash answers; default http://127.0.0.1:8080 (on this machine)
   --profile DIR   keep the browser profile a screen already uses (its full path), so it needn't
-                  pair again; default ~/.config/den-dash-kiosk
+                  pair again; a later run without it keeps the one the launcher names
+  --default-profile
+                  go back to the kiosk's own profile, ~/.config/den-dash-kiosk
   --no-systemd    restart the browser with the launcher's loop even where systemd could
   --ssid NAME     also turn Wi-Fi power save off for this NetworkManager connection
   --dry-run       print what would change, change nothing
@@ -56,6 +59,7 @@ while [ $# -gt 0 ]; do
     --url) [ $# -ge 2 ] || die "--url needs a value"; URL=$2; shift 2 ;;
     --ssid) [ $# -ge 2 ] || die "--ssid needs a value"; SSID=$2; shift 2 ;;
     --profile) [ $# -ge 2 ] || die "--profile needs a value"; PROFILE=$2; shift 2 ;;
+    --default-profile) DEFAULT_PROFILE=1; shift ;;
     --no-systemd) NO_SYSTEMD=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -83,7 +87,24 @@ URL=${URL%/}
 case "$HOME" in
   *[!A-Za-z0-9/._-]*) die "HOME ($HOME) has characters the autostart entry can't hold; see docs/kiosk.md to set it up by hand" ;;
 esac
-if [ -z "$PROFILE" ]; then
+[ -z "$PROFILE" ] || [ "$DEFAULT_PROFILE" = 0 ] || die "--profile and --default-profile: choose one"
+# The profile holds the screen's pairing, so a run without --profile keeps the one the launcher already
+# names (from an earlier --profile); --default-profile goes back to the kiosk's own.
+LAUNCHER="$HOME/.local/share/den-dash-kiosk/kiosk"
+KEPT=""
+if [ -z "$PROFILE" ] && [ "$DEFAULT_PROFILE" = 0 ] && [ -f "$LAUNCHER" ]; then
+  KEPT=$(sed -n "s/.*--user-data-dir='\([^']*\)'.*/\1/p" "$LAUNCHER" | head -n 1)
+fi
+if [ -z "$PROFILE" ] && [ -n "$KEPT" ]; then
+  PROFILE=$KEPT
+  case "$PROFILE" in
+    /*) ;;
+    *) die "the launcher names a browser profile kiosk-setup.sh can't read ($PROFILE); give --profile or --default-profile" ;;
+  esac
+  case "$PROFILE" in
+    *[!A-Za-z0-9/._-]*) die "the launcher names a browser profile kiosk-setup.sh can't read ($PROFILE); give --profile or --default-profile" ;;
+  esac
+elif [ -z "$PROFILE" ]; then
   PROFILE="$HOME/.config/den-dash-kiosk"
 else
   PROFILE=${PROFILE%/}
@@ -100,6 +121,11 @@ fi
 
 if [ "$DRY" = 1 ]; then say "dry run: nothing will be changed"; fi
 changed=0
+if [ -n "$KEPT" ] && [ "$PROFILE" = "$KEPT" ]; then
+  say "browser profile: $PROFILE (kept from the launcher; --default-profile goes back to the kiosk's own)"
+else
+  say "browser profile: $PROFILE"
+fi
 
 # --- the browser --------------------------------------------------------------------------------------
 BROWSER=""
@@ -119,7 +145,6 @@ esac
 # the screen's browser stays apart from any browser someone signs in to the settings with. --profile
 # keeps one a screen already uses, so it needn't pair again.
 PAGE="$URL/d/$DISPLAY_ID"
-LAUNCHER="$HOME/.local/share/den-dash-kiosk/kiosk"
 UNIT_NAME=den-dash-kiosk.service
 UNIT="$HOME/.config/systemd/user/$UNIT_NAME"
 PRE_START="$HOME/.config/den-dash-kiosk-pre-start"

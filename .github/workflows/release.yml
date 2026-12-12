@@ -521,7 +521,15 @@ jobs:
             run --profile "$prof/" > out.txt
             HOME="$home" PATH="$bin:$PATH" sh "$launcher" browser || true
             grep -qx -- "--user-data-dir=$prof" "$args"
-            run > out.txt  # back to its own profile
+            # A later run without --profile keeps it, and says so; --default-profile goes back to the kiosk's own.
+            run > out.txt
+            grep -q "browser profile: $prof (kept from the launcher" out.txt
+            HOME="$home" PATH="$bin:$PATH" sh "$launcher" browser || true
+            grep -qx -- "--user-data-dir=$prof" "$args"
+            run --default-profile > out.txt
+            HOME="$home" PATH="$bin:$PATH" sh "$launcher" browser || true
+            grep -qx -- "--user-data-dir=$home/.config/den-dash-kiosk" "$args"
+            if run --profile "$prof" --default-profile --dry-run 2>/dev/null; then exit 1; fi
             if run --profile "$RUNNER_TEMP/no-such-profile" --dry-run 2>/dev/null; then exit 1; fi
             if run --profile relative/profile --dry-run 2>/dev/null; then exit 1; fi
             # Refusals: a bad display id, a URL an Exec line can't hold as is, and running as root.

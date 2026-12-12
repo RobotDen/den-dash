@@ -14,7 +14,7 @@ checks all three.
   in a loop of the launcher the autostart entry now runs. It also starts with `--overscroll-history-navigation=0`,
   `--disable-pinch`, `--disable-session-crashed-bubble` and `--check-for-update-interval=31536000`, so a swipe
   doesn't go back, two fingers don't zoom, and no "Restore pages?" or update notice covers the board. `--profile DIR`
-  keeps a browser profile a screen already uses, so it needn't pair again, and an executable
+  keeps a browser profile a screen already uses, so it needn't pair again (and a later run keeps it), and an executable
   `~/.config/den-dash-kiosk-pre-start` runs before the browser at each desktop start (to pin the sound output, say).
   Alt+F4 now closes Chromium only until it starts again; to stop the kiosk for now, `systemctl --user stop
   den-dash-kiosk`. Run `kiosk-setup.sh` from this release again to get it.
