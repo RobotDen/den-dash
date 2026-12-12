@@ -33,6 +33,23 @@ impl Executor for Recorder {
     fn has_timer(&self, _reg: &Registry, _b: &Binding, name: &str) -> bool {
         name.eq_ignore_ascii_case("kettle")
     }
+
+    /// The family calendar has one event, the dentist.
+    fn calendar_events(
+        &self,
+        _reg: &Registry,
+        _b: &Binding,
+    ) -> Vec<den_dash::capability::model::Event> {
+        vec![den_dash::capability::model::Event {
+            id: "calendar.family/dentist@family".into(),
+            calendar: "calendar.family".into(),
+            title: "Dentist".into(),
+            start: "2026-12-07T09:00:00-07:00".into(),
+            end: "2026-12-07T10:00:00-07:00".into(),
+            all_day: false,
+            location: None,
+        }]
+    }
 }
 
 impl Recorder {
@@ -807,6 +824,15 @@ fn an_event_is_removed_only_from_the_picked_calendar_and_only_once_an_adult_conf
             "only from the calendar picked",
         ),
         (
+            json!({ "event": "calendar.family/gone@family" }),
+            "isn't on the calendar now",
+        ),
+        // The title and start are Den Dash's to read, never the asker's to say.
+        (
+            json!({ "event": "calendar.family/dentist@family", "title": "Bins" }),
+            "takes no parameter title",
+        ),
+        (
             json!({ "event": "calendar.family/x", "calendar": "calendar.work" }),
             "comes from the event",
         ),
@@ -851,13 +877,21 @@ fn an_event_is_removed_only_from_the_picked_calendar_and_only_once_an_adult_conf
         panic!("a removal must be proposed");
     };
     assert!(exec.ran().is_empty());
+    // What the confirming adult reads: the event's title and start, from the calendar.
+    let waiting = s.waiting_proposals().unwrap();
+    let words = intent::proposal_words(&s, &waiting[0]).unwrap();
+    assert!(
+        words.contains("title \u{201c}Dentist\u{201d}")
+            && words.contains("start \u{201c}2026-12-07T09:00:00-07:00\u{201d}"),
+        "{words}"
+    );
     let o = intent::decide(&s, &reg, &exec, &person("rowan"), &id, true).unwrap();
     assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
     assert_eq!(
         exec.ran(),
         [format!(
             "calendar.remove_event via house-calendar {}",
-            json!({ "calendar": "calendar.family", "event": "calendar.family/dentist@family", "uid": "dentist@family" })
+            json!({ "calendar": "calendar.family", "event": "calendar.family/dentist@family", "start": "2026-12-07T09:00:00-07:00", "title": "Dentist", "uid": "dentist@family" })
         )]
     );
 

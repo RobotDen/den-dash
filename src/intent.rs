@@ -359,6 +359,17 @@ pub trait Executor: Send + Sync {
     fn has_timer(&self, _reg: &Registry, _binding: &Binding, _name: &str) -> bool {
         false
     }
+
+    /// The bound provider's calendar events, as its data shows them now: how a removal is shown
+    /// (an event's title and start), and how a display finds the event it just added. None by
+    /// default.
+    fn calendar_events(
+        &self,
+        _reg: &Registry,
+        _binding: &Binding,
+    ) -> Vec<crate::capability::model::Event> {
+        Vec::new()
+    }
 }
 
 /// The executor the server uses: capability intents go to the binding's provider. Component
@@ -436,6 +447,17 @@ impl Executor for Providers {
             Some(crate::capability::Data::Timers(t))
                 if t.timers.iter().any(|x| x.id == name || x.name.trim().eq_ignore_ascii_case(name))
         )
+    }
+
+    fn calendar_events(
+        &self,
+        _reg: &Registry,
+        b: &Binding,
+    ) -> Vec<crate::capability::model::Event> {
+        match self.integrations.read(b).and_then(|r| r.data) {
+            Some(crate::capability::Data::Calendar(c)) => c.events,
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -636,6 +658,13 @@ pub fn request_on(
         Ok(b) => b,
         Err(e) => return deny(e),
     };
+    // An event to remove must be on the calendar now; its title and start, read by Den Dash, go
+    // with it, so the adult confirming it sees which event it is (never words the asker gave).
+    if i.name == REMOVE_EVENT
+        && let Err(e) = describe_event(reg, exec, binding.as_ref(), &mut params)
+    {
+        return deny(e);
+    }
     if is_sensitive(store, &i)? {
         // The same one already waiting (an assistant retrying): that one, not a copy.
         let (id, expires_at, already) = store.add_proposal_once(
@@ -751,6 +780,74 @@ fn complete_removal(
         params.insert(k.into(), v.into());
     }
     Ok(Ok(()))
+}
+
+/// Add the title and start of the event `params` names, as the binding's data shows it now; the
+/// event must be there.
+fn describe_event(
+    reg: &Registry,
+    exec: &dyn Executor,
+    binding: Option<&Binding>,
+    params: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let id = params
+        .get("event")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let Some(e) = binding.and_then(|b| {
+        exec.calendar_events(reg, b)
+            .into_iter()
+            .find(|e| e.id == id)
+    }) else {
+        return Err("that event isn't on the calendar now".into());
+    };
+    params.insert("title".into(), e.title.into());
+    params.insert("start".into(), e.start.into());
+    Ok(())
+}
+
+/// A display takes back an event it added itself a moment ago (the screen's Undo, within
+/// crate::display_web::UNDO_SECS, checked by the caller): removed at once, with no adult's
+/// confirmation, like a chore it just ticked off. Only on the calendar still picked for new
+/// events, and only by a display whose audience may add events.
+pub fn undo_added_event(
+    store: &Store,
+    reg: &Registry,
+    exec: &dyn Executor,
+    display: &str,
+    event: &str,
+) -> Result<Outcome, StoreError> {
+    let actor = Actor::Display(display.to_string());
+    let who = actor.log_name();
+    let deny = |reason: String| -> Result<Outcome, StoreError> {
+        store.log(
+            &who,
+            "intent.denied",
+            REMOVE_EVENT,
+            &serde_json::json!({ "reason": bounded(&reason) }),
+        )?;
+        Ok(Outcome::Denied { reason })
+    };
+    let Some(i) = find(REMOVE_EVENT) else {
+        return deny("no such intent".into());
+    };
+    if !allowed(store, &actor, ADD_EVENT)? {
+        return deny("not granted".into());
+    }
+    let mut params = serde_json::Map::new();
+    params.insert("event".into(), event.into());
+    if let Err(e) = complete_removal(store, &mut params)? {
+        return deny(e);
+    }
+    let binding = match binding_for(store, &i, None, &params)? {
+        Ok(b) => b,
+        Err(e) => return deny(e),
+    };
+    if let Err(e) = describe_event(reg, exec, binding.as_ref(), &mut params) {
+        return deny(e);
+    }
+    run(store, reg, exec, &who, &i, binding.as_ref(), &params, None)
 }
 
 /// For a calendar intent's proposal: whether its binding and calendar are still the ones picked

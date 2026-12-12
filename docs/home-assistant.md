@@ -66,7 +66,9 @@ Home Assistant's timers still show beside Den Dash's on a Timers card.
 
 New events go only to the calendar an adult picks on **Settings → New calendar events** (a calendar of a Home
 Assistant binding for Calendar); until one is picked, adding an event is refused in plain words. An event on that
-calendar is removed with `calendar.remove_event`, which an adult confirms, like any deletion. Only an event with a uid
+calendar is removed with `calendar.remove_event`, which an adult confirms, like any deletion: the proposal shows the
+event's title and start, as Den Dash reads them from the calendar (the event must be there). A display that added an
+event can take it back with its **Undo** for 10 seconds ([displays](displays.md)). Only an event with a uid
 can be removed, and not a repeating one (removing it would take the whole series): on a Home Assistant before
 2026.5, or for a repeating event, the removal is refused, saying so, and the event is removed in Home Assistant's
 calendar. If an adult picks another calendar while a removal or an addition waits to be confirmed, confirming it is

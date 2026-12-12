@@ -113,6 +113,8 @@ pub struct AppState {
     clock: Mutex<Option<jiff::Timestamp>>,
     /// Who hears when a display's ear changes (crate::voice).
     pub(crate) voice: crate::voice::Hub,
+    /// Events displays added themselves, for their Undo (crate::display_web::RecentAdds).
+    pub(crate) recent_adds: crate::display_web::RecentAdds,
 }
 
 impl AppState {
@@ -207,6 +209,7 @@ impl AppState {
             shutdown: tokio::sync::watch::channel(false).0,
             showing: Mutex::default(),
             voice: Default::default(),
+            recent_adds: Default::default(),
         })
     }
 
