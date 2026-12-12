@@ -150,7 +150,7 @@ limits keep a screen in a dark room dark: the fixed palette's brightest colour i
 | Slot | Drawn |
 |---|---|
 | `top-bar-edge` | along the foot of the top bar, repeated across, 10 px high, behind the bar's buttons; not on a dim scene |
-| `card-top` | above the time on the clock card, centred, 32 px high and at most 30% of the card's width; faint on a dim scene |
+| `card-top` | above the time on the clock card, centred, 32 px high and at most 30% of the card's width; not on a dim scene |
 | `transition` | crossing a new photo once, left to right, in 1.6 s, when the picture show changes photo; never on a dim scene or with reduced motion |
 | `listening` | in the bar's listening mark, before its word |
 | `empty-state` | accepted, not drawn yet |
