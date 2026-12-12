@@ -450,6 +450,42 @@ fn presence() {
 }
 
 #[test]
+fn agenda_adds_an_event_today_or_tomorrow() {
+    // With add = true: a field for the title, and today or tomorrow (today to start with), all day,
+    // in the household's zone. The server's own time comes with the data (calendar.now).
+    let mut cal = sample("calendar");
+    cal["now"] = json!("2026-12-05T23:30:00Z");
+    let data = json!({ "calendar": cal, "source": connected() });
+    let v = render("agenda", json!({ "add": true }), data.clone());
+    let t = texts(&v);
+    assert!(
+        t.contains("[Add to the calendar: Add] | (Today) | [Tomorrow] |"),
+        "{t}"
+    );
+    let j = serde_json::to_value(&v).unwrap();
+    let add = &j["children"][1];
+    let entry = &add["children"][0];
+    assert_eq!(entry["intent"], "calendar.add_event");
+    assert_eq!(entry["param"], "title");
+    assert_eq!(entry["choose"], json!({ "start": "day" }));
+    let days = &add["children"][1]["children"];
+    // The household's zone (the sample's, Asia/Tokyo-like offsets aside) decides the day: whatever it
+    // is, today's option is the entry's start, and tomorrow's is the next day.
+    let today = entry["params"]["start"].as_str().unwrap().to_string();
+    assert_eq!(days[0]["value"], today);
+    assert_eq!(days[0]["initial"], today);
+    let next = today
+        .parse::<jiff::civil::Date>()
+        .unwrap()
+        .tomorrow()
+        .unwrap()
+        .to_string();
+    assert_eq!(days[1]["value"], next);
+    // Off by default.
+    assert!(!texts(&render("agenda", json!({}), data)).contains("Add to the calendar"));
+}
+
+#[test]
 fn now_playing() {
     let t = texts(&on("now-playing", "media_player", json!({})));
     assert_eq!(

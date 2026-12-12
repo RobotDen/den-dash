@@ -39,6 +39,10 @@ checks all three.
   and the tiles play there (it lasts on that screen until the scene changes). Templates gain a `choose` widget and a
   button's `choose`.
 - **"Not shown on this display" says who can change it**: an adult on Settings, the binding's audience.
+- **Add to the calendar from the board.** The agenda card with `add = true` (the day board's has it) adds an event:
+  a title, today or tomorrow, all day, into the calendar the household picked for new events (`calendar.add_event`,
+  so safe mode and the display's grants apply). Templates' `date` formatter gives `"day"` and `"next-day"`, and an
+  `entry` takes a `choose` as a button does ([packs](docs/packs.md), [templates](docs/templates.md)).
 
 ### Changed
 

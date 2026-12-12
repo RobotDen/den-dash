@@ -156,6 +156,7 @@ function ChooseButton({ view }: { view: Extract<View, { type: "choose" }> }) {
  * once at a time; empties the field when it was done, and says why when it was refused. */
 function ActEntry({ view }: { view: Extract<View, { type: "entry" }> }) {
   const act = useContext(Act);
+  const choices = useContext(CardChoices);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<ActNote>(null);
@@ -169,7 +170,7 @@ function ActEntry({ view }: { view: Extract<View, { type: "entry" }> }) {
       const n = await act.tap({
         intent: view.intent,
         binding: view.binding,
-        params: { ...(view.params ?? {}), [view.param]: t },
+        params: { ...withChoices(view.params ?? {}, view.choose, (n) => choices?.get(n)), [view.param]: t },
       });
       setNote(n);
       if (!n || n.tone !== "warning") setText("");

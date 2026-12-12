@@ -72,3 +72,33 @@ describe("a text field with its button", () => {
     expect(locked).toContain("disabled");
   });
 });
+
+describe("an entry with a choice", () => {
+  it("sends the choice in place of its parameter once made", async () => {
+    const sent: unknown[] = [];
+    const tap = async (req: unknown) => {
+      sent.push(req);
+      return null;
+    };
+    // The send path is the same withChoices as a button's: the choice replaces start.
+    expect(withChoices({ start: "2026-12-05" }, { start: "day" }, (n) => (n === "day" ? "2026-12-06" : undefined))).toEqual({
+      start: "2026-12-06",
+    });
+    const out = renderToString(
+      <Act.Provider value={{ tap, enabled: true }}>
+        <ViewNode
+          view={{
+            type: "entry",
+            label: "Add to the calendar",
+            button: "Add",
+            intent: "calendar.add_event",
+            param: "title",
+            params: { start: "2026-12-05" },
+            choose: { start: "day" },
+          }}
+        />
+      </Act.Provider>,
+    );
+    expect(out).toContain('aria-label="Add to the calendar"');
+  });
+});

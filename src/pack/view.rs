@@ -168,6 +168,9 @@ enum RawNode {
         binding: Option<String>,
         #[serde(default)]
         params: std::collections::BTreeMap<String, String>,
+        /// Parameters taken from the card's on-screen choices, as a button's `choose`.
+        #[serde(default)]
+        choose: std::collections::BTreeMap<String, String>,
     },
     /// One of a card's on-screen choices (which speaker to play on): a button that makes `value`
     /// the card's choice `name` on this screen, pressed while it is. `initial` is the choice
@@ -332,6 +335,8 @@ pub enum View {
         #[serde(skip_serializing_if = "Option::is_none")]
         binding: Option<String>,
         params: serde_json::Map<String, Value>,
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        choose: std::collections::BTreeMap<String, String>,
     },
     /// Make `value` the card's choice `name` on this screen (`initial` until one is made).
     Choose {
@@ -425,6 +430,7 @@ enum Node {
         param: String,
         binding: Option<Interp>,
         params: Vec<(String, Interp)>,
+        choose: std::collections::BTreeMap<String, String>,
     },
     Choose {
         when: Option<Cond>,
@@ -673,6 +679,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             param,
             binding,
             params,
+            choose,
         } => {
             let i = crate::intent::find(intent)
                 .filter(|i| i.capability.is_some())
@@ -697,12 +704,15 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             if params.len() > MAX_PARAMS {
                 return Err(format!("an entry has at most {MAX_PARAMS} params"));
             }
-            for k in params.keys() {
+            for k in params.keys().chain(choose.keys()) {
                 if k == param || !i.params.iter().any(|(p, _)| p == k) {
                     return Err(format!(
                         "entry intent \"{intent}\" takes no other parameter {k}"
                     ));
                 }
+            }
+            for n in choose.values() {
+                choice_name(n)?;
             }
             Node::Entry {
                 when: cond(when)?,
@@ -722,6 +732,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
                     .iter()
                     .map(|(k, p)| Ok((k.clone(), parse_interp(p, in_each)?)))
                     .collect::<Result<_, String>>()?,
+                choose: choose.clone(),
             }
         }
         RawNode::Choose {
@@ -1217,8 +1228,10 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
             param,
             binding,
             params,
+            choose,
             ..
         } => View::Entry {
+            choose: choose.clone(),
             label: interp(label, scope),
             placeholder: placeholder.as_ref().map(|p| interp(p, scope)),
             button: interp(button, scope),
@@ -1451,14 +1464,17 @@ fn apply(f: &Formatter, v: Value, scope: &Scope) -> Value {
                     .and_then(|s| s.parse::<jiff::civil::Date>().ok())
             });
             let Some(d) = day else { return Value::Null };
-            Value::String(
-                match args.first().and_then(|a| a.as_str()) {
-                    Some("short") => d.strftime("%a %-d %b"),
-                    Some("weekday") => d.strftime("%A"),
-                    _ => d.strftime("%A, %-d %B %Y"),
-                }
-                .to_string(),
-            )
+            Value::String(match args.first().and_then(|a| a.as_str()) {
+                Some("short") => d.strftime("%a %-d %b").to_string(),
+                Some("weekday") => d.strftime("%A").to_string(),
+                // The day itself, as an intent takes it (YYYY-MM-DD): that day, or the next.
+                Some("day") => d.to_string(),
+                Some("next-day") => match d.tomorrow() {
+                    Ok(n) => n.to_string(),
+                    Err(_) => return Value::Null,
+                },
+                _ => d.strftime("%A, %-d %B %Y").to_string(),
+            })
         }
         FormatterKind::Duration => {
             // Seconds as M:SS, or H:MM:SS from an hour up.
@@ -2167,5 +2183,55 @@ params = { player = "{{ settings.id }}", volume = "{{ settings.volume | add 10 |
             .contains("a choice's name")
         );
         assert!(bad(r#"{ type = "button", text = "x", intent = "media_player.play", choose = { volume = "s" } }"#).contains("takes no parameter volume"));
+    }
+
+    #[test]
+    fn a_day_for_an_intent_today_or_the_next() {
+        let tpl = t(r#"
+            [view]
+            type = "stack"
+            children = [
+              { type = "text", text = "{{ settings.moment | date \"day\" }}" },
+              { type = "text", text = "{{ settings.moment | date \"next-day\" }}" },
+              { type = "text", text = "{{ settings.d | date \"next-day\" }}" },
+            ]
+        "#);
+        let words = |v: View| match v {
+            View::Stack { children, .. } => children
+                .into_iter()
+                .map(|c| match c {
+                    View::Text { text, .. } => text,
+                    other => panic!("{other:?}"),
+                })
+                .collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        // In the household's zone: 23:30 UTC is already the next day in Tokyo.
+        let tz = jiff::tz::TimeZone::get("Asia/Tokyo").unwrap();
+        let v = tpl.render_in(
+            &json!({ "settings": { "moment": "2026-12-31T23:30:00Z", "d": "2026-02-28" } }),
+            &tz,
+        );
+        assert_eq!(words(v), ["2027-01-01", "2027-01-02", "2026-03-01"]);
+    }
+
+    #[test]
+    fn an_entry_takes_a_choice_like_a_button() {
+        let tpl = t(r#"
+            [view]
+            type = "entry"
+            label = "Add"
+            intent = "calendar.add_event"
+            param = "title"
+            params = { start = "2026-12-05" }
+            choose = { start = "day" }
+        "#);
+        let v = serde_json::to_value(tpl.render(&json!({}))).unwrap();
+        assert_eq!(v["choose"], json!({ "start": "day" }));
+        let err = Template::parse(
+            "[view]\ntype = \"entry\"\nlabel = \"x\"\nintent = \"calendar.add_event\"\nparam = \"title\"\nchoose = { title = \"day\" }\n",
+        )
+        .expect_err("refused");
+        assert!(err.contains("no other parameter title"), "{err}");
     }
 }
