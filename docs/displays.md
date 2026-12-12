@@ -155,6 +155,18 @@ display was started from; for one started before it did, it offers only the temp
 screen size, and every scene the display has is one of the template's), names the one when only one fits, and
 records it from then on. The change is written to the event log (`display.template_scenes_added`).
 
+**A template's newer version of a scene.** When a template changes a scene a display already has (the day board's
+night scene gained what's next), **Settings → Displays** links that scene under **Update a scene from its template**.
+The link opens a comparison: the scene now, the scene after the update, and what changes (cards added, moved, changed
+or taken away; the grid). **Update** then replaces just that scene with the template's version and keeps what the
+display set: the settings its cards were given (a calendar, a list, the clock's 12 or 24 hours; settings a card already
+has stay as they are, and a new card takes the display's choices from a card of the same kind), the Assistant's chat
+card in its place, whether the scene is drawn dark and dim, and everything outside the scene (paired screens, voice
+keys, PIN, ear). Dark and dim is the display's own choice: when the template draws the scene dark and the display
+doesn't, the comparison says so, and **Draw dark and dim** changes it. It updates only the scene as it was shown: if it
+changed meanwhile, look at it again. A scene already as its template has it has no link, and updating it changes nothing.
+The update is written to the event log (`display.scene_updated`).
+
 ## Pairing a screen
 
 A display shows only to the screens paired with it, and to the signed-in admin (as a preview).
@@ -210,9 +222,10 @@ audience; see **An assistant on a display** under [Starting a display](#starting
 
 - **Setting the PIN.** The admin sets the PIN on **Settings → Displays**: 4 to 12 digits, stored as an Argon2id
   hash. Changing it ends every unlock.
-- **Unlocking.** On the screen, tap **safe mode: read-only** and enter the PIN on the digit pad that opens, then
-  **Unlock**. There is no PIN field, so no browser offers to save the PIN; a real keyboard's digits, Backspace, Enter
-  and Escape work too. The unlock lasts 5 minutes on that screen, or until **lock** is tapped.
+- **Unlocking.** On the screen, tap the small closed padlock in the bar (its label says "Safe mode: this screen is
+  read-only"); the digit pad that opens says why, and takes the PIN, then **Unlock**. There is no PIN field, so no
+  browser offers to save the PIN; a real keyboard's digits, Backspace, Enter and Escape work too. The unlock lasts 5
+  minutes on that screen, or until the open padlock is tapped.
 - **Wrong PINs.** A display checks one PIN at a time, and counts each try before checking it, so guesses sent in
   parallel are held to the same limit. Five wrong PINs in 10 minutes lock out the display's unlocking for 5
   minutes; each further lock-out lasts twice as long, up to an hour. The lock-out is per display: any one of its

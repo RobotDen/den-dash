@@ -1384,6 +1384,41 @@ impl Executor for Params {
             .lock()
             .unwrap()
             .push((i.name.clone(), params.clone()));
+        // A search finds what an invented catalog has (Music Assistant's answer, as checked).
+        if i.name == "media_player.search" {
+            let item = |kind: &str, id: &str, name: &str| json!({ "id": format!("spotify://{kind}/{id}"), "name": name, "kind": kind });
+            return Ok(
+                match params["query"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .as_str()
+                {
+                    // The search's own order puts tracks first: the artist must still win.
+                    "sample band" => json!({ "items": [
+                    item("track", "t1", "Sample Band"),
+                    item("track", "t2", "Sample Song"),
+                    item("playlist", "p1", "Sample Band essentials"),
+                    item("album", "a1", "Sample Band"),
+                    item("artist", "r1", "Sample Band"),
+                ] }),
+                    // No name the same, nor one with a version: the search's first result.
+                    "quiet evening" => json!({ "items": [
+                    item("track", "t3", "A quiet evening in"),
+                    item("album", "a2", "Quiet evenings"),
+                ] }),
+                    // As catalogs name songs: with a version. An unrelated artist, found too and
+                    // first, must not win.
+                    "sample song" => json!({ "items": [
+                    item("artist", "r2", "Unrelated Artist"),
+                    item("album", "a3", "Sample Song (Deluxe)"),
+                    item("track", "t4", "Sample Song - Remastered 2015"),
+                    item("track", "t5", "Sample Songbook"),
+                ] }),
+                    _ => json!({ "items": [] }),
+                },
+            );
+        }
         Ok(json!({ "ok": true }))
     }
 }
@@ -1424,7 +1459,15 @@ async fn an_agent_plays_a_library_item_by_name_or_id() {
     let d = tool["inputSchema"]["properties"]["item"]["description"]
         .as_str()
         .unwrap();
-    assert!(d.contains("or its name as read shows it"), "{d}");
+    assert!(
+        d.contains("any other name is searched for and the best match is played"),
+        "{d}"
+    );
+    let what = tool["description"].as_str().unwrap();
+    assert!(
+        what.contains("in one call") && what.contains("played says what it was"),
+        "{what}"
+    );
 
     for (item, want) in [
         ("SUNDAY MORNING", "library://playlist/1"),
@@ -1448,6 +1491,20 @@ async fn an_agent_plays_a_library_item_by_name_or_id() {
         assert_eq!(params["player"], "kitchen-speaker", "{item}");
         assert_eq!(params["item"], want, "{item}");
     }
+
+    // From the library by name: what it played comes back, to say.
+    let r = call(
+        &app,
+        &token,
+        "media_player_play_item",
+        json!({ "player": "kitchen speaker", "item": "sunday morning" }),
+    )
+    .await;
+    assert_eq!(
+        r["structuredContent"]["played"],
+        json!({ "kind": "playlist", "name": "Sunday morning", "id": "library://playlist/1" }),
+        "{r}"
+    );
 
     let before = got.0.lock().unwrap().len();
     // An address is never something to play.
@@ -1477,8 +1534,99 @@ async fn an_agent_plays_a_library_item_by_name_or_id() {
     let reason = r["structuredContent"]["reason"].as_str().unwrap();
     assert!(
         reason.contains("nothing in the library is called Jazz night")
-            && reason.contains("Sunday morning (library://playlist/1)"),
+            && reason.contains("Sunday morning (library://playlist/1)")
+            && reason.contains("a search found nothing for it"),
         "{reason}"
     );
-    assert_eq!(got.0.lock().unwrap().len(), before);
+    // It was searched for, and nothing was played.
+    let asked: Vec<String> = got.0.lock().unwrap()[before..]
+        .iter()
+        .map(|a| a.0.clone())
+        .collect();
+    assert_eq!(asked, ["media_player.search"]);
+}
+
+/// A name the library doesn't have is searched for and the best match played, in one call:
+/// "play Sample Band" (field report: four tool calls and fifteen seconds). An item called exactly
+/// that wins, an artist before an album, a playlist or a track; else one called that with a version
+/// (a track first, never an unrelated artist the search also found); else the search's first. The answer says what was played. Without the search's grant, no search.
+#[tokio::test]
+async fn a_name_not_in_the_library_is_searched_for_and_the_best_match_played() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    settings::bind_samples(&store, "test").unwrap();
+    let got = Params::default();
+    let st = web::AppState::with_executor(store, None, None, Box::new(got.clone()));
+    let app = web::router(st.clone());
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants(
+            "person:house-helper",
+            &["media_player.*".to_string()],
+            "test",
+        )
+        .unwrap();
+    let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
+
+    for (name, played) in [
+        (
+            "sample band",
+            json!({ "kind": "artist", "name": "Sample Band", "id": "spotify://artist/r1" }),
+        ),
+        (
+            "quiet evening",
+            json!({ "kind": "track", "name": "A quiet evening in", "id": "spotify://track/t3" }),
+        ),
+        (
+            "sample song",
+            json!({ "kind": "track", "name": "Sample Song - Remastered 2015", "id": "spotify://track/t4" }),
+        ),
+    ] {
+        let before = got.0.lock().unwrap().len();
+        let r = call(
+            &app,
+            &token,
+            "media_player_play_item",
+            json!({ "player": "kitchen speaker", "item": name }),
+        )
+        .await;
+        assert_eq!(r["structuredContent"]["status"], "executed", "{name}: {r}");
+        assert_eq!(r["structuredContent"]["played"], played, "{name}");
+        // One tool call: the search, then the item played by its id.
+        let asked: Vec<Asked> = got.0.lock().unwrap()[before..].to_vec();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert_eq!(asked[0].0, "media_player.search");
+        assert_eq!(asked[0].1["query"], name);
+        assert_eq!(asked[1].0, "media_player.play_item");
+        assert_eq!(asked[1].1["item"], played["id"]);
+        assert_eq!(asked[1].1["player"], "kitchen-speaker");
+    }
+
+    // Allowed to play but not to search: no search, and the agent is told to give an id.
+    st.store
+        .set_grants(
+            "person:house-helper",
+            &["media_player.play_item".to_string()],
+            "test",
+        )
+        .unwrap();
+    let before = got.0.lock().unwrap().len();
+    let r = call(
+        &app,
+        &token,
+        "media_player_play_item",
+        json!({ "player": "kitchen-speaker", "item": "sample band" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    assert!(
+        r["structuredContent"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("searching isn't granted to you"),
+        "{r}"
+    );
+    assert_eq!(got.0.lock().unwrap().len(), before, "nothing asked");
 }

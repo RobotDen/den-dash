@@ -27,6 +27,8 @@ import {
   actNote,
   chimeKeys,
   chimesToPlay,
+  chimedRecently,
+  forgetEndedChimes,
   missRefreshDue,
   pictureMisses,
   playChime,
@@ -83,7 +85,10 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   const chimes = useRef<Set<string> | null>(null);
   useEffect(() => {
     const keys = chimeKeys(data.scene.cards.map((c) => c.view));
-    if (chimesToPlay(chimes.current, keys).length > 0) playChime();
+    // A chime a countdown already played on time isn't played again when "done" arrives.
+    const now = Date.now();
+    forgetEndedChimes(new Set(keys), now);
+    if (chimesToPlay(chimes.current, keys).some((k) => !chimedRecently(k, now))) playChime();
     chimes.current = new Set(keys);
   }, [data]);
   // A night scene darkens the whole page, the margins around the board too.

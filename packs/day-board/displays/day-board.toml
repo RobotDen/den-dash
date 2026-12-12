@@ -47,27 +47,29 @@ cards = [
   { id = "music-timers", kind = "timers", x = 4, y = 5, w = 8, h = 1 },
 ]
 
-# The picture show keeps a strip of timers, so a timer that finishes while it shows still chimes.
+# The picture show keeps a strip of timers, so a timer that finishes while it shows still chimes. With
+# no timers the strip shows nothing, and the picture takes its row.
 [[scenes]]
 id = "pictures"
 name = "Picture show"
 grid = { columns = 12, rows = 6 }
 cards = [
   { id = "show", kind = "photo", x = 0, y = 0, w = 12, h = 5, settings = { show = "slideshow" } },
-  { id = "show-timers", kind = "timers", x = 0, y = 5, w = 12, h = 1 },
+  { id = "show-timers", kind = "timers", x = 0, y = 5, w = 12, h = 1, settings = { hide_empty = true } },
 ]
 
 [[scenes]]
 id = "night"
 name = "Night"
 grid = { columns = 12, rows = 6 }
-# Dark and dim (a fixed dark palette, whatever the theme): a low clock, what's next on the calendar,
-# and the timers, so a timer that finishes at night still chimes.
+# Dark and dim (a fixed dark palette, whatever the theme): a low clock, centred and only as tall as
+# it needs, then what's next on the calendar and the timers with the rest, so a timer that finishes at
+# night still chimes.
 dim = true
 cards = [
-  { id = "night-clock", kind = "clock", x = 2, y = 0, w = 8, h = 3, settings = { hour_cycle = "24h", show_date = true } },
-  { id = "night-next", kind = "agenda", x = 2, y = 3, w = 4, h = 3, settings = { max_items = 2 } },
-  { id = "night-timers", kind = "timers", x = 6, y = 3, w = 4, h = 3 },
+  { id = "night-clock", kind = "clock", x = 2, y = 0, w = 8, h = 2, settings = { hour_cycle = "24h", show_date = true } },
+  { id = "night-next", kind = "agenda", x = 2, y = 2, w = 4, h = 4, settings = { max_items = 3 } },
+  { id = "night-timers", kind = "timers", x = 6, y = 2, w = 4, h = 4 },
 ]
 
 # Scene rules are data (D34), checked in order. At night, the quiet clock until morning. The hour is
