@@ -264,6 +264,48 @@ html.dd-app .card-music .v-button {
   white-space: nowrap;
 }
 
+/* A text field with its button (Add to the groceries): one row, a 48px target, the field taking the
+ * room. */
+html.dd-app .v-entry {
+  display: flex;
+  gap: var(--dd-gap);
+  align-items: center;
+  width: 100%;
+}
+html.dd-app .v-entry input[type="text"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 0.75em;
+  font: inherit;
+  color: var(--dd-text);
+  background: var(--dd-background);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+}
+
+/* A card's on-screen choice (Play on: a speaker): options in a row, the chosen one filled. */
+html.dd-app .v-stack.v-column:has(> .v-stack > .v-choose) {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+html.dd-app .v-choose {
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 0.9em;
+  font: inherit;
+  color: var(--dd-text);
+  background: var(--dd-surface);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+  cursor: pointer;
+}
+html.dd-app .v-choose.v-choose-on {
+  color: var(--dd-on-accent);
+  background: var(--dd-accent);
+  border-color: var(--dd-accent);
+}
+
 /* Safe mode (D37): the lock is a large target; the PIN form fits in the bar. */
 .dd-lock,
 .dd-unlock-cancel {

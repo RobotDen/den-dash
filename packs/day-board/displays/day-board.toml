@@ -54,7 +54,7 @@ name = "Picture show"
 grid = { columns = 12, rows = 6 }
 cards = [
   { id = "show", kind = "photo", x = 0, y = 0, w = 12, h = 5, settings = { show = "slideshow" } },
-  { id = "show-timers", kind = "timers", x = 0, y = 5, w = 12, h = 1 },
+  { id = "show-timers", kind = "timers", x = 0, y = 5, w = 12, h = 1, settings = { presets = false } },
 ]
 
 [[scenes]]

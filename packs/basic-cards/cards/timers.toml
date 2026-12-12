@@ -1,7 +1,9 @@
 # Timers: running, paused and done, with when they end or how long is left. A timer that is done
 # shows so; a screen with sound chimes when it becomes done (the chime widget's key appears). From whichever timers
 # binding the card is bound to (the default, or settings.binding), followed by the timers Den Dash keeps itself
-# (timers.start by duration), which need no binding. settings: binding (optional).
+# (timers.start by duration), which need no binding. Buttons start one of 5, 10, 15 or 30 minutes (Den
+# Dash's own; safe mode and the display's grants apply). settings: binding (optional); presets = false
+# to leave out those buttons.
 [view]
 type = "stack"
 children = [
@@ -9,6 +11,12 @@ children = [
   { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No timers are connected." },
   { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
   { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
+  { type = "stack", direction = "row", when = "source.connected && (!has(settings.presets) || settings.presets)", children = [
+    { type = "button", text = "5 min", intent = "timers.start", params = { name = "5 minutes", seconds = "300" } },
+    { type = "button", text = "10 min", intent = "timers.start", params = { name = "10 minutes", seconds = "600" } },
+    { type = "button", text = "15 min", intent = "timers.start", params = { name = "15 minutes", seconds = "900" } },
+    { type = "button", text = "30 min", intent = "timers.start", params = { name = "30 minutes", seconds = "1800" } },
+  ] },
   { type = "list", when = "source.connected", each = "timers.timers", empty = "No timers.", item = { type = "stack", direction = "row", children = [
     { type = "text", text = "{{ item.name }}" },
     { type = "badge", tone = "warning", when = "item.state == \"done\"", text = "done" },

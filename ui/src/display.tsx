@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { Keys } from "./keyboard";
-import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
-import { Act, ViewNode } from "./view";
+import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer, View } from "./types";
+import { Act, CardChoices, ViewNode } from "./view";
 import { PreviewNote } from "./chat";
 import { type ShownPhoto, Showing } from "./slides";
 import { type VoiceInfo, VoiceIndicator } from "./voice";
@@ -112,7 +112,7 @@ export function Display({
                 </p>
               )}
               {card.view ? (
-                <ViewNode view={card.view} />
+                <CardFace view={card.view} />
               ) : (
                 <p class="v-text v-caption">This card is not available.</p>
               )}
@@ -166,6 +166,20 @@ export function UndoBar({ undo, onUndo }: { undo: UndoOffer; onUndo: (u: UndoOff
       </button>
       {note && <span class={`badge v-${note.tone}`}>{note.text}</span>}
     </p>
+  );
+}
+
+/** A card's face, with its own on-screen choices (which speaker to play on), kept while the card is. */
+function CardFace({ view }: { view: View }) {
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const choices = {
+    get: (name: string) => chosen[name],
+    set: (name: string, value: string) => setChosen((c) => ({ ...c, [name]: value })),
+  };
+  return (
+    <CardChoices.Provider value={choices}>
+      <ViewNode view={view} />
+    </CardChoices.Provider>
   );
 }
 

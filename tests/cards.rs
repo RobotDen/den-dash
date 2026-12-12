@@ -67,6 +67,17 @@ fn texts(v: &View) -> String {
             View::Chime { key } => out.push(format!("[chime {key}]")),
             View::Chat { name, binding } => out.push(format!("[chat {name} via {binding}]")),
             View::Button { text, .. } => out.push(format!("[{text}]")),
+            View::Entry { label, button, .. } => out.push(format!("[{label}: {button}]")),
+            View::Choose {
+                text,
+                value,
+                initial,
+                ..
+            } => out.push(if value == initial {
+                format!("({text})")
+            } else {
+                format!("[{text}]")
+            }),
             View::List { items } | View::Slides { items, .. } => {
                 items.iter().for_each(|c| walk(c, out))
             }
@@ -149,8 +160,27 @@ fn tasks_and_groceries_bind_to_a_list() {
     assert!(all.contains("Groceries | Oats | Lemons | Chores"), "{all}");
     assert!(!all.contains("Bread"), "{all}");
 
-    let g = texts(&on("groceries", "tasks", json!({ "list": "groceries" })));
-    assert_eq!(g, "Groceries | Oats | Lemons");
+    // An Add field above the list adds to it (tasks.add_item on that list).
+    let gv = on("groceries", "tasks", json!({ "list": "groceries" }));
+    assert_eq!(
+        texts(&gv),
+        "Groceries | [Add to Groceries: Add] | Oats | Lemons"
+    );
+    let gj = serde_json::to_value(&gv).unwrap();
+    let entry = &gj["children"][1]["children"][0]["children"][0];
+    assert_eq!(entry["type"], "entry", "{gj}");
+    assert_eq!(entry["intent"], "tasks.add_item");
+    assert_eq!(entry["param"], "text");
+    assert_eq!(entry["params"], json!({ "list": "groceries" }));
+    assert_eq!(entry["binding"], "sample");
+    assert_eq!(
+        texts(&on(
+            "groceries",
+            "tasks",
+            json!({ "list": "groceries", "add": false })
+        )),
+        "Groceries | Oats | Lemons"
+    );
     assert_eq!(
         texts(&on("groceries", "tasks", json!({}))),
         "Groceries | Choose a list for this card."
@@ -168,7 +198,10 @@ fn tasks_and_groceries_bind_to_a_list() {
         json!({ "list": "groceries" }),
         json!({ "tasks": { "lists": [{ "id": "groceries", "name": "Groceries", "items": [] }] }, "source": connected() }),
     );
-    assert_eq!(texts(&empty), "Groceries | Nothing to buy.");
+    assert_eq!(
+        texts(&empty),
+        "Groceries | [Add to Groceries: Add] | Nothing to buy."
+    );
 }
 
 #[test]
@@ -276,9 +309,21 @@ fn status_marks_stale_data() {
 
 #[test]
 fn timers() {
-    let t = texts(&on("timers", "timers", json!({})));
+    // Buttons start a timer of 5, 10, 15 or 30 minutes (seconds sent as a number).
+    let v = on("timers", "timers", json!({}));
     assert_eq!(
-        t,
+        texts(&v),
+        "Timers | [5 min] | [10 min] | [15 min] | [30 min] | Pasta | ends 18:12 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
+    );
+    let first = &serde_json::to_value(&v).unwrap()["children"][1]["children"][0];
+    assert_eq!(first["intent"], "timers.start");
+    assert_eq!(
+        first["params"],
+        json!({ "name": "5 minutes", "seconds": 300 })
+    );
+    // A strip under a picture show leaves them out.
+    assert_eq!(
+        texts(&on("timers", "timers", json!({ "presets": false }))),
         "Timers | Pasta | ends 18:12 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
     );
     assert_eq!(
@@ -349,12 +394,13 @@ fn now_playing() {
 
 #[test]
 fn music() {
-    // The sample library as tiles, on the first speaker listed when the card names none.
+    // The sample library as tiles. With two speakers, "Play on" picks one on the screen: the first
+    // listed to start with (shown in brackets as the one chosen).
     assert_eq!(
         texts(&on("music", "media_player", json!({}))),
-        "Music | On Kitchen speaker | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
+        "Music | Play on | (Kitchen speaker) | [Living room] | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
     );
-    // The speaker the card names (the panel's own, usually).
+    // The speaker the card names (the panel's own, usually) is the one chosen to start with.
     let v = on(
         "music",
         "media_player",
@@ -362,15 +408,33 @@ fn music() {
     );
     assert_eq!(
         texts(&v),
-        "Music | On Living room | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
+        "Music | Play on | [Kitchen speaker] | (Living room) | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
     );
     let json = serde_json::to_value(&v).unwrap();
-    let tile = &json["children"][2]["items"][1]["children"][0];
+    let tile = &json["children"][3]["items"][1]["children"][0];
     assert_eq!(tile["intent"], "media_player.play_item");
     assert_eq!(tile["binding"], "sample");
     assert_eq!(
         tile["params"],
         json!({ "player": "living-room-tv", "item": "library://radio/1" })
+    );
+    // The tile takes the screen's choice of speaker, once one is made.
+    assert_eq!(tile["choose"], json!({ "player": "speaker" }));
+    let options = &json["children"][2]["children"];
+    assert_eq!(
+        options[0]["children"][0],
+        json!({ "type": "choose", "name": "speaker", "value": "kitchen-speaker", "text": "Kitchen speaker", "initial": "living-room-tv" })
+    );
+    // One speaker: no choice to make; the card says which.
+    let mut one = sample("media_player");
+    one["players"].as_array_mut().unwrap().truncate(1);
+    assert_eq!(
+        texts(&render(
+            "music",
+            json!({}),
+            json!({ "media_player": one, "source": connected() })
+        )),
+        "Music | On Kitchen speaker | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
     );
     // A speaker that isn't there: no tiles that would fail.
     assert_eq!(
