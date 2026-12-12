@@ -1,0 +1,12 @@
+# A first-party theme pack: design tokens only (D11). Nothing in it runs or loads from the network.
+# "Casita" is Spanish for "little house": a sunlit house with limewashed walls, a painted door and a
+# candle always lit. Friendly, a little warm, never busy.
+format = "den-dash/pack@0"
+id = "casita"
+name = "Casita"
+version = "0.1.0"
+description = "A sunlit little house: limewash walls, a teal painted door, terracotta tile and a candle's glow."
+license = "Apache-2.0"
+
+[theme]
+tokens = "theme/tokens.toml"

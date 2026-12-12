@@ -31,6 +31,8 @@ export function ViewNode({ view }: { view: View }) {
       return <Chat name={view.name} binding={view.binding} />;
     case "button":
       return <ActButton view={view} />;
+    case "slider":
+      return <ActSlider view={view} />;
     case "image":
       // Only the portal's own media route, whatever the server sent (the page's policy allows
       // nothing else either).
@@ -60,6 +62,51 @@ export const Act = createContext<{
   tap: (req: ActRequest) => Promise<ActNote>;
   enabled: boolean;
 } | null>(null);
+
+/** A slider (a light's brightness): moves freely, and asks for its intent with the value when let go,
+ * once at a time, saying why when it was refused. A new value from the server moves it there. */
+function ActSlider({ view }: { view: Extract<View, { type: "slider" }> }) {
+  const act = useContext(Act);
+  const [value, setValue] = useState(view.value);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<ActNote>(null);
+  useEffect(() => setValue(view.value), [view.value]);
+  if (!act) return null;
+  const send = async (v: number) => {
+    if (busy || !act.enabled || v === view.value) return;
+    setBusy(true);
+    try {
+      setNote(
+        await act.tap({
+          intent: view.intent,
+          binding: view.binding,
+          params: { ...(view.params ?? {}), [view.param]: v },
+        }),
+      );
+    } catch {
+      setNote({ text: "that didn't work", tone: "warning" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span class="v-act v-slider">
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={view.step}
+        value={value}
+        aria-label={view.label}
+        disabled={busy || !act.enabled}
+        onInput={(e) => setValue(Number((e.target as HTMLInputElement).value))}
+        onChange={(e) => void send(Number((e.target as HTMLInputElement).value))}
+      />
+      <span class="v-slider-value">{value}%</span>
+      {note && <span class={`v-badge v-${tone(note.tone)}`}>{note.text}</span>}
+    </span>
+  );
+}
 
 /** A button (D13): asks for its intent, once at a time, and says why when it was refused. */
 function ActButton({ view }: { view: Extract<View, { type: "button" }> }) {
