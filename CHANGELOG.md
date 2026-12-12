@@ -19,9 +19,9 @@ restarts the service), or move to the `0.1.0-beta.19` image or chart. **The data
 0.1.0-beta.18 refuses the upgraded database, and an export from this version, so going back means restoring the
 export you took first. Screens reload by themselves after the upgrade.
 
-- **To get the Music scene on a display started before 0.1.0-beta.18,** open **Settings → Displays**, choose the
-  display's template once (Den Dash didn't record it before), then **Add the template's new scenes**. Nothing else on
-  the display changes ([displays](docs/displays.md#starting-a-display)).
+- **To get the Music scene on a display started before 0.1.0-beta.18,** open **Settings → Displays** and choose **Add
+  the template's new scenes** under the display. For a display started before Den Dash recorded its template, it names
+  the template the display fits. Nothing else on the display changes ([displays](docs/displays.md#starting-a-display)).
 - **Immich now leaves screenshots out**, existing bindings included. To keep them, turn off the binding's **Leave out
   screenshots** setting.
 - **A photo card on a board has a Hide photo button.** Adults may use it by default; a hidden photo comes back with
