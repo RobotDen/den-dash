@@ -155,6 +155,16 @@ display was started from; for one started before it did, it offers only the temp
 screen size, and every scene the display has is one of the template's), names the one when only one fits, and
 records it from then on. The change is written to the event log (`display.template_scenes_added`).
 
+**A template's newer version of a scene.** When a template changes a scene a display already has (the day board's
+night scene became dark and gained what's next), **Settings → Displays** links that scene under **Update a scene from
+its template**. The link opens a comparison: the scene now, the scene after the update, and what changes (cards added,
+moved, changed or taken away; the grid; dark and dim). **Update** then replaces just that scene with the template's
+version and keeps what the display set: the settings its cards were given (a calendar, a list, the clock's 12 or 24
+hours; a new card takes the display's choices from a card of the same kind), the Assistant's chat card in its place, and
+everything outside the scene (paired screens, voice keys, PIN, ear). It updates only the scene as it was shown: if it
+changed meanwhile, look at it again. A scene already as its template has it has no link, and updating it changes nothing.
+The update is written to the event log (`display.scene_updated`).
+
 ## Pairing a screen
 
 A display shows only to the screens paired with it, and to the signed-in admin (as a preview).

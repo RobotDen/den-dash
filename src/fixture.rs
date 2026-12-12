@@ -384,6 +384,101 @@ fn card_kind_ok(kind: &str) -> bool {
     }
 }
 
+/// The settings a display's choices set on a card of each kind when it was started (the dinner
+/// calendar, the groceries list, the album, the clock): copied onto a card a template update adds.
+const CHOICE_KEYS: &[(&str, &[&str])] = &[
+    ("dinner", &["calendar"]),
+    ("agenda", &["skip_calendar", "skip_calendars"]),
+    ("groceries", &["list"]),
+    ("countdown", &["calendar"]),
+    ("photo", &["album"]),
+    ("clock", &["hour_cycle"]),
+];
+
+/// A display's scene brought up to its template's version: the template's name, grid, dim and
+/// cards in the template's places, keeping what the display set. A card the display has (the same
+/// id and kind) keeps its settings, with any key only the template has added. A new card takes the
+/// display's choices from a card of the same kind elsewhere on it (`others`). A chat card that took
+/// a template card's place (the Assistant) keeps it, at that card's new place. Other cards of the
+/// display's go, as the template has them no more.
+pub fn merge_template_scene(current: &Scene, template: &Scene, others: &[Card]) -> Scene {
+    let replaced = |c: &Card| -> Option<String> {
+        (c.kind == "chat")
+            .then(|| c.settings["replaces"]["id"].as_str().map(str::to_string))
+            .flatten()
+    };
+    let overlay = |base: &serde_json::Value, own: &serde_json::Value| {
+        let mut out = match base {
+            serde_json::Value::Object(m) => m.clone(),
+            _ => Default::default(),
+        };
+        if let serde_json::Value::Object(m) = own {
+            for (k, v) in m {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+        serde_json::Value::Object(out)
+    };
+    let mut cards = Vec::with_capacity(template.cards.len());
+    for t in &template.cards {
+        if let Some(chat) = current
+            .cards
+            .iter()
+            .find(|c| replaced(c).as_deref() == Some(t.id.as_str()))
+        {
+            // The Assistant's chat card stays in this card's place; it gives back the template's
+            // card (with the settings the display had on it) if the Assistant is taken away.
+            let mut c = chat.clone();
+            (c.x, c.y, c.w, c.h) = (t.x, t.y, t.w, t.h);
+            let mut gives_back = t.clone();
+            gives_back.settings = overlay(&t.settings, &chat.settings["replaces"]["settings"]);
+            if let Some(o) = c.settings.as_object_mut() {
+                o.insert(
+                    "replaces".into(),
+                    serde_json::to_value(&gives_back).unwrap_or_default(),
+                );
+            }
+            cards.push(c);
+            continue;
+        }
+        let mut c = t.clone();
+        match current
+            .cards
+            .iter()
+            .find(|c| c.id == t.id && c.kind == t.kind)
+        {
+            Some(own) => c.settings = overlay(&t.settings, &own.settings),
+            None => {
+                let keys = CHOICE_KEYS
+                    .iter()
+                    .find(|(k, _)| *k == t.kind)
+                    .map(|(_, ks)| *ks)
+                    .unwrap_or(&[]);
+                if let Some(like) = others.iter().find(|o| o.kind == t.kind) {
+                    let mut m = match &c.settings {
+                        serde_json::Value::Object(m) => m.clone(),
+                        _ => Default::default(),
+                    };
+                    for k in keys {
+                        if let Some(v) = like.settings.get(*k) {
+                            m.insert((*k).to_string(), v.clone());
+                        }
+                    }
+                    c.settings = serde_json::Value::Object(m);
+                }
+            }
+        }
+        cards.push(c);
+    }
+    Scene {
+        id: current.id.clone(),
+        name: template.name.clone(),
+        grid: template.grid,
+        cards,
+        dim: template.dim,
+    }
+}
+
 /// What adding a template's new scenes to a display would do ([`plan_template_scenes`]).
 #[derive(Debug, Clone)]
 pub struct TemplatePlan {
@@ -635,6 +730,116 @@ mod tests {
             show: show.into(),
             back: Back::Touch,
         }
+    }
+
+    fn card(id: &str, kind: &str, x: u32, settings: serde_json::Value) -> Card {
+        Card {
+            id: id.into(),
+            kind: kind.into(),
+            x,
+            y: 0,
+            w: 1,
+            h: 1,
+            settings,
+        }
+    }
+
+    #[test]
+    fn a_scene_takes_its_template_s_version_and_keeps_what_the_display_set() {
+        use serde_json::json;
+        // A night scene from before the template made it dark and added what's next.
+        let old = Scene {
+            id: "night".into(),
+            name: "Night".into(),
+            grid: Grid {
+                columns: 2,
+                rows: 1,
+            },
+            cards: vec![
+                card("night-clock", "clock", 0, json!({ "hour_cycle": "12h" })),
+                card("old-note", "text", 1, json!({})),
+            ],
+            dim: false,
+        };
+        let tpl = Scene {
+            id: "night".into(),
+            name: "Night".into(),
+            grid: Grid {
+                columns: 3,
+                rows: 1,
+            },
+            cards: vec![
+                card(
+                    "night-clock",
+                    "clock",
+                    0,
+                    json!({ "hour_cycle": "24h", "show_date": true }),
+                ),
+                card("night-next", "agenda", 1, json!({ "max_items": 2 })),
+                card("night-timers", "timers", 2, json!({})),
+            ],
+            dim: true,
+        };
+        // The display's board skips the dinner calendar in its agenda (a New display choice).
+        let others = [card(
+            "agenda",
+            "agenda",
+            0,
+            json!({ "max_items": 4, "skip_calendar": "dinners" }),
+        )];
+        let m = merge_template_scene(&old, &tpl, &others);
+        assert!(m.dim);
+        assert_eq!(m.grid.columns, 3);
+        let ids: Vec<&str> = m.cards.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["night-clock", "night-next", "night-timers"]);
+        // The display's own clock setting stays; the template's new key comes in.
+        assert_eq!(
+            m.cards[0].settings,
+            json!({ "hour_cycle": "12h", "show_date": true })
+        );
+        // A new agenda takes the display's choice, not its other settings.
+        assert_eq!(
+            m.cards[1].settings,
+            json!({ "max_items": 2, "skip_calendar": "dinners" })
+        );
+
+        // Already the template's version: merging changes nothing.
+        let again = merge_template_scene(&m, &tpl, &others);
+        assert_eq!(
+            serde_json::to_value(&again).unwrap(),
+            serde_json::to_value(&m).unwrap()
+        );
+
+        // The Assistant's chat card keeps the photo's place, wherever the template now puts it.
+        let board = Scene {
+            id: "board".into(),
+            name: "Board".into(),
+            grid: Grid {
+                columns: 3,
+                rows: 1,
+            },
+            cards: vec![card(
+                "assistant",
+                "chat",
+                2,
+                json!({ "binding": "hermes", "replaces": card("photo", "photo", 2, json!({ "album": "garden" })) }),
+            )],
+            dim: false,
+        };
+        let tpl_board = Scene {
+            cards: vec![card("photo", "photo", 1, json!({ "show": "slideshow" }))],
+            ..board.clone()
+        };
+        let m = merge_template_scene(&board, &tpl_board, &[]);
+        assert_eq!(m.cards.len(), 1);
+        assert_eq!(m.cards[0].kind, "chat");
+        assert_eq!(m.cards[0].x, 1);
+        assert_eq!(m.cards[0].settings["binding"], "hermes");
+        assert_eq!(m.cards[0].settings["replaces"]["x"], 1);
+        assert_eq!(
+            m.cards[0].settings["replaces"]["settings"],
+            json!({ "show": "slideshow", "album": "garden" })
+        );
     }
 
     #[test]

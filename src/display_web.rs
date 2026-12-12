@@ -233,6 +233,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         )
         .route("/settings/displays/{id}/pin", post(pin_submit))
         .route(
+            "/settings/displays/{id}/scenes/{scene}/update",
+            get(scene_update_page).post(scene_update_submit),
+        )
+        .route(
             "/settings/displays/{id}/template-scenes",
             post(template_scenes_submit),
         )
@@ -915,6 +919,7 @@ fn displays_html_with(
             },
         );
         body.push_str(&template_scenes_html(st, &reg, &d)?);
+        body.push_str(&scene_updates_html(st, &reg, &d)?);
         body.push_str(&voice_html(st, &d.id, &voices)?);
         body.push_str(&voice_keys_html(
             &d.id,
@@ -994,6 +999,278 @@ fn displays_html_with(
 #[derive(Deserialize)]
 struct TemplateScenesForm {
     template: String,
+}
+
+/// The template display `d` came from: the one recorded, or (for a display made before Den Dash
+/// recorded templates) the only one it fits. `None` when neither is known.
+fn known_template<'r>(
+    st: &AppState,
+    reg: &'r crate::pack::Registry,
+    d: &DisplayView,
+) -> Result<Option<(String, &'r crate::pack::DisplayTemplateEntry)>, StoreError> {
+    if let Some(t) = st.store.display_template(&d.id)? {
+        return Ok(reg.display_template(&t).map(|e| (t, e)));
+    }
+    let fits: Vec<_> = reg
+        .display_templates()
+        .into_iter()
+        .filter(|(_, t)| template_fits(d, t))
+        .collect();
+    Ok(match fits.as_slice() {
+        [(id, t)] => Some((id.clone(), *t)),
+        _ => None,
+    })
+}
+
+/// Display `d`'s scenes as `fixture` scenes, and every card on it.
+fn scenes_of(d: &DisplayView) -> (Vec<crate::fixture::Scene>, Vec<crate::fixture::Card>) {
+    let scenes: Vec<crate::fixture::Scene> = d
+        .scenes
+        .iter()
+        .map(|s| crate::fixture::Scene {
+            id: s.id.clone(),
+            name: s.name.clone(),
+            grid: s.layout.grid,
+            cards: s.layout.cards.clone(),
+            dim: s.layout.dim,
+        })
+        .collect();
+    let cards = scenes.iter().flat_map(|s| s.cards.clone()).collect();
+    (scenes, cards)
+}
+
+/// Display `d`'s scene `scene` as it is and as its template's version would make it, when they
+/// differ: (now, updated, template id).
+fn scene_update(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    d: &DisplayView,
+    scene: &str,
+) -> Result<Option<(crate::fixture::Scene, crate::fixture::Scene, String)>, StoreError> {
+    let Some((tid, t)) = known_template(st, reg, d)? else {
+        return Ok(None);
+    };
+    let Some(tpl) = t.template.scenes.iter().find(|s| s.id == scene) else {
+        return Ok(None);
+    };
+    let (scenes, cards) = scenes_of(d);
+    let Some(now) = scenes.into_iter().find(|s| s.id == scene) else {
+        return Ok(None);
+    };
+    let updated = crate::fixture::merge_template_scene(&now, tpl, &cards);
+    let same = serde_json::to_value(&updated).ok() == serde_json::to_value(&now).ok();
+    Ok((!same).then_some((now, updated, tid)))
+}
+
+/// A display's scenes that differ from its template's version, each with a link to compare and
+/// update it.
+fn scene_updates_html(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    d: &DisplayView,
+) -> Result<String, StoreError> {
+    let mut links = Vec::new();
+    for s in &d.scenes {
+        if scene_update(st, reg, d, &s.id)?.is_some() {
+            links.push(format!(
+                "<a href=\"/settings/displays/{}/scenes/{}/update\">{}</a>",
+                esc(&d.id),
+                esc(&s.id),
+                esc(&s.name)
+            ));
+        }
+    }
+    Ok(if links.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<p>Update a scene from its template: {} <span class=\"muted\">(see what changes first)</span></p>",
+            links.join(", ")
+        )
+    })
+}
+
+/// One scene, said for a comparison: its name, grid, darkness and cards.
+fn scene_html(s: &crate::fixture::Scene) -> String {
+    let mut out = format!(
+        "<p><strong>{}</strong> · {}×{} grid{}</p><ul>",
+        esc(&s.name),
+        s.grid.columns,
+        s.grid.rows,
+        if s.dim { " · dark and dim" } else { "" }
+    );
+    for c in &s.cards {
+        let settings = c.settings.as_object().filter(|m| !m.is_empty()).map(|m| {
+            m.iter()
+                .filter(|(k, _)| k.as_str() != "replaces")
+                .map(|(k, v)| format!("{k} {v}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+        let _ = write!(
+            out,
+            "<li>{kind} <code>{id}</code> at column {x}, row {y}, {w}×{h}{set}</li>",
+            kind = esc(&c.kind),
+            id = esc(&c.id),
+            x = c.x,
+            y = c.y,
+            w = c.w,
+            h = c.h,
+            set = settings
+                .filter(|s| !s.is_empty())
+                .map(|s| format!(" · {}", esc(&s)))
+                .unwrap_or_default(),
+        );
+    }
+    out.push_str("</ul>");
+    out
+}
+
+/// What updating a scene would change, in a few lines.
+fn scene_changes(now: &crate::fixture::Scene, new: &crate::fixture::Scene) -> Vec<String> {
+    let mut out = Vec::new();
+    if now.name != new.name {
+        out.push(format!("named {}", new.name));
+    }
+    if now.dim != new.dim {
+        out.push(if new.dim {
+            "drawn dark and dim".into()
+        } else {
+            "no longer dark and dim".into()
+        });
+    }
+    if (now.grid.columns, now.grid.rows) != (new.grid.columns, new.grid.rows) {
+        out.push(format!("a {}×{} grid", new.grid.columns, new.grid.rows));
+    }
+    for c in &new.cards {
+        match now.cards.iter().find(|o| o.id == c.id) {
+            None => out.push(format!("adds {} ({})", c.kind, c.id)),
+            Some(o) if (o.x, o.y, o.w, o.h) != (c.x, c.y, c.w, c.h) => {
+                out.push(format!("moves {} ({})", c.kind, c.id))
+            }
+            Some(o) if o.settings != c.settings || o.kind != c.kind => {
+                out.push(format!("changes {} ({})", c.kind, c.id))
+            }
+            _ => {}
+        }
+    }
+    for o in &now.cards {
+        if !new.cards.iter().any(|c| c.id == o.id) {
+            out.push(format!("takes away {} ({})", o.kind, o.id));
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct SceneUpdateForm {
+    /// The scene as it was shown (store::scene_digest).
+    shown: String,
+}
+
+/// Compare a display's scene with its template's version, and confirm the update.
+async fn scene_update_page(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, scene)): Path<(String, String)>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, false) {
+        return Ok(r);
+    }
+    let Some(d) = st.store.display(&id)? else {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    };
+    let reg = st.registry()?;
+    let Some((now, new, tid)) = scene_update(&st, &reg, &d, &scene)? else {
+        return Ok(Html(displays_html(
+            &st,
+            Some((
+                "muted",
+                &format!("{}: that scene is as its template has it.", d.name),
+            )),
+        )?)
+        .into_response());
+    };
+    let shown = d
+        .scenes
+        .iter()
+        .find(|s| s.id == scene)
+        .map(|s| crate::store::scene_digest(&s.name, &s.layout))
+        .unwrap_or_default();
+    let tname = reg
+        .display_template(&tid)
+        .map(|t| t.entry.name.clone())
+        .unwrap_or(tid);
+    let changes = scene_changes(&now, &new);
+    let body = format!(
+        "<h1>Update {scene_name} on {display}</h1><p><a href=\"/settings/displays\">Displays</a></p>\
+         <p>From the {tname} template: {changes}. The display's own settings stay: its paired screens, \
+         voice keys, PIN, ear, assistant, and the settings it gave its cards.</p>\
+         <div style=\"display:flex;gap:2rem;flex-wrap:wrap\"><section><h2>Now</h2>{before}</section>\
+         <section><h2>After the update</h2>{after}</section></div>\
+         <form method=\"post\" action=\"/settings/displays/{id}/scenes/{sid}/update\">\
+         <input type=\"hidden\" name=\"shown\" value=\"{shown}\">\
+         <button type=\"submit\">Update {scene_name}</button> <a href=\"/settings/displays\">Cancel</a></form>",
+        scene_name = esc(&now.name),
+        display = esc(&d.name),
+        tname = esc(&tname),
+        changes = esc(&changes.join("; ")),
+        before = scene_html(&now),
+        after = scene_html(&new),
+        id = esc(&d.id),
+        sid = esc(&now.id),
+        shown = esc(&shown),
+    );
+    Ok(Html(page(&reg, "Update a scene", &body)).into_response())
+}
+
+/// Update a display's scene from its template, as the comparison showed it.
+async fn scene_update_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, scene)): Path<(String, String)>,
+    Form(form): Form<SceneUpdateForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let Some(d) = st.store.display(&id)? else {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    };
+    let reg = st.registry()?;
+    let Some((_, new, tid)) = scene_update(&st, &reg, &d, &scene)? else {
+        return Ok(Html(displays_html(
+            &st,
+            Some((
+                "muted",
+                &format!("{}: that scene is as its template has it already.", d.name),
+            )),
+        )?)
+        .into_response());
+    };
+    match st
+        .store
+        .update_scene_from_template(&id, &new, &form.shown, &tid, "admin")
+    {
+        Ok(()) => {}
+        Err(StoreError::Invalid(e)) => {
+            return Ok((
+                StatusCode::CONFLICT,
+                Html(displays_html(&st, Some(("error", &e)))?),
+            )
+                .into_response());
+        }
+        Err(e) => return Err(e.into()),
+    }
+    tracing::info!("display {id}: scene {scene} updated from {tid}");
+    Ok(Html(displays_html(
+        &st,
+        Some((
+            "muted",
+            &format!("{}: {} is updated from its template.", d.name, new.name),
+        )),
+    )?)
+    .into_response())
 }
 
 /// Whether display `d` could have been started from template `t`: the same screen size, and
