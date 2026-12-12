@@ -111,7 +111,7 @@ enum RawNode {
         #[serde(default)]
         when: Option<String>,
         until: String,
-        /// The server's time now (a binding such as `{{ timers.now }}`): the screen counts the
+        /// The server's time now (a binding such as `{{ now }}`, the server's time at the top of a card's data): the screen counts the
         /// time left from when it got the card, not from its own clock's idea of `until`, so a
         /// screen whose clock is off still counts right.
         #[serde(default)]

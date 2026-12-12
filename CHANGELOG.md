@@ -14,6 +14,12 @@ checks all three.
   so safe mode and the display's grants apply). Templates' `date` formatter gives `"day"` and `"next-day"`, and an
   `entry` takes a `choose` as a button does ([packs](docs/packs.md), [templates](docs/templates.md)).
 
+### Fixed
+
+- **Timers count down by Den Dash's clock again.** In 0.1.0-beta.20 the timers card's countdown counted by the
+  screen's own clock, not Den Dash's (the card read the server's time from the wrong place), so a screen whose clock
+  is off counted wrong. It now counts from how long was left by Den Dash's clock, as intended.
+
 ## [0.1.0-beta.20] - 2026-12-12
 
 Themes with their own fonts, art, sounds and night colours, and casita, a second built-in theme; the lights and who's

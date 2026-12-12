@@ -327,6 +327,17 @@ fn timers() {
         texts(&on("timers", "timers", json!({}))),
         format!("Timers | {rows}")
     );
+    // The server's time comes at the top of the card's data (now), as web.rs puts it: the
+    // countdown then carries how long was left by it, whatever the screen's clock says.
+    let at = ends - jiff::SignedDuration::from_secs(41);
+    let v = render(
+        "timers",
+        json!({}),
+        json!({ "timers": sample("timers"), "source": connected(), "now": at.to_string() }),
+    );
+    let j = serde_json::to_value(&v).unwrap();
+    let s = j.to_string();
+    assert_eq!(s.matches("\"left_ms\":41000").count(), 1, "{s}");
     // With presets, buttons start a timer of 5, 10, 15 or 30 minutes (seconds sent as a number).
     let v = on("timers", "timers", json!({ "presets": true }));
     assert_eq!(
@@ -452,10 +463,9 @@ fn presence() {
 #[test]
 fn agenda_adds_an_event_today_or_tomorrow() {
     // With add = true: a field for the title, and today or tomorrow (today to start with), all day,
-    // in the household's zone. The server's own time comes with the data (calendar.now).
-    let mut cal = sample("calendar");
-    cal["now"] = json!("2026-12-05T23:30:00Z");
-    let data = json!({ "calendar": cal, "source": connected() });
+    // in the household's zone. The server's own time comes at the top of the card's data (now),
+    // beside the calendar and its source, as web.rs puts it.
+    let data = json!({ "calendar": sample("calendar"), "source": connected(), "now": "2026-12-05T23:30:00Z" });
     let v = render("agenda", json!({ "add": true }), data.clone());
     let t = texts(&v);
     assert!(
@@ -472,6 +482,8 @@ fn agenda_adds_an_event_today_or_tomorrow() {
     // The household's zone (the sample's, Asia/Tokyo-like offsets aside) decides the day: whatever it
     // is, today's option is the entry's start, and tomorrow's is the next day.
     let today = entry["params"]["start"].as_str().unwrap().to_string();
+    assert!(!today.is_empty(), "the start is a day: {entry}");
+    assert_ne!(days[0]["value"], days[1]["value"]);
     assert_eq!(days[0]["value"], today);
     assert_eq!(days[0]["initial"], today);
     let next = today
