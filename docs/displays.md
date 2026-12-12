@@ -255,8 +255,9 @@ was hidden). Den Dash keeps the list; nothing changes in the photo service.
   showed when the question was asked. Each screen tells Den Dash which photo it shows as it changes
   (`POST /api/v0/displays/<id>/showing` with `{binding, photo}`, or `{}` for none; a paired screen only, kept in memory).
   The assistant's service actor needs the grant `photos.hide` (on **Settings → Intents**).
-- **By a tap**, on a photo card's hide button: the intent `photos.hide`, like any tap, so safe mode and the display's
-  grants apply. Adults have it by default; give it to children on **Settings → Intents** if they should too.
+- **By a tap**, on a photo card's **Hide photo** button (in the picture's corner; the picture show has none, since a
+  touch there only brings the board back): the intent `photos.hide`, like any tap, so safe mode and the display's
+  grants apply. The photo leaves the card at once, and the card moves on to the next one. Adults have it by default; give it to children on **Settings → Intents** if they should too.
 
 ## What a display may show
 

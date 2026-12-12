@@ -1,7 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
 import type { View } from "./types";
-import { type Preload, SlideShow, Slides, forgetShows, slideKey, slideSrc } from "./slides";
+import {
+  type Preload,
+  SlideShow,
+  Slides,
+  forgetShows,
+  SHOWING_RETRY_MS,
+  mediaPhoto,
+  showingReporter,
+  slideKey,
+  slideSrc,
+} from "./slides";
 import { ViewNode, pictureMisses } from "./view";
 
 const photo = (id: string, caption?: string): View => ({
@@ -137,5 +147,69 @@ describe("a picture show", () => {
     const text: View = { type: "text", text: "hi", style: "body" };
     expect(slideKey(text)).toBe(JSON.stringify(text));
     expect(slideSrc({ type: "image", src: "https://example.com/x.png", alt: "", fit: "cover" })).toBeUndefined();
+  });
+});
+
+describe("what a screen shows", () => {
+  it("reads the binding and the photo from a /media path, and nothing else", () => {
+    expect(mediaPhoto("/media/immich-photos/abc-123")).toEqual({ binding: "immich-photos", photo: "abc-123" });
+    expect(mediaPhoto("/media/photos/p2?size=preview")).toEqual({ binding: "photos", photo: "p2" });
+    expect(mediaPhoto(undefined)).toBeNull();
+    expect(mediaPhoto("/media/photos")).toBeNull();
+    expect(mediaPhoto("/media/a/b/c")).toBeNull();
+    expect(mediaPhoto("https://example.com/media/a/b")).toBeNull();
+  });
+
+  it("tells the server each change once, in order, and none when the show goes", async () => {
+    const sent: unknown[] = [];
+    const report = showingReporter(async (body) => {
+      sent.push(body);
+    });
+    report(null); // nothing on screen to start with: the server knows that already
+    report({ binding: "photos", photo: "a" });
+    report({ binding: "photos", photo: "a" });
+    report({ binding: "photos", photo: "b" });
+    report(null);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent).toEqual([{ binding: "photos", photo: "a" }, { binding: "photos", photo: "b" }, {}]);
+  });
+
+  it("sends a report that didn't arrive again until it does, unless a newer one replaces it", async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: unknown[] = [];
+      let down = true;
+      const report = showingReporter(async (body) => {
+        sent.push(body);
+        if (down) throw new Error("503");
+      });
+      report({ binding: "photos", photo: "c" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(SHOWING_RETRY_MS);
+      expect(sent).toHaveLength(2); // again after 5 s
+      await vi.advanceTimersByTimeAsync(SHOWING_RETRY_MS);
+      expect(sent).toHaveLength(2); // then waits 10 s
+      down = false;
+      await vi.advanceTimersByTimeAsync(SHOWING_RETRY_MS);
+      expect(sent).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(sent).toHaveLength(3); // arrived: no more
+      expect(sent[2]).toEqual({ binding: "photos", photo: "c" });
+
+      // A newer report replaces one still failing: only the newer is sent from then on.
+      down = true;
+      report({ binding: "photos", photo: "d" });
+      await vi.advanceTimersByTimeAsync(0);
+      down = false;
+      report({ binding: "photos", photo: "e" });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(sent.slice(3)).toEqual([
+        { binding: "photos", photo: "d" },
+        { binding: "photos", photo: "e" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -407,7 +407,37 @@ fn photo() {
         json!({}),
         json!({ "photos": photos.clone(), "source": connected() }),
     );
-    assert_eq!(texts(&v), "[img /media/photos/p2] | First tomatoes");
+    assert_eq!(
+        texts(&v),
+        "[img /media/photos/p2] | First tomatoes | [Hide photo]"
+    );
+    // "Hide photo" asks for photos.hide of that photo, on the card's binding. A picture show has
+    // none: a touch there only brings the board back.
+    let mut hide = None;
+    fn find(v: &Value, out: &mut Option<Value>) {
+        if v["type"] == "button" {
+            *out = Some(v.clone());
+        }
+        for k in ["children", "items"] {
+            if let Some(a) = v[k].as_array() {
+                a.iter().for_each(|c| find(c, out));
+            }
+        }
+    }
+    find(&serde_json::to_value(&v).unwrap(), &mut hide);
+    let hide = hide.expect("a Hide photo button");
+    assert_eq!(hide["intent"], "photos.hide");
+    assert_eq!(hide["binding"], "sample");
+    assert_eq!(
+        hide["params"],
+        json!({ "photo": photos["photos"][1]["id"] })
+    );
+    let show = render(
+        "photo",
+        json!({ "show": "slideshow" }),
+        json!({ "photos": photos.clone(), "source": connected() }),
+    );
+    assert_eq!(texts(&show), "[img /media/photos/p2] | First tomatoes");
     let v = render(
         "photo",
         json!({ "album": "summer" }),

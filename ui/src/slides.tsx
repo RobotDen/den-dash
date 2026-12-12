@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { createContext } from "preact";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { View } from "./types";
 import { ViewNode, mediaPath, pictureMisses } from "./view";
 
@@ -39,6 +40,61 @@ export function slideSrc(view: View): string | undefined {
     default:
       return undefined;
   }
+}
+
+/** A photo as a screen reports it: its binding and its id, both read from its /media path. */
+export type ShownPhoto = { binding: string; photo: string };
+
+/** The photo a /media path names (`/media/{binding}/{photo}`), or null for anything else. */
+export function mediaPhoto(src: string | undefined): ShownPhoto | null {
+  if (!src || !mediaPath(src)) return null;
+  const parts = src.slice("/media/".length).split("?")[0].split("/");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  return { binding: parts[0], photo: parts[1] };
+}
+
+/** Told which photo is on screen (null: none), so "this picture" means it. Only a paired screen
+ * provides it; the admin's preview reports nothing. */
+export const Showing = createContext<((s: ShownPhoto | null) => void) | null>(null);
+
+/** The first wait before a report that didn't arrive is sent again; it doubles up to a minute. */
+export const SHOWING_RETRY_MS = 5_000;
+
+/** Tells the server what a screen shows: in order, and only when it changed. `send` posts it and
+ * rejects when it didn't arrive (an HTTP error too). A report that didn't arrive is sent again,
+ * after 5 s, then 10, 20, up to a minute, until it does or a newer one replaces it: "this picture"
+ * must never mean the photo before. */
+export function showingReporter(send: (body: ShownPhoto | Record<string, never>) => Promise<unknown>) {
+  let last = "{}";
+  let current: ShownPhoto | Record<string, never> = {};
+  let queue: Promise<unknown> = Promise.resolve();
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let wait = SHOWING_RETRY_MS;
+  const push = (body: ShownPhoto | Record<string, never>) => {
+    queue = queue.then(() => send(body)).then(
+      () => {
+        if (body === current) wait = SHOWING_RETRY_MS;
+      },
+      () => {
+        if (body !== current) return; // a newer report is on its way
+        clearTimeout(retry);
+        retry = setTimeout(() => {
+          if (body === current) push(body);
+        }, wait);
+        wait = Math.min(wait * 2, 60_000);
+      },
+    );
+  };
+  return (s: ShownPhoto | null) => {
+    const body = s ?? {};
+    const key = JSON.stringify(body);
+    if (key === last) return;
+    last = key;
+    current = body;
+    clearTimeout(retry);
+    wait = SHOWING_RETRY_MS;
+    push(body);
+  };
 }
 
 /** What a slide is known by across refreshes: its picture, else what it shows. */
@@ -195,6 +251,14 @@ export function Slides({ every, items }: { every: number; items: View[] }) {
   }, [s]);
   const now = s.shown();
   const was = s.fading();
+  // What this screen shows, for "this picture" (photos.hide): on every change, and none once the
+  // show is gone (another scene).
+  const report = useContext(Showing);
+  const showingSrc = now ? slideSrc(now.view) : undefined;
+  useEffect(() => {
+    report?.(mediaPhoto(showingSrc));
+  }, [showingSrc, report]);
+  useEffect(() => () => report?.(null), [report]);
   useEffect(() => {
     if (!was) return;
     const timer = setTimeout(() => s.settle(), FADE_MS + 100);

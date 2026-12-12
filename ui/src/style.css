@@ -379,6 +379,23 @@ html.dd-app .card-photo .v-image ~ .v-caption {
   color: #f2efe9;
 }
 
+/* A photo card's "Hide photo": a small button in the picture's top corner, readable over any photo. */
+html.dd-app .card-photo .v-act {
+  position: absolute;
+  top: calc(var(--dd-padding) + 0.4rem);
+  right: calc(var(--dd-padding) + 0.4rem);
+  z-index: 1;
+}
+html.dd-app .card-photo .v-act .v-button {
+  background: rgba(0, 0, 0, 0.55);
+  border-color: rgba(255, 255, 255, 0.4);
+  color: #f2efe9;
+  font-size: clamp(0.8rem, 3.5cqmin, 1rem);
+}
+html.dd-app .card-photo .v-slide-was .v-act {
+  visibility: hidden;
+}
+
 /* What a photo card says about its source (not updated since…, a problem) stays readable over the
  * picture: above it, on a dark band, rather than hidden underneath. */
 html.dd-app .card-photo:has(.v-image) > .v-stack > .v-badge,
