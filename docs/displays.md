@@ -134,6 +134,13 @@ declined, by the display), and the ledger won't propose them later either. Coins
 reversing them is an adult's job. After the 10 seconds, or from another screen, reopening a chore is an adult's job,
 where the list lives.
 
+An event a display adds to the family calendar (`calendar.add_event`) gets the same **Undo** for 10 seconds. Undo finds
+that event on the calendar (by its calendar, title and start) and removes it at once (`calendar.remove_event`), with no
+adult's confirmation: it is the display's own second thought, on the same paired screen, unlocked, with its audience
+allowed to add events. It needs Home Assistant 2026.5 or later, which names each event by its uid; on an older one,
+Undo says the event can't be removed and it stays. After the 10 seconds, or from another screen, removing an event is
+a proposal an adult confirms, which shows the event's title and start.
+
 **Chores per person.** The day board's chores card shows every open chore with who does it, by name. For one card per
 person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
 

@@ -2931,3 +2931,161 @@ async fn an_old_night_scene_takes_its_template_s_version_and_the_display_keeps_i
         );
     }
 }
+
+/// A calendar host for the undo test: it adds and removes events as Home Assistant 2026.5 would,
+/// each with a uid, and lists them as its data does.
+#[derive(Default, Clone)]
+struct CalendarHost {
+    events: Arc<std::sync::Mutex<Vec<den_dash::capability::model::Event>>>,
+    ran: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl den_dash::intent::Executor for CalendarHost {
+    fn execute(
+        &self,
+        _reg: &den_dash::pack::Registry,
+        _b: Option<&den_dash::capability::Binding>,
+        i: &den_dash::intent::Intent,
+        p: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let text = |k: &str| p[k].as_str().unwrap().to_string();
+        self.ran.lock().unwrap().push(i.name.clone());
+        let mut events = self.events.lock().unwrap();
+        match i.name.as_str() {
+            "calendar.add_event" => {
+                let uid = format!("u{}", events.len() + 1);
+                events.push(den_dash::capability::model::Event {
+                    id: format!("{}/{uid}", text("calendar")),
+                    calendar: text("calendar"),
+                    title: text("title"),
+                    start: text("start"),
+                    end: text("end"),
+                    all_day: text("start").len() == 10,
+                    location: None,
+                });
+            }
+            "calendar.remove_event" => {
+                let id = format!("{}/{}", text("calendar"), text("uid"));
+                events.retain(|e| e.id != id);
+            }
+            other => return Err(format!("not here: {other}")),
+        }
+        Ok(serde_json::json!({ "ok": true }))
+    }
+
+    fn calendar_events(
+        &self,
+        _reg: &den_dash::pack::Registry,
+        _b: &den_dash::capability::Binding,
+    ) -> Vec<den_dash::capability::model::Event> {
+        self.events.lock().unwrap().clone()
+    }
+}
+
+#[tokio::test]
+async fn a_display_takes_back_an_event_it_just_added_and_only_that_one() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    store.set_time_zone(Some("America/Denver"), "test").unwrap();
+    store
+        .save_binding(
+            &den_dash::capability::Binding {
+                id: "house-calendar".into(),
+                capability: den_dash::capability::Capability::Calendar,
+                provider: "home-assistant/hub".into(),
+                label: "House".into(),
+                settings: Default::default(),
+                is_default: false,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    store
+        .set_event_calendar(Some(("house-calendar", "calendar.family")), "test")
+        .unwrap();
+    let host = CalendarHost::default();
+    let st = AppState::with_executor(store, None, None, Box::new(host.clone()));
+    let app = web::router(st.clone());
+    let device = pair(&app, "kitchen-panel").await;
+    // The sample panel is in safe mode: unlocked with its PIN, as a family would.
+    let r = admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    assert!(
+        r.status.is_redirection() || r.status.is_success(),
+        "{}",
+        r.body
+    );
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let act = |body: serde_json::Value| {
+        let (app, device) = (app.clone(), device.clone());
+        async move {
+            screen_json(
+                &app,
+                "/api/v0/displays/kitchen-panel/intents",
+                &device,
+                body,
+            )
+            .await
+        }
+    };
+
+    // Added from the screen (the household's time, no offset): the answer offers its Undo.
+    let r = act(serde_json::json!({ "intent": "calendar.add_event",
+        "params": { "title": "Dentist", "start": "2026-12-07T09:00" } }))
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    let undo = &v["undo"];
+    assert_eq!(undo["intent"], "calendar.remove_event", "{v}");
+    assert_eq!(undo["label"], "Dentist");
+    assert_eq!(undo["seconds"], 10);
+    let token = undo["params"]["added"].as_str().unwrap().to_string();
+    assert_eq!(host.events.lock().unwrap().len(), 1);
+
+    // An Undo naming nothing this display added: refused, and nothing removed.
+    let r = act(serde_json::json!({ "intent": "calendar.remove_event",
+        "params": { "added": "not-a-token" } }))
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(r.body.contains("too late to undo"), "{}", r.body);
+    assert_eq!(host.events.lock().unwrap().len(), 1);
+
+    // The Undo: that event is removed at once, without waiting for an adult.
+    let r = act(serde_json::json!({ "intent": "calendar.remove_event",
+        "params": { "added": token } }))
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(host.events.lock().unwrap().is_empty());
+    assert_eq!(
+        *host.ran.lock().unwrap(),
+        ["calendar.add_event", "calendar.remove_event"]
+    );
+    // Once only.
+    let r = act(serde_json::json!({ "intent": "calendar.remove_event",
+        "params": { "added": token } }))
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+
+    // Any other removal from the screen waits for an adult, as everywhere.
+    let r = act(serde_json::json!({ "intent": "calendar.add_event",
+        "params": { "title": "Swim", "start": "2026-12-08" } }))
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let id = host.events.lock().unwrap()[0].id.clone();
+    let r = act(serde_json::json!({ "intent": "calendar.remove_event",
+        "params": { "event": id } }))
+    .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    assert_eq!(host.events.lock().unwrap().len(), 1);
+}

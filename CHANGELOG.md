@@ -9,6 +9,10 @@ checks all three.
 
 ### Added
 
+- **Undo an event a display just added.** For 10 seconds after a display adds an event to the family calendar, its
+  screen offers **Undo**, as after ticking off a chore. Undo removes that event at once, with no adult's confirmation,
+  on Home Assistant 2026.5 or later. A removal proposed any other way now shows the event's title and start, read
+  from the calendar, to the adult who confirms it ([displays](docs/displays.md)).
 - **Theme packs can carry fonts, art, sounds and a night palette** (`den-dash/pack@1`,
   [ADR 0002](docs/adr/0002-theme-pack-format-1.md)). A font is WOFF2 under OFL-1.1 or Apache-2.0 with its licence in
   the pack. A sound is a short Ogg Opus or WAV cue. Art is SVG that Den Dash checks against an allowlist and writes out
