@@ -313,6 +313,11 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
                         "type": "string", "minLength": 1, "maxLength": 200,
                         "description": "The list: its name as read shows it (any case), or its id. Leave it out when there is only one list.",
                     })
+                } else if i.name == crate::intent::HIDE_PHOTO && p == "photo" {
+                    json!({
+                        "type": "string", "minLength": 1, "maxLength": 200,
+                        "description": "The photo's id, as read shows it. Leave it out to hide the picture the display you are answering on is showing now (\"never show this picture again\").",
+                    })
                 } else if i.name == "media_player.play_item" && p == "item" {
                     json!({
                         "type": "string", "minLength": 1, "maxLength": 500,
@@ -344,6 +349,10 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
             "Sensitive: this only proposes it. Nothing happens until an adult confirms it in Den Dash's \
              settings, or, when you propose it while answering a question on a display, with that \
              display's PIN there; the answer is a proposal id to check with proposal."
+        } else if i.name == crate::intent::HIDE_PHOTO {
+            "Hide the picture a display is showing now (leave photo out while you answer on that \
+             display), or a photo by its id: no display shows it again. Nothing changes in the photo \
+             service; an adult can show it again in Den Dash's settings. Carried out at once."
         } else {
             "Carried out at once."
         };
@@ -956,7 +965,7 @@ fn call_tool(
     else {
         return Ok(None);
     };
-    let binding = match args.remove("binding") {
+    let mut binding = match args.remove("binding") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s),
         Some(_) => {
@@ -966,6 +975,27 @@ fn call_tool(
             )));
         }
     };
+    // "Hide this picture": with no photo named, the one the display this actor is answering on
+    // showed when the question was asked (its page reports it; crate::assistant::Asks).
+    if i.name == crate::intent::HIDE_PHOTO && !args.contains_key("photo") {
+        let shown = match actor {
+            Actor::Service { person, .. } => st.asks.showing_for(person),
+            _ => None,
+        };
+        match shown {
+            Some((b, photo)) if binding.as_deref().is_none_or(|n| n == b) => {
+                binding = Some(b);
+                args.insert("photo".into(), photo.into());
+            }
+            _ => {
+                return Ok(Some(tool_result(
+                    json!({ "status": "denied", "intent": i.name,
+                        "reason": "no picture to hide: give a photo's id (read photos), or ask while answering on a display that shows one" }),
+                    true,
+                )));
+            }
+        }
+    }
     // An agent acts only on what it may see, as a display does (D37): the binding named, or the
     // capability's default, checked before the request.
     let target = match binding.as_deref() {

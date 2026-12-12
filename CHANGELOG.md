@@ -7,7 +7,8 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 13 to 14** on the first start: the template each display was started from.
+**The database schema goes from version 13 to 15** on the first start: the template each display was started from (14),
+and the photos the household hid (15).
 
 ### Added
 
@@ -17,6 +18,11 @@ checks all three.
   ear, assistant, dims, card settings and own scenes stay). Running it again adds nothing. Den Dash now records the
   template a new display is started from; for an older display, choose its template once
   ([displays](docs/displays.md#starting-a-display)).
+- **Never show this picture again.** `photos.hide` hides a photo from every photo card and the picture show, on
+  every display. Said to a display's assistant, "this picture" is the one the display's screen showed when the
+  question was asked: each screen now tells Den Dash which photo it shows (`POST /api/v0/displays/<id>/showing`).
+  Den Dash keeps the list (nothing changes in the photo service), and **Settings → Photos** lists the hidden photos
+  with their pictures, and Unhide ([displays](docs/displays.md#hiding-a-photo), [the agent surface](docs/mcp.md)).
 - **Immich leaves out screenshots**, from albums, the favourites, the whole library and on this day, unless the new
   binding setting **Leave out screenshots** says no (yes by default, existing bindings included). A screenshot is told
   by what Immich already lists, with no extra request per photo: no place (no GPS, city or country) and a screen's

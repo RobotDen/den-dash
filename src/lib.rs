@@ -23,6 +23,7 @@ pub mod mcp;
 pub mod media;
 pub mod ops;
 pub mod pack;
+pub mod photos_web;
 pub mod plain;
 pub mod push;
 pub mod samples;
