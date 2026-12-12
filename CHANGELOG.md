@@ -9,6 +9,13 @@ checks all three.
 
 ### Added
 
+- **Remove an event from the family calendar** (`calendar.remove_event`, sensitive: an adult confirms it), on the
+  calendar picked for new events and nowhere else, by the event's id as `read` shows it. It needs **Home Assistant
+  2026.5 or later**, the first to give events' uids: Den Dash now subscribes to a calendar's events there, so changes
+  arrive as they happen. On an older Home Assistant, events are read as before and removing one is refused, naming
+  the version. A repeating event is removed in the calendar itself. Confirming an addition or a removal is refused if
+  an adult picked another calendar since it was proposed ([Home Assistant](docs/home-assistant.md),
+  [the agent surface](docs/mcp.md)).
 - **A second built-in theme, `casita`**: a sunlit little house, with limewash walls, plaster cards, cocoa text, a teal
   painted-door accent, terracotta tile for warnings and rounder corners. `den-dash theme use casita` chooses it. Every
   built-in theme is now tested for text at 4.5:1 or better on each background it is drawn on ([packs](docs/packs.md)).

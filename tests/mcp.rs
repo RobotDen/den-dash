@@ -1120,7 +1120,34 @@ async fn a_new_event_goes_to_the_picked_calendar_and_says_it_can_t_be_undone() {
     );
     let about = tool["description"].as_str().unwrap();
     assert!(about.contains("family calendar"), "{about}");
-    assert!(about.contains("can't be undone"), "{about}");
+    // It says how a wrong one is taken back: a removal an adult confirms.
+    assert!(about.contains("calendar_remove_event"), "{about}");
+    assert!(about.contains("an adult confirms"), "{about}");
+    // The removal names the event only; Den Dash takes the calendar and uid from it.
+    let remove = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "calendar_remove_event")
+        .unwrap()
+        .clone();
+    let rp = remove["inputSchema"]["properties"].as_object().unwrap();
+    assert!(
+        rp.contains_key("event") && !rp.contains_key("calendar") && !rp.contains_key("uid"),
+        "{remove}"
+    );
+    assert_eq!(
+        remove["inputSchema"]["required"],
+        json!(["event"]),
+        "{remove}"
+    );
+    assert!(
+        remove["description"]
+            .as_str()
+            .unwrap()
+            .contains("Sensitive"),
+        "{remove}"
+    );
 
     // No calendar picked yet: refused in words a screen can show, and nothing is sent.
     let add = |args: Value| call(&app, &token, "calendar_add_event", args);

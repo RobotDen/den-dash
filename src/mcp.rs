@@ -310,12 +310,21 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
             if i.name == crate::intent::ADD_EVENT && p == "calendar" {
                 continue;
             }
+            // An event to remove is named by its id; Den Dash takes the calendar and uid from it.
+            if i.name == crate::intent::REMOVE_EVENT && (p == "calendar" || p == "uid") {
+                continue;
+            }
             props.insert(
                 p.clone(),
                 if task_list(p) {
                     json!({
                         "type": "string", "minLength": 1, "maxLength": 200,
                         "description": "The list: its name as read shows it (any case), or its id. Leave it out when there is only one list.",
+                    })
+                } else if i.name == crate::intent::REMOVE_EVENT && p == "event" {
+                    json!({
+                        "type": "string", "minLength": 1, "maxLength": 200,
+                        "description": "The event's id, as read shows it under calendar.events (like calendar.family/abc123). Only events on the calendar picked for new events can be removed, and not repeating ones.",
                     })
                 } else if i.name == crate::intent::HIDE_PHOTO && p == "photo" {
                     json!({
@@ -348,6 +357,9 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
             .iter()
             .filter(|(p, kind)| !kind.ends_with('?') && !task_list(p))
             .filter(|(p, _)| !(i.name == crate::intent::ADD_EVENT && p == "calendar"))
+            .filter(|(p, _)| {
+                !(i.name == crate::intent::REMOVE_EVENT && (p == "calendar" || p == "uid"))
+            })
             .map(|(p, _)| p.as_str())
             .collect();
         let what = if *sensitive {
@@ -358,9 +370,8 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
             "Add an event to the family calendar (the one the household picked for new events). \
              start is a day (2026-12-07: all day) or a time (2026-12-07T19:30, the household's time \
              unless it has an offset); end is optional (an all-day event ends the next day, a timed \
-             one an hour later). Carried out at once. It can't be undone from Den Dash yet: say so \
-             rather than offering to take it back; an adult removes a wrong event in the calendar \
-             itself."
+             one an hour later). Carried out at once. Den Dash doesn't undo it by itself: to take a \
+             wrong one back, propose calendar_remove_event for it, which an adult confirms."
         } else if i.name == crate::intent::HIDE_PHOTO {
             "Hide the picture a display is showing now (leave photo out while you answer on that \
              display), or a photo by its id: no display shows it again. Nothing changes in the photo \

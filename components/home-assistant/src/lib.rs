@@ -29,6 +29,8 @@ pub const PROVIDES: [&str; 8] = [
 const EVENT_DAYS: u64 = 14;
 /// The most events kept for one calendar.
 const MAX_EVENTS: usize = 100;
+/// Why an event can't be removed through a Home Assistant that doesn't give events' uids.
+pub const NEEDS_SUBSCRIBE: &str = "Removing an event from Den Dash needs Home Assistant 2026.5 or later: remove it in the calendar itself";
 
 /// Handle one call. Never panics on bad input: anything unexpected comes back as `error`.
 pub fn handle(input: &str) -> String {
@@ -50,6 +52,8 @@ fn dispatch(input: &Value) -> Value {
         Some("closed") => {
             st.authed = false;
             st.pending = Map::new();
+            // Subscriptions end with the connection.
+            st.cal_subs = Map::new();
             json!({ "state": st.save() })
         }
         // One frame, or several that arrived together: one answer, with the data once.
@@ -73,7 +77,7 @@ fn dispatch(input: &Value) -> Value {
                 match serde_json::from_str::<Value>(text) {
                     Ok(msg) => {
                         refused |= msg.get("type").and_then(Value::as_str) == Some("auth_invalid");
-                        changed |= st.on_message(&msg, &mut send, &mut error);
+                        changed |= st.on_message(&msg, now, &mut send, &mut error);
                     }
                     Err(_) => {
                         error = Some("Home Assistant sent a frame that is not JSON".into());
@@ -147,6 +151,12 @@ struct State {
     forecast: Map<String, Value>,
     /// calendar entity_id -> its events in the next EVENT_DAYS days
     events: Map<String, Value>,
+    /// Calendar event subscriptions (Home Assistant 2026.5 and later): subscription id ->
+    /// { entity, day }, `day` the date the window starts, so it moves on with the date.
+    cal_subs: Map<String, Value>,
+    /// Home Assistant doesn't know calendar/event/subscribe (before 2026.5): events are read with
+    /// calendar.get_events, which gives no uid, so none can be removed from Den Dash.
+    no_subscribe: bool,
 }
 
 /// The attributes kept for an entity of a domain: only what its capability reads.
@@ -203,6 +213,11 @@ impl State {
             todo: map("todo"),
             forecast: map("forecast"),
             events: map("events"),
+            cal_subs: map("cal_subs"),
+            no_subscribe: v
+                .get("no_subscribe")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         }
     }
 
@@ -219,6 +234,8 @@ impl State {
             "todo": self.todo,
             "forecast": self.forecast,
             "events": self.events,
+            "cal_subs": self.cal_subs,
+            "no_subscribe": self.no_subscribe,
         })
     }
 
@@ -234,9 +251,11 @@ impl State {
     fn on_message(
         &mut self,
         msg: &Value,
+        now: &str,
         send: &mut Vec<Value>,
         error: &mut Option<String>,
     ) -> bool {
+        self.move_windows(now, send);
         match msg.get("type").and_then(Value::as_str) {
             Some("auth_required") => false,
             Some("auth_ok") => {
@@ -268,8 +287,8 @@ impl State {
                 *error = Some("Home Assistant refused the access token".into());
                 false
             }
-            Some("result") => self.on_result(msg, send, error),
-            Some("event") => self.on_event(msg, send),
+            Some("result") => self.on_result(msg, now, send, error),
+            Some("event") => self.on_event(msg, now, send),
             _ => false,
         }
     }
@@ -277,6 +296,7 @@ impl State {
     fn on_result(
         &mut self,
         msg: &Value,
+        now: &str,
         send: &mut Vec<Value>,
         error: &mut Option<String>,
     ) -> bool {
@@ -286,6 +306,15 @@ impl State {
         };
         let kind = purpose.get("kind").and_then(Value::as_str).unwrap_or("");
         if msg.get("success").and_then(Value::as_bool) != Some(true) {
+            // A Home Assistant before 2026.5: read the calendar with get_events instead.
+            if kind == "calsub" {
+                self.no_subscribe = true;
+                if let Some(entity) = purpose.get("entity").and_then(Value::as_str) {
+                    let entity = entity.to_string();
+                    send.push(self.events_request(&entity));
+                }
+                return false;
+            }
             if kind == "call" {
                 *error = Some(format!(
                     "Home Assistant refused the command: {}",
@@ -297,13 +326,16 @@ impl State {
             return false;
         }
         let result = msg.get("result").cloned().unwrap_or(Value::Null);
-        // An event added: read that calendar again, so the new event shows.
+        // An event added or removed: without a subscription to bring the change, read that
+        // calendar again, so it shows.
         if kind == "call"
             && let Some(entity) = purpose.get("refresh").and_then(Value::as_str)
             && self.entities.contains_key(entity)
         {
-            let entity = entity.to_string();
-            send.push(self.events_request(&entity));
+            if self.no_subscribe {
+                let entity = entity.to_string();
+                send.push(self.events_request(&entity));
+            }
             return false;
         }
         match kind {
@@ -316,7 +348,7 @@ impl State {
                     send.push(self.items_request(&id));
                 }
                 for id in self.entity_ids("calendar") {
-                    send.push(self.events_request(&id));
+                    send.push(self.calendar_request(&id, now));
                 }
                 for id in self.entity_ids("weather") {
                     send.push(self.forecast_request(&id));
@@ -375,6 +407,16 @@ impl State {
                 self.todo.insert(entity.into(), items);
                 true
             }
+            // Subscribed: its events come as events of that subscription.
+            "calsub" => {
+                if let Some(entity) = purpose.get("entity").and_then(Value::as_str) {
+                    self.cal_subs.insert(
+                        id,
+                        json!({ "entity": entity, "day": purpose.get("day").cloned() }),
+                    );
+                }
+                false
+            }
             "events" => {
                 let entity = purpose.get("entity").and_then(Value::as_str).unwrap_or("");
                 let mut events = result
@@ -424,7 +466,25 @@ impl State {
         }
     }
 
-    fn on_event(&mut self, msg: &Value, send: &mut Vec<Value>) -> bool {
+    fn on_event(&mut self, msg: &Value, now: &str, send: &mut Vec<Value>) -> bool {
+        // A calendar subscription's events: all of them in its window, each time any changes.
+        let sub = msg.get("id").map(|i| i.to_string()).unwrap_or_default();
+        if let Some(entity) = self
+            .cal_subs
+            .get(&sub)
+            .and_then(|s| s.get("entity"))
+            .and_then(Value::as_str)
+        {
+            let entity = entity.to_string();
+            let mut events = msg
+                .pointer("/event/events")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            events.truncate(MAX_EVENTS);
+            self.events.insert(entity, Value::Array(events));
+            return true;
+        }
         let Some(data) = msg.pointer("/event/data") else {
             return false;
         };
@@ -441,14 +501,28 @@ impl State {
                 self.todo.remove(id);
                 self.forecast.remove(id);
                 self.events.remove(id);
+                self.end_subscriptions(|e| e == id, send);
             }
         }
         // A to-do list's state is its open-item count; a weather entity's forecast moves with it.
         match domain(id) {
             "todo" if self.entities.contains_key(id) => send.push(self.items_request(id)),
             "weather" if self.entities.contains_key(id) => send.push(self.forecast_request(id)),
-            // A calendar's state turns on and off as its events start and end: read it again.
-            "calendar" if self.entities.contains_key(id) => send.push(self.events_request(id)),
+            // A calendar's state turns on and off as its events start and end: read it again, unless
+            // a subscription already brings its changes (or one is being made for a new calendar).
+            "calendar" if self.entities.contains_key(id) => {
+                let subscribed = self
+                    .cal_subs
+                    .values()
+                    .chain(self.pending.values())
+                    .any(|s| {
+                        s.get("entity").and_then(Value::as_str) == Some(id)
+                            && s.get("kind").and_then(Value::as_str) != Some("events")
+                    });
+                if !subscribed {
+                    send.push(self.calendar_request(id, now));
+                }
+            }
             _ => {}
         }
         true
@@ -502,6 +576,60 @@ impl State {
                 "target": { "entity_id": entity }, "return_response": true,
             }),
         )
+    }
+
+    /// Read a calendar's events: subscribed to, so each comes with its uid (Home Assistant 2026.5
+    /// and later), or asked for once with get_events.
+    fn calendar_request(&mut self, entity: &str, now: &str) -> Value {
+        let window =
+            date_part(now).and_then(|d| Some((d.clone(), add_days(&d, EVENT_DAYS as i64)?)));
+        match window {
+            Some((day, end)) if !self.no_subscribe && moment(now) => self.request(
+                json!({ "kind": "calsub", "entity": entity, "day": day }),
+                json!({
+                    "type": "calendar/event/subscribe", "entity_id": entity,
+                    "start": now, "end": format!("{end}{}", &now[10..]),
+                }),
+            ),
+            _ => self.events_request(entity),
+        }
+    }
+
+    /// End the calendar subscriptions whose entity `which` picks.
+    fn end_subscriptions(&mut self, which: impl Fn(&str) -> bool, send: &mut Vec<Value>) {
+        let ended: Vec<String> = self
+            .cal_subs
+            .iter()
+            .filter(|(_, s)| s.get("entity").and_then(Value::as_str).is_some_and(&which))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ended {
+            self.cal_subs.remove(&id);
+            if let Ok(n) = id.parse::<u64>() {
+                let f = self.request(
+                    json!({ "kind": "unsubscribe" }),
+                    json!({ "type": "unsubscribe_events", "subscription": n }),
+                );
+                send.push(f);
+            }
+        }
+    }
+
+    /// A new day: each calendar's window starts again from now.
+    fn move_windows(&mut self, now: &str, send: &mut Vec<Value>) {
+        let Some(today) = date_part(now) else {
+            return;
+        };
+        let stale: Vec<String> = self
+            .cal_subs
+            .values()
+            .filter(|s| s.get("day").and_then(Value::as_str) != Some(today.as_str()))
+            .filter_map(|s| s.get("entity").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        for entity in stale {
+            self.end_subscriptions(|e| e == entity, send);
+            send.push(self.calendar_request(&entity, now));
+        }
     }
 
     fn events_request(&mut self, entity: &str) -> Value {
@@ -629,8 +757,24 @@ impl State {
                 else {
                     continue;
                 };
+                // An event Home Assistant gives a uid (2026.5 and later) is named by it, and can be
+                // removed; a repeating one can't (removing it here would take the whole series).
+                // Any other is named by its place in the list, which can change.
+                let uid = e
+                    .get("uid")
+                    .and_then(Value::as_str)
+                    .filter(|u| !u.is_empty() && u.len() <= 180 && !u.contains(char::is_control));
+                let repeats = ["rrule", "recurrence_id"].iter().any(|k| {
+                    e.get(*k)
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| !v.is_empty())
+                });
+                let event_id = match uid {
+                    Some(u) if !repeats => format!("{id}/{u}"),
+                    _ => format!("{id}#{n}"),
+                };
                 let mut ev = json!({
-                    "id": format!("{id}/{n}"),
+                    "id": event_id,
                     "calendar": id,
                     "title": title,
                     "start": start,
@@ -933,6 +1077,34 @@ impl State {
                 Err(format!("Home Assistant has no {dom} {id}"))
             }
         };
+        // An event removed by its uid: only one Home Assistant listed on that calendar, and not a
+        // repeating one. Home Assistant before 2026.5 gives no uid, so nothing can be named.
+        if intent == "calendar.remove_event" {
+            let calendar = known(need("calendar")?, "calendar")?;
+            let uid = need("uid")?;
+            if self.no_subscribe {
+                return Err(NEEDS_SUBSCRIBE.into());
+            }
+            let event = self
+                .events
+                .get(&calendar)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|e| e.get("uid").and_then(Value::as_str) == Some(uid))
+                .ok_or("that event isn't on the calendar (any more)")?;
+            if ["rrule", "recurrence_id"].iter().any(|k| {
+                event
+                    .get(*k)
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| !v.is_empty())
+            }) {
+                return Err("a repeating event is removed in the calendar itself".into());
+            }
+            let frame =
+                json!({ "type": "calendar/event/delete", "entity_id": calendar, "uid": uid });
+            return Ok(self.request(json!({ "kind": "call", "refresh": calendar }), frame));
+        }
         let (dom, service, target, data): (&str, &str, String, Value) = match intent {
             "lights.turn_on" => (
                 "light",
@@ -1106,6 +1278,32 @@ fn sensor_kind(dom: &str, class: &str) -> Option<&'static str> {
         ("binary_sensor", "door" | "window" | "opening" | "garage_door") => "contact",
         _ => return None,
     })
+}
+
+/// The date `n` days after `YYYY-MM-DD` `d`.
+fn add_days(d: &str, n: i64) -> Option<String> {
+    let y: i64 = d.get(..4)?.parse().ok()?;
+    let m: i64 = d.get(5..7)?.parse().ok()?;
+    let day: i64 = d.get(8..10)?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Days since 1970-01-01 and back (H. Hinnant's civil-date algorithms).
+    let (yy, mm) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * mm + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let z = era * 146_097 + doe - 719_468 + n + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d2 = doy - (153 * mp + 2) / 5 + 1;
+    let m2 = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y2 = yoe + era * 400 + i64::from(m2 <= 2);
+    Some(format!("{y2:04}-{m2:02}-{d2:02}"))
 }
 
 /// `YYYY-MM-DD` from a date or an RFC 3339 time.

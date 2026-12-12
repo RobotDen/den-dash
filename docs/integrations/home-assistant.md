@@ -9,7 +9,10 @@ What Home Assistant provides, and how Den Dash talks to it, is in [the Home Assi
 ## Before you start
 
 - Den Dash is installed and set up ([installing](../install.md)), and you can get an admin code on its machine.
-- Home Assistant runs on your network, and the machine running Den Dash can reach it.
+- Home Assistant runs on your network, and the machine running Den Dash can reach it. Removing a calendar event
+  from Den Dash (`calendar.remove_event`) needs **Home Assistant 2026.5 or later**, the first to give each event's
+  id: on an older one, events show and can be added, and removing one is refused with that version named. Everything
+  else works with older versions too.
 - In Home Assistant, open your profile, then **Security**, and under **Long-lived access tokens** create one. Copy it:
   Home Assistant shows it only once. A Home Assistant user of its own for Den Dash makes it easy to see and revoke
   what Den Dash does.
