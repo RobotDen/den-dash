@@ -166,7 +166,7 @@ takes an optional `binding` setting to pick a binding other than the default one
 | `groceries` | tasks | `list` (required), `max_items`, `add` (`false` leaves out the Add field) | what's left to buy on one tasks list, with an Add field above it |
 | `dinner` | calendar | `calendar` (required), `max_items` | the next dinners on one calendar, tonight's and tomorrow's marked |
 | `countdown` | calendar | `calendar` (required), `max_items` | "14 days until …" for each next event on one calendar, today's and tomorrow's by name |
-| `timers` | timers | `hide_empty` (`true`: nothing at all while there are no timers, and the screen gives the card's rows to the cards around it), `presets` (`false` leaves out the 5, 10, 15 and 30 minute buttons; a card with `hide_empty` has none) | running timers counting down to the second, chiming on time at zero; paused ones with how long is left |
+| `timers` | timers | `hide_empty` (`true`: nothing at all while there are no timers, and the screen gives the card's rows to the cards around it), `presets` (`true`: buttons that start a 5, 10, 15 or 30 minute timer; for a card with room for them, not a strip; never with `hide_empty`) | running timers counting down to the second, chiming on time at zero; paused ones with how long is left |
 | `lights` | lights | `area` (one area's lights and scenes), `title` | the lights, by area, each a button that turns it on or off, a brightness slider for one that dims, and the scenes as buttons |
 | `presence` | presence | `title` | who's home: each person home or away (or not known) and since when; never where |
 | `now-playing` | media_player | `player` (the first playing or paused one if unset) | the track, the artist and the album art |

@@ -314,9 +314,7 @@ fn status_marks_stale_data() {
 
 #[test]
 fn timers() {
-    // Buttons start a timer of 5, 10, 15 or 30 minutes (seconds sent as a number); a running timer
-    // counts down on the screen to its end, and chimes there at zero.
-    let v = on("timers", "timers", json!({}));
+    // A running timer counts down on the screen to its end, and chimes there at zero.
     let ends = sample("timers")["timers"][0]["ends_at"]
         .as_str()
         .unwrap()
@@ -325,6 +323,12 @@ fn timers() {
     let rows = format!(
         "Pasta | [countdown {ends} chime timer:pasta] | ends 18:12 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
     );
+    assert_eq!(
+        texts(&on("timers", "timers", json!({}))),
+        format!("Timers | {rows}")
+    );
+    // With presets, buttons start a timer of 5, 10, 15 or 30 minutes (seconds sent as a number).
+    let v = on("timers", "timers", json!({ "presets": true }));
     assert_eq!(
         texts(&v),
         format!("Timers | [5 min] | [10 min] | [15 min] | [30 min] | {rows}")
@@ -335,24 +339,28 @@ fn timers() {
         first["params"],
         json!({ "name": "5 minutes", "seconds": 300 })
     );
-    assert_eq!(
-        texts(&on("timers", "timers", json!({ "presets": false }))),
-        format!("Timers | {rows}")
-    );
-    // A strip that hides when empty: nothing at all with no timers (no presets either), the same
-    // card without presets with some.
+    // A strip that hides when empty: nothing at all with no timers (never presets), the same card
+    // with some.
     let none = json!({ "timers": { "timers": [] }, "source": connected() });
     assert_eq!(
         texts(&render("timers", json!({}), none.clone())),
-        "Timers | [5 min] | [10 min] | [15 min] | [30 min] | No timers."
+        "Timers | No timers."
     );
-    let hidden = render("timers", json!({ "hide_empty": true }), none);
+    let hidden = render(
+        "timers",
+        json!({ "hide_empty": true, "presets": true }),
+        none,
+    );
     assert_eq!(
         serde_json::to_value(&hidden).unwrap(),
         json!({ "type": "stack", "direction": "column", "children": [] })
     );
     assert_eq!(
-        texts(&on("timers", "timers", json!({ "hide_empty": true }))),
+        texts(&on(
+            "timers",
+            "timers",
+            json!({ "hide_empty": true, "presets": true })
+        )),
         format!("Timers | {rows}")
     );
     assert_eq!(

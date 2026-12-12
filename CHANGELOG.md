@@ -32,8 +32,9 @@ checks all three.
 - **Add to the groceries from the panel.** The groceries card has an Add field above its list (the page's own keyboard on
   a touch screen); it adds the item to that list (`tasks.add_item`, so safe mode and the display's grants apply).
   Templates gain an `entry` widget ([packs](docs/packs.md)).
-- **Timer presets.** The timers card starts a 5, 10, 15 or 30 minute timer with one tap (`timers.start`); the picture
-  show's strip leaves them out (`presets = false`).
+- **Timer presets.** A timers card with `presets = true` starts a 5, 10, 15 or 30 minute timer with one tap
+  (`timers.start`); the day board's Timers cards on the board and the Home scene have them. A display started from
+  the day board earlier gets them with **Update a scene from its template** on **Settings → Displays**.
 - **Play on another speaker.** With more than one speaker, the Music card has **Play on**: pick a speaker on the screen
   and the tiles play there (it lasts on that screen until the scene changes). Templates gain a `choose` widget and a
   button's `choose`.

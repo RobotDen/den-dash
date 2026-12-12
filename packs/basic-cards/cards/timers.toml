@@ -5,10 +5,10 @@
 # chimes when it becomes done if the screen didn't count it down (the chime widget's key appears).
 # From whichever timers binding the card is bound to (the default, or settings.binding), followed by
 # the timers Den Dash keeps itself (timers.start by duration), which need no binding.
-# Buttons start one of 5, 10, 15 or 30 minutes (Den Dash's own; safe mode and the display's grants
-# apply). settings: binding (optional); presets = false to leave out those buttons; hide_empty =
-# true to show nothing at all while there are no timers (a strip of timers under a picture show: the
-# screen gives its row to the cards around it; no preset buttons then).
+# With presets = true, buttons start one of 5, 10, 15 or 30 minutes (Den Dash's own; safe mode and the
+# display's grants apply); a card needs room for them (not a strip). settings: binding (optional);
+# presets (optional); hide_empty = true to show nothing at all while there are no timers (a strip of
+# timers under a picture show: the screen gives its row to the cards around it; never presets then).
 [view]
 type = "stack"
 children = [
@@ -16,7 +16,7 @@ children = [
   { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No timers are connected." },
   { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
   { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
-  { type = "stack", direction = "row", when = "source.connected && (!has(settings.presets) || settings.presets) && !(has(settings.hide_empty) && settings.hide_empty)", children = [
+  { type = "stack", direction = "row", when = "source.connected && has(settings.presets) && settings.presets && !(has(settings.hide_empty) && settings.hide_empty)", children = [
     { type = "button", text = "5 min", intent = "timers.start", params = { name = "5 minutes", seconds = "300" } },
     { type = "button", text = "10 min", intent = "timers.start", params = { name = "10 minutes", seconds = "600" } },
     { type = "button", text = "15 min", intent = "timers.start", params = { name = "15 minutes", seconds = "900" } },
