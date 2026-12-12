@@ -19,7 +19,7 @@ TEMPLATE=${SHOT_TEMPLATE:-day-board}
 NAME=${SHOT_NAME:-Kitchen wall}
 PLACE=${SHOT_PLACE:-kitchen}
 DISPLAY_ID=${SHOT_DISPLAY:-kitchen-wall}
-SCENES=${SHOT_SCENES:-board music night pictures}
+SCENES=${SHOT_SCENES:-board music home night pictures}
 # The new display form's choices for a dinner, a groceries and a countdown card (ignored by a template
 # without them).
 EXTRA=${SHOT_EXTRA-dinner_calendar=dinners groceries_list=groceries countdown_calendar=countdowns}

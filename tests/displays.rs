@@ -733,7 +733,7 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
     // scene shows the timers, so a timer that finishes on any of them chimes.
     assert_eq!(
         d.scenes.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
-        ["board", "music", "pictures", "night"]
+        ["board", "music", "home", "pictures", "night"]
     );
     for s in &d.scenes {
         assert!(
@@ -2531,7 +2531,7 @@ async fn a_display_gains_its_template_s_new_scenes_and_keeps_everything_else() {
     // The Music scene, where the template has it; everything else as it was.
     let d = st.store.display("hall-board").unwrap().unwrap();
     let ids: Vec<&str> = d.scenes.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(ids, ["board", "music", "pictures", "night"]);
+    assert_eq!(ids, ["board", "music", "home", "pictures", "night"]);
     assert!(d.scenes[0].layout.dim, "the board stays dim");
     assert_eq!(
         st.store.display_template("hall-board").unwrap().as_deref(),

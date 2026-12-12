@@ -985,7 +985,7 @@ fn keep_usable(
     allowed: &mut std::collections::HashMap<String, bool>,
 ) -> Result<bool, StoreError> {
     match v {
-        View::Button { intent, .. } => {
+        View::Button { intent, .. } | View::Slider { intent, .. } => {
             if let Some(&ok) = allowed.get(intent.as_str()) {
                 return Ok(ok);
             }
@@ -1244,7 +1244,7 @@ fn draw(v: &View, out: &mut String) {
         // Sound is the browser renderer's; the server-drawn page has none.
         View::Chime { .. } => {}
         // The server-drawn page is read-only: a button needs the browser renderer.
-        View::Button { .. } => {}
+        View::Button { .. } | View::Slider { .. } => {}
         // A conversation needs the browser renderer; the server-drawn page names who it is with.
         View::Chat { name, .. } => {
             let _ = write!(out, "<p class=\"v-text v-caption\">{}</p>", esc(name));

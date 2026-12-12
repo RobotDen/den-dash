@@ -7,6 +7,15 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Lights and Who's home on the day board.** A new **Home** scene: the lights, by area, each a button that turns it
+  on or off, a brightness slider for one that dims, and the scenes as buttons, all through the lights intents (safe
+  mode and the display's grants apply); beside it who's home, each person home or away and since when, never where.
+  The cards are `lights` (`area`, `title`) and `presence`; templates gain a `slider` widget for an intent's 0-100
+  parameter ([packs](docs/packs.md)). A display started from the day board before this gets the scene with **Add the
+  template's new scenes** on **Settings → Displays**.
+
 ## [0.1.0-beta.19] - 2026-12-12
 
 Never show this picture again (a tap on a photo card, or said to a display's assistant), Immich without screenshots,
