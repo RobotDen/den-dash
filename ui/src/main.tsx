@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
-import { showingReporter } from "./slides";
+import { showingReporter, showingSend } from "./slides";
 import { OnScreenKeyboard } from "./keyboard";
 import {
   type VoiceInfo,
@@ -347,10 +347,7 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   // The photo this screen shows (photos.hide's "this picture"): told to the server as it changes.
   const onShowing = useMemo(
     () =>
-      showingReporter(async (body) => {
-        const r = await post("showing", body);
-        if (!r.ok) throw new Error(`showing: ${r.status}`);
-      }),
+      showingReporter(showingSend((body) => post("showing", body))),
     [displayId],
   );
 

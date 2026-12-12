@@ -22,6 +22,12 @@ checks all three.
 - **Timers count down by Den Dash's clock again.** In 0.1.0-beta.20 the timers card's countdown counted by the
   screen's own clock, not Den Dash's (the card read the server's time from the wrong place), so a screen whose clock
   is off counted wrong. It now counts from how long was left by Den Dash's clock, as intended.
+- **The sample household's Pasta timer is running** at the sample's Saturday morning, so the screenshots show a
+  timer counting down, not one already done.
+- **A display stops sending a refused `/showing` report.** A report the server refuses (a 4xx other than 408 or 429)
+  is no longer sent again every minute; one that couldn't get through, or met a server error, still is.
+- **Who's home says "since 07:40" for today,** and the day too ("since Fri 4 Dec, 22:15") only for an earlier day, in
+  the household's zone ([packs](docs/packs.md)).
 
 ## [0.1.0-beta.20] - 2026-12-12
 
