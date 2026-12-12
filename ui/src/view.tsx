@@ -1,5 +1,5 @@
 import { createContext } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { ActNote, ActRequest, UndoOffer, View } from "./types";
 import { FitList } from "./fit";
 import { Chat } from "./chat";
@@ -22,6 +22,8 @@ export function ViewNode({ view }: { view: View }) {
       return <p class={`v-text v-${textStyle(view.style)}`}>{view.text}</p>;
     case "badge":
       return <span class={`v-badge v-${tone(view.tone)}`}>{view.text}</span>;
+    case "countdown":
+      return <Countdown until={view.until} chime={view.chime} />;
     case "chime":
       // Played by the screen when the key appears between two refreshes (chimesToPlay), not here.
       return null;
@@ -155,6 +157,77 @@ export function chimeKeys(views: (View | null)[]): string[] {
 export function chimesToPlay(before: Set<string> | null, now: string[]): string[] {
   if (before === null) return [];
   return [...new Set(now)].filter((k) => !before.has(k));
+}
+
+/** How long after a countdown chimed on time the same key's chime at a refresh is left out (the
+ * server says "done" at its next read, up to a poll later). */
+export const ON_TIME_CHIME_MS = 5 * 60_000;
+
+/** The chimes a countdown played on time, by key: when. */
+const chimedOnTime = new Map<string, number>();
+
+/** Whether `key`'s chime already played on time, at a countdown's zero, in `log` (the page's own
+ * by default), within ON_TIME_CHIME_MS of `now`. */
+export function chimedRecently(key: string, now: number, log: Map<string, number> = chimedOnTime): boolean {
+  const at = log.get(key);
+  return at !== undefined && now - at < ON_TIME_CHIME_MS;
+}
+
+/** A countdown reached zero: play `key`'s chime now, once, and remember it so the refresh that
+ * brings "done" doesn't play it again. Returns whether it played. */
+export function chimeOnTime(key: string, now: number, log: Map<string, number> = chimedOnTime, play = playChime): boolean {
+  for (const [k, at] of log) if (now - at >= ON_TIME_CHIME_MS) log.delete(k);
+  if (chimedRecently(key, now, log)) return false;
+  log.set(key, now);
+  play();
+  return true;
+}
+
+/** What a countdown shows `ms` before its end: "4:05", "1:02:03", or null at zero (done). Whole
+ * seconds, rounded up, so it shows "0:01" until the very end. */
+export function remainingText(ms: number): string | null {
+  const s = Math.ceil(ms / 1000);
+  if (!(s > 0)) return null;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+}
+
+/** A running timer counting down, second by second, from this screen's clock. At zero it says
+ * "done" and plays its chime then, on time, if this screen saw it running (a timer that ended before
+ * the page loaded stays quiet, as a chime does on the first load). */
+function Countdown({ until, chime }: { until: string; chime?: string }) {
+  const end = Date.parse(until);
+  const [now, setNow] = useState(() => Date.now());
+  const sawRunning = useRef(false);
+  useEffect(() => {
+    if (!Number.isFinite(end)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      const t = Date.now();
+      setNow(t);
+      if (t < end) {
+        sawRunning.current = true;
+        // On the next whole second of what is left, so the last one ends exactly at zero.
+        const left = end - t;
+        timer = setTimeout(tick, Math.max(20, left % 1000 || 1000));
+      } else if (chime && sawRunning.current) {
+        chimeOnTime(chime, t);
+      }
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [end, chime]);
+  if (!Number.isFinite(end)) return null;
+  const text = remainingText(end - now);
+  return text ? (
+    <span class="v-countdown" role="timer">
+      {text}
+    </span>
+  ) : (
+    <span class="v-badge v-warning">done</span>
+  );
 }
 
 /**

@@ -1243,6 +1243,14 @@ fn draw(v: &View, out: &mut String) {
         }
         // Sound is the browser renderer's; the server-drawn page has none.
         View::Chime { .. } => {}
+        // A still page can't count: it says when.
+        View::Countdown { until, .. } => {
+            let _ = write!(
+                out,
+                "<span class=\"v-text v-caption\">until {}</span>",
+                esc(until)
+            );
+        }
         // The server-drawn page is read-only: a button needs the browser renderer.
         View::Button { .. } => {}
         // A conversation needs the browser renderer; the server-drawn page names who it is with.

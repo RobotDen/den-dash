@@ -210,9 +210,10 @@ audience; see **An assistant on a display** under [Starting a display](#starting
 
 - **Setting the PIN.** The admin sets the PIN on **Settings → Displays**: 4 to 12 digits, stored as an Argon2id
   hash. Changing it ends every unlock.
-- **Unlocking.** On the screen, tap **safe mode: read-only** and enter the PIN on the digit pad that opens, then
-  **Unlock**. There is no PIN field, so no browser offers to save the PIN; a real keyboard's digits, Backspace, Enter
-  and Escape work too. The unlock lasts 5 minutes on that screen, or until **lock** is tapped.
+- **Unlocking.** On the screen, tap the small closed padlock in the bar (its label says "Safe mode: this screen is
+  read-only"); the digit pad that opens says why, and takes the PIN, then **Unlock**. There is no PIN field, so no
+  browser offers to save the PIN; a real keyboard's digits, Backspace, Enter and Escape work too. The unlock lasts 5
+  minutes on that screen, or until the open padlock is tapped.
 - **Wrong PINs.** A display checks one PIN at a time, and counts each try before checking it, so guesses sent in
   parallel are held to the same limit. Five wrong PINs in 10 minutes lock out the display's unlocking for 5
   minutes; each further lock-out lasts twice as long, up to an hour. The lock-out is per display: any one of its

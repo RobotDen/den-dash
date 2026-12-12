@@ -16,6 +16,8 @@ export type View =
       params: Record<string, string>;
     }
   | { type: "list"; items: View[] }
+  /** Counts down to `until` (RFC 3339) on the screen; at zero "done", and the chime `chime`. */
+  | { type: "countdown"; until: string; chime?: string }
   /** One item at a time, the next every `every_secs` seconds (0: stays on the first). */
   | { type: "slides"; every_secs: number; items: View[] };
 

@@ -33,6 +33,21 @@ and the photos the household hid (15).
   shape, taller than 9:16 (a phone's screen is 18:9 to 9:20) or wider than 16:9; on this day also by a `Screenshot…`
   file name or a PNG with no camera make. A camera photo of a usual shape stays. See `docs/immich.md`, Screenshots.
 
+### Fixed
+
+- **Timers count down, and chime on time.** Found on 0.1.0-beta.18: a 1-minute timer chimed about 20 seconds late (at
+  the screen's next read), and its card showed only when it ends, with no seconds. A running timer now counts down on
+  the screen, second by second, from the screen's own clock, and the screen chimes at zero, then says "done"; the read
+  that follows doesn't chime again. A timer that ended before the page loaded stays quiet, as before. Templates gain a
+  `countdown` widget ([packs](docs/packs.md)).
+- **No empty Timers strip under the picture show.** With no timers the strip shows nothing, and the picture takes its
+  row (the timers card's new `hide_empty` setting; a row only an empty card used goes to the cards around it).
+- **A quieter safe mode.** The bar shows a small padlock instead of "safe mode: read-only" on every screen; tapping it
+  says why the screen is read-only and opens the PIN pad, and an open padlock locks it again
+  ([displays](docs/displays.md#safe-mode)).
+- **The night clock fits.** It is centred in a card only as tall as it needs, and what's next and the timers have the
+  rest (up to three events).
+
 ## [0.1.0-beta.18] - 2026-12-11
 
 Media through Music Assistant (D47): the library, search and playing an item from either, a **Music** card of tiles on

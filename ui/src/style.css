@@ -118,6 +118,12 @@ html.dd-app .card {
 html.dd-app .card-clock .v-display {
   font-size: clamp(1.5rem, min(52cqmin, 25cqw), 16rem);
 }
+/* At night the clock is centred in its card, which is only as tall as it needs. */
+html.dd-app .dd-dim .card-clock > .v-stack {
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
 html.dd-app .card-agenda .v-list > li:first-child > .v-stack {
   flex-wrap: wrap;
 }
@@ -265,6 +271,28 @@ html.dd-app .card-music .v-button {
 }
 
 /* Safe mode (D37): the lock is a large target; the PIN form fits in the bar. */
+/* A timer counting down: the seconds, in the text's colour, with figures that don't jump. */
+html.dd-app .v-countdown {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+/* Safe mode's padlock: small and quiet; its words are its label. */
+.dd-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dd-muted, var(--dd-text));
+}
+.dd-lock-icon {
+  display: block;
+}
+.dd-unlock-why {
+  margin: 0;
+  max-width: 22rem;
+  font-size: 0.95rem;
+}
+
 .dd-lock,
 .dd-unlock-cancel {
   min-height: 48px;
