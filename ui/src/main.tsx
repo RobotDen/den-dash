@@ -1,6 +1,7 @@
 import { render } from "preact";
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Display } from "./display";
+import { showingReporter } from "./slides";
 import { OnScreenKeyboard } from "./keyboard";
 import {
   type VoiceInfo,
@@ -323,6 +324,12 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     return actNote(r.status, out);
   };
 
+  // The photo this screen shows (photos.hide's "this picture"): told to the server as it changes.
+  const onShowing = useMemo(
+    () => showingReporter((body) => post("showing", body)),
+    [displayId],
+  );
+
   const onUndo = async (u: UndoOffer): Promise<ActNote> => {
     const r = await post("intents", { intent: u.intent, binding: u.binding ?? undefined, params: u.params });
     const out: unknown = await r.json().catch(() => ({}));
@@ -345,6 +352,7 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       undo={undo}
       onUndo={onUndo}
       voice={voice}
+      onShowing={onShowing}
     />
     {/* A touch screen has no keyboard: the page draws its own while a field has focus. */}
     {/* A spoken exchange over a scene with no chat card for it (D46). */}

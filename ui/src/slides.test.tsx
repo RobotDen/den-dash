@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
 import type { View } from "./types";
-import { type Preload, SlideShow, Slides, forgetShows, slideKey, slideSrc } from "./slides";
+import {
+  type Preload,
+  SlideShow,
+  Slides,
+  forgetShows,
+  mediaPhoto,
+  showingReporter,
+  slideKey,
+  slideSrc,
+} from "./slides";
 import { ViewNode, pictureMisses } from "./view";
 
 const photo = (id: string, caption?: string): View => ({
@@ -137,5 +146,40 @@ describe("a picture show", () => {
     const text: View = { type: "text", text: "hi", style: "body" };
     expect(slideKey(text)).toBe(JSON.stringify(text));
     expect(slideSrc({ type: "image", src: "https://example.com/x.png", alt: "", fit: "cover" })).toBeUndefined();
+  });
+});
+
+describe("what a screen shows", () => {
+  it("reads the binding and the photo from a /media path, and nothing else", () => {
+    expect(mediaPhoto("/media/immich-photos/abc-123")).toEqual({ binding: "immich-photos", photo: "abc-123" });
+    expect(mediaPhoto("/media/photos/p2?size=preview")).toEqual({ binding: "photos", photo: "p2" });
+    expect(mediaPhoto(undefined)).toBeNull();
+    expect(mediaPhoto("/media/photos")).toBeNull();
+    expect(mediaPhoto("/media/a/b/c")).toBeNull();
+    expect(mediaPhoto("https://example.com/media/a/b")).toBeNull();
+  });
+
+  it("tells the server each change once, in order, and none when the show goes", async () => {
+    const sent: unknown[] = [];
+    let fail = false;
+    const report = showingReporter(async (body) => {
+      if (fail) throw new Error("down");
+      sent.push(body);
+    });
+    report(null); // nothing on screen to start with: the server knows that already
+    report({ binding: "photos", photo: "a" });
+    report({ binding: "photos", photo: "a" });
+    report({ binding: "photos", photo: "b" });
+    report(null);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent).toEqual([{ binding: "photos", photo: "a" }, { binding: "photos", photo: "b" }, {}]);
+    // A report that didn't arrive is sent again next time, even if it's the same.
+    fail = true;
+    report({ binding: "photos", photo: "c" });
+    await new Promise((r) => setTimeout(r, 0));
+    fail = false;
+    report({ binding: "photos", photo: "c" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent[sent.length - 1]).toEqual({ binding: "photos", photo: "c" });
   });
 });

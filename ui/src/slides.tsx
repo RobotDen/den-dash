@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { createContext } from "preact";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { View } from "./types";
 import { ViewNode, mediaPath, pictureMisses } from "./view";
 
@@ -39,6 +40,36 @@ export function slideSrc(view: View): string | undefined {
     default:
       return undefined;
   }
+}
+
+/** A photo as a screen reports it: its binding and its id, both read from its /media path. */
+export type ShownPhoto = { binding: string; photo: string };
+
+/** The photo a /media path names (`/media/{binding}/{photo}`), or null for anything else. */
+export function mediaPhoto(src: string | undefined): ShownPhoto | null {
+  if (!src || !mediaPath(src)) return null;
+  const parts = src.slice("/media/".length).split("?")[0].split("/");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  return { binding: parts[0], photo: parts[1] };
+}
+
+/** Told which photo is on screen (null: none), so "this picture" means it. Only a paired screen
+ * provides it; the admin's preview reports nothing. */
+export const Showing = createContext<((s: ShownPhoto | null) => void) | null>(null);
+
+/** Tells the server what a screen shows: in order, and only when it changed. `send` posts it. */
+export function showingReporter(send: (body: ShownPhoto | Record<string, never>) => Promise<unknown>) {
+  let last = "{}";
+  let queue: Promise<unknown> = Promise.resolve();
+  return (s: ShownPhoto | null) => {
+    const body = s ?? {};
+    const key = JSON.stringify(body);
+    if (key === last) return;
+    last = key;
+    queue = queue.then(() => send(body)).catch(() => {
+      last = ""; // not known to the server: say it again next time
+    });
+  };
 }
 
 /** What a slide is known by across refreshes: its picture, else what it shows. */
@@ -195,6 +226,14 @@ export function Slides({ every, items }: { every: number; items: View[] }) {
   }, [s]);
   const now = s.shown();
   const was = s.fading();
+  // What this screen shows, for "this picture" (photos.hide): on every change, and none once the
+  // show is gone (another scene).
+  const report = useContext(Showing);
+  const showingSrc = now ? slideSrc(now.view) : undefined;
+  useEffect(() => {
+    report?.(mediaPhoto(showingSrc));
+  }, [showingSrc, report]);
+  useEffect(() => () => report?.(null), [report]);
   useEffect(() => {
     if (!was) return;
     const timer = setTimeout(() => s.settle(), FADE_MS + 100);

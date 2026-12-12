@@ -3,6 +3,7 @@ import { Keys } from "./keyboard";
 import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
 import { Act, ViewNode } from "./view";
 import { PreviewNote } from "./chat";
+import { type ShownPhoto, Showing } from "./slides";
 import { type VoiceInfo, VoiceIndicator } from "./voice";
 
 // A display: its name and scene switcher on one bar, then the scene's grid filling the rest of
@@ -27,6 +28,8 @@ export interface DisplayProps {
   onUndo?: (u: UndoOffer) => Promise<ActNote>;
   /** The display's ear (D46), when it has one: the bar says while it listens, thinks or speaks. */
   voice?: VoiceInfo | null;
+  /** The photo on screen changed (null: none); a paired screen tells the server. */
+  onShowing?: (s: ShownPhoto | null) => void;
 }
 
 export function Display({
@@ -41,12 +44,14 @@ export function Display({
   undo,
   onUndo,
   voice,
+  onShowing,
 }: DisplayProps) {
   // A paired screen acts, once unlocked in safe mode (D37); locked, or in the admin's preview, the
   // buttons show but can't be pressed.
   const act = onAct ? { tap: onAct, enabled: display.acts === true && !display.locked } : null;
   return (
     <Act.Provider value={act}>
+      <Showing.Provider value={display.acts === true ? (onShowing ?? null) : null}>
       <PreviewNote.Provider value={display.preview_note ?? null}>
       <div class={scene.dim ? "dd-display dd-dim" : "dd-display"}>
         <nav class="dd-bar">
@@ -116,6 +121,7 @@ export function Display({
         </main>
       </div>
       </PreviewNote.Provider>
+      </Showing.Provider>
     </Act.Provider>
   );
 }

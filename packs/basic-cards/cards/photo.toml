@@ -6,7 +6,9 @@
 # show every 30 by default, a photo card on a board every 120; 0 stays on the first): the next picture
 # is loaded before it shows, so the screen is never blank. settings: binding (optional); album = an
 # album id (optional); fit (optional); every_secs (optional); caption =
-# false to hide the caption; show = "slideshow" for a picture show, which shows the time and the
+# false to hide the caption. A photo card (not a picture show, where a touch only brings the board
+# back) has a "Hide photo" button: that photo never shows again on any card (photos.hide).
+# show = "slideshow" for a picture show, which shows the time and the
 # date, calmly, while there is no picture to show (no photo source, or one without pictures),
 # rather than an empty screen; hour_cycle for that clock. A source that is working but has nothing to
 # show says what to do, calmly (source.hint), while there is no picture.
@@ -31,5 +33,6 @@ children = [
     { type = "image", when = "!has(settings.fit) || settings.fit != \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "contain" },
     { type = "image", when = "has(settings.fit) && settings.fit == \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "cover" },
     { type = "text", style = "caption", when = "has(item.caption) && (!has(settings.caption) || settings.caption)", text = "{{ item.caption }}" },
+    { type = "button", when = "has(item.id)", text = "Hide photo", intent = "photos.hide", binding = "{{ source.binding }}", params = { photo = "{{ item.id }}" } },
   ] } },
 ]
