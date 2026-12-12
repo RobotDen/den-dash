@@ -54,9 +54,10 @@ fn slot_rule(slot: &str) -> Option<&'static str> {
             "html.dd-app .dd-bar{background:var(--dd-art-top-bar-edge) repeat-x left bottom/auto 10px}\
              html.dd-dim .dd-bar{background:none}"
         }
-        // Above the clock, centred: a crown for the clock card, in the card's own top padding.
+        // Above the clock, centred: a crown for the clock card, in the card's own top padding. Not on a
+        // dim scene, whose clock card is only as tall as the clock.
         "card-top" => {
-            "html.dd-app .card-clock::before{content:\"\";display:block;flex:none;height:32px;width:30%;             margin:0 auto 4px;background:var(--dd-art-card-top) no-repeat center/contain;pointer-events:none}             html.dd-dim .card-clock::before{opacity:.35}"
+            "html.dd-app .card-clock::before{content:\"\";display:block;flex:none;height:32px;width:30%;             margin:0 auto 4px;background:var(--dd-art-card-top) no-repeat center/contain;pointer-events:none}             html.dd-dim .card-clock::before{display:none}"
         }
         // Once across a new photo, left to right; not on a dim scene, nor with reduced motion.
         "transition" => {

@@ -1,5 +1,5 @@
 import { createContext } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ActNote, ActRequest, UndoOffer, View } from "./types";
 import { FitList } from "./fit";
 import { Chat } from "./chat";
@@ -22,6 +22,8 @@ export function ViewNode({ view }: { view: View }) {
       return <p class={`v-text v-${textStyle(view.style)}`}>{view.text}</p>;
     case "badge":
       return <span class={`v-badge v-${tone(view.tone)}`}>{view.text}</span>;
+    case "countdown":
+      return <Countdown until={view.until} leftMs={view.left_ms} chime={view.chime} />;
     case "chime":
       // Played by the screen when the key appears between two refreshes (chimesToPlay), not here.
       return null;
@@ -29,6 +31,12 @@ export function ViewNode({ view }: { view: View }) {
       return <Chat name={view.name} binding={view.binding} />;
     case "button":
       return <ActButton view={view} />;
+    case "slider":
+      return <ActSlider view={view} />;
+    case "entry":
+      return <ActEntry view={view} />;
+    case "choose":
+      return <ChooseButton view={view} />;
     case "image":
       // Only the portal's own media route, whatever the server sent (the page's policy allows
       // nothing else either).
@@ -59,9 +67,141 @@ export const Act = createContext<{
   enabled: boolean;
 } | null>(null);
 
+/** A slider (a light's brightness): moves freely, and asks for its intent with the value when let go,
+ * once at a time, saying why when it was refused. A new value from the server moves it there. */
+function ActSlider({ view }: { view: Extract<View, { type: "slider" }> }) {
+  const act = useContext(Act);
+  const [value, setValue] = useState(view.value);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<ActNote>(null);
+  useEffect(() => setValue(view.value), [view.value]);
+  if (!act) return null;
+  const send = async (v: number) => {
+    if (busy || !act.enabled || v === view.value) return;
+    setBusy(true);
+    try {
+      setNote(
+        await act.tap({
+          intent: view.intent,
+          binding: view.binding,
+          params: { ...(view.params ?? {}), [view.param]: v },
+        }),
+      );
+    } catch {
+      setNote({ text: "that didn't work", tone: "warning" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span class="v-act v-slider">
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={view.step}
+        value={value}
+        aria-label={view.label}
+        disabled={busy || !act.enabled}
+        onInput={(e) => setValue(Number((e.target as HTMLInputElement).value))}
+        onChange={(e) => void send(Number((e.target as HTMLInputElement).value))}
+      />
+      <span class="v-slider-value">{value}%</span>
+      {note && <span class={`v-badge v-${tone(note.tone)}`}>{note.text}</span>}
+    </span>
+  );
+}
+
+/** A card's on-screen choices on this screen (which speaker to play on), by name. Each card has its
+ * own; they last until the scene changes. Null outside a card. */
+export const CardChoices = createContext<{
+  get: (name: string) => string | undefined;
+  set: (name: string, value: string) => void;
+} | null>(null);
+
+/** A button's parameters with the card's choices in: a parameter its `choose` names takes the
+ * choice once one is made, else keeps its own value. */
+export function withChoices(
+  params: Record<string, string | number>,
+  choose: Record<string, string> | undefined,
+  get: (name: string) => string | undefined,
+): Record<string, string | number> {
+  const out = { ...params };
+  for (const [param, name] of Object.entries(choose ?? {})) {
+    const v = get(name);
+    if (v !== undefined) out[param] = v;
+  }
+  return out;
+}
+
+/** One option of a card's on-screen choice: pressed while it is the choice (or, before one is made,
+ * the initial one). Asks nothing of the server. */
+function ChooseButton({ view }: { view: Extract<View, { type: "choose" }> }) {
+  const choices = useContext(CardChoices);
+  const now = choices?.get(view.name) ?? view.initial;
+  const on = now === view.value;
+  return (
+    <button
+      type="button"
+      class={on ? "v-choose v-choose-on" : "v-choose"}
+      aria-pressed={on}
+      onClick={() => choices?.set(view.name, view.value)}
+    >
+      {view.text}
+    </button>
+  );
+}
+
+/** A text field and its button (an item for the groceries): asks for the intent with what was typed,
+ * once at a time; empties the field when it was done, and says why when it was refused. */
+function ActEntry({ view }: { view: Extract<View, { type: "entry" }> }) {
+  const act = useContext(Act);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<ActNote>(null);
+  if (!act) return null;
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    const t = text.trim();
+    if (busy || !act.enabled || !t) return;
+    setBusy(true);
+    try {
+      const n = await act.tap({
+        intent: view.intent,
+        binding: view.binding,
+        params: { ...(view.params ?? {}), [view.param]: t },
+      });
+      setNote(n);
+      if (!n || n.tone !== "warning") setText("");
+    } catch {
+      setNote({ text: "that didn't work", tone: "warning" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form class="v-act v-entry" onSubmit={submit}>
+      <input
+        type="text"
+        maxLength={200}
+        value={text}
+        aria-label={view.label}
+        placeholder={view.placeholder}
+        disabled={!act.enabled}
+        onInput={(e) => setText((e.target as HTMLInputElement).value)}
+      />
+      <button type="submit" class="v-button" disabled={busy || !act.enabled || !text.trim()}>
+        {view.button}
+      </button>
+      {note && <span class={`v-badge v-${tone(note.tone)}`}>{note.text}</span>}
+    </form>
+  );
+}
+
 /** A button (D13): asks for its intent, once at a time, and says why when it was refused. */
 function ActButton({ view }: { view: Extract<View, { type: "button" }> }) {
   const act = useContext(Act);
+  const choices = useContext(CardChoices);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<ActNote>(null);
   if (!act) return null;
@@ -69,7 +209,8 @@ function ActButton({ view }: { view: Extract<View, { type: "button" }> }) {
     if (busy || !act.enabled) return;
     setBusy(true);
     try {
-      setNote(await act.tap({ intent: view.intent, binding: view.binding, params: view.params ?? {} }));
+      const params = withChoices(view.params ?? {}, view.choose, (n) => choices?.get(n));
+      setNote(await act.tap({ intent: view.intent, binding: view.binding, params }));
     } catch {
       setNote({ text: "that didn't work", tone: "warning" });
     } finally {
@@ -159,6 +300,106 @@ export function chimesToPlay(before: Set<string> | null, now: string[]): string[
   return [...new Set(now)].filter((k) => !before.has(k));
 }
 
+/** How long after a countdown chimed on time the same key's chime at a refresh is left out (the
+ * server says "done" at its next read, up to a poll later). */
+export const ON_TIME_CHIME_MS = 5 * 60_000;
+
+/** How long after an on-time chime a refresh that no longer shows its key (the timer runs again,
+ * or is gone) may still be the server catching up, rather than a new run. */
+export const CHIME_CATCH_UP_MS = 60_000;
+
+/** One on-time chime: when it played, and for which end (one run of the timer). */
+export type OnTimeChime = { playedAt: number; until: string };
+
+/** The chimes countdowns played on time, by key. */
+const chimedOnTime = new Map<string, OnTimeChime>();
+
+/** Whether `key`'s chime already played on time, at a countdown's zero, in `log` (the page's own
+ * by default), within ON_TIME_CHIME_MS of `now`: the refresh that brings "done" doesn't play it
+ * again. */
+export function chimedRecently(key: string, now: number, log: Map<string, OnTimeChime> = chimedOnTime): boolean {
+  const c = log.get(key);
+  return c !== undefined && now - c.playedAt < ON_TIME_CHIME_MS;
+}
+
+/** A countdown to `until` reached zero: play `key`'s chime now, once for that end, and remember
+ * it. A timer run again (the same key, a new end) chimes again. Returns whether it played. */
+export function chimeOnTime(
+  key: string,
+  until: string,
+  now: number,
+  log: Map<string, OnTimeChime> = chimedOnTime,
+  play = playTimerChime,
+): boolean {
+  for (const [k, c] of log) if (now - c.playedAt >= ON_TIME_CHIME_MS) log.delete(k);
+  if (log.get(key)?.until === until) return false;
+  log.set(key, { playedAt: now, until });
+  play();
+  return true;
+}
+
+/** A refresh no longer shows `key`s that chimed on time a while ago: that run is over (the timer
+ * runs again, or is gone), so its next "done" chimes as usual. A key that chimed in the last
+ * CHIME_CATCH_UP_MS is kept: the server may not say "done" yet. */
+export function forgetEndedChimes(present: Set<string>, now: number, log: Map<string, OnTimeChime> = chimedOnTime) {
+  for (const [k, c] of log) if (!present.has(k) && now - c.playedAt >= CHIME_CATCH_UP_MS) log.delete(k);
+}
+
+/** What a countdown shows `ms` before its end: "4:05", "1:02:03", or null at zero (done). Whole
+ * seconds, rounded up, so it shows "0:01" until the very end. */
+export function remainingText(ms: number): string | null {
+  const s = Math.ceil(ms / 1000);
+  if (!(s > 0)) return null;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+}
+
+/** When a countdown ends by this screen's clock: from how long the server said was left when the
+ * card came (`leftMs`, at `receivedAt`), so a screen whose clock is off still counts right; else
+ * `until` by this screen's own clock. NaN when neither is usable. */
+export function countdownEnd(until: string, leftMs: number | undefined, receivedAt: number): number {
+  return typeof leftMs === "number" && Number.isFinite(leftMs) ? receivedAt + leftMs : Date.parse(until);
+}
+
+/** A running timer counting down, second by second. At zero it says "done" and plays its chime
+ * then, on time, if this screen saw it running (a timer that ended before the page loaded stays
+ * quiet, as a chime does on the first load). */
+function Countdown({ until, leftMs, chime }: { until: string; leftMs?: number; chime?: string }) {
+  // Worked out when the card's data comes (each read), not on every tick.
+  const end = useMemo(() => countdownEnd(until, leftMs, Date.now()), [until, leftMs]);
+  const [now, setNow] = useState(() => Date.now());
+  const sawRunning = useRef(false);
+  useEffect(() => {
+    if (!Number.isFinite(end)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      const t = Date.now();
+      setNow(t);
+      if (t < end) {
+        sawRunning.current = true;
+        // On the next whole second of what is left, so the last one ends exactly at zero.
+        const left = end - t;
+        timer = setTimeout(tick, Math.max(20, left % 1000 || 1000));
+      } else if (chime && sawRunning.current) {
+        chimeOnTime(chime, until, t);
+      }
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [end, chime]);
+  if (!Number.isFinite(end)) return null;
+  const text = remainingText(end - now);
+  return text ? (
+    <span class="v-countdown" role="timer">
+      {text}
+    </span>
+  ) : (
+    <span class="v-badge v-warning">done</span>
+  );
+}
+
 /**
  * Play a short two-note tone, made with WebAudio, so there is no sound file to fetch. A browser that
  * blocks sound until someone touches the page plays nothing: a kiosk needs sound allowed without a
@@ -197,6 +438,17 @@ export function themeSound(
 ): string | null {
   const url = sounds?.[event];
   return typeof url === "string" && /^\/theme\/\d+\/sound\/[a-z-]+$/.test(url) ? url : null;
+}
+
+/** The theme's timer-done sound for this page (format 1), set by the app with each scene. */
+let timerSound: string | null = null;
+export function setTimerSound(url: string | null): void {
+  timerSound = url;
+}
+
+/** A timer is done: the theme's sound, or the built-in chime. */
+export function playTimerChime(): void {
+  playThemeSound(timerSound, playChime);
 }
 
 /** Play the theme's sound for an event, or `fallback` (the built-in chime) when it has none or

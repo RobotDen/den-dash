@@ -13,9 +13,34 @@ export type View =
       text: string;
       intent: string;
       binding?: string;
-      params: Record<string, string>;
+      params: Record<string, string | number>;
+      /** A parameter taken from the card's on-screen choice of that name, once made. */
+      choose?: Record<string, string>;
     }
+  | {
+      type: "entry";
+      label: string;
+      placeholder?: string;
+      button: string;
+      intent: string;
+      param: string;
+      binding?: string;
+      params: Record<string, string | number>;
+    }
+  | { type: "choose"; name: string; value: string; text: string; initial: string }
   | { type: "list"; items: View[] }
+  | {
+      type: "slider";
+      label: string;
+      value: number;
+      step: number;
+      intent: string;
+      param: string;
+      binding?: string;
+      params: Record<string, string | number>;
+    }
+  /** Counts down to `until` (RFC 3339) on the screen; at zero "done", and the chime `chime`. */
+  | { type: "countdown"; until: string; left_ms?: number; chime?: string }
   /** One item at a time, the next every `every_secs` seconds (0: stays on the first). */
   | { type: "slides"; every_secs: number; items: View[] };
 
@@ -23,7 +48,8 @@ export type View =
 export interface ActRequest {
   intent: string;
   binding?: string;
-  params: Record<string, string>;
+  /** A parameter the intent takes as a number (a brightness, a volume) goes as one. */
+  params: Record<string, string | number>;
 }
 
 /** A tick's undo, offered for `seconds` after it (POST .../intents again, as the display). */
