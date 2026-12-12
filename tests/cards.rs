@@ -65,6 +65,10 @@ fn texts(v: &View) -> String {
             View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
             View::Image { src, .. } => out.push(format!("[img {src}]")),
             View::Chime { key } => out.push(format!("[chime {key}]")),
+            View::Countdown { until, chime, .. } => out.push(match chime {
+                Some(c) => format!("[countdown {until} chime {c}]"),
+                None => format!("[countdown {until}]"),
+            }),
             View::Chat { name, binding } => out.push(format!("[chat {name} via {binding}]")),
             View::Button { text, .. } => out.push(format!("[{text}]")),
             View::Slider { label, value, .. } => out.push(format!("[{label}: {value}]")),
@@ -278,9 +282,32 @@ fn status_marks_stale_data() {
 #[test]
 fn timers() {
     let t = texts(&on("timers", "timers", json!({})));
+    // A running timer counts down on the screen to its end, and chimes there at zero.
+    let ends = sample("timers")["timers"][0]["ends_at"]
+        .as_str()
+        .unwrap()
+        .parse::<jiff::Timestamp>()
+        .unwrap();
     assert_eq!(
         t,
-        "Timers | Pasta | ends 18:12 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
+        format!(
+            "Timers | Pasta | [countdown {ends} chime timer:pasta] | ends 18:12 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
+        )
+    );
+    // A strip that hides when empty: nothing at all with no timers, the same card with some.
+    let none = json!({ "timers": { "timers": [] }, "source": connected() });
+    assert_eq!(
+        texts(&render("timers", json!({}), none.clone())),
+        "Timers | No timers."
+    );
+    let hidden = render("timers", json!({ "hide_empty": true }), none);
+    assert_eq!(
+        serde_json::to_value(&hidden).unwrap(),
+        json!({ "type": "stack", "direction": "column", "children": [] })
+    );
+    assert_eq!(
+        texts(&on("timers", "timers", json!({ "hide_empty": true }))),
+        t
     );
     assert_eq!(
         unbound("timers", "timers", json!({})),

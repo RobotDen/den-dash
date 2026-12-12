@@ -622,6 +622,11 @@ pub fn request_on(
     if let Err(e) = normalize_params(store, &i, &mut params)? {
         return deny(e);
     }
+    if i.name == ADD_EVENT
+        && let Err(e) = complete_event(store, &mut params)?
+    {
+        return deny(e);
+    }
     let binding = match binding_for(store, &i, r.binding, &params)? {
         Ok(b) => b,
         Err(e) => return deny(e),
@@ -655,6 +660,23 @@ fn binding_for(
     let Some(cap) = i.capability else {
         return Ok(Ok(None));
     };
+    // A new event goes to the calendar the household picked, through its binding, and only there.
+    if i.name == ADD_EVENT {
+        let Some((chosen, _)) = store.event_calendar()? else {
+            return Ok(Err(NO_EVENT_CALENDAR.into()));
+        };
+        if named.is_some_and(|n| n != chosen) {
+            return Ok(Err(
+                "new events go only to the calendar picked on Settings".into()
+            ));
+        }
+        return Ok(
+            match store.binding(&chosen)?.filter(|b| b.capability == cap) {
+                Some(b) => Ok(Some(b)),
+                None => Err(NO_EVENT_CALENDAR.into()),
+            },
+        );
+    }
     let b = match named {
         Some(id) => store.binding(id)?.filter(|b| b.capability == cap),
         None => store.default_binding(cap)?,
@@ -666,6 +688,71 @@ fn binding_for(
         None if named.is_none() && crate::timers::runs_here(&i.name, params) => Ok(None),
         None => Err(format!("no {cap} binding to carry out {}", i.name)),
     })
+}
+
+/// Add an event to the calendar the household picked for new events (Settings).
+pub const ADD_EVENT: &str = "calendar.add_event";
+
+/// The answer when no calendar is picked for new events: plain words a screen can show.
+pub const NO_EVENT_CALENDAR: &str =
+    "No calendar is chosen for new events: an adult picks one on Settings.";
+
+/// What an agent is told with an added event: it can't be taken back from Den Dash yet.
+pub const EVENT_NO_UNDO: &str =
+    "Added. Den Dash can't undo this yet: if it is wrong, remove it in the calendar itself.";
+
+/// A new event's parameters as its provider gets them: the calendar picked on Settings (one named
+/// otherwise is refused), and an end when none is given (the next day for an all-day event, an
+/// hour on for a timed one). The end comes after the start, and both are days or both times.
+fn complete_event(
+    store: &Store,
+    params: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<Result<(), String>, StoreError> {
+    let Some((_, calendar)) = store.event_calendar()? else {
+        return Ok(Err(NO_EVENT_CALENDAR.into()));
+    };
+    if params
+        .get("calendar")
+        .and_then(|v| v.as_str())
+        .is_some_and(|c| c != calendar)
+    {
+        return Ok(Err(
+            "new events go only to the calendar picked on Settings".into()
+        ));
+    }
+    params.insert("calendar".into(), calendar.into());
+    let text = |k: &str| params.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let Some(start) = text("start") else {
+        return Ok(Err("calendar.add_event needs start".into()));
+    };
+    let end = match (when(&start), text("end").as_deref().map(when)) {
+        (Some(When::Day(s)), None) => match s.tomorrow() {
+            Ok(e) => e.to_string(),
+            Err(_) => return Ok(Err("that day can't be placed".into())),
+        },
+        (Some(When::Day(s)), Some(Some(When::Day(e)))) if e > s => text("end").unwrap_or_default(),
+        (Some(When::Moment(s)), None) => {
+            let tz = crate::zone::household(store)?.tz;
+            match s.checked_add(jiff::SignedDuration::from_hours(1)) {
+                Ok(e) => e.to_zoned(tz).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+                Err(_) => return Ok(Err("that time can't be placed".into())),
+            }
+        }
+        (Some(When::Moment(s)), Some(Some(When::Moment(e)))) if e > s => {
+            text("end").unwrap_or_default()
+        }
+        (Some(When::Day(_)), Some(Some(When::Day(_))))
+        | (Some(When::Moment(_)), Some(Some(When::Moment(_)))) => {
+            return Ok(Err("an event ends after it starts".into()));
+        }
+        _ => {
+            return Ok(Err(
+                "start and end are both days (all day) or both times".into()
+            ));
+        }
+    };
+    params.insert("end".into(), end.into());
+    Ok(Ok(()))
 }
 
 /// "Never show this picture again": kept by Den Dash, not the photo service.
@@ -719,6 +806,17 @@ fn run(
     } else {
         exec.execute(reg, binding, i, params)
     };
+    // An added event can't be taken back from Den Dash yet: the answer says so, so an assistant
+    // doesn't promise it.
+    let result = result.map(|mut v| {
+        if i.name == ADD_EVENT {
+            if !v.is_object() {
+                v = serde_json::json!({});
+            }
+            v["note"] = EVENT_NO_UNDO.into();
+        }
+        v
+    });
     // The ids and numbers among the parameters go in the log too, so ledger rules (D16) can tell
     // which chore was done. Free text (an item's text, a timer's name, a memo) does not: the log is
     // append-only and travels in exports.

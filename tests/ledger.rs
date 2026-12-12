@@ -354,6 +354,7 @@ fn the_balances_card_shows_everyone_and_what_waits() {
             }
             View::Image { .. }
             | View::Chime { .. }
+            | View::Countdown { .. }
             | View::Chat { .. }
             | View::Button { .. }
             | View::Slider { .. } => {}
