@@ -23,5 +23,8 @@ semver.org
 registry.npmjs.org
 opencollective.com
 tidelift.com
+# The SIL Open Font License's own address, in the licence text that must ship unchanged beside a
+# pack's fonts (packs/casita-theme/fonts/OFL-*.txt).
+scripts.sil.org
 # XML namespace names (not network addresses) inside the bundled Preact runtime in ui/dist/app.js.
 www.w3.org

@@ -46,7 +46,7 @@ license_file = "fonts/OFL.txt"         # must be in the pack
 [theme.art]                            # optional; each slot is one SVG file
 top-bar-edge = "art/roof-tiles.svg"
 card-top = "art/arch.svg"
-transition = "art/butterfly.svg"
+transition = "art/swallow.svg"
 empty-state = "art/doorway.svg"
 listening = "art/candle.svg"
 
@@ -181,8 +181,8 @@ The same check moves into a test for the day tokens of every built-in theme (it 
 ### Casita, once this exists
 
 Casita becomes a `@1` pack: Fraunces (display) and Atkinson Hyperlegible (body), both OFL-1.1, the WOFF2 files and
-the licence text in the pack. The art: a scalloped roof-tile top-bar edge, an arched clock-card top, a small yellow
-butterfly crossing on photo change, and a lit candle as the listening mark. The sound: a warm, marimba-like timer
+the licence text in the pack. The art: a scalloped roof-tile top-bar edge, an arched clock-card top, a small swallow
+crossing on photo change, and a lit candle as the listening mark. The sound: a warm, marimba-like timer
 chime. All of the art is drawn for this pack from generic shapes. The chime is synthesised by a script kept beside it
 (a few decaying partials), so its making is reproducible. Nothing is traced, sampled or copied from any film or
 product.
