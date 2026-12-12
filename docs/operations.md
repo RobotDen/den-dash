@@ -146,6 +146,14 @@ CI runs it on every pull request against the release build with a stand-in brows
 | not yet measured | Raspberry Pi 4, 2 GB | | | | |
 | not yet measured | Raspberry Pi 5, 2 GB | | | | |
 
+**Measured in a home, not by the method above.** These readings come from `/proc/<pid>/status` on a running install
+(RSS, its peak `VmHWM`, and `RssAnon`), not `measure-memory.py`'s PSS. They are not on the 2 GB board D25 is about,
+so they fill none of the rows above; they show what the server holds with real integrations bound.
+
+| Date | Device | Den Dash | Integrations bound | After start | RSS | Peak RSS (`VmHWM`) | Anonymous |
+|---|---|---|---|---|---|---|---|
+| 2026-12-12 | Raspberry Pi 5, 16 GB, Debian 13 | 0.1.0-beta.18 | 9 | 85 min | 47 MB | 52 MB | 31 MB |
+
 **Filling a row** from `measure-memory.py`'s output. It prints one line, like this (invented numbers):
 
 ```

@@ -18,6 +18,9 @@ checks all three.
   `~/.config/den-dash-kiosk-pre-start` runs before the browser at each desktop start (to pin the sound output, say).
   Alt+F4 now closes Chromium only until it starts again; to stop the kiosk for now, `systemctl --user stop
   den-dash-kiosk`. Run `kiosk-setup.sh` from this release again to get it.
+- **Memory on a Pi, from a home:** [operations](docs/operations.md#results) gains a row measured on a Raspberry Pi 5
+  (16 GB) running 0.1.0-beta.18 with nine integrations: 47 MB resident 85 minutes after start, at most 52 MB. It isn't
+  the 2 GB board D25 is about, so the D25 rows stay to be measured.
 
 **The database schema goes from version 13 to 15** on the first start: the template each display was started from (14),
 and the photos the household hid (15).
