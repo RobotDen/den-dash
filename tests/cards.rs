@@ -65,8 +65,24 @@ fn texts(v: &View) -> String {
             View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
             View::Image { src, .. } => out.push(format!("[img {src}]")),
             View::Chime { key } => out.push(format!("[chime {key}]")),
+            View::Countdown { until, chime, .. } => out.push(match chime {
+                Some(c) => format!("[countdown {until} chime {c}]"),
+                None => format!("[countdown {until}]"),
+            }),
             View::Chat { name, binding } => out.push(format!("[chat {name} via {binding}]")),
             View::Button { text, .. } => out.push(format!("[{text}]")),
+            View::Slider { label, value, .. } => out.push(format!("[{label}: {value}]")),
+            View::Entry { label, button, .. } => out.push(format!("[{label}: {button}]")),
+            View::Choose {
+                text,
+                value,
+                initial,
+                ..
+            } => out.push(if value == initial {
+                format!("({text})")
+            } else {
+                format!("[{text}]")
+            }),
             View::List { items } | View::Slides { items, .. } => {
                 items.iter().for_each(|c| walk(c, out))
             }
@@ -149,8 +165,27 @@ fn tasks_and_groceries_bind_to_a_list() {
     assert!(all.contains("Groceries | Oats | Lemons | Chores"), "{all}");
     assert!(!all.contains("Bread"), "{all}");
 
-    let g = texts(&on("groceries", "tasks", json!({ "list": "groceries" })));
-    assert_eq!(g, "Groceries | Oats | Lemons");
+    // An Add field above the list adds to it (tasks.add_item on that list).
+    let gv = on("groceries", "tasks", json!({ "list": "groceries" }));
+    assert_eq!(
+        texts(&gv),
+        "Groceries | [Add to Groceries: Add] | Oats | Lemons"
+    );
+    let gj = serde_json::to_value(&gv).unwrap();
+    let entry = &gj["children"][1]["children"][0]["children"][0];
+    assert_eq!(entry["type"], "entry", "{gj}");
+    assert_eq!(entry["intent"], "tasks.add_item");
+    assert_eq!(entry["param"], "text");
+    assert_eq!(entry["params"], json!({ "list": "groceries" }));
+    assert_eq!(entry["binding"], "sample");
+    assert_eq!(
+        texts(&on(
+            "groceries",
+            "tasks",
+            json!({ "list": "groceries", "add": false })
+        )),
+        "Groceries | Oats | Lemons"
+    );
     assert_eq!(
         texts(&on("groceries", "tasks", json!({}))),
         "Groceries | Choose a list for this card."
@@ -168,7 +203,10 @@ fn tasks_and_groceries_bind_to_a_list() {
         json!({ "list": "groceries" }),
         json!({ "tasks": { "lists": [{ "id": "groceries", "name": "Groceries", "items": [] }] }, "source": connected() }),
     );
-    assert_eq!(texts(&empty), "Groceries | Nothing to buy.");
+    assert_eq!(
+        texts(&empty),
+        "Groceries | [Add to Groceries: Add] | Nothing to buy."
+    );
 }
 
 #[test]
@@ -276,10 +314,65 @@ fn status_marks_stale_data() {
 
 #[test]
 fn timers() {
-    let t = texts(&on("timers", "timers", json!({})));
+    // A running timer counts down on the screen to its end, and chimes there at zero.
+    let ends = sample("timers")["timers"][0]["ends_at"]
+        .as_str()
+        .unwrap()
+        .parse::<jiff::Timestamp>()
+        .unwrap();
+    let rows = format!(
+        "Pasta | [countdown {ends} chime timer:pasta] | ends 09:38 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
+    );
     assert_eq!(
-        t,
-        "Timers | Pasta | ends 18:12 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
+        texts(&on("timers", "timers", json!({}))),
+        format!("Timers | {rows}")
+    );
+    // The server's time comes at the top of the card's data (now), as web.rs puts it: the
+    // countdown then carries how long was left by it, whatever the screen's clock says.
+    let at = ends - jiff::SignedDuration::from_secs(41);
+    let v = render(
+        "timers",
+        json!({}),
+        json!({ "timers": sample("timers"), "source": connected(), "now": at.to_string() }),
+    );
+    let j = serde_json::to_value(&v).unwrap();
+    let s = j.to_string();
+    assert_eq!(s.matches("\"left_ms\":41000").count(), 1, "{s}");
+    // With presets, buttons start a timer of 5, 10, 15 or 30 minutes (seconds sent as a number).
+    let v = on("timers", "timers", json!({ "presets": true }));
+    assert_eq!(
+        texts(&v),
+        format!("Timers | [5 min] | [10 min] | [15 min] | [30 min] | {rows}")
+    );
+    let first = &serde_json::to_value(&v).unwrap()["children"][1]["children"][0];
+    assert_eq!(first["intent"], "timers.start");
+    assert_eq!(
+        first["params"],
+        json!({ "name": "5 minutes", "seconds": 300 })
+    );
+    // A strip that hides when empty: nothing at all with no timers (never presets), the same card
+    // with some.
+    let none = json!({ "timers": { "timers": [] }, "source": connected() });
+    assert_eq!(
+        texts(&render("timers", json!({}), none.clone())),
+        "Timers | No timers."
+    );
+    let hidden = render(
+        "timers",
+        json!({ "hide_empty": true, "presets": true }),
+        none,
+    );
+    assert_eq!(
+        serde_json::to_value(&hidden).unwrap(),
+        json!({ "type": "stack", "direction": "column", "children": [] })
+    );
+    assert_eq!(
+        texts(&on(
+            "timers",
+            "timers",
+            json!({ "hide_empty": true, "presets": true })
+        )),
+        format!("Timers | {rows}")
     );
     assert_eq!(
         unbound("timers", "timers", json!({})),
@@ -300,6 +393,116 @@ fn timers() {
         "{}",
         texts(&v)
     );
+}
+
+#[test]
+fn lights() {
+    // By area; each light a button that turns it the other way, with a slider for one that dims,
+    // then the scenes.
+    let v = on("lights", "lights", json!({}));
+    assert_eq!(
+        texts(&v),
+        "Lights | [Hallway lamp] | off | [Kitchen ceiling] | on | [Kitchen ceiling brightness: 80] | [Sofa lamp] | on | [Sofa lamp brightness: 35] | [Dinner] | [Movie night] | [All off]"
+    );
+    let json = serde_json::to_value(&v).unwrap();
+    let mut asks = Vec::new();
+    fn walk(v: &Value, out: &mut Vec<Value>) {
+        if v["type"] == "button" || v["type"] == "slider" {
+            out.push(json!({ "type": v["type"], "intent": v["intent"], "params": v["params"], "param": v["param"] }));
+        }
+        for k in ["children", "items"] {
+            if let Some(a) = v[k].as_array() {
+                a.iter().for_each(|c| walk(c, out));
+            }
+        }
+    }
+    walk(&json, &mut asks);
+    assert_eq!(
+        asks[0],
+        json!({ "type": "button", "intent": "lights.turn_on", "params": { "light": "hallway-lamp" }, "param": null })
+    );
+    assert_eq!(
+        asks[1],
+        json!({ "type": "button", "intent": "lights.turn_off", "params": { "light": "kitchen-ceiling" }, "param": null })
+    );
+    assert_eq!(
+        asks[2],
+        json!({ "type": "slider", "intent": "lights.set_brightness", "params": { "light": "kitchen-ceiling" }, "param": "brightness" })
+    );
+    assert_eq!(asks[5]["intent"], "lights.activate_scene");
+    assert!(json.to_string().contains("\"binding\":\"sample\""));
+    // One area.
+    assert_eq!(
+        texts(&on(
+            "lights",
+            "lights",
+            json!({ "area": "kitchen", "title": "Kitchen" })
+        )),
+        "Kitchen | [Kitchen ceiling] | on | [Kitchen ceiling brightness: 80] | [Dinner] | [All off]"
+    );
+    assert_eq!(
+        unbound("lights", "lights", json!({})),
+        "Lights | No lights are connected."
+    );
+}
+
+#[test]
+fn presence() {
+    // Home or away and since when; never where.
+    let t = texts(&on("presence", "presence", json!({})));
+    assert!(t.starts_with("Who's home | Ada | home | since "), "{t}");
+    assert!(t.contains("| Rowan | away |"), "{t}");
+    assert!(!t.contains("Work"), "a place is never shown: {t}");
+    assert!(t.ends_with("Juniper | home | Pip | home"), "{t}");
+    // As the server draws it: since today, the time alone; since an earlier day, the date too.
+    let t = on_saturday("presence", "presence", json!({}));
+    assert!(
+        t.starts_with(
+            "Who's home | Ada | home | since 07:40 | Rowan | away | since Fri 4 Dec, 22:15 |"
+        ),
+        "{t}"
+    );
+    assert_eq!(
+        unbound("presence", "presence", json!({})),
+        "Who's home | No presence is connected."
+    );
+}
+
+#[test]
+fn agenda_adds_an_event_today_or_tomorrow() {
+    // With add = true: a field for the title, and today or tomorrow (today to start with), all day,
+    // in the household's zone. The server's own time comes at the top of the card's data (now),
+    // beside the calendar and its source, as web.rs puts it.
+    let data = json!({ "calendar": sample("calendar"), "source": connected(), "now": "2026-12-05T23:30:00Z" });
+    let v = render("agenda", json!({ "add": true }), data.clone());
+    let t = texts(&v);
+    assert!(
+        t.contains("[Add to the calendar: Add] | (Today) | [Tomorrow] |"),
+        "{t}"
+    );
+    let j = serde_json::to_value(&v).unwrap();
+    let add = &j["children"][1];
+    let entry = &add["children"][0];
+    assert_eq!(entry["intent"], "calendar.add_event");
+    assert_eq!(entry["param"], "title");
+    assert_eq!(entry["choose"], json!({ "start": "day" }));
+    let days = &add["children"][1]["children"];
+    // The household's zone (the sample's, Asia/Tokyo-like offsets aside) decides the day: whatever it
+    // is, today's option is the entry's start, and tomorrow's is the next day.
+    let today = entry["params"]["start"].as_str().unwrap().to_string();
+    assert!(!today.is_empty(), "the start is a day: {entry}");
+    assert_ne!(days[0]["value"], days[1]["value"]);
+    assert_eq!(days[0]["value"], today);
+    assert_eq!(days[0]["initial"], today);
+    let next = today
+        .parse::<jiff::civil::Date>()
+        .unwrap()
+        .tomorrow()
+        .unwrap()
+        .to_string();
+    assert_eq!(days[1]["value"], next);
+    // Off by default.
+    assert!(!texts(&render("agenda", json!({}), data)).contains("Add to the calendar"));
 }
 
 #[test]
@@ -349,12 +552,13 @@ fn now_playing() {
 
 #[test]
 fn music() {
-    // The sample library as tiles, on the first speaker listed when the card names none.
+    // The sample library as tiles. With two speakers, "Play on" picks one on the screen: the first
+    // listed to start with (shown in brackets as the one chosen).
     assert_eq!(
         texts(&on("music", "media_player", json!({}))),
-        "Music | On Kitchen speaker | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
+        "Music | Play on | (Kitchen speaker) | [Living room] | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
     );
-    // The speaker the card names (the panel's own, usually).
+    // The speaker the card names (the panel's own, usually) is the one chosen to start with.
     let v = on(
         "music",
         "media_player",
@@ -362,15 +566,33 @@ fn music() {
     );
     assert_eq!(
         texts(&v),
-        "Music | On Living room | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
+        "Music | Play on | [Kitchen speaker] | (Living room) | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
     );
     let json = serde_json::to_value(&v).unwrap();
-    let tile = &json["children"][2]["items"][1]["children"][0];
+    let tile = &json["children"][3]["items"][1]["children"][0];
     assert_eq!(tile["intent"], "media_player.play_item");
     assert_eq!(tile["binding"], "sample");
     assert_eq!(
         tile["params"],
         json!({ "player": "living-room-tv", "item": "library://radio/1" })
+    );
+    // The tile takes the screen's choice of speaker, once one is made.
+    assert_eq!(tile["choose"], json!({ "player": "speaker" }));
+    let options = &json["children"][2]["children"];
+    assert_eq!(
+        options[0]["children"][0],
+        json!({ "type": "choose", "name": "speaker", "value": "kitchen-speaker", "text": "Kitchen speaker", "initial": "living-room-tv" })
+    );
+    // One speaker: no choice to make; the card says which.
+    let mut one = sample("media_player");
+    one["players"].as_array_mut().unwrap().truncate(1);
+    assert_eq!(
+        texts(&render(
+            "music",
+            json!({}),
+            json!({ "media_player": one, "source": connected() })
+        )),
+        "Music | On Kitchen speaker | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
     );
     // A speaker that isn't there: no tiles that would fail.
     assert_eq!(

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>A lit candle</title>
+  <defs>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff8ec" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#f2b43a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="9" r="8" fill="url(#glow)"/>
+  <path d="M16 3 Q19.5 8 16 13 Q12.5 8 16 3 Z" fill="#f2b43a"/>
+  <path d="M16 6.5 Q17.5 9 16 11.5 Q14.5 9 16 6.5 Z" fill="#fff8ec"/>
+  <rect x="15.5" y="12.5" width="1" height="2" fill="#2b1d16"/>
+  <rect x="11" y="14.5" width="10" height="15" rx="1.5" fill="#fffaf0" stroke="#76604f" stroke-width="1"/>
+</svg>

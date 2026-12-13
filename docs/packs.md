@@ -7,9 +7,10 @@ Dash that pushes data in). The built-in packs already use both: six integrations
 pack's webhook is a connector ([integrations](capabilities.md#an-integration)). A pack you install can't bring its
 own component or connector yet; only its `static` integrations are accepted.
 
-The two packs inside the binary, [`packs/basic-cards`](../packs/basic-cards) and
-[`packs/sample-theme`](../packs/sample-theme), use exactly this format and go through the same checks. They are the
-best examples to copy.
+The packs inside the binary, such as [`packs/basic-cards`](../packs/basic-cards) and the two themes
+[`packs/sample-theme`](../packs/sample-theme) and [`packs/casita-theme`](../packs/casita-theme) (id `casita`), use
+exactly this format and go through the same checks. They are the best examples to copy. Casita uses format 1 (fonts,
+art, a sound and a night palette, below).
 
 ## The manifest: `den-pack.toml`
 
@@ -84,8 +85,105 @@ text = "color.ink"
 
 Each token becomes a CSS custom property: `--dd-base-color-paper` for a base token, `--dd-background` for a semantic one.
 Values must match the grammar shown in the comments above, so a theme can't load anything (no `url()` or
-`@import`), and it can't break out of the style sheet. Font files, art, sounds and a vocabulary file belong to
-themes too (D11), but they come in a later format version.
+`@import`), and it can't break out of the style sheet.
+
+### Fonts, art, sounds and a night palette (format 1)
+
+A theme may carry more than tokens when its manifest says `format = "den-dash/pack@1"`
+([ADR 0002](adr/0002-theme-pack-format-1.md) has the reasons). A `@0` pack keeps working as it is.
+
+```toml
+format = "den-dash/pack@1"
+# id, name, ... as above
+[theme]
+tokens = "theme/tokens.toml"
+
+[[theme.fonts]]                  # at most 4
+family = "Sample Serif"          # the name base.font uses
+file = "fonts/sample.woff2"      # WOFF2 only, at most 512 KiB
+weight = "100 900"               # a weight, or a range for a variable font
+style = "normal"                 # or italic
+license = "OFL-1.1"              # OFL-1.1 or Apache-2.0 only
+license_file = "fonts/OFL.txt"   # the licence's text, in the pack
+
+[theme.art]                      # SVG, at most 64 KiB each
+card-top = "art/arch.svg"        # also: top-bar-edge, transition, empty-state, listening
+
+[theme.sounds]                   # Ogg Opus or PCM WAV, at most 3 seconds and 256 KiB
+timer-done = "sounds/chime.wav"  # also: turn-start, turn-end
+```
+
+Every file is checked by what it contains, not by its name, when the pack is installed and each time it loads:
+
+- **A font** must be WOFF2.
+- **A sound** must be Ogg Opus or PCM WAV (8 or 16 bit, mono or stereo, at most 48 kHz), no longer than 3 seconds.
+- **Art** is SVG drawn with shapes, paths and gradients only. A file with a script, `foreignObject`, an image, a link,
+  styles, event attributes, animation, entities, or a reference to anything outside itself (`href` and `url()` only
+  as `#id`) is refused, and the reason says which. Den Dash writes the accepted drawing out again, without
+  comments, so what it serves is never the file as given.
+
+Den Dash serves the files from its own address. `/theme.css` gets an `@font-face` rule for each font and a
+`--dd-art-<slot>` property for each piece of art; the pack writes no CSS of its own. A display page may load fonts,
+pictures and sounds only from Den Dash.
+
+**A night palette** (in the tokens file) gives a dim scene the theme's own dark colours, in place of the fixed ones.
+All eight colours are required, each pointing at a base colour, as `[semantic]` does:
+
+```toml
+[night]
+background = "color.ember"       # these two at most 0.015 relative luminance
+surface = "color.hearth"
+border = "color.seam-dark"       # these three at most 0.10
+accent = "color.door-dark"
+warning = "color.tile-dark"
+text = "color.gold"              # these three at most 0.45
+muted = "color.dusk"
+on-accent = "color.wick"
+```
+
+The text pairs must also reach 4.5:1: text on background, surface and border; muted on background and surface; and
+on-accent on accent and warning. A palette that breaks a rule is refused, with the colour or pair at fault. The
+limits keep a screen in a dark room dark: the fixed palette's brightest colour is 0.43.
+
+**Where the art goes** is Den Dash's choice, not the theme's:
+
+| Slot | Drawn |
+|---|---|
+| `top-bar-edge` | along the foot of the top bar, repeated across, 10 px high, behind the bar's buttons; not on a dim scene |
+| `card-top` | above the time on the clock card, centred, 32 px high and at most 30% of the card's width; not on a dim scene |
+| `transition` | crossing a new photo once, left to right, in 1.6 s, when the picture show changes photo; never on a dim scene or with reduced motion |
+| `listening` | in the bar's listening mark, before its word |
+| `empty-state` | above a card's empty line ("No timers."), at most 96 px wide and 64 px high, faint |
+
+**Sounds:** `timer-done` takes the place of the built-in two-tone chime. `turn-start` plays when the display's ear
+starts listening, and `turn-end` when its answer is done. A theme without one keeps the chime, or silence for the
+turns.
+
+**Words.** A theme may rename what Den Dash calls things by default, with a vocabulary file:
+
+```toml
+[theme]
+tokens = "theme/tokens.toml"
+vocabulary = "theme/words.toml"
+```
+
+```toml
+[scenes]          # a template's scene names, by scene id
+night = "Candlelight"
+[cards]           # a card kind's title (a card from another pack: "ledger/balances")
+timers = "Pots on the stove"
+[empty]           # a card kind's empty line
+timers = "Nothing on the stove."
+```
+
+Only defaults change. A scene keeps a name an adult gave it on Settings; the theme's word only replaces the name its
+template gave it. A card with a `title` setting keeps that title. Each word is plain text, at most 60 characters (an
+empty line 120), and is never read as markup. A key that names no scene of a display template, or no card kind, is
+refused when the pack is installed, so a typo doesn't quietly do nothing.
+
+Keep text readable. Every built-in theme is tested for a contrast of 4.5:1 or better on each pair the page draws
+text with: `text` on `background`, `surface` and `border`; `muted`, `accent` (links) and `warning` (errors) on
+`background` and `surface`; and `on-accent` on `accent` and `warning`. Check your own theme's pairs the same way.
 
 ## Cards
 
@@ -108,12 +206,16 @@ Any widget can take a `when` condition, and it is left out when the condition is
 
 | Widget | Fields |
 |---|---|
-| `stack` | `children`; `direction`: `column` (default) or `row` |
+| `stack` | `children`; `direction`: `column` (default) or `row`. A card whose whole view is a stack with nothing in it (everything left out by `when`) isn't drawn on a screen, and grid rows only it used go to the cards around it |
 | `text` | `text`; `style`: `display`, `title`, `body` (default) or `caption` |
 | `badge` | `text`; `tone`: `neutral` (default), `accent` or `warning` |
 | `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path), `empty` (text shown when there is nothing to list), `plain` (`true`: a column without bullets, and no "+N more" when it doesn't fit; for picking items out, or a list nested in a list) and `rotate` (seconds, usually a binding such as `"{{ settings.every_secs | default 30 }}"`: the items one at a time, in order, the next every that many seconds, from 5 seconds to a day; 0 stays on the first; a screen loads the next picture before it shows it) |
 | `chat` | `name` (who the screen talks to) and `binding` (the assistant binding, usually `{{ source.binding }}`): a box to type in and the reply as it streams, from [the assistant](assistant.md). Only the browser renderer draws it; the server-drawn page shows the name |
 | `button` | `text`; `intent` (a capability's intent by name, written as it is: a device or a list, never a setting); optional `params` (that intent's parameters, each text with bindings; a parameter the intent takes as a number, such as a volume, is sent as one when its text reads as a number) and `binding` (the binding it acts on, usually `{{ source.binding }}`; the capability's default otherwise). A tap asks for the intent as the display. See [buttons](#buttons) |
+| `countdown` | `until` (a binding that gives a moment, RFC 3339, such as a timer's `ends_at`), optional `now` (the server's time, `{{ now }}`, which the server puts at the top of a card's data: the screen then counts from how long was left by it, whatever its own clock says) and optional `chime` (a chime key): the time left, counted down second by second, then "done"; at zero the screen plays the chime, on time, if it saw the countdown running, once per end (a timer run again chimes again), and doesn't play it again when the next refresh brings the same key. A `until` that isn't a moment leaves the widget out |
+| `slider` | `label` (what it sets, for a screen reader), `value` (a binding: where it stands now, 0 to 100), `intent` and `param` (a capability's intent and its 0-100 parameter, such as `lights.set_brightness` and `brightness`), optional `params` (the intent's other parameters), `binding` and `step` (1 to 50, 5 if unset). Letting go asks for the intent with the value, as a button's tap does: the same safe mode and grants, and it isn't drawn where a button for that intent wouldn't be. A `value` that isn't a number leaves it out |
+| `entry` | `label` (names the field for a screen reader), `intent` and `param` (a capability's intent and its text parameter, such as `tasks.add_item` and `text`), optional `placeholder`, `button` ("Add" if unset), `params` (the intent's other parameters) and `binding`: a text field and a button that asks for the intent with what was typed, as a button's tap does (safe mode, grants; left out where a button for that intent would be). A touch screen types with the page's own keyboard |
+| `choose` | `name` (a-z, 0-9, _), `value`, `text` and `initial` (a binding: the choice before anyone picks, the same for every option of one name): one option of a card's on-screen choice, pressed while it is the choice. A button's or an entry's `choose` (`{ player = "speaker" }`) takes the choice as that parameter once it is made. The choice lasts on that screen until the scene changes; nothing is asked of the server |
 | `image` | `src`: a binding that gives a picture on this portal's media route, `/media/<binding>/<id>` with at most `?size=<size>`; optional `alt` (text) and `fit`: `cover` (default) or `contain` |
 
 An image comes only from the portal's own `/media/` route, which checks on every request that the display may see
@@ -156,15 +258,17 @@ takes an optional `binding` setting to pick a binding other than the default one
 | `date` | time | none | the weekday and the date, large |
 | `list` | list | `list`, `max_items` | a list from the install's own lists |
 | `status` | status | `group`, `title`, `max_items` | machines, hardware, agents and jobs, each with its state |
-| `agenda` | calendar | `max_items`, `skip_calendar` (a calendar to leave out, such as dinner's), `skip_calendars` (a list of them, such as the countdowns') | the next events, with their day and time |
+| `agenda` | calendar | `max_items`, `skip_calendar` (a calendar to leave out, such as dinner's), `skip_calendars` (a list of them, such as the countdowns'), `add` (`true`: an Add field, a title for today or tomorrow, all day, into the calendar picked for new events) | the next events, with their day and time |
 | `weather` | weather | `days` (3 if unset) | now, and the days ahead |
 | `tasks` | tasks | `list` (every list if unset), `title`, `max_items` | open to-dos; done ones are left out |
-| `groceries` | tasks | `list` (required), `max_items` | what's left to buy on one tasks list |
+| `groceries` | tasks | `list` (required), `max_items`, `add` (`false` leaves out the Add field) | what's left to buy on one tasks list, with an Add field above it |
 | `dinner` | calendar | `calendar` (required), `max_items` | the next dinners on one calendar, tonight's and tomorrow's marked |
 | `countdown` | calendar | `calendar` (required), `max_items` | "14 days until …" for each next event on one calendar, today's and tomorrow's by name |
-| `timers` | timers | none | running and paused timers, with when they end or how long is left |
+| `timers` | timers | `hide_empty` (`true`: nothing at all while there are no timers, and the screen gives the card's rows to the cards around it), `presets` (`true`: buttons that start a 5, 10, 15 or 30 minute timer; for a card with room for them, not a strip; never with `hide_empty`) | running timers counting down to the second, chiming on time at zero; paused ones with how long is left |
+| `lights` | lights | `area` (one area's lights and scenes), `title` | the lights, by area, each a button that turns it on or off, a brightness slider for one that dims, and the scenes as buttons |
+| `presence` | presence | `title` | who's home: each person home or away (or not known) and since when (the time alone for today, else the day too, in the household's zone); never where |
 | `now-playing` | media_player | `player` (the first playing or paused one if unset) | the track, the artist and the album art |
-| `music` | media_player | `player` (the speaker it plays on; the first one listed if unset) | the library (playlists, albums, artists, stations) as tiles; a tap plays that item on the speaker |
+| `music` | media_player | `player` (the speaker it plays on to start with; the first one listed if unset) | the library (playlists, albums, artists, stations) as tiles; a tap plays that item on the speaker; with more than one speaker, **Play on** picks another on the screen |
 | `photo` | photos | `album`, `caption` (`false` hides it), `every_secs` (30 in a slideshow, else 120; 0 stays on one picture), `show = "slideshow"` (with `hour_cycle`) | the pictures the portal serves, one at a time, the next every `every_secs` seconds, with a **Hide photo** button (`photos.hide`; not in a slideshow); a slideshow with nothing to show shows the time and date |
 | `chat` | assistant | none | the assistant's name and greeting, and a conversation with it ([the assistant](assistant.md)) |
 
@@ -252,7 +356,8 @@ den-dash pack install https://example.com/den-packs/night --commit 0123456789abc
 Den Dash shows what the pack is, what it provides and which files it will store, and asks once before installing.
 Pass `--yes` to skip the question, for example in a script. An install never changes silently. To move an installed
 pack to another commit, run the install again with `--replace`. `den-dash pack list` shows what is installed, and
-`den-dash theme use <id>` chooses the theme. A running server picks the change up on the next page it serves.
+`den-dash theme use <id>` chooses the theme (on the one-line install, `sudo den-dash-admin theme use <id>`, and
+`sudo den-dash-admin pack list`). A running server picks the change up on the next page it serves.
 
 A pasted link is untrusted input, so an install is deliberately narrow:
 

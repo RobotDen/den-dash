@@ -45,8 +45,8 @@ anyone who opens it, so keep the default address, or put Den Dash on a network y
 
 ## Packs
 
-Themes and cards come from packs: directories of data with a `den-pack.toml` manifest, which nothing runs. Two
-ship inside the binary: `basic-cards` (clock, date, weather, agenda, countdown, tasks, groceries, dinner, timers, now playing, photo, list and status cards) and `sample-theme`. Install more from a public Git
+Themes and cards come from packs: directories of data with a `den-pack.toml` manifest, which nothing runs. These
+ship inside the binary: `basic-cards` (clock, date, weather, agenda, countdown, tasks, groceries, dinner, timers, now playing, photo, list and status cards) and two themes, `sample-theme` (the default) and `casita` (`den-dash theme use casita`). Install more from a public Git
 repository, pinned to a full commit id, and choose a theme:
 
 ```sh

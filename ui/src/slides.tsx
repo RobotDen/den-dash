@@ -60,6 +60,19 @@ export const Showing = createContext<((s: ShownPhoto | null) => void) | null>(nu
 /** The first wait before a report that didn't arrive is sent again; it doubles up to a minute. */
 export const SHOWING_RETRY_MS = 5_000;
 
+/** Sends one report with `post` (a fetch's Response, or a rejection when it didn't get through).
+ * It rejects, so the reporter sends it again, when the server couldn't be reached or failed (5xx),
+ * or asked to be tried later (408, 429). Any other refusal (4xx) resolves: the same report would be
+ * refused again, so sending it again every minute does nothing. */
+export function showingSend(post: (body: ShownPhoto | Record<string, never>) => Promise<{ ok: boolean; status: number }>) {
+  return async (body: ShownPhoto | Record<string, never>) => {
+    const r = await post(body);
+    if (r.ok) return;
+    if (r.status >= 500 || r.status === 408 || r.status === 429) throw new Error(`showing: ${r.status}`);
+    console.warn(`showing: refused (${r.status}), not sent again`);
+  };
+}
+
 /** Tells the server what a screen shows: in order, and only when it changed. `send` posts it and
  * rejects when it didn't arrive (an HTTP error too). A report that didn't arrive is sent again,
  * after 5 s, then 10, 20, up to a minute, until it does or a newer one replaces it: "this picture"

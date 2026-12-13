@@ -195,6 +195,8 @@ as_root tee "$ADMIN" >/dev/null <<EOF
 #   den-dash-admin restore FILE    restore FILE, with the service stopped
 #   den-dash-admin household-replace FILE [--dry-run]
 #                                  replace the household with a household file's (docs/household.md)
+#   den-dash-admin theme use ID    use the theme from pack ID (casita, say; den-dash-admin pack list)
+#   den-dash-admin pack list       the packs, built in and installed, and which have a theme
 set -eu
 BIN="$PREFIX/bin/den-dash"
 STATE=/var/lib/private/den-dash
@@ -266,7 +268,19 @@ case "\${1:-}" in
     else
       run admin household replace - < "\$2"
     fi ;;
-  *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE | household-replace FILE [--dry-run]" ;;
+  theme)
+    case "\$#:\${2:-}" in
+      3:use) ;;
+      *) die "usage: den-dash-admin theme use ID" ;;
+    esac
+    run theme use "\$3" ;;
+  pack)
+    case "\$#:\${2:-}" in
+      2:list) ;;
+      *) die "usage: den-dash-admin pack list" ;;
+    esac
+    run pack list ;;
+  *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE | household-replace FILE [--dry-run] | theme use ID | pack list" ;;
 esac
 EOF
 as_root chmod 0755 "$ADMIN"

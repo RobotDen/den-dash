@@ -3,7 +3,7 @@
 /** A rendered card face: the portal's widgets with every binding already resolved. */
 export type View =
   | { type: "stack"; direction: "column" | "row"; children: View[] }
-  | { type: "text"; text: string; style: "display" | "title" | "body" | "caption" }
+  | { type: "text"; text: string; style: "display" | "title" | "body" | "caption" | "empty" }
   | { type: "badge"; text: string; tone: "neutral" | "accent" | "warning" }
   | { type: "image"; src: string; alt: string; fit: "cover" | "contain" }
   | { type: "chime"; key: string }
@@ -13,9 +13,36 @@ export type View =
       text: string;
       intent: string;
       binding?: string;
-      params: Record<string, string>;
+      params: Record<string, string | number>;
+      /** A parameter taken from the card's on-screen choice of that name, once made. */
+      choose?: Record<string, string>;
     }
+  | {
+      type: "entry";
+      label: string;
+      placeholder?: string;
+      button: string;
+      intent: string;
+      param: string;
+      binding?: string;
+      params: Record<string, string | number>;
+      /** A parameter taken from the card's on-screen choice of that name, once made. */
+      choose?: Record<string, string>;
+    }
+  | { type: "choose"; name: string; value: string; text: string; initial: string }
   | { type: "list"; items: View[] }
+  | {
+      type: "slider";
+      label: string;
+      value: number;
+      step: number;
+      intent: string;
+      param: string;
+      binding?: string;
+      params: Record<string, string | number>;
+    }
+  /** Counts down to `until` (RFC 3339) on the screen; at zero "done", and the chime `chime`. */
+  | { type: "countdown"; until: string; left_ms?: number; chime?: string }
   /** One item at a time, the next every `every_secs` seconds (0: stays on the first). */
   | { type: "slides"; every_secs: number; items: View[] };
 
@@ -23,7 +50,8 @@ export type View =
 export interface ActRequest {
   intent: string;
   binding?: string;
-  params: Record<string, string>;
+  /** A parameter the intent takes as a number (a brightness, a volume) goes as one. */
+  params: Record<string, string | number>;
 }
 
 /** A tick's undo, offered for `seconds` after it (POST .../intents again, as the display). */
@@ -88,4 +116,11 @@ export interface Scene {
   cards: SceneCard[];
   /** The display's ear (D46), when it has one: which satellite, and what it is doing now. */
   voice?: { satellite: string; state: string };
+  /** The theme in use: its semantic tokens, and where its art and sounds are (format 1). */
+  theme?: {
+    id: string;
+    tokens: Record<string, string>;
+    art?: Record<string, string>;
+    sounds?: Record<string, string>;
+  };
 }

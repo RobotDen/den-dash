@@ -113,6 +113,8 @@ pub struct AppState {
     clock: Mutex<Option<jiff::Timestamp>>,
     /// Who hears when a display's ear changes (crate::voice).
     pub(crate) voice: crate::voice::Hub,
+    /// Events displays added themselves, for their Undo (crate::display_web::RecentAdds).
+    pub(crate) recent_adds: crate::display_web::RecentAdds,
 }
 
 impl AppState {
@@ -207,6 +209,7 @@ impl AppState {
             shutdown: tokio::sync::watch::channel(false).0,
             showing: Mutex::default(),
             voice: Default::default(),
+            recent_adds: Default::default(),
         })
     }
 
@@ -225,12 +228,18 @@ impl AppState {
 
     /// The packs in use, reloaded when `den-dash pack` or `den-dash theme` has changed them.
     pub fn registry(&self) -> Result<Arc<Registry>, StoreError> {
+        Ok(self.registry_at()?.1)
+    }
+
+    /// The packs in use and the `packs_rev` they were loaded at, which names a theme's files
+    /// (crate::theme_web).
+    pub fn registry_at(&self) -> Result<(i64, Arc<Registry>), StoreError> {
         let rev = self.store.packs_rev()?;
         let mut guard = self.registry.lock().unwrap_or_else(|p| p.into_inner());
         if let Some((at, r)) = guard.as_ref()
             && *at == rev
         {
-            return Ok(r.clone());
+            return Ok((rev, r.clone()));
         }
         let theme = self.store.active_theme()?;
         let r = Arc::new(match &self.packs_dir {
@@ -238,7 +247,7 @@ impl AppState {
             None => Registry::load(&[], std::path::Path::new(""), theme.as_deref()),
         });
         *guard = Some((rev, r.clone()));
-        Ok(r)
+        Ok((rev, r))
     }
 
     fn setup_code_matches(&self, given: &str) -> bool {
@@ -319,6 +328,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/ui/app.css", get(ui_css))
         .route("/ui/base.css", get(base_css))
         .route("/theme.css", get(theme_css))
+        .route("/theme/{rev}/{kind}/{slot}", get(crate::theme_web::file))
         .route("/api/v0/people", get(api_people))
         .route("/api/v0/places", get(api_places))
         .route("/api/v0/displays", get(api_displays))
@@ -612,13 +622,14 @@ async fn display_page(
     uri: axum::http::Uri,
 ) -> Result<Response, AppError> {
     let reg = st.registry()?;
-    let Some(d) = st.store.display(&id)? else {
+    let Some(mut d) = st.store.display(&id)? else {
         return Ok((
             StatusCode::NOT_FOUND,
             Html(page(&reg, "Not found", "<p>No such display.</p>")),
         )
             .into_response());
     };
+    crate::theme_web::words_for_scenes(&st.store, &reg, &mut d)?;
     // Only this display's paired screens and the admin see it; anyone else is shown a code (D32).
     let Some(access) = crate::display_web::access(&st, &headers, &id)? else {
         let back = uri
@@ -690,10 +701,13 @@ async fn base_css() -> Response {
     ui::asset("text/css; charset=utf-8", STYLE)
 }
 
-/// The active theme's tokens as a style sheet.
+/// The active theme's tokens as a style sheet, with its fonts and art (crate::theme_web).
 async fn theme_css(State(st): State<Arc<AppState>>) -> Result<Response, AppError> {
-    let reg = st.registry()?;
-    Ok(ui::asset("text/css; charset=utf-8", reg.theme().css()))
+    let (rev, reg) = st.registry_at()?;
+    Ok(ui::asset(
+        "text/css; charset=utf-8",
+        crate::theme_web::css(rev, &reg),
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -968,11 +982,41 @@ fn card_view(
     };
     let data = pack::card_data(&card.id, &card.settings, extra);
     let mut view = c.template.render_in(&data, tz);
+    crate::theme_web::words_for_card(reg, &card.kind, &card.settings, &mut view);
     if let Some(d) = display {
         let actor = crate::intent::Actor::Display(d.id.clone());
         keep_usable(store, &actor, &mut view, &mut Default::default())?;
+        drop_unused_choices(&mut view);
     }
     Ok(Some(view))
+}
+
+/// Leave out a card's on-screen choice options that no button or entry left on it uses (they were
+/// for one this display may not use): Today or Tomorrow with no Add field, Play on with no tiles.
+fn drop_unused_choices(v: &mut View) {
+    fn used(v: &View, out: &mut std::collections::BTreeSet<String>) {
+        match v {
+            View::Button { choose, .. } | View::Entry { choose, .. } => {
+                out.extend(choose.values().cloned())
+            }
+            View::Stack { children: vs, .. }
+            | View::List { items: vs }
+            | View::Slides { items: vs, .. } => vs.iter().for_each(|c| used(c, out)),
+            _ => {}
+        }
+    }
+    fn drop(v: &mut View, keep: &std::collections::BTreeSet<String>) {
+        if let View::Stack { children: vs, .. }
+        | View::List { items: vs }
+        | View::Slides { items: vs, .. } = v
+        {
+            vs.retain(|c| !matches!(c, View::Choose { name, .. } if !keep.contains(name)));
+            vs.iter_mut().for_each(|c| drop(c, keep));
+        }
+    }
+    let mut keep = Default::default();
+    used(v, &mut keep);
+    drop(v, &keep);
 }
 
 /// Leave out the buttons a display may not use: an intent the roles its audience lets act there
@@ -985,7 +1029,7 @@ fn keep_usable(
     allowed: &mut std::collections::HashMap<String, bool>,
 ) -> Result<bool, StoreError> {
     match v {
-        View::Button { intent, .. } => {
+        View::Button { intent, .. } | View::Slider { intent, .. } | View::Entry { intent, .. } => {
             if let Some(&ok) = allowed.get(intent.as_str()) {
                 return Ok(ok);
             }
@@ -1092,10 +1136,16 @@ pub(crate) fn capability_data(
 }
 
 /// Who may see a capability's data when an admin hasn't said (D37): lab status only adults and
-/// service actors; everything else, anyone the display shows to.
+/// service actors; who's home and away (presence) the household (adults, children) and service
+/// actors, never a guest-facing screen; everything else, anyone the display shows to.
 pub fn default_audience(cap: Capability) -> Option<Vec<fixture::Role>> {
     match cap {
         Capability::Status => Some(vec![fixture::Role::Adult, fixture::Role::Service]),
+        Capability::Presence => Some(vec![
+            fixture::Role::Adult,
+            fixture::Role::Child,
+            fixture::Role::Service,
+        ]),
         _ => None,
     }
 }
@@ -1119,9 +1169,20 @@ pub fn audience_may_see(
 
 /// The face of a card whose data this display's audience may not see.
 fn not_shown_here() -> View {
-    View::Text {
-        text: "Not shown on this display.".into(),
-        style: crate::pack::view::TextStyle::Caption,
+    use crate::pack::view::{Direction, TextStyle};
+    View::Stack {
+        direction: Direction::Column,
+        children: vec![
+            View::Text {
+                text: "Not shown on this display.".into(),
+                style: TextStyle::Caption,
+            },
+            View::Text {
+                text: "An adult can allow it on Settings: the binding's audience, who may see it."
+                    .into(),
+                style: TextStyle::Caption,
+            },
+        ],
     }
 }
 
@@ -1230,6 +1291,7 @@ fn draw(v: &View, out: &mut String) {
                 TextStyle::Title => "title",
                 TextStyle::Body => "body",
                 TextStyle::Caption => "caption",
+                TextStyle::Empty => "caption v-empty",
             };
             let _ = write!(out, "<p class=\"v-text v-{style}\">{}</p>", esc(text));
         }
@@ -1243,8 +1305,10 @@ fn draw(v: &View, out: &mut String) {
         }
         // Sound is the browser renderer's; the server-drawn page has none.
         View::Chime { .. } => {}
+        // A still page can't count; the card says when it ends beside it.
+        View::Countdown { .. } => {}
         // The server-drawn page is read-only: a button needs the browser renderer.
-        View::Button { .. } => {}
+        View::Button { .. } | View::Slider { .. } | View::Entry { .. } | View::Choose { .. } => {}
         // A conversation needs the browser renderer; the server-drawn page names who it is with.
         View::Chat { name, .. } => {
             let _ = write!(out, "<p class=\"v-text v-caption\">{}</p>", esc(name));
@@ -1355,13 +1419,14 @@ async fn api_display(
     let Some(access) = crate::display_web::access(&st, &headers, &id)? else {
         return Ok(crate::display_web::not_paired());
     };
-    let Some(d) = st.store.display(&id)? else {
+    let Some(mut d) = st.store.display(&id)? else {
         return Ok((
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": "no such display" })),
         )
             .into_response());
     };
+    crate::theme_web::words_for_scenes(&st.store, &*st.registry()?, &mut d)?;
     let mut v = serde_json::to_value(&d).map_err(|e| AppError(e.into()))?;
     v["locked"] = access.locked(&d).into();
     // Only a paired screen acts as the display; the admin's browser previews it.
@@ -1399,13 +1464,14 @@ async fn api_scene(
     let Some(access) = crate::display_web::access(&st, &headers, &display)? else {
         return Ok(crate::display_web::not_paired());
     };
-    let Some(d) = st.store.display(&display)? else {
+    let Some(mut d) = st.store.display(&display)? else {
         return Ok(not_found("display"));
     };
+    crate::theme_web::words_for_scenes(&st.store, &*st.registry()?, &mut d)?;
     let Some(s) = d.scenes.iter().find(|s| s.id == scene) else {
         return Ok(not_found("scene"));
     };
-    let reg = st.registry()?;
+    let (rev, reg) = st.registry_at()?;
     let zone = crate::zone::household(&st.store)?;
     let for_screen = matches!(access, crate::display_web::Access::Device { .. });
     let mut cards = Vec::new();
@@ -1435,7 +1501,7 @@ async fn api_scene(
         "name": s.name,
         "grid": s.layout.grid,
         "dim": s.layout.dim,
-        "theme": { "id": reg.theme_id(), "tokens": reg.theme().resolved() },
+        "theme": crate::theme_web::scene_theme(rev, &reg),
         "cards": cards,
     });
     // What this display's ear is doing, for the first draw; the event stream keeps it current
@@ -1926,5 +1992,43 @@ mod tests {
             esc("<a href=\"x\">'&'</a>"),
             "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
         );
+    }
+
+    #[test]
+    fn a_choice_with_nothing_left_to_use_it_goes() {
+        use crate::pack::view::Direction;
+        let choose = |name: &str, value: &str| View::Choose {
+            name: name.into(),
+            value: value.into(),
+            text: value.into(),
+            initial: value.into(),
+        };
+        let button = |choose: &[(&str, &str)]| View::Button {
+            text: "x".into(),
+            intent: "media_player.play_item".into(),
+            binding: None,
+            params: Default::default(),
+            choose: choose
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        };
+        let mut v = View::Stack {
+            direction: Direction::Column,
+            children: vec![
+                View::Stack {
+                    direction: Direction::Row,
+                    children: vec![choose("speaker", "a"), choose("day", "today")],
+                },
+                View::List {
+                    items: vec![button(&[("player", "speaker")])],
+                },
+            ],
+        };
+        drop_unused_choices(&mut v);
+        let j = serde_json::to_value(&v).unwrap();
+        // The speaker choice stays (a tile uses it); the day choice goes (nothing left uses it).
+        assert_eq!(j["children"][0]["children"].as_array().unwrap().len(), 1);
+        assert_eq!(j["children"][0]["children"][0]["name"], "speaker");
     }
 }

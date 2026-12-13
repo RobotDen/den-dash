@@ -17,7 +17,7 @@ pub const APP_CSS: &str = include_str!("../ui/dist/app.css");
 
 /// The policy every display page is served with.
 pub const DISPLAY_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
-     style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; \
+     style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; \
      base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// A static asset. `no-cache` makes a browser check back, so a kiosk picks up a new build after
@@ -66,6 +66,8 @@ mod tests {
             "default-src 'none'",
             "script-src 'self'",
             "style-src 'self'",
+            "font-src 'self'",
+            "media-src 'self'",
         ] {
             assert!(DISPLAY_CSP.contains(part), "{part}");
         }

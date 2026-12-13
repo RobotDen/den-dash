@@ -7,6 +7,162 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Choose a theme on the one-line install with `den-dash-admin`:** `sudo den-dash-admin theme use casita` (and
+  `sudo den-dash-admin pack list` to see the packs), run as the service's own user like its other commands, in place
+  of the long `systemd-run` line the 0.1.0-beta.20 upgrade note gives ([install](docs/install.md)).
+- **Add to the calendar from the board.** The agenda card with `add = true` (the day board's has it) adds an event:
+  a title, today or tomorrow, all day, into the calendar the household picked for new events (`calendar.add_event`,
+  so safe mode and the display's grants apply). Templates' `date` formatter gives `"day"` and `"next-day"`, and an
+  `entry` takes a `choose` as a button does ([packs](docs/packs.md), [templates](docs/templates.md)).
+
+### Fixed
+
+- **Timers count down by Den Dash's clock again.** In 0.1.0-beta.20 the timers card's countdown counted by the
+  screen's own clock, not Den Dash's (the card read the server's time from the wrong place), so a screen whose clock
+  is off counted wrong. It now counts from how long was left by Den Dash's clock, as intended.
+- **The sample household's Pasta timer is running** at the sample's Saturday morning, so the screenshots show a
+  timer counting down, not one already done.
+- **A display stops sending a refused `/showing` report.** A report the server refuses (a 4xx other than 408 or 429)
+  is no longer sent again every minute; one that couldn't get through, or met a server error, still is.
+- **Who's home says "since 07:40" for today,** and the day too ("since Fri 4 Dec, 22:15") only for an earlier day, in
+  the household's zone ([packs](docs/packs.md)).
+
+## [0.1.0-beta.20] - 2026-12-12
+
+Themes with their own fonts, art, sounds and night colours, and casita, a second built-in theme; the lights and who's
+home on a new Home scene; adding to the groceries and the family calendar from the board, with Undo; timers that count
+down and chime on time, with presets; Play on another speaker; and a kiosk that starts its browser again if it ends.
+
+**Upgrading from 0.1.0-beta.19.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.20` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.20` image or chart. The database schema is unchanged (version 15).
+Screens reload by themselves after the upgrade.
+
+- **Casita, the second built-in theme:** `den-dash theme use casita`, and `den-dash theme use sample-theme` goes
+  back. On the one-line install, run it as the service's own user:
+  `sudo systemd-run --quiet --pipe --wait --collect -p DynamicUser=yes -p User=den-dash -p StateDirectory=den-dash
+  -p StateDirectoryMode=0700 /usr/local/bin/den-dash --data-dir /var/lib/den-dash theme use casita`. The next page a
+  screen loads uses it ([packs](docs/packs.md)).
+- **Theme packs in format 1** (`den-dash/pack@1`: fonts, art, sounds, words and a night palette) need this version
+  or later ([ADR 0002](docs/adr/0002-theme-pack-format-1.md)).
+- **On a display you already have,** **Add the template's new scenes** on **Settings → Displays** brings the day
+  board's Home scene (the lights, who's home), and **Update a scene from its template** brings a scene's newer cards,
+  such as the board's timer presets, keeping what the display set ([displays](docs/displays.md#starting-a-display)).
+  Who's home is the household's by default, so on a day board, which also shows to guests, it says **Not shown on
+  this display** until an adult lets guests see the presence binding.
+- **The family calendar through Home Assistant:** adding an event goes to the calendar an adult picks on **Settings →
+  New calendar events**, and is refused until one is picked. Removing one, and a display's **Undo** of an event it
+  added, need **Home Assistant 2026.5 or later** ([Home Assistant](docs/home-assistant.md)).
+- **On a kiosk, run `kiosk-setup.sh` from this release again** (`--dry-run` first). Chromium then starts again if it
+  ends, so Alt+F4 no longer gets out of the kiosk: `systemctl --user stop den-dash-kiosk` does, for now. A screen set
+  up with `--profile` keeps that profile ([kiosk](docs/kiosk.md)).
+
+### Added
+
+- **Undo an event a display just added.** For 10 seconds after a display adds an event to the family calendar, its
+  screen offers **Undo**, as after ticking off a chore. Undo removes that event at once, with no adult's confirmation,
+  on Home Assistant 2026.5 or later. A removal proposed any other way now shows the event's title and start, read
+  from the calendar, to the adult who confirms it ([displays](docs/displays.md)).
+- **Theme packs can carry fonts, art, sounds and a night palette** (`den-dash/pack@1`,
+  [ADR 0002](docs/adr/0002-theme-pack-format-1.md)). A font is WOFF2 under OFL-1.1 or Apache-2.0 with its licence in
+  the pack. A sound is a short Ogg Opus or WAV cue. Art is SVG that Den Dash checks against an allowlist and writes out
+  again, so a pack's art can't run or load anything. Each file is checked by its content on install and on every
+  load, and served from Den Dash's own address. Fonts and the night palette take effect now: a dim scene uses the
+  theme's own dark colours, within darkness limits and at 4.5:1 or better. The page draws the art and plays the sounds
+  in a later release ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
+- **A theme's art and sounds on the page.** Den Dash draws a format-1 theme's art in four places: along the top bar's
+  foot, above the clock, once across a new photo in the picture show (not at night, nor with reduced motion), and in the
+  listening mark. It plays the theme's timer chime in place of the built-in one, and its cues when the display's ear
+  starts listening and when an answer is done ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
+- **Remove an event from the family calendar** (`calendar.remove_event`, sensitive: an adult confirms it), on the
+  calendar picked for new events and nowhere else, by the event's id as `read` shows it. It needs **Home Assistant
+  2026.5 or later**, the first to give events' uids: Den Dash now subscribes to a calendar's events there, so changes
+  arrive as they happen. On an older Home Assistant, events are read as before and removing one is refused, naming
+  the version. A repeating event is removed in the calendar itself. Confirming an addition or a removal is refused if
+  an adult picked another calendar since it was proposed ([Home Assistant](docs/home-assistant.md),
+  [the agent surface](docs/mcp.md)).
+- **A second built-in theme, `casita`**: a sunlit little house, with limewash walls, plaster cards, cocoa text, a teal
+  painted-door accent, terracotta tile for warnings and rounder corners. `den-dash theme use casita` chooses it. Every
+  built-in theme is now tested for text at 4.5:1 or better on each background it is drawn on ([packs](docs/packs.md)).
+  Casita is a format-1 pack: Fraunces for titles and Atkinson Hyperlegible for text (both under the SIL Open Font
+  License, shipped with it), a roof-tile edge under the top bar, an arch over the clock, a swallow that crosses a new
+  photo, a lit candle while the display listens, a warm three-note timer chime, and a night palette of ember and candle
+  gold for dim scenes.
+- **Update a scene from its template.** On **Settings → Displays**, a scene that differs from its template's version
+  (a night scene from before it showed what's next) has a link to a comparison of the two and an **Update** that takes
+  the template's version while keeping what the display set: its cards' settings, the Assistant's chat card, whether the
+  scene is drawn dark and dim, and its paired screens, voice keys, PIN and ear. It updates only the scene as it was
+  shown, and is logged ([displays](docs/displays.md#starting-a-display)).
+- **Add an event to the family calendar** (`calendar.add_event`: a title, a start and an optional end) through Home
+  Assistant's `calendar.create_event`. A day is an all-day event; a time is the household's, an hour long unless an end
+  is given. It goes only to the calendar an adult picks on **Settings → New calendar events**; with none picked it is
+  refused in plain words. Agents get it as `calendar_add_event` ("add an event to the family calendar"), and the
+  assistant through them. It can't be undone from Den Dash yet, and the answer says so. Home Assistant calendars and
+  their next 14 days of events are now read too ([Home Assistant](docs/home-assistant.md),
+  [the agent surface](docs/mcp.md)).
+- **Lights and Who's home on the day board.** A new **Home** scene: the lights, by area, each a button that turns it
+  on or off, a brightness slider for one that dims, and the scenes as buttons, all through the lights intents (safe
+  mode and the display's grants apply); beside it who's home, each person home or away and since when, never where.
+  The cards are `lights` (`area`, `title`) and `presence`; templates gain a `slider` widget for an intent's 0-100
+  parameter ([packs](docs/packs.md)). A display started from the day board before this gets the scene with **Add the
+  template's new scenes** on **Settings → Displays**. Who's home and away is the household's by default (adults,
+  children and service actors): a guest-facing screen, the day board included, says **Not shown on this display**
+  until an adult lets guests see the presence binding on **Settings**
+  ([displays](docs/displays.md#what-a-display-may-show)).
+- **Add to the groceries from the panel.** The groceries card has an Add field above its list (the page's own keyboard
+  on a touch screen); it adds the item to that list (`tasks.add_item`, so safe mode and the display's grants apply).
+  Templates gain an `entry` widget ([packs](docs/packs.md)).
+- **Timer presets.** A timers card with `presets = true` starts a 5, 10, 15 or 30 minute timer with one tap
+  (`timers.start`); the day board's Timers cards on the board and the Home scene have them. A display started from
+  the day board earlier gets them with **Update a scene from its template** on **Settings → Displays**.
+- **Play on another speaker.** With more than one speaker, the Music card has **Play on**: pick a speaker on the screen
+  and the tiles play there (it lasts on that screen until the scene changes). Templates gain a `choose` widget and a
+  button's `choose`.
+- **"Not shown on this display" says who can change it**: an adult on Settings, the binding's audience.
+- **A theme's words.** A format-1 theme may rename scenes, card titles and a card's empty line ("Nothing on the
+  stove.") with a vocabulary file, and put art beside empty lines. Only defaults change: a scene an adult renamed and a
+  card with its own title keep theirs. A word for a scene or card kind that doesn't exist is refused on install
+  ([packs](docs/packs.md#fonts-art-sounds-and-a-night-palette-format-1)).
+
+### Changed
+
+- **The kiosk recipe keeps the board up** (`kiosk-setup.sh`, [kiosk](docs/kiosk.md)). Chromium starts again 3 seconds
+  after it ends, a crash included: under a systemd user unit (`Restart=always`) on a system with a user manager, else
+  in a loop of the launcher the autostart entry now runs. It also starts with `--overscroll-history-navigation=0`,
+  `--disable-pinch`, `--disable-session-crashed-bubble` and `--check-for-update-interval=31536000`, so a swipe
+  doesn't go back, two fingers don't zoom, and no "Restore pages?" or update notice covers the board. `--profile DIR`
+  keeps a browser profile a screen already uses, so it needn't pair again (and a later run keeps it), and an executable
+  `~/.config/den-dash-kiosk-pre-start` runs before the browser at each desktop start (to pin the sound output, say).
+  Alt+F4 now closes Chromium only until it starts again; to stop the kiosk for now, `systemctl --user stop
+  den-dash-kiosk`. Run `kiosk-setup.sh` from this release again to get it.
+- **Memory on a Pi, from a home:** [operations](docs/operations.md#results) gains a row measured on a Raspberry Pi 5
+  (16 GB) running 0.1.0-beta.18 with nine integrations: 47 MB resident 85 minutes after start, at most 52 MB. It isn't
+  the 2 GB board D25 is about, so the D25 rows stay to be measured.
+- **"Play Sample Band" is one call.** `media_player.play_item` given a name the library doesn't have searches Music
+  Assistant and plays the best match: an item called exactly that (an artist first); else one called that with a
+  version, like "- Remastered" (a track first); else the search's first result.
+  The agent's answer says what was played (`played`: kind, name, id), so the assistant can say it. It needs the
+  search's grant too; still only items from the library or a search are played, never an address. A name the search
+  finds nothing for is refused with the library's choices ([the agent surface](docs/mcp.md)).
+
+### Fixed
+
+- **Timers count down, and chime on time.** Found on 0.1.0-beta.18: a 1-minute timer chimed about 20 seconds late (at
+  the screen's next read), and its card showed only when it ends, with no seconds. A running timer now counts down on
+  the screen, second by second, from how long was left by Den Dash's clock (so a screen whose clock is off still counts
+  right), and the screen chimes at zero, then says "done"; the read that follows doesn't chime again, and a timer run
+  again chimes again. A timer that ended before the page loaded stays quiet, as before. Templates gain a `countdown`
+  widget ([packs](docs/packs.md)).
+- **No empty Timers strip under the picture show.** With no timers the strip shows nothing, and the picture takes its
+  row (the timers card's new `hide_empty` setting; a row only an empty card used goes to the cards around it).
+- **A quieter safe mode.** The bar shows a small padlock instead of "safe mode: read-only" on every screen; tapping it
+  says why the screen is read-only and opens the PIN pad, and an open padlock locks it again
+  ([displays](docs/displays.md#safe-mode)).
+- **The night clock fits.** It is centred in a card only as tall as it needs, and what's next and the timers have the
+  rest (up to three events).
+
 ## [0.1.0-beta.19] - 2026-12-12
 
 Never show this picture again (a tap on a photo card, or said to a display's assistant), Immich without screenshots,
