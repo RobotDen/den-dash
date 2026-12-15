@@ -1,7 +1,7 @@
 # ADR 0001: Chores Den Dash keeps (repeats, turns, streaks, coins)
 
-- **Status:** accepted (2026-12-15). The household approved it with all four recommendations (end of this page); it is built in
-  the five steps under *How it is built*.
+- **Status:** accepted (2026-12-15). The household approved it with all four recommendations (end of this page);
+  it is built in the five steps under *How it is built*.
 - **Decision number:** D48 (follows D47, media through Music Assistant).
 - **Out of scope here, waiting on other decisions:** a PIN per person, spending coins, and a phone view per person
   (D17's people and roles, D45's approvals on a phone).
