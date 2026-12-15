@@ -1,6 +1,7 @@
 # ADR 0001: Chores Den Dash keeps (repeats, turns, streaks, coins)
 
-- **Status:** proposed. This is a design for the household to read first; nothing here is built yet.
+- **Status:** accepted (2026-12-15). The household approved it with all four recommendations (end of this page); it is built in
+  the five steps under *How it is built*.
 - **Decision number:** D48 (follows D47, media through Music Assistant).
 - **Out of scope here, waiting on other decisions:** a PIN per person, spending coins, and a phone view per person
   (D17's people and roles, D45's approvals on a phone).
@@ -60,7 +61,7 @@ day (`chore-<id>-2026-12-14`), so a tick and an undo name exactly that day's cho
 - **Not done at all:** when the next day's appears, the missed one is recorded as missed and leaves the board. Missed
   days don't pile up.
 
-  > [!question] Recommendation: one open chore at a time, never a backlog
+  > [!note] Decided: one open chore at a time, never a backlog
   > A child facing "Feed the cat" four times over after a weekend away learns to ignore the board. An adult who
   > wants the backlog can see the missed days on **Settings → Chores**.
 
@@ -78,7 +79,7 @@ Alex" is Kit's on the first Tuesday, Alex's on the next, and so on.
   assigned to a person only if that person's role may act there. If someone else does it, an adult ticks it off and
   says so on **Settings → Chores**, and the coins go to who did it.
 
-  > [!question] Recommendation: no "anyone grabs it" for turn chores
+  > [!note] Recommendation: no "anyone grabs it" for turn chores
   > For chores anyone may do, leave **Who** empty: the first to tick it off gets the coins.
 
 ### Streaks
@@ -92,7 +93,7 @@ Cards show it beside the chore and the person ("Feed the cat · 6 in a row"), an
 Streaks are worked out from the history of each day's chore, not stored apart, so they are never out of step with
 it. An undo within its 10 seconds counts as not done, as it does for coins.
 
-> [!question] Recommendation: no grace day at first
+> [!note] Decided: no grace day at first
 > A rule like "one miss a week is forgiven" is easy to add later, as a setting per chore. Starting strict keeps the
 > number honest and simple to explain.
 
@@ -181,7 +182,7 @@ carries the ledger.
 - **What it costs:** a day's rollover is a check on the clock the core already runs for timers and the ledger, with no
   new background service.
 
-## How it would be built (after the household has read this)
+## How it is built
 
 Each step is its own PR, reviewed as usual:
 1. Chores and each day's chore in the store: repeats, the day's rollover, missed days, an export. Shown on the tasks
@@ -191,10 +192,9 @@ Each step is its own PR, reviewed as usual:
 4. **Settings → Chores**, bringing chores in from a bound list, and the `chores.*` intents on the agent surface.
 5. The sample household moved over, with docs.
 
-## Open questions for the household
+## Decided by the household (2026-12-15)
 
-1. **Missed days** don't pile up (recommended above). Is one open chore at a time right?
-2. **Turns follow the schedule**, not who did it last (recommended). Is that how the house thinks of turns?
-3. **Streaks are strict** at first (recommended), with no forgiven day.
-4. **Should agents be able to add chores** at all, even as proposals? (Recommended: yes, as proposals only, so "add
-   feeding the fish on Saturdays" works by voice and still waits for an adult.)
+1. **Missed days don't pile up:** one open chore at a time.
+2. **Turns follow the schedule**, not who did it last; an adult can swap a day.
+3. **Streaks are strict** at first, with no forgiven day.
+4. **Agents may add chores only as proposals** an adult confirms (`chores.*` intents are sensitive).
