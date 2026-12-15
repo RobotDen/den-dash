@@ -43,7 +43,7 @@ beside a bound provider's. Chores follow the same shape:
 | Repeats | **Once**; **every day**; **on weekdays** (Monday to Friday); or **weekly on chosen days** ("Tuesday and Friday"). |
 | By | An optional time of day it's due by ("by 18:00"); without one, by the end of the day. |
 | Who | **One person**, or **turns** among two or more people in an order ("Kit, then Alex"). Or nobody: anyone may do it. |
-| Coins | An optional amount of a ledger unit ("5 coins"), proposed to whoever did it when it's ticked off. |
+| Coins | An optional amount of a ledger unit ("5 coins"), proposed when it's ticked off (see Coins for whom). |
 | Paused | A chore can be paused (holidays) without losing its history. |
 
 Days and times are in the household's time zone (**Settings → Time zone**), as every card works them out.
@@ -77,10 +77,12 @@ Alex" is Kit's on the first Tuesday, Alex's on the next, and so on.
   - an adult can change the order, which takes effect from the next day.
 - **Who did it:** whoever's turn it is is the assignee, so the existing rule holds: a display ticks off a chore
   assigned to a person only if that person's role may act there. If someone else does it, an adult ticks it off and
-  says so on **Settings → Chores**, and the coins go to who did it.
+  names who did it on **Settings → Chores**, and the coins go to that person.
 
-  > [!note] Recommendation: no "anyone grabs it" for turn chores
-  > For chores anyone may do, leave **Who** empty: the first to tick it off gets the coins.
+  > [!note] No "anyone grabs it" for turn chores
+  > For chores anyone may do, leave **Who** empty. A tick on a display doesn't say which person ticked it (there is
+  > no PIN per person yet), so an unassigned chore earns no coins until an adult names who did it on **Settings →
+  > Chores**.
 
 ### Streaks
 
@@ -101,8 +103,10 @@ it. An undo within its 10 seconds counts as not done, as it does for coins.
 
 A chore's coins use the ledger exactly as today, and nothing new can move a balance by itself:
 
-- When a chore with coins is ticked off, Den Dash proposes `ledger.post` for whoever did it, in the chore's unit, for
-  its amount, with the memo "Chore: Feed the cat".
+- When a chore with coins is ticked off, Den Dash proposes `ledger.post` for the chore's assignee (for a turn chore,
+  whoever's turn it was), or for the person an adult names as having done it on **Settings → Chores**, in the
+  chore's unit, for its amount, with the memo "Chore: Feed the cat". A tick on a display doesn't say which person
+  ticked it, so an unassigned chore earns nothing until an adult names someone.
 - The proposal waits for an adult, as every posting does (D44), and an undo withdraws it while it waits.
 - This is a ledger rule source in the core (`ledger::RuleSource`, the door the ledger already has for rules with
   logic), because the amount belongs to each chore rather than to one rule.
@@ -179,8 +183,9 @@ carries the ledger.
 - **Settings** gains a **Chores** page for adults.
 - **The sample household** moves its chores into Den Dash chores (with repeats, a turn chore and coins), so the demo
   shows all of it and ticks persist instead of living in memory.
-- **What it costs:** a day's rollover is a check on the clock the core already runs for timers and the ledger, with no
-  new background service.
+- **What it costs:** no new background service. A day's rollover happens whenever chores are read or acted on (a
+  card's read, an agent's `read`, a tick), against today's date in the household's zone. It catches up the same way:
+  after Den Dash was down across midnight, the first read records each day missed meanwhile, once.
 
 ## How it is built
 
