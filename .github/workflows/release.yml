@@ -452,7 +452,11 @@ jobs:
           EOF
             chmod +x "$bin/chromium" "$bin/nmcli"
             pol="$RUNNER_TEMP/policies-$shell"
-            run() { HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$pol" "$shell" packaging/kiosk-setup.sh --display kitchen-panel --ssid example-ssid "$@"; }
+            # A Chromium flags file that already disables a feature, as /etc/chromium.d may.
+            flagsd="$RUNNER_TEMP/chromium.d-$shell"; mkdir -p "$flagsd"
+            # shellcheck disable=SC2016 # the file's own $CHROMIUM_FLAGS, written as it is
+            printf '%s\n' 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-features=ExampleFeature,DbusSecretPortal"' > "$flagsd/00-example"
+            run() { HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$pol" DEN_DASH_KIOSK_CHROMIUM_FLAGS_DIRS="$flagsd" "$shell" packaging/kiosk-setup.sh --display kitchen-panel --ssid example-ssid "$@"; }
             entry="$home/.config/autostart/den-dash-kiosk.desktop"
             launcher="$home/.local/share/den-dash-kiosk/kiosk"
             unit="$home/.config/systemd/user/den-dash-kiosk.service"
@@ -474,6 +478,15 @@ jobs:
               grep -qx -- "$flag" "$args" || { echo "Chromium started without $flag"; exit 1; }
             done
             if grep -q -- '--incognito' "$args"; then exit 1; fi
+            # The pairing doesn't depend on a keyring: secrets in the profile, the desktop portal's key
+            # off, in one --disable-features that keeps the flags file's own (Chromium takes only the last).
+            test "$(grep -c -- '^--disable-features=' "$args")" = 1
+            features=$(sed -n 's/^--disable-features=//p' "$args")
+            for feature in DbusSecretPortal SecretPortalKeyProviderUseForEncryption ExampleFeature; do
+              case ",$features," in *",$feature,"*) ;; *) echo "--disable-features lacks $feature: $features"; exit 1 ;; esac
+            done
+            test "$(printf '%s\n' "$features" | tr ',' '\n' | grep -c '^DbusSecretPortal$')" = 1
+            grep -q 'without a keyring' out.txt
             grep -qx 'Restart=always' "$unit"
             grep -qx 'ExecStart=/bin/sh %h/.local/share/den-dash-kiosk/kiosk browser' "$unit"
             grep -q 'systemctl --user daemon-reload' "$home/systemctl.log"

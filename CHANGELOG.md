@@ -7,6 +7,15 @@ checks all three.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A kiosk stays paired across a restart without a keyring.** Found on a kitchen panel: after a reboot the screen asked
+  to pair again, because Chromium couldn't get its cookie key from the desktop portal at that start (a keyring
+  daemon still starting under autologin) and dropped the cookies it couldn't read. `kiosk-setup.sh` now starts
+  Chromium with `--password-store=basic` and
+  `--disable-features=DbusSecretPortal,SecretPortalKeyProviderUseForEncryption` (one list, with any features
+  Chromium's own flags files disable). Run `kiosk-setup.sh` again and pair once more ([kiosk](docs/kiosk.md)).
+
 ## [0.1.0-beta.21] - 2026-12-13
 
 Choosing a theme with `den-dash-admin` on the one-line install, adding an event from the board's agenda, and the
