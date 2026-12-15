@@ -7,6 +7,25 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.21] - 2026-12-13
+
+Choosing a theme with `den-dash-admin` on the one-line install, adding an event from the board's agenda, and the
+timer countdown counting by Den Dash's clock again.
+
+**Upgrading from 0.1.0-beta.20.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.21` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.21` image or chart. The database schema is unchanged (version 15).
+Screens reload by themselves after the upgrade.
+
+- **On the one-line install, choose a theme with `sudo den-dash-admin theme use casita`** (`sudo den-dash-admin
+  pack list` shows the packs). It replaces the `systemd-run` line the 0.1.0-beta.20 note gave. Run the installer
+  again, as above, to get the new `den-dash-admin` ([install](docs/install.md)).
+- **The timers card counts down by Den Dash's clock again**, as 0.1.0-beta.20 meant to. Nothing to do: screens reload
+  by themselves.
+- **The agenda's Add** is on the day board's agenda card for a display started from the template now. On one you
+  already have, **Update a scene from its template** on **Settings → Displays** brings it to the board scene. It adds
+  to the calendar picked on **Settings → New calendar events** ([displays](docs/displays.md#starting-a-display)).
+
 ### Added
 
 - **Choose a theme on the one-line install with `den-dash-admin`:** `sudo den-dash-admin theme use casita` (and
