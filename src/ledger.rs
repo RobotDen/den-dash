@@ -51,18 +51,30 @@ pub struct Proposed {
     pub memo: String,
 }
 
+/// A rule that couldn't be worked out for an event: its evaluation itself failed (it ran out of
+/// its time budget, or met a value of the wrong type, or a field the event or task doesn't have),
+/// so it proposed nothing. Not the same as a rule that evaluated to false, or whose `person` isn't
+/// a person's id: those simply don't match. [`scan`] logs a failure as `ledger.rule_failed` with
+/// the rule and the event, and the report shows it to adults.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuleFailure {
+    /// The rule, `pack-id/rule-id`.
+    pub rule: String,
+}
+
 /// Something that turns a logged event into proposed postings: the packs' rule tables, or a
 /// component with real logic.
 pub trait RuleSource {
     /// What this event should post, given the event and what it touched (`task`, for a task
-    /// intent).
-    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed>;
+    /// intent): a proposed posting for each rule that matched, and a [`RuleFailure`] for each
+    /// rule that couldn't be worked out.
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Result<Proposed, RuleFailure>>;
 }
 
 /// Several rule sources as one: what each proposes, in turn. Each proposal still names its own
 /// rule, so the ledger's once per rule and event holds for each.
 impl<const N: usize> RuleSource for [&dyn RuleSource; N] {
-    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed> {
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Result<Proposed, RuleFailure>> {
         self.iter().flat_map(|r| r.postings(event, task)).collect()
     }
 }
@@ -71,7 +83,7 @@ impl<const N: usize> RuleSource for [&dyn RuleSource; N] {
 pub struct Tables<'a>(pub &'a Registry);
 
 impl RuleSource for Tables<'_> {
-    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed> {
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Result<Proposed, RuleFailure>> {
         let mut vars = Vars::from_object(&json!({}));
         vars.set("event", event);
         vars.set("task", task);
@@ -82,29 +94,41 @@ impl RuleSource for Tables<'_> {
         let mut out = Vec::new();
         for (id, unit, r) in self.0.ledger_rules() {
             let deadline = Deadline::after(RULE_BUDGET);
-            if !r.when.matches(&vars, deadline).unwrap_or(false) {
-                continue;
+            let failed = |rule: String| Err(RuleFailure { rule });
+            // An evaluation that fails is a failure, said; one that gives false is no match.
+            match r.when.matches(&vars, deadline) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => {
+                    out.push(failed(id));
+                    continue;
+                }
             }
-            let Some(person) = r.person.eval(&vars, deadline).ok().and_then(text) else {
+            let person = match r.person.eval(&vars, deadline) {
+                Ok(v) => text(v),
+                Err(_) => {
+                    out.push(failed(id));
+                    continue;
+                }
+            };
+            let Some(person) = person else {
                 tracing::info!("ledger rule {id}: its person isn't a person's id; skipped");
                 continue;
             };
-            let memo = r
-                .memo
-                .eval(&vars, deadline)
-                .ok()
-                .and_then(text)
-                .unwrap_or_default()
-                .chars()
-                .take(MAX_MEMO)
-                .collect();
-            out.push(Proposed {
+            let memo = match r.memo.eval(&vars, deadline) {
+                Ok(v) => text(v).unwrap_or_default(),
+                Err(_) => {
+                    out.push(failed(id));
+                    continue;
+                }
+            };
+            out.push(Ok(Proposed {
                 rule: id,
                 person,
                 unit,
                 amount: r.entry.amount,
-                memo,
-            });
+                memo: memo.chars().take(MAX_MEMO).collect(),
+            }));
         }
         out
     }
@@ -266,7 +290,22 @@ pub fn scan_with(
         }
         let task = task_of(store, reg, ints, e);
         let key = chore_day_key(e, &tz);
-        for p in rules.postings(&event_json(e), &task) {
+        for outcome in rules.postings(&event_json(e), &task) {
+            let p = match outcome {
+                Ok(p) => p,
+                // Said, not skipped quietly: logged (ids and numbers only) for the report. Once
+                // per rule and event, like a proposal; the cursor still moves on.
+                Err(f) => {
+                    if store.rule_failed(&f.rule, e.seq)? {
+                        tracing::warn!(
+                            rule = %f.rule,
+                            event = e.seq,
+                            "a ledger rule couldn't be worked out for an event; it proposed nothing"
+                        );
+                    }
+                    continue;
+                }
+            };
             if !units.contains(&p.unit) || store.person(&p.person)?.is_none() {
                 tracing::info!(
                     "ledger rule {}: no person {:?} or unit {:?}; skipped",
@@ -348,11 +387,12 @@ pub fn execute(
     Ok(json!({ "posting": seq }))
 }
 
-/// How long the report shows a posting an undo withdrew: a day.
+/// How long the report shows a posting an undo withdrew, and a rule that failed: a day.
 pub const WITHDRAWN_SHOWN_SECS: i64 = 24 * 60 * 60;
 
 /// The ledger as a card or a report sees it: units, each person's balances, what waits for
-/// approval, the latest postings, and what an undo withdrew in the last day, with people's names.
+/// approval, the latest postings, what an undo withdrew in the last day, with people's names, and
+/// the rules that couldn't be worked out for an event in the last day (`failed`).
 pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, StoreError> {
     let names: std::collections::HashMap<String, String> = store
         .people()?
@@ -390,11 +430,12 @@ pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, Store
     }
     // Withdrawn: what an undo on the wall took back while it still waited, in the last day. Said,
     // so coins a child saw waiting don't just vanish.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
+    // On the store's clock: a fixed-clock install (DEN_DASH_NOW) counts the day from its fixed
+    // moment, which is when its undos and its events are recorded.
+    let now = store.now().as_second();
     let withdrawn_since = now - WITHDRAWN_SHOWN_SECS;
-    let withdrawn_list = store.withdrawn_postings(withdrawn_since, recent.max(1))?;
+    let shown = recent.max(1);
+    let withdrawn_list = store.withdrawn_postings(withdrawn_since, shown)?;
     let mut withdrawn: std::collections::BTreeMap<(String, String), i64> = Default::default();
     for w in store.withdrawn_postings(withdrawn_since, 1000)? {
         if crate::pack::ledger::amount_ok(w.amount) {
@@ -463,11 +504,26 @@ pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, Store
             })
         })
         .collect();
+    // Rules that couldn't be worked out, by the name their pack gives them.
+    let rule_names: std::collections::HashMap<String, String> = reg
+        .ledger_rules()
+        .into_iter()
+        .map(|(id, _, r)| (id, r.entry.name.clone()))
+        .collect();
+    let failed: Vec<Value> = store
+        .rule_failures(withdrawn_since, shown)?
+        .into_iter()
+        .map(|crate::store::ledger::RuleFailed { rule, event, at }| {
+            let name = rule_names.get(&rule).cloned().unwrap_or(rule.clone());
+            json!({ "rule": rule, "name": name, "event": event, "at": at })
+        })
+        .collect();
     Ok(json!({
         "units": units.iter().map(|(id, n)| json!({ "id": id, "name": n })).collect::<Vec<_>>(),
         "balances": balances,
         "pending": pending.values().filter(|v| **v != 0).count(),
         "recent": recent,
         "withdrawn": withdrawn_list,
+        "failed": failed,
     }))
 }

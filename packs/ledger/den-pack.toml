@@ -4,7 +4,7 @@
 format = "den-dash/pack@0"
 id = "ledger"
 name = "Chore coins"
-version = "0.2.0"
+version = "0.3.0"
 description = "Chores earn coins: each chore ticked off proposes coins for whoever it was assigned to, for an adult to approve. With a balances card."
 license = "Apache-2.0"
 
@@ -26,7 +26,7 @@ name = "Coins"
 [[ledger.rules]]
 id = "chore-done"
 name = "A chore done"
-when = 'event.action == "intent.executed" && event.subject == "tasks.complete_item" && has(task.assignee) && !has(task.repeats)'
+when = 'event.action == "intent.executed" && event.subject == "tasks.complete_item" && task != null && has(task.assignee) && !has(task.repeats)'
 person = "task.assignee"
 unit = "coins"
 amount = 5

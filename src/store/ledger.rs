@@ -180,6 +180,57 @@ impl Store {
         Ok(())
     }
 
+    /// Record that `rule` couldn't be worked out for `event` ([`crate::ledger::RuleFailure`]):
+    /// logged as [`RULE_FAILED`] with the rule and the event (ids and numbers only), and noted as
+    /// that rule's turn at that event, so it fails once per event however often the events are
+    /// read, and never proposes for it later. False if that rule had its turn at that event
+    /// already.
+    pub fn rule_failed(&self, rule: &str, event: i64) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let fresh = tx.execute(
+            "INSERT OR IGNORE INTO ledger_matched (rule, event, at) VALUES (?1, ?2, ?3)",
+            params![rule, event, now_unix()],
+        )? == 1;
+        if fresh {
+            log_event(
+                &tx,
+                &format!("ledger:{rule}"),
+                RULE_FAILED,
+                rule,
+                &serde_json::json!({ "rule": rule, "event": event }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(fresh)
+    }
+
+    /// The rules that couldn't be worked out since `since` (unix seconds, as the event log's
+    /// times have it: the store's clock), newest first, at most `limit`.
+    pub fn rule_failures(&self, since: i64, limit: u32) -> Result<Vec<RuleFailed>> {
+        let conn = self.conn();
+        let mut q = conn.prepare(
+            "SELECT json_extract(detail, '$.rule'), json_extract(detail, '$.event'), at \
+             FROM events WHERE action = ?1 \
+             AND at >= strftime('%Y-%m-%dT%H:%M:%fZ', ?2, 'unixepoch') \
+             ORDER BY seq DESC LIMIT ?3",
+        )?;
+        let rows = q.query_map(params![RULE_FAILED, since, limit], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            if let (Some(rule), Some(event), at) = row? {
+                out.push(RuleFailed { rule, event, at });
+            }
+        }
+        Ok(out)
+    }
+
     /// Postings a display withdrew since `since` (unix seconds), newest first, at most `limit`:
     /// proposals an undo on the wall declined while they still waited for an adult
     /// ([`Store::undo_completion`]). A display never decides a proposal any other way, so a
@@ -253,7 +304,9 @@ impl Store {
     /// still wait for an adult. One approved already stays: that is an adult's to reverse. Returns
     /// how many were declined.
     pub fn undo_completion(&self, event: i64, by: &str) -> Result<usize> {
-        let now = now_unix();
+        // On the store's clock, as naming who did a chore is: the report's "withdrawn in the last
+        // day" is counted from it, so a fixed-clock install's undo is on its fixed day.
+        let now = self.now().as_second();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let n = withdraw_completion(&tx, event, by, "tasks.complete_item", now)?;
@@ -327,6 +380,20 @@ impl Store {
         tx.commit()?;
         Ok(fresh)
     }
+}
+
+/// The event a rule that couldn't be worked out logs ([`Store::rule_failed`]).
+pub const RULE_FAILED: &str = "ledger.rule_failed";
+
+/// A rule that couldn't be worked out for an event (see [`Store::rule_failures`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RuleFailed {
+    /// The rule, `pack-id/rule-id`.
+    pub rule: String,
+    /// The event it couldn't be worked out for.
+    pub event: i64,
+    /// When, as the event log has it (RFC 3339).
+    pub at: String,
 }
 
 /// A posting a display withdrew (see [`Store::withdrawn_postings`]).
@@ -427,24 +494,28 @@ fn undone(conn: &rusqlite::Connection, event: i64) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger::{Proposed, RuleSource};
+    use crate::ledger::{Proposed, RuleFailure, RuleSource};
     use serde_json::{Value, json};
 
     /// Five coins for Juniper on every tick.
     struct Five;
 
     impl RuleSource for Five {
-        fn postings(&self, event: &Value, _: &Value) -> Vec<Proposed> {
+        fn postings(
+            &self,
+            event: &Value,
+            _: &Value,
+        ) -> Vec<std::result::Result<Proposed, RuleFailure>> {
             if event["subject"] != "tasks.complete_item" {
                 return vec![];
             }
-            vec![Proposed {
+            vec![Ok(Proposed {
                 rule: "test/five".into(),
                 person: "juniper".into(),
                 unit: "ledger/coins".into(),
                 amount: 5,
                 memo: String::new(),
-            }]
+            })]
         }
     }
 

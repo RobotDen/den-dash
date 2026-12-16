@@ -24,7 +24,7 @@
 //!   proposal per chore and day, [`crate::ledger::chore_day_key`]).
 
 use crate::capability::model::{Task, TaskCoins, TaskTurn, TaskTurns};
-use crate::ledger::{MAX_MEMO, Proposed, RuleSource};
+use crate::ledger::{MAX_MEMO, Proposed, RuleFailure, RuleSource};
 use crate::pack::Registry;
 use crate::store::chores::{
     Chore, ChoreChange, ChoreDay, Coins as StoreCoins, DEFAULT_UNIT, DONE_BY, DayState, NewChore,
@@ -253,7 +253,8 @@ pub fn strip_own(item: &mut Value) {
 pub struct Coins;
 
 impl RuleSource for Coins {
-    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed> {
+    /// No expressions to evaluate here, so never a [`RuleFailure`].
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Result<Proposed, RuleFailure>> {
         let ticked = event["action"] == "intent.executed"
             && event["subject"] == COMPLETE
             && event["detail"]["binding"].is_null()
@@ -285,13 +286,13 @@ impl RuleSource for Coins {
             return Vec::new();
         }
         let name = task["text"].as_str().unwrap_or_default();
-        vec![Proposed {
+        vec![Ok(Proposed {
             rule: COINS_RULE.into(),
             person: person.into(),
             unit: unit.into(),
             amount,
             memo: format!("Chore: {name}").chars().take(MAX_MEMO).collect(),
-        }]
+        })]
     }
 }
 
