@@ -1261,8 +1261,9 @@ impl Store {
     }
 
     /// Open `chore`'s chore of `day` again (an undo), on `today`. Only today's: a day gone by
-    /// stays as it was. A once chore has only its one day, so it may be opened again whenever.
-    /// Opening one that is open changes nothing.
+    /// stays as it was, and so does today's when a later day is on record already (today moved
+    /// back, with the household's zone). A once chore has only its one day, so it may be opened
+    /// again whenever. Opening one that is open changes nothing.
     pub fn reopen_chore_day(&self, chore: &str, day: Date, today: Date) -> Result<ChoreDay> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -1280,6 +1281,19 @@ impl Store {
                 "that chore isn't due on {day}"
             )));
         };
+        // Only the latest day on record may be open (the read relies on it, see list_in): a later
+        // day is there when today moved back (the household's zone changed over midnight), and
+        // then this day is over as far as the chore goes.
+        let later = tx
+            .prepare_cached("SELECT 1 FROM chore_days WHERE chore = ?1 AND day > ?2 LIMIT 1")?
+            .query_row(params![chore, day.to_string()], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if later && d.state == DayState::Done {
+            return Err(StoreError::Invalid(
+                "only today's chore can be opened again".into(),
+            ));
+        }
         let d = match d.state {
             DayState::Open => d,
             DayState::Missed => {
@@ -2270,5 +2284,196 @@ mod tests {
         unassign_missing(&conn).unwrap();
         drop(conn);
         assert_eq!(s.chore(&c.id).unwrap().unwrap().assignee, None);
+    }
+
+    /// What the read's fast path relies on ([`list_in`]): each chore has at most one open day, and
+    /// it is the latest day on record. Checked in the database, for every chore.
+    fn one_open_day_and_it_is_the_latest(s: &Store, step: &str) {
+        let conn = s.conn();
+        let mut q = conn
+            .prepare("SELECT chore, day, state FROM chore_days ORDER BY chore, day")
+            .unwrap();
+        let rows: Vec<(String, String, String)> = q
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let mut chores: std::collections::BTreeMap<&str, Vec<(&str, &str)>> = Default::default();
+        for (c, d, st) in &rows {
+            chores.entry(c).or_default().push((d, st));
+        }
+        for (c, days) in chores {
+            let open: Vec<&str> = days
+                .iter()
+                .filter(|(_, st)| *st == "open")
+                .map(|(d, _)| *d)
+                .collect();
+            assert!(open.len() <= 1, "{step}: {c} has open days {open:?}");
+            if let Some(o) = open.first() {
+                let latest = days.last().unwrap().0;
+                assert_eq!(
+                    *o, latest,
+                    "{step}: {c}'s open day isn't its latest: {days:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_chore_s_latest_day_is_ever_open_whatever_writes_it() {
+        let s = store();
+        person(&s, "sam");
+        person(&s, "ida");
+        let d0 = date(2026, 12, 14); // a Monday
+        let day = |n: i64| plus_days(d0, n);
+        let check = |step: &str| one_open_day_and_it_is_the_latest(&s, step);
+        static TURNS: [&str; 2] = ["kit", "sam"];
+        let turns = TURNS;
+        let bins_days = [Weekday::Tuesday, Weekday::Friday];
+        // Brought in together (add_chores), and one by one (add_chore).
+        let mut dishes = new("Dishes", Repeats::Daily, &[], d0);
+        dishes.turns = &turns;
+        let mut bins = new("Bins", Repeats::Weekly, &bins_days, d0);
+        bins.assignee = Some("kit");
+        s.add_chores(&[dishes, bins], "t").unwrap();
+        let mut homework = new("Homework", Repeats::Weekdays, &[], d0);
+        homework.assignee = Some("kit");
+        s.add_chore(&homework, "t").unwrap();
+        s.add_chore(&new("Garage", Repeats::Once, &[], d0), "t")
+            .unwrap();
+        s.add_chore(&new("Tent", Repeats::Once, &[], day(3)), "t")
+            .unwrap();
+        check("added");
+        let (dishes, homework, garage, tent) = ("dishes", "homework", "garage", "tent");
+
+        // Day 0: read, tick, undo, tick, name who did it, swap a day ahead.
+        s.chore_list(d0).unwrap();
+        check("read d0");
+        s.complete_chore_day(dishes, d0, d0, "t", 1).unwrap();
+        check("complete");
+        s.reopen_chore_day(dishes, d0, d0).unwrap();
+        check("reopen");
+        s.complete_chore_day(dishes, d0, d0, "t", 2).unwrap();
+        s.complete_chore_day(dishes, d0, d0, "t", 3).unwrap();
+        check("complete twice");
+        s.chore_done_by(homework, "sam", d0, "t", 4).unwrap();
+        check("done by");
+        s.swap_chore_turn(dishes, day(1), "ida", d0, "t").unwrap();
+        check("swap ahead");
+
+        // Day 1: the rollover; a swap of today's open day; turns and a person changed; a schedule
+        // changed so today isn't due.
+        s.chore_list(day(1)).unwrap();
+        check("read d1");
+        s.swap_chore_turn(dishes, day(1), "kit", day(1), "t")
+            .unwrap();
+        check("swap today");
+        s.set_chore_turns(dishes, &["sam", "kit", "ida"], day(1), "t")
+            .unwrap();
+        check("set turns");
+        let ch = |who: Option<Who<'static>>, schedule: Option<(Repeats, &'static [Weekday])>| {
+            ChoreChange {
+                name: None,
+                schedule,
+                by: None,
+                who,
+                coins: None,
+            }
+        };
+        s.change_chore(homework, &ch(Some(Who::Person("sam")), None), day(1), "t")
+            .unwrap();
+        check("change person");
+        s.change_chore(
+            "bins",
+            &ch(None, Some((Repeats::Weekly, &[Weekday::Wednesday]))),
+            day(1),
+            "t",
+        )
+        .unwrap();
+        check("change schedule, today not due");
+        s.change_chore(dishes, &ch(Some(Who::Anyone), None), day(1), "t")
+            .unwrap();
+        check("change to anyone");
+        s.change_chore(dishes, &ch(Some(Who::Turns(&TURNS)), None), day(1), "t")
+            .unwrap();
+        check("change turns");
+
+        // Day 2: pause and resume the same day; the once chore done late, undone, done.
+        s.chore_days(day(2)).unwrap();
+        check("rollover d2");
+        s.set_chore_paused(dishes, true, day(2), "t").unwrap();
+        check("pause");
+        s.chore_list(day(2)).unwrap();
+        s.set_chore_paused(dishes, false, day(2), "t").unwrap();
+        check("resume");
+        s.chore_list(day(2)).unwrap();
+        check("read after resume");
+        s.complete_chore_day(garage, d0, day(2), "t", 5).unwrap();
+        s.reopen_chore_day(garage, d0, day(2)).unwrap();
+        check("once reopened late");
+        s.chore_done_by(garage, "kit", day(2), "t", 6).unwrap();
+        check("once done by");
+
+        // Days 3 and 4 go by unread (Den Dash was down); paused over day 5 and resumed on day 6.
+        s.chore_list(day(5)).unwrap();
+        check("missed days");
+        s.set_chore_paused(homework, true, day(5), "t").unwrap();
+        s.chore_history(homework, day(6)).unwrap();
+        s.set_chore_paused(homework, false, day(6), "t").unwrap();
+        s.chore_list(day(6)).unwrap();
+        check("paused across days");
+        s.complete_chore_day(tent, day(3), day(6), "t", 7).unwrap();
+        check("future once chore done");
+
+        // Day 7: someone leaves; schedules change between once and repeating.
+        s.chore_list(day(7)).unwrap();
+        s.remove_person("ida", "t").unwrap();
+        check("remove person");
+        s.change_chore(dishes, &ch(None, Some((Repeats::Once, &[]))), day(7), "t")
+            .unwrap();
+        check("daily to once");
+        s.chore_list(day(8)).unwrap();
+        check("once, a day on");
+        s.change_chore(dishes, &ch(None, Some((Repeats::Daily, &[]))), day(8), "t")
+            .unwrap();
+        s.chore_list(day(8)).unwrap();
+        check("once to daily");
+        s.change_chore(
+            homework,
+            &ch(None, Some((Repeats::Weekly, &[Weekday::Saturday]))),
+            day(8),
+            "t",
+        )
+        .unwrap();
+        s.chore_list(day(12)).unwrap();
+        check("weekly, days on");
+        s.complete_chore_day(dishes, day(12), day(12), "t", 8)
+            .unwrap();
+        s.chore_list(day(13)).unwrap();
+        check("done, then the next day");
+        s.remove_chore("bins", "t").unwrap();
+        check("remove chore");
+
+        // The household's zone moved back over midnight: today is a day earlier than the latest
+        // day on record. Ticking off and undoing that "today" must not open a second day.
+        s.complete_chore_day(dishes, day(13), day(13), "t", 9)
+            .unwrap();
+        s.chore_list(day(14)).unwrap();
+        check("rollover d14");
+        assert!(s.reopen_chore_day(dishes, day(13), day(13)).is_err());
+        check("reopen after the zone moved back");
+        let _ = s.complete_chore_day(dishes, day(13), day(13), "t", 10);
+        let _ = s.chore_done_by(dishes, "kit", day(13), "t", 11);
+        check("done after the zone moved back");
+
+        // The check itself catches an open day that isn't the latest.
+        s.conn()
+            .execute(
+                "UPDATE chore_days SET state = 'open' WHERE chore = 'dishes' AND day = ?1",
+                [d0.to_string()],
+            )
+            .unwrap();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check("control")));
+        assert!(caught.is_err());
     }
 }

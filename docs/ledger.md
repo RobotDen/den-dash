@@ -29,7 +29,7 @@ while it waits.
   paid twice.
 - **It is a rule source in the core** (`den-dash/chore-coins`, through `ledger::RuleSource`), since the amount
   belongs to each chore rather than to one rule. The ledger reads it beside the packs' rules, and it too proposes at
-  most once per event.
+  most once per event, and at most once per chore and day (below).
 - The name is in the memo only. The event log keeps no free text: the proposal is logged by its id.
 
 ## How it works
@@ -38,7 +38,7 @@ while it waits.
    ticking off a chore on a display, for example, logs `tasks.complete_item` with the list and the item.
 2. **A rule matches.** Den Dash reads the event log every few seconds and checks each new event against the rules
    that packs bring. When a rule's `when` holds, it **proposes** the intent `ledger.post`: who, how much of which
-   unit, and a memo. Each rule proposes at most once per event.
+   unit, and a memo. Each rule proposes at most once per event, and a chore at most once a day (below).
 3. **An adult decides.** `ledger.post` is sensitive (D44: ledger postings and approvals), so a proposal waits for an
    adult. Proposals from rules wait a week; an agent's or a person's wait 15 minutes, like any intent.
    - An adult confirms or declines on **Settings → Intents**. Displays and an adult's own device will offer the same
@@ -47,6 +47,15 @@ while it waits.
    - A chore ticked off and undone on the same display within its 10 seconds earns nothing: the undo logs
      `intent.undone`, the coins it proposed are declined if they still wait, and a rule never proposes for an undone
      completion, however late the ledger reads it ([displays](displays.md)).
+   - **One proposal per chore, day and unit.** A chore ticked off again the same day (a second tap, an agent
+     ticking it too, a provider that reopened it) proposes nothing while that day's coins wait for an adult or were
+     approved, whichever rule proposed them: nobody is paid twice for one chore on one day. A reward in another unit
+     (stars beside coins) is its own, so both pay, once each. A Den Dash chore's day is in its
+     task's id; a bound list's item has none, so its day is the day of the tick in the household's time zone, and
+     the next day it may earn again. An undo frees the day (the coins it withdrew aren't paid), and so does an
+     adult's decline: the adult said no to those coins, and a later tick that day proposes again, for an adult to
+     decide again. Coins left waiting past their week free it too. Naming who did one of Den Dash's chores withdraws
+     what that day proposed so far, so the named person's coins are the day's one proposal.
 4. **It lands.** A confirmed posting is recorded with the adult who approved it.
    - Postings are append-only: nothing changes or removes one. A correction is another posting with a negative
      amount, which is sensitive too.

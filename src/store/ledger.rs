@@ -264,11 +264,18 @@ impl Store {
     /// Propose a posting for `rule` and `event`, unless that rule already has for that event: the
     /// note that it has and the proposal are one transaction, so a rule proposes once per event,
     /// however often the events are read. False if it already had.
+    ///
+    /// `key` names the chore and day the event completed, when it did (see
+    /// [`crate::ledger::chore_day_key`]): while a proposal with that key waits for an adult or was
+    /// approved, nothing more is proposed for it, by this rule or any other, so a chore re-ticked
+    /// the same day pays once. One declined (by an adult, or withdrawn by an undo) or expired
+    /// doesn't count: those coins aren't paid. False then too.
     #[allow(clippy::too_many_arguments)]
     pub fn propose_posting(
         &self,
         rule: &str,
         event: i64,
+        key: Option<&str>,
         id: &str,
         intent: &str,
         params: &serde_json::Map<String, serde_json::Value>,
@@ -288,17 +295,25 @@ impl Store {
             "INSERT OR IGNORE INTO ledger_matched (rule, event, at) VALUES (?1, ?2, ?3)",
             params![rule, event, now],
         )? == 1;
+        // That chore's day has its coins coming already. Checked in this transaction too, so two
+        // scans can't both propose.
+        let claimed = match key {
+            Some(k) if fresh => key_claimed(&tx, k, now)?,
+            _ => false,
+        };
+        let fresh = fresh && !claimed;
         if fresh {
             tx.execute(
-                "INSERT INTO proposals (id, intent, binding, params, proposed_by, created_at, expires_at, status) \
-                 VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, 'proposed')",
+                "INSERT INTO proposals (id, intent, binding, params, proposed_by, created_at, expires_at, status, ledger_key) \
+                 VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, 'proposed', ?7)",
                 params![
                     id,
                     intent,
                     serde_json::Value::Object(params.clone()).to_string(),
                     proposed_by,
                     now,
-                    now + ttl_secs
+                    now + ttl_secs,
+                    key
                 ],
             )?;
             log_event(
@@ -383,6 +398,20 @@ pub(crate) fn posted_for(conn: &rusqlite::Connection, event: i64) -> Result<bool
         .is_some())
 }
 
+/// Whether a `ledger.post` proposal with chore-day key `key` waits for an adult (and hasn't
+/// expired) or was approved.
+fn key_claimed(conn: &rusqlite::Connection, key: &str, now: i64) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM proposals WHERE ledger_key = ?1 AND intent = 'ledger.post' \
+             AND (status = 'confirmed' OR (status = 'proposed' AND expires_at > ?2)) LIMIT 1",
+            params![key, now],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
 /// Whether completion `event` was undone (an `intent.undone` naming it).
 fn undone(conn: &rusqlite::Connection, event: i64) -> Result<bool> {
     Ok(conn
@@ -393,4 +422,139 @@ fn undone(conn: &rusqlite::Connection, event: i64) -> Result<bool> {
         )
         .optional()?
         .is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ledger::{Proposed, RuleSource};
+    use serde_json::{Value, json};
+
+    /// Five coins for Juniper on every tick.
+    struct Five;
+
+    impl RuleSource for Five {
+        fn postings(&self, event: &Value, _: &Value) -> Vec<Proposed> {
+            if event["subject"] != "tasks.complete_item" {
+                return vec![];
+            }
+            vec![Proposed {
+                rule: "test/five".into(),
+                person: "juniper".into(),
+                unit: "ledger/coins".into(),
+                amount: 5,
+                memo: String::new(),
+            }]
+        }
+    }
+
+    fn store(zone: &str) -> Store {
+        let s = Store::open_in_memory().unwrap();
+        s.install_fixture(
+            &crate::fixture::parse(crate::samples::SAMPLE_HOUSEHOLD).unwrap(),
+            "test",
+        )
+        .unwrap();
+        s.set_time_zone(Some(zone), "test").unwrap();
+        s
+    }
+
+    /// Log a tick of item `item` on bound list `jobs`, made at `at`.
+    fn tick_at(s: &Store, item: &str, at: &str) {
+        let detail = json!({ "outcome": "executed", "binding": "to-do", "proposal": null,
+            "params": { "list": "jobs", "item": item }, "detail": null });
+        s.conn()
+            .execute(
+                "INSERT INTO events (at, actor, action, subject, detail) \
+                 VALUES (?1, 'person:juniper', 'intent.executed', 'tasks.complete_item', ?2)",
+                params![at, detail.to_string()],
+            )
+            .unwrap();
+    }
+
+    fn scan(s: &Store) -> usize {
+        crate::ledger::scan_with(
+            s,
+            &crate::pack::Registry::builtin_only(),
+            &crate::integration_host::Integrations::inert(),
+            &Five,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_bound_item_pays_once_a_day_in_the_household_s_zone() {
+        // 23:30 and 00:30 UTC: two days in Lisbon (UTC in December), one in New York.
+        for (zone, proposed) in [("Europe/Lisbon", 2), ("America/New_York", 1)] {
+            let s = store(zone);
+            tick_at(&s, "j1", "2026-12-14T23:30:00.000Z");
+            tick_at(&s, "j1", "2026-12-14T23:45:00.000Z");
+            tick_at(&s, "j1", "2026-12-15T00:30:00.000Z");
+            assert_eq!(scan(&s), proposed, "{zone}");
+            // The next day there, a tick proposes again; once.
+            tick_at(&s, "j1", "2026-12-16T12:00:00.000Z");
+            tick_at(&s, "j1", "2026-12-16T12:05:00.000Z");
+            assert_eq!(scan(&s), 1, "{zone}");
+            assert_eq!(s.waiting_proposals().unwrap().len(), proposed + 1);
+        }
+    }
+
+    #[test]
+    fn the_key_names_the_chore_and_its_day() {
+        let tz: jiff::tz::TimeZone = jiff::tz::TimeZone::get("America/New_York").unwrap();
+        let ev = |action: &str, subject: &str, detail: Value| Event {
+            seq: 1,
+            at: "2026-12-15T03:00:00.000Z".into(),
+            actor: "person:ada".into(),
+            action: action.into(),
+            subject: subject.into(),
+            detail,
+        };
+        let key = |e: &Event| crate::ledger::chore_day_key(e, &tz);
+        let tick = |binding: Value, list: &str, item: &str| {
+            ev(
+                "intent.executed",
+                "tasks.complete_item",
+                json!({ "binding": binding, "params": { "list": list, "item": item } }),
+            )
+        };
+        // Den Dash's chore: its task id has the day; naming who did it is the same chore and day.
+        let own = key(&tick(Value::Null, "chores", "chore-sweep-2026-12-15"));
+        assert_eq!(
+            own.as_deref(),
+            Some(r#"[null,"chores","chore-sweep-2026-12-15","2026-12-15"]"#)
+        );
+        let named = ev(
+            crate::store::chores::DONE_BY,
+            "sweep",
+            json!({ "day": "2026-12-15", "item": "chore-sweep-2026-12-15", "person": "pip" }),
+        );
+        assert_eq!(key(&named), own);
+        // A bound list's: the day of the tick in the household's zone (still the 14th there).
+        assert_eq!(
+            key(&tick(json!("to-do"), "jobs", "j1")).as_deref(),
+            Some(r#"["to-do","jobs","j1","2026-12-14"]"#)
+        );
+        // Ids that look alike stay apart, and any text is fine.
+        assert_ne!(
+            key(&tick(json!("a"), "b,c", "d")),
+            key(&tick(json!("a,b"), "c", "d"))
+        );
+        assert!(key(&tick(json!("tâches"), "lïste", "élément ☃")).is_some());
+        // Not a completion, or not one of Den Dash's chores with nothing bound: no key.
+        assert_eq!(
+            key(&ev(
+                "intent.executed",
+                "tasks.reopen_item",
+                json!({ "binding": "to-do", "params": { "list": "jobs", "item": "j1" } })
+            )),
+            None
+        );
+        assert_eq!(key(&tick(Value::Null, "jobs", "j1")), None);
+        assert_eq!(key(&tick(Value::Null, "chores", "chore-x-not-a-day")), None);
+        assert_eq!(
+            key(&ev("intent.failed", "tasks.complete_item", json!({}))),
+            None
+        );
+    }
 }

@@ -7,8 +7,8 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 15 to 18** on the first start: chores Den Dash keeps, and each day of them (16),
-their turns (17), and their coins (18).
+**The database schema goes from version 15 to 19** on the first start: chores Den Dash keeps, and each day of them (16),
+their turns (17), their coins (18), and which chore and day a coin proposal is for (19).
 
 ### Added
 
@@ -57,6 +57,19 @@ their turns (17), and their coins (18).
 
 ### Fixed
 
+- **A chore pays once a day.** Ticking a chore off again the same day (on a display or by an agent) proposed its coins
+  again, so an adult could approve both. Now a chore and day has at most one proposal waiting or approved in each
+  unit, whichever rule made it (stars beside coins both pay, two coin rules don't), for Den Dash's chores and for
+  chores on bound lists alike (a bound list's day is the tick's
+  day in the household's zone). An undo, an adult's decline or an expired proposal frees the day for a later tick
+  ([ledger](docs/ledger.md)).
+- **A busy machine no longer blanks a card or skips coins.** A card's conditions, scene rules and ledger rules share a
+  time budget, which was measured on the clock: when the machine paused the thread mid-render, the budget ran out, a
+  card's later conditions counted as false and the card could come back empty (a chores card with no chores, seen
+  once on a CI runner), and a ledger rule could skip a tick's coins for good. The budget now counts the thread's own
+  work (its CPU time), so a pause no longer spends it ([templates](docs/templates.md)).
+- **Reopening a chore after the time zone moved back** could leave two open days of it; it's refused now, like any day
+  that isn't today.
 - **A kiosk stays paired across a restart without a keyring.** Found on a kitchen panel: after a reboot the screen asked
   to pair again, because Chromium couldn't get its cookie key from the desktop portal at that start (a keyring
   daemon still starting under autologin) and dropped the cookies it couldn't read. `kiosk-setup.sh` now starts

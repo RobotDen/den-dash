@@ -82,7 +82,8 @@ called **Chores** (`chores`, provider `den-dash/chores`) on the `tasks` capabili
   ticks off a chore only for a person whose role acts there, safe mode and the PIN. The event log records them as for
   any list (list `chores`, the task's id), so the ledger's rules find the task and its assignee. Only today's chore
   can be opened again, so a tick just before midnight can't be undone just after it (the chore was done; an adult can
-  still sort it out).
+  still sort it out). Nor can today's when a later day is on record already, as after the household's time zone
+  moved back over midnight: only a chore's latest day is ever open.
 - **Turns.** A chore with turns has two or more people in an order instead of one person. The schedule decides whose
   day it is, not who did it last: the chore's first due day is the first person's, its next due day the next
   person's, and so on round the order (a weekly chore's days count, the days in between don't; a paused chore's days
@@ -103,9 +104,11 @@ called **Chores** (`chores`, provider `den-dash/chores`) on the `tasks` capabili
 - **Coins.** A chore can have coins: a whole amount from 1 to 1,000,000 of a ledger unit (`ledger/coins`, the Chore
   coins pack's, unless it says another). Ticked off, it proposes `ledger.post` for the day's person (its assignee,
   or whoever's turn the day was) with the memo "Chore: " and its name, and the posting waits for an adult like every
-  posting; an undo on the display withdraws it while it waits. An unassigned chore earns nothing, since a tick
-  doesn't say who did it, and a chore without coins earns nothing either: the Chore coins pack's flat 5 coins are
-  for chores on bound lists and give way on Den Dash's ([the ledger](ledger.md#a-chores-own-coins)).
+  posting; an undo on the display withdraws it while it waits. Ticked off again that day, it proposes nothing more
+  while those coins wait or were approved ([one proposal per chore and day](ledger.md#how-it-works)). An unassigned
+  chore earns nothing, since a tick doesn't say who did it, and a chore without coins earns nothing either: the Chore
+  coins pack's flat 5 coins are for chores on bound lists and give way on Den Dash's
+  ([the ledger](ledger.md#a-chores-own-coins)).
 - **What only Den Dash's chores show.** Each of its tasks also has `repeats` (`once`, `daily`, `weekdays` or
   `weekly: tue, fri`), `by` (`HH:MM`, when it has a time), `turns` for a chore with turns (`order`, the people, and
   `next`, the next 7 due days from today as `{day, person}`), `streak` (the assignee's) and `coins` (`{amount,

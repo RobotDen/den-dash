@@ -426,10 +426,19 @@ ALTER TABLE chores ADD COLUMN coins INTEGER;
 ALTER TABLE chores ADD COLUMN coins_unit TEXT;
 "#;
 
-const MIGRATIONS: [&str; 18] = [
+/// Version 19: one coin proposal per chore and day (D16). `proposals.ledger_key` names the chore
+/// and day a rule's `ledger.post` proposal pays for (null for any other proposal); while one with
+/// that key waits or was approved, the ledger proposes nothing more for it
+/// ([`Store::propose_posting`]).
+const SCHEMA_V19: &str = r#"
+ALTER TABLE proposals ADD COLUMN ledger_key TEXT;
+CREATE INDEX proposals_by_ledger_key ON proposals (ledger_key) WHERE ledger_key IS NOT NULL;
+"#;
+
+const MIGRATIONS: [&str; 19] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
-    SCHEMA_V17, SCHEMA_V18,
+    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one

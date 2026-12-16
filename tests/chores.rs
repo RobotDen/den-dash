@@ -488,6 +488,180 @@ async fn an_undo_on_the_display_withdraws_the_chore_s_coins() {
     assert_eq!(w[0].memo, "Chore: Water the plants");
 }
 
+// One coin proposal per chore and day: a re-tick, by a display or an agent, proposes nothing
+// while the day's coins wait or were approved; an undo or an adult's decline frees the day.
+
+/// Have the ledger read the log; how many postings it proposed.
+fn scan(st: &web::AppState) -> usize {
+    let reg = st.registry().unwrap();
+    den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap()
+}
+
+/// An agent (the house helper, granted tasks.*) ticks `item` off on the Chores list over MCP.
+async fn agent_ticks(app: &Router, token: &str, item: &str) {
+    let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "tasks_complete_item", "arguments": {
+            "list": "chores", "item": item } } });
+    let r = send(
+        app,
+        Request::post("/mcp")
+            .header(header::HOST, "den.example")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::from(msg.to_string()))
+            .unwrap(),
+    )
+    .await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(
+        v["result"]["structuredContent"]["status"], "executed",
+        "{v}"
+    );
+}
+
+#[tokio::test]
+async fn a_chore_ticked_again_the_same_day_proposes_its_coins_once() {
+    let (st, app, _) = app(with_coins());
+    let device = paired_and_unlocked(&app).await;
+    let tick = button(&app, &device, "chore-water-plants-").await;
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let r = screen(&app, uri, &device, tick.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(scan(&st), 1);
+    // A second tap on the display (two taps that crossed, or the card not redrawn yet): done
+    // already, and its coins wait already.
+    let r = screen(&app, uri, &device, tick.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(scan(&st), 0);
+    // An agent ticks it off too: nothing more.
+    let token = agent(&app).await;
+    let item = tick["params"]["item"].as_str().unwrap().to_string();
+    agent_ticks(&app, &token, &item).await;
+    assert_eq!(scan(&st), 0);
+    let w = waiting_coins(&st.store);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(
+        (w[0].params["person"].clone(), w[0].params["amount"].clone()),
+        (json!("juniper"), json!(3))
+    );
+    // The same with the two read together: the agent's tick first, then the display's.
+    let sweep = format!("chore-sweep-{}", today(&st.store));
+    agent_ticks(&app, &token, &sweep).await;
+    agent_ticks(&app, &token, &sweep).await;
+    assert_eq!(scan(&st), 1);
+    assert_eq!(waiting_coins(&st.store).len(), 2);
+}
+
+#[tokio::test]
+async fn an_undo_frees_the_day_so_a_later_tick_proposes_again() {
+    let (st, app, _) = app(with_coins());
+    let device = paired_and_unlocked(&app).await;
+    let tick = button(&app, &device, "chore-water-plants-").await;
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let done = screen(&app, uri, &device, tick.clone()).await;
+    assert_eq!(scan(&st), 1);
+    let first = waiting_coins(&st.store)[0].id.clone();
+    let answer: Value = serde_json::from_str(&done.body).unwrap();
+    let undo = json!({
+        "intent": answer["undo"]["intent"],
+        "binding": answer["undo"]["binding"],
+        "params": answer["undo"]["params"],
+    });
+    let r = screen(&app, uri, &device, undo).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // Ticked again: the withdrawn coins don't hold the day, so it proposes once more.
+    let r = screen(&app, uri, &device, tick.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(scan(&st), 1);
+    let w = waiting_coins(&st.store);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_ne!(w[0].id, first);
+    assert_eq!(
+        st.store.proposal(&first).unwrap().unwrap().status,
+        "declined"
+    );
+    // And a third tap, nothing.
+    screen(&app, uri, &device, tick).await;
+    assert_eq!(scan(&st), 0);
+    assert_eq!(waiting_coins(&st.store).len(), 1);
+}
+
+fn now() -> i64 {
+    jiff::Timestamp::now().as_second()
+}
+
+#[test]
+fn naming_who_did_it_after_a_tick_leaves_one_proposal_for_that_person() {
+    let s = with_coins();
+    let day = today(&s);
+    let item = format!("chore-water-plants-{day}");
+    assert_eq!(tick_and_scan(&s, &item), 1);
+    // Ada says Pip did it: Juniper's waiting coins are withdrawn, Pip's proposed.
+    let (_, withdrawn) = s
+        .chore_done_by("water-plants", "pip", day, "person:ada", now())
+        .unwrap();
+    assert_eq!(withdrawn, 1);
+    let ints = den_dash::integration_host::Integrations::inert();
+    let reg = Registry::builtin_only();
+    assert_eq!(den_dash::ledger::scan(&s, &reg, &ints).unwrap(), 1);
+    let w = waiting_coins(&s);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].params["person"], "pip");
+    // A tick after that earns nothing more: Pip's coins hold the day.
+    assert_eq!(tick_and_scan(&s, &item), 0);
+    // Named again (Juniper after all): Pip's withdrawn, Juniper's proposed, still one.
+    let (_, withdrawn) = s
+        .chore_done_by("water-plants", "juniper", day, "person:ada", now())
+        .unwrap();
+    assert_eq!(withdrawn, 1);
+    assert_eq!(den_dash::ledger::scan(&s, &reg, &ints).unwrap(), 1);
+    let w = waiting_coins(&s);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].params["person"], "juniper");
+}
+
+#[test]
+fn approved_coins_hold_the_day_and_declined_ones_don_t() {
+    let s = with_coins();
+    let day = today(&s);
+    let reg = Registry::builtin_only();
+    let decide = |id: &str, confirm: bool| {
+        let out = intent::decide(
+            &s,
+            &reg,
+            &Recorder::default(),
+            &Actor::Person("ada".into()),
+            id,
+            confirm,
+        )
+        .unwrap();
+        assert!(
+            matches!(out, Outcome::Executed { .. } | Outcome::Denied { .. }),
+            "{out:?}"
+        );
+    };
+    // Approved: it landed, and a re-tick that day proposes nothing.
+    let plants = format!("chore-water-plants-{day}");
+    assert_eq!(tick_and_scan(&s, &plants), 1);
+    decide(&waiting_coins(&s)[0].id.clone(), true);
+    assert_eq!(s.postings(10).unwrap().len(), 1);
+    assert_eq!(tick_and_scan(&s, &plants), 0);
+    assert!(waiting_coins(&s).is_empty());
+    assert_eq!(s.postings(10).unwrap().len(), 1);
+    // Declined by an adult: those coins aren't paid, so the next tick may propose again (for an
+    // adult to decide again).
+    let sweep = format!("chore-sweep-{day}");
+    assert_eq!(tick_and_scan(&s, &sweep), 1);
+    let declined = waiting_coins(&s)[0].id.clone();
+    decide(&declined, false);
+    assert_eq!(s.proposal(&declined).unwrap().unwrap().status, "declined");
+    assert!(waiting_coins(&s).is_empty());
+    assert_eq!(tick_and_scan(&s, &sweep), 1);
+    assert_eq!(tick_and_scan(&s, &sweep), 0);
+    assert_eq!(waiting_coins(&s).len(), 1);
+}
+
 #[test]
 fn a_household_file_s_coins_are_checked() {
     let parse = |extra: &str| {

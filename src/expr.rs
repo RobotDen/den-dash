@@ -23,7 +23,7 @@ use cel::common::ast::{EntryExpr, Expr as Ast, IdedExpr};
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The longest expression, in bytes.
 pub const MAX_SOURCE_BYTES: usize = 1000;
@@ -91,13 +91,41 @@ impl Vars {
     }
 }
 
-/// When the evaluations sharing it must stop.
+/// When the evaluations sharing it must stop: once the thread that made it has spent `budget` of
+/// CPU time from then on. CPU time, not time on the clock: the budget bounds the work the
+/// expressions do, so a machine that stalls the thread (a busy little computer, a crowded CI
+/// runner) doesn't use it up. A card's conditions once came back false that way, and the card
+/// lost its list. Only for the thread that made it (each card renders on one), and every
+/// evaluation is synchronous.
 #[derive(Clone, Copy, Debug)]
-pub struct Deadline(Instant);
+pub struct Deadline(Duration);
 
 impl Deadline {
     pub fn after(budget: Duration) -> Self {
-        Deadline(Instant::now() + budget)
+        Deadline(thread_time().saturating_add(budget))
+    }
+
+    /// Whether the budget is spent.
+    pub fn passed(&self) -> bool {
+        thread_time() >= self.0
+    }
+}
+
+/// The CPU time this thread has used. Linux, where Den Dash ships, has a clock for it; elsewhere
+/// the time since the first call stands in.
+fn thread_time() -> Duration {
+    #[cfg(target_os = "linux")]
+    {
+        let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+        Duration::new(
+            u64::try_from(t.tv_sec).unwrap_or(0),
+            u32::try_from(t.tv_nsec).unwrap_or(0),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        static START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+        START.elapsed()
     }
 }
 
@@ -156,10 +184,10 @@ impl Expr {
 
     /// Evaluate with `vars`, stopping at `deadline`.
     pub fn eval(&self, vars: &Vars, deadline: Deadline) -> Result<cel::Value, String> {
-        if Instant::now() >= deadline.0 {
+        if deadline.passed() {
             return Err("out of time".into());
         }
-        let stop = cel::Deadline::at(deadline.0);
+        let stop = move || deadline.passed();
         let mut ctx = cel::Context::with_env(ENV.clone());
         for (k, v) in &vars.0 {
             ctx.add_variable_from_value(k.clone(), v.clone());
@@ -339,6 +367,7 @@ fn walk(e: &IdedExpr, depth: usize, bound: &mut BTreeSet<String>) -> usize {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::time::Instant;
 
     const ROOTS: &[&str] = &["settings", "event", "calendar", "list"];
 
@@ -486,6 +515,26 @@ mod tests {
         let spent = Deadline::after(Duration::ZERO);
         assert!(simple.eval(&v, spent).is_err());
         assert!(!simple.holds(&v, spent));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_stalled_thread_keeps_its_budget_and_work_spends_it() {
+        // A card's conditions share a budget of CPU time: the thread stalled (a busy machine, a
+        // crowded CI runner: a sleep stands in) for longer than the whole budget, the condition
+        // still holds. Measured on the clock, it ran out, and a card lost its list.
+        let v = vars(json!({ "settings": { "show": true } }));
+        let e = Expr::parse("settings.show", ROOTS).unwrap();
+        let budget = Deadline::after(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(e.holds(&v, budget));
+        // Work on the thread spends it.
+        let started = Instant::now();
+        while !budget.passed() {
+            assert!(started.elapsed() < Duration::from_secs(10), "never spent");
+            std::hint::black_box((0..1000u64).sum::<u64>());
+        }
+        assert!(!e.holds(&v, budget));
     }
 
     #[test]
