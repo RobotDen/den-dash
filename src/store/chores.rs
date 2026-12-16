@@ -1089,7 +1089,8 @@ impl Store {
 }
 
 /// Chores whose person is gone do without one: anyone may do them. A person who is gone leaves
-/// every chore's turns too: the order goes on without them, and a chore left with one person
+/// every chore's turns too: the order goes on without them from where it was (kept from whoever
+/// is next, so the stored order may start elsewhere in the same cycle), and a chore left with one person
 /// becomes that person's alone (with nobody, anyone's). Their swaps go, and a day of theirs
 /// still open goes to whoever's day it is now. Days gone by keep who they had.
 pub(crate) fn unassign_missing(conn: &Connection) -> Result<()> {
@@ -1112,14 +1113,44 @@ pub(crate) fn unassign_missing(conn: &Connection) -> Result<()> {
         if left.len() == c.turns.len() {
             continue;
         }
-        let (turns, assignee) = match left.len() {
-            0 => (String::new(), None),
-            1 => (String::new(), left.pop()),
-            _ => (left.join(","), None),
-        };
+        if left.len() >= 2 {
+            // The order goes on without them, from where it was: re-based (as set_chore_turns
+            // does) at the latest day still open, else the day after the last one on record,
+            // with whoever the old order gives that day first, skipping anyone gone. Without
+            // this, a shorter order counted from the start could give someone two days in a row.
+            let last: Option<(String, String)> = conn
+                .query_row(
+                    "SELECT day, state FROM chore_days WHERE chore = ?1 ORDER BY day DESC LIMIT 1",
+                    params![c.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let from = match last.and_then(|(d, st)| Some((d.parse::<Date>().ok()?, st))) {
+                Some((d, st)) if st == "open" => d,
+                Some((d, _)) => next_day(d).unwrap_or(d),
+                None => c.since,
+            };
+            let first = scheduled(conn, &c, from)?;
+            let n = c.turns.len();
+            let start = first
+                .and_then(|p| c.turns.iter().position(|x| *x == p))
+                .unwrap_or(0);
+            if let Some(next) = (0..n)
+                .map(|i| &c.turns[(start + i) % n])
+                .find(|p| left.contains(p))
+                && let Some(at) = left.iter().position(|p| p == next)
+            {
+                left.rotate_left(at);
+            }
+            conn.execute(
+                "UPDATE chores SET turns = ?2, assignee = NULL, turns_from = ?3 WHERE id = ?1",
+                params![c.id, left.join(","), from.to_string()],
+            )?;
+            continue;
+        }
         conn.execute(
-            "UPDATE chores SET turns = ?2, assignee = ?3 WHERE id = ?1",
-            params![c.id, turns, assignee],
+            "UPDATE chores SET turns = '', assignee = ?2 WHERE id = ?1",
+            params![c.id, left.pop()],
         )?;
     }
     let gone: Vec<(String, String)> = {

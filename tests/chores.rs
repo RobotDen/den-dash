@@ -781,6 +781,40 @@ fn ahead(s: &Store, chore: &str, today: Date) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Review n1: someone leaving the turns mid-rotation never gives another person two days in a
+/// row. Juniper, Pip, Rowan from Monday: Thursday is Juniper's again; with Pip gone, Friday must
+/// be Rowan's, not Juniper's a second time.
+#[test]
+fn leaving_the_turns_never_gives_someone_two_days_in_a_row() {
+    let s = household();
+    let mon = date(2026, 12, 14);
+    add(
+        &s,
+        "dishes",
+        Repeats::Daily,
+        &[],
+        &["juniper", "pip", "rowan"],
+        mon,
+    );
+    let thu = day(mon, 3);
+    assert_eq!(walk(&s, "dishes", mon, 4)[3].1, "juniper");
+    s.remove_person("pip", "test").unwrap();
+    assert_eq!(
+        ahead(&s, "dishes", thu)[..3],
+        pairs(&[
+            ("2026-12-17", "juniper"),
+            ("2026-12-18", "rowan"),
+            ("2026-12-19", "juniper"),
+        ])[..]
+    );
+    // And what happens matches what was forecast.
+    let seen = walk(&s, "dishes", thu, 3);
+    assert_eq!(
+        seen.iter().map(|(_, p)| p.as_str()).collect::<Vec<_>>(),
+        ["juniper", "rowan", "juniper"]
+    );
+}
+
 fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
     v.iter()
         .map(|(a, b)| (a.to_string(), b.to_string()))
@@ -1216,7 +1250,9 @@ fn a_removed_person_leaves_the_turns() {
         .unwrap();
     s.remove_person("pip", "test").unwrap();
     let dishes = s.chore("dishes").unwrap().unwrap();
-    assert_eq!(dishes.turns, ["juniper", "rowan"]);
+    // The same order without Pip, going on from where it was: today (Pip's) is Rowan's now, so
+    // the order is kept from Rowan.
+    assert_eq!(dishes.turns, ["rowan", "juniper"]);
     // Left with one person, a chore is theirs alone.
     let bins = s.chore("bins").unwrap().unwrap();
     assert!(bins.turns.is_empty());

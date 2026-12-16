@@ -94,8 +94,9 @@ it gives:
     ahead); that day only, and the order goes on as before.
   - An adult can **change the order**. It takes effect from the next day, starting with the new order's first person;
     today and the days gone by keep who they had.
-  - A person **removed** from the household leaves every chore's turns. A chore left with one person becomes that
-    person's alone (with nobody, anyone's), their swaps go, and their day still open goes to whoever's day it is now.
+  - A person **removed** from the household leaves every chore's turns, and the order goes on without them from
+    where it was, so nobody gets two days in a row. A chore left with one person becomes that person's alone (with
+    nobody, anyone's), their swaps go, and their day still open goes to whoever's day it is now.
 - **Streaks.** A person's streak on a chore is how many of their days of it in a row were done, counting back from the
   latest day that is over. Today counts once it's done, and today still open doesn't end it; a missed day does (an
   undo makes the day not done). For a chore with turns only the person's own days count, and a paused chore's days

@@ -28,6 +28,9 @@ use serde_json::{Map, Value, json};
 pub const LIST: &str = "chores";
 /// Its name.
 pub const LIST_NAME: &str = "Chores";
+/// The task fields only Den Dash's chores have (repeats, by, turns, streak): taken off a bound
+/// provider's tasks ([`merge_into`]).
+const OWN_FIELDS: &[&str] = &["repeats", "by", "turns", "streak"];
 /// Its provider, as a card's `source` names it.
 pub const PROVIDER: &str = "den-dash/chores";
 const COMPLETE: &str = "tasks.complete_item";
@@ -158,6 +161,20 @@ pub fn merge_into(
     data: &mut Value,
     source: &mut Value,
 ) -> Result<(), StoreError> {
+    // What only Den Dash's chores carry never comes from a bound provider (a component could
+    // send it; it would pass the checks, but a streak or turns there would mean nothing).
+    if let Some(lists) = data.get_mut("lists").and_then(Value::as_array_mut) {
+        for items in lists
+            .iter_mut()
+            .filter_map(|l| l.get_mut("items").and_then(Value::as_array_mut))
+        {
+            for item in items.iter_mut().filter_map(Value::as_object_mut) {
+                for k in OWN_FIELDS {
+                    item.remove(*k);
+                }
+            }
+        }
+    }
     let Some(own) = list(store, today)? else {
         return Ok(());
     };
@@ -215,6 +232,21 @@ pub fn task(store: &Store, list: &str, item: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bound_provider_s_tasks_never_carry_what_only_den_dash_chores_have() {
+        let store = Store::open_in_memory().unwrap();
+        let mut data = json!({ "lists": [{ "id": "todo", "name": "To do", "items": [
+            { "id": "1", "text": "Dishes", "assignee": "kit", "streak": 40, "repeats": "daily",
+              "by": "07:00", "turns": { "order": ["kit", "sam"], "next": [] } }] }] });
+        let mut source = json!({ "provider": "some/provider" });
+        let today = jiff::civil::date(2026, 12, 14);
+        merge_into(&store, today, &mut data, &mut source).unwrap();
+        assert_eq!(
+            data["lists"][0]["items"][0],
+            json!({ "id": "1", "text": "Dishes", "assignee": "kit" })
+        );
+    }
     use crate::store::chores::{NewChore, Repeats};
     use jiff::civil::date;
 
