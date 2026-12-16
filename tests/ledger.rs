@@ -1051,21 +1051,21 @@ fn a_rule_that_doesn_t_hold_says_nothing() {
 }
 
 #[test]
-fn a_tick_whose_task_can_t_be_read_is_said_too() {
-    // A tick of an item the list doesn't have (removed before the ledger read it, say): the
-    // flat 5's `when` can't be worked out without the task, so it is said rather than skipped.
+fn a_tick_whose_task_can_t_be_read_is_a_quiet_no_match() {
+    // A tick of an item the list doesn't have (removed before the ledger read it, say): there is
+    // no task to pay for, so the flat 5 doesn't match (its `task != null` guard), and that is not
+    // a failure for an adult to act on: no posting, no warning, no ledger.rule_failed.
     let (store, reg, ints) = household();
     complete(&store, &reg, "juniper", "gone");
     let (proposed, logs) = logged(|| ledger::scan(&store, &reg, &ints).unwrap());
     assert_eq!(proposed, 0);
-    assert!(
-        logs.contains("WARN") && logs.contains("rule=ledger/chore-done"),
-        "{logs}"
-    );
+    assert!(!logs.contains("WARN"), "{logs}");
     let report = ledger::report(&store, &reg, 50).unwrap();
-    assert_eq!(report["failed"][0]["rule"], "ledger/chore-done", "{report}");
-    assert_eq!(report["failed"][0]["name"], "A chore done", "{report}");
-    assert_eq!(rule_failed_events(&store).len(), 1);
+    assert_eq!(report["failed"], serde_json::json!([]), "{report}");
+    assert!(rule_failed_events(&store).is_empty());
+    // A tick that can be read still pays, through the same rule.
+    complete(&store, &reg, "juniper", "j1");
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 1);
 }
 
 #[test]

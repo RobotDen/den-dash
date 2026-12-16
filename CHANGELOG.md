@@ -61,7 +61,7 @@ their turns (17), their coins (18), and which chore and day a coin proposal is f
   error in it) counted as not matching, and the ledger moved on, so that tick's coins were never proposed and nobody
   knew. Now the failure is logged and kept as a `ledger.rule_failed` event (the rule and the tick, ids only), and
   `/ledger` lists the rules that failed in the last day (also in `/api/v0/ledger`). A tick whose task can no longer be
-  read when the ledger reads it (removed meanwhile, or its service unreachable) shows there too
+  read when the ledger reads it (removed meanwhile) is no failure: the Chore coins pack's rule simply doesn't match it
   ([ledger](docs/ledger.md#a-rule-that-fails)).
 - **The ledger's "withdrawn in the last day" follows a demo install's clock** (`DEN_DASH_NOW`), as its events do.
 - **A demo install acts on its fixed day.** With `DEN_DASH_NOW` (screenshots and demos of a sample), the cards were

@@ -107,7 +107,7 @@ name = "Coins"
 id = "chore-done"
 name = "A chore done"
 # Not on a chore Den Dash keeps: it has its own coins (see "A chore's own coins").
-when = 'event.action == "intent.executed" && event.subject == "tasks.complete_item" && has(task.assignee) && !has(task.repeats)'
+when = 'event.action == "intent.executed" && event.subject == "tasks.complete_item" && task != null && has(task.assignee) && !has(task.repeats)'
 person = "task.assignee"
 unit = "coins"
 amount = 5
