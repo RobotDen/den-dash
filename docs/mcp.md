@@ -161,6 +161,23 @@ The core's own changes (settings, grants, people, plugins, tokens) are not on th
 on the settings pages, by an adult. The ledger's `ledger.post` is, as `ledger_post` (no binding; `amount` a whole,
 non-zero number): it is sensitive by default (D44), so an agent only proposes a posting, for an adult to confirm; keep it so ([ledger](ledger.md)).
 
+### Chores
+
+The chores Den Dash keeps ([capabilities](capabilities.md#chores-den-dash-keeps)) are read with `read` of `tasks`, and
+ticked off with `tasks_complete_item`. Changing them is four tools, all **sensitive**: each only proposes the change,
+for an adult to confirm on **Settings → Intents** (or with the PIN on the display it was asked from), and its tool
+description says so. Grant them with `chores.*`.
+
+| Tool | Parameters |
+|---|---|
+| `chores_add` | `name`, `repeats` (`once`, `daily`, `weekdays`, `weekly`); optional `days` (`"tue, fri"`, for weekly), `by` (`HH:MM`), `person` (an id) or `turns` (ids in order, `"juniper, pip"`), `coins` and `unit` (a declared unit; the usual one if left out), `day` (its first day) |
+| `chores_change` | `chore` (its id: the `<id>` in a task id `chore-<id>-<day>`); any of `add`'s, plus `paused` (`yes` or `no`) and `clear` (`by`, `coins`, `person`) |
+| `chores_remove` | `chore` |
+| `chores_swap_turn` | `chore`, `day`, `person`: that day only |
+
+A request that doesn't hold (no such chore or person, a unit the ledger doesn't declare, a weekly chore without days)
+is `denied` at once, in fixed words that never repeat what was sent; the store checks again when an adult confirms.
+
 ## The log
 
 Every request, through any tool, goes to the event log with the actor written as

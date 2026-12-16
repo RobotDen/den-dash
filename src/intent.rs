@@ -79,17 +79,20 @@ pub fn all() -> Vec<Intent> {
         .iter()
         .flat_map(|c| c.actions().iter().map(move |a| from_action(*c, a)))
         .collect();
-    out.extend(CORE.iter().chain(CORE_RUN).map(|(name, params)| {
-        Intent {
-            name: name.to_string(),
-            capability: None,
-            params: params
-                .iter()
-                .map(|(p, k)| (p.to_string(), k.to_string()))
-                .collect(),
-            default_sensitive: true,
-        }
-    }));
+    out.extend(
+        CORE.iter()
+            .chain(CORE_RUN)
+            .chain(crate::chores::INTENTS)
+            .map(|(name, params)| Intent {
+                name: name.to_string(),
+                capability: None,
+                params: params
+                    .iter()
+                    .map(|(p, k)| (p.to_string(), k.to_string()))
+                    .collect(),
+                default_sensitive: true,
+            }),
+    );
     out
 }
 
@@ -106,14 +109,14 @@ fn from_action(c: Capability, a: &Action) -> Intent {
     }
 }
 
-/// Whether the core carries out this intent itself (the ledger's).
+/// Whether the core carries out this intent itself (the ledger's, and the chores' it keeps).
 fn core_runs(name: &str) -> bool {
-    CORE_RUN.iter().any(|(n, _)| *n == name)
+    CORE_RUN.iter().any(|(n, _)| *n == name) || crate::chores::is_intent(name)
 }
 
 /// Whether anyone but an admin on the settings pages may request this intent: a capability's
-/// action, or one the core carries out itself (the ledger's). The settings-page core changes are
-/// not. The agent surface lists these.
+/// action, or one the core carries out itself (the ledger's, `chores.*`). The settings-page core
+/// changes are not. The agent surface lists these.
 pub fn agent_callable(i: &Intent) -> bool {
     i.capability.is_some() || core_runs(&i.name)
 }
@@ -649,6 +652,13 @@ pub fn request_on(
     {
         return deny(e);
     }
+    // A chore's change is checked before it is proposed, so the asker hears at once what is wrong
+    // (in fixed words: a denial is logged). It is checked again when it is carried out.
+    if crate::chores::is_intent(&i.name)
+        && let Err(e) = crate::chores::check(store, reg, &i.name, &params)?
+    {
+        return deny(e);
+    }
     if i.name == REMOVE_EVENT
         && let Err(e) = complete_removal(store, &mut params)?
     {
@@ -974,7 +984,9 @@ fn run(
     } else {
         binding
     };
-    let result = if core_runs(&i.name) {
+    let result = if crate::chores::is_intent(&i.name) {
+        crate::chores::run_intent(store, reg, &i.name, params, who)
+    } else if core_runs(&i.name) {
         crate::ledger::execute(store, reg, &i.name, params, proposal, who)
     } else if i.name == HIDE_PHOTO {
         hide_photo(store, binding, params, who)

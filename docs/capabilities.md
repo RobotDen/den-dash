@@ -113,11 +113,37 @@ it gives:
   unit}`, when it has some). An agent's `read` shows them, so "whose turn are the bins on Friday?" and "how long is
   Kit's streak?" take one read. A bound provider's items don't have them: Den Dash takes them off. The chores card and per-person cards show the streak beside a chore once it is 2 or more
   ("6 in a row").
-- **Setting them.** For now, in a household file's `[[chores]]` on a new install ([fixtures](../fixtures/README.md)),
-  coins included; replacing the household keeps the chores as they are. Swapping a day and changing the order are in
-  the store. Still to come: the **Settings → Chores** page, naming who did an unassigned chore (so it earns), the
-  `chores.*` intents (`chores.swap_turn` among them) and bringing chores in from a bound list, in the next step; the
-  sample household's chores after that. An export carries every chore, its coins, its days and its swaps.
+- **Settings → Chores.** The signed-in admin sees every chore there: how it repeats, its time, who does it (one
+  person, turns in order, or anyone), its coins, whether it is paused, today's state and the day's person's streak,
+  and the days missed in the last two weeks. On the same page an adult:
+  - **adds** a chore, and **changes** one: its name, repeats and days, time, person or turns (a new order applies from
+    tomorrow; one person, or anyone, applies to today's chore too), and coins, in a unit the household's ledger
+    declares (the Chore coins pack's `ledger/coins`, say: the page offers only those);
+  - **pauses** and **resumes** it, and **removes** it after a confirm step (its days and swaps go with it);
+  - **swaps** one day's turn of a chore with turns (that day only, today's or one ahead);
+  - **names who did it**: today's chore (or a once chore's day), open or done, is marked done by the person named,
+    and its coins are proposed for that person rather than the assignee, so an unassigned chore earns too. A tick
+    of that day before it earns nothing more (its coins still waiting are withdrawn); once an adult has approved a
+    day's coins, naming someone else is refused (correct it on the ledger).
+
+  Each change is the admin's, written to the event log with ids, numbers and dates only, never a chore's or a
+  person's name: `chores.added`, `chores.changed` (what changed; a new name is noted, not written),
+  `chores.removed`, `chores.turn_swapped`, `chores.done_by` and `chores.brought_in`.
+- **Bringing chores in from a list.** **Settings → Chores → Bring in chores from a list** picks a bound tasks list
+  (Home Assistant's chores list, say) and first shows what it will add: how many, and each open item with its day,
+  time and person, marking any whose name a chore already has. Bringing it in copies each open item as a chore that
+  happens **once**: the text becomes its name, the due day its day and the due time its time (in the household's
+  zone), and the assignee its person when it is one of the household's people (by id, or by name in any case), else
+  nobody. Nothing in the list changes, and bringing the same list in twice makes duplicates. Then set the repeats,
+  turns and coins on each. A list that can't be read just now says so, and nothing is brought in.
+- **Agents.** `chores.add`, `chores.change`, `chores.remove` and `chores.swap_turn` are intents the core carries out
+  (no binding). They are **sensitive**: an agent's request is a proposal an adult confirms on **Settings → Intents**,
+  or with the PIN on the display it was asked from ([MCP](mcp.md#chores)). Adults hold them through `*`; an agent
+  needs a grant (`chores.*`).
+- **A household file.** A household file's `[[chores]]` sets them on a new install
+  ([fixtures](../fixtures/README.md)), coins included; replacing the household keeps the chores as they are. The
+  sample household's chores move over in the next step. An export carries every chore, its coins, its days and its
+  swaps.
 
 ## A card on a capability
 
