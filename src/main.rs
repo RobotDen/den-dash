@@ -33,7 +33,9 @@ struct Args {
     fixture: Option<String>,
 
     /// Draw the cards as if it were this moment (RFC 3339, e.g. 2026-12-05T09:30:00Z): for
-    /// screenshots and demos of a sample, whose dates are fixed. The real clock when unset.
+    /// screenshots and demos of a sample, whose dates are fixed. Ticks, timers and chores (and
+    /// the times the event log records) follow it too, and the clock stands still there: a timer
+    /// started never runs out. The real clock when unset.
     #[arg(long, env = "DEN_DASH_NOW", hide = true)]
     now: Option<jiff::Timestamp>,
 
@@ -198,6 +200,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         None => {}
     }
 
+    // Before a fixture is installed: its chores start on the fixed day, not the real one.
+    if let Some(at) = args.now {
+        tracing::warn!(
+            "DEN_DASH_NOW is set: Den Dash takes {at} for now (the cards, ticks, timers and chores), not the real clock. Unset it on a real install."
+        );
+        store.fix_clock(at)?;
+    }
     let mut setup_code = None;
     if store.is_set_up()? {
         if let Some(source) = &args.fixture {
@@ -275,12 +284,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(den_dash::intent::Providers::new(integrations.clone())),
         integrations,
     );
-    if let Some(at) = args.now {
-        tracing::warn!(
-            "DEN_DASH_NOW is set: the cards are drawn at {at}, not by the real clock. Unset it on a real install."
-        );
-        state.fix_clock(at);
-    }
     if let Some(path) = &args.setup_code_file {
         if waiting {
             state.keep_setup_code_in(path.clone());

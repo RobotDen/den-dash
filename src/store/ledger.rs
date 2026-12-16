@@ -238,7 +238,7 @@ impl Store {
         let conn = self.conn();
         let seq: Option<i64> = conn
             .query_row(
-                "SELECT seq FROM events WHERE actor = ?1 AND action = 'intent.executed'                  AND subject = 'tasks.complete_item'                  AND json_extract(detail, '$.binding') IS ?2                  AND json_extract(detail, '$.params.list') = ?3                  AND json_extract(detail, '$.params.item') = ?4                  AND at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?5)                  ORDER BY seq DESC LIMIT 1",
+                "SELECT seq FROM events WHERE actor = ?1 AND action = 'intent.executed'                  AND subject = 'tasks.complete_item'                  AND json_extract(detail, '$.binding') IS ?2                  AND json_extract(detail, '$.params.list') = ?3                  AND json_extract(detail, '$.params.item') = ?4                  AND at >= strftime('%Y-%m-%dT%H:%M:%fZ', COALESCE((SELECT at FROM temp.fixed_clock), 'now'), ?5)                  ORDER BY seq DESC LIMIT 1",
                 params![actor, binding, list, item, format!("-{within_secs} seconds")],
                 |r| r.get(0),
             )

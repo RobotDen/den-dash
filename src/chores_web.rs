@@ -811,7 +811,7 @@ async fn chore_done_by(
     change!(st, headers);
     let r = (|| {
         let today = chores::today_here(&st.store)?;
-        let now = jiff::Timestamp::now().as_second();
+        let now = st.store.now().as_second();
         let (_, withdrawn) = st
             .store
             .chore_done_by(&id, f.person.trim(), today, ACTOR, now)?;

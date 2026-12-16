@@ -1656,3 +1656,172 @@ fn a_removed_person_leaves_the_turns() {
             .all(|(_, p)| p == "juniper" || p == "rowan")
     );
 }
+
+// A DEN_DASH_NOW install (a fixed clock, for screenshots and demos of a sample): the cards, the
+// intent path, Settings → Chores, the agent and the ledger all take the same day, the fixed one.
+
+/// The fixed moment: a Friday, well before any day these tests run on.
+const FIXED: &str = "2025-06-13T12:00:00Z";
+
+/// The sample household with its chores (and the sample providers bound), set up and run on the
+/// fixed clock, in a fixed zone.
+fn fixed_store() -> (Store, Date) {
+    let s = Store::open_in_memory().unwrap();
+    s.fix_clock(FIXED.parse().unwrap()).unwrap();
+    s.install_fixture(&fixture::parse(&household_text()).unwrap(), "test")
+        .unwrap();
+    s.set_time_zone(Some("Europe/London"), "test").unwrap();
+    settings::bind_samples(&s, "test").unwrap();
+    let day = date(2025, 6, 13);
+    assert_eq!(today(&s).cmp(&day), std::cmp::Ordering::Greater);
+    (s, day)
+}
+
+#[tokio::test]
+async fn a_fixed_clock_install_ticks_the_fixed_day_s_chores_on_the_display_and_through_the_agent() {
+    let (s, day) = fixed_store();
+    let real = today(&s);
+    let (st, app, _) = app(s);
+    // The display's Done button names the fixed day's task, and the tick does that day.
+    let device = paired_and_unlocked(&app).await;
+    let tick = fish_button(&app, &device).await;
+    assert_eq!(
+        tick["params"]["item"],
+        format!("chore-feed-the-fish-{day}"),
+        "{tick}"
+    );
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let r = screen(&app, uri, &device, tick.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["status"], "executed", "{v}");
+    // Its Undo works on the fixed clock too (the tick was logged at the fixed moment), and the
+    // day can be ticked again.
+    let undo = json!({ "intent": v["undo"]["intent"], "binding": v["undo"]["binding"],
+        "params": v["undo"]["params"] });
+    let r = screen(&app, uri, &device, undo).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let fish = st.store.chore_day("feed-the-fish", day).unwrap().unwrap();
+    assert_eq!(fish.state, DayState::Open);
+    let r = screen(&app, uri, &device, tick).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // The agent reads the fixed day's chores, and ticks one of them (the bins: it's a Friday).
+    let token = agent(&app).await;
+    let t = read_tasks(&app, &token).await;
+    let items = list(&t, "chores")[0]["items"].as_array().unwrap().clone();
+    assert!(!items.is_empty(), "{t}");
+    for i in &items {
+        let id = i["id"].as_str().unwrap();
+        assert!(id.ends_with(&format!("-{day}")), "{t}");
+        assert!(
+            i["due"].as_str().unwrap().starts_with(&day.to_string()),
+            "{t}"
+        );
+    }
+    agent_ticks(&app, &token, &format!("chore-bins-{day}")).await;
+    for chore in ["feed-the-fish", "bins"] {
+        assert_eq!(
+            st.store.chore_day(chore, day).unwrap().unwrap().state,
+            DayState::Done,
+            "{chore}"
+        );
+        // The day isn't rolled over to the real date: nothing is missed, and the real day isn't there.
+        let history = st.store.chore_history(chore, day).unwrap();
+        assert!(
+            history.iter().all(|d| d.state != DayState::Missed),
+            "{chore}: {history:?}"
+        );
+        assert!(
+            st.store.chore_day(chore, real).unwrap().is_none(),
+            "{chore}"
+        );
+    }
+}
+
+#[test]
+fn a_timer_started_on_a_fixed_clock_install_counts_from_the_fixed_clock() {
+    let (s, _) = fixed_store();
+    let fixed: jiff::Timestamp = FIXED.parse().unwrap();
+    let out = intent::request(
+        &s,
+        &Registry::builtin_only(),
+        &Recorder::default(),
+        intent::Request {
+            actor: &Actor::Person("ada".into()),
+            intent: "timers.start",
+            binding: None,
+            params: params(json!({ "name": "Pasta water", "seconds": 600 })),
+        },
+    )
+    .unwrap();
+    assert!(matches!(out, Outcome::Executed { .. }), "{out:?}");
+    // As the card shows it at the fixed moment: all ten minutes still to go.
+    let shown = den_dash::timers::shown_all(&s, s.now()).unwrap();
+    let t = shown.iter().find(|t| t["name"] == "Pasta water").unwrap();
+    assert_eq!(t["state"], "running", "{t}");
+    assert_eq!(t["remaining_seconds"], 600, "{t}");
+    assert_eq!(
+        t["ends_at"],
+        (fixed + jiff::SignedDuration::from_secs(600)).to_string(),
+        "{t}"
+    );
+}
+
+#[tokio::test]
+async fn settings_chores_shows_the_fixed_day_s_state() {
+    let (s, day) = fixed_store();
+    let item = format!("chore-feed-the-fish-{day}");
+    let out = ask(
+        &s,
+        &Recorder::default(),
+        "ada",
+        "tasks.complete_item",
+        &item,
+    );
+    assert!(matches!(out, Outcome::Executed { .. }), "{out:?}");
+    let (_, app, _) = app(s);
+    let r = send(
+        &app,
+        Request::get("/settings/chores")
+            .header(header::HOST, "den.example")
+            .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let fish = r.body.split("<h2>Feed the fish</h2>").nth(1).unwrap();
+    let fish = fish.split("</section>").next().unwrap();
+    assert!(fish.contains("Done"), "{fish}");
+    assert!(!fish.contains("Missed"), "{fish}");
+}
+
+#[test]
+fn a_bound_list_tick_s_chore_day_is_the_fixed_day() {
+    let (s, day) = fixed_store();
+    let out = intent::request(
+        &s,
+        &Registry::builtin_only(),
+        &Recorder::default(),
+        intent::Request {
+            actor: &Actor::Person("ada".into()),
+            intent: "tasks.complete_item",
+            binding: None,
+            params: params(json!({ "list": "groceries", "item": "milk" })),
+        },
+    )
+    .unwrap();
+    assert!(matches!(out, Outcome::Executed { .. }), "{out:?}");
+    let tz = den_dash::zone::household(&s).unwrap().tz;
+    let keys: Vec<String> = s
+        .ledger_events(1000)
+        .unwrap()
+        .iter()
+        .filter(|e| e.detail["params"]["list"] == "groceries")
+        .filter_map(|e| den_dash::ledger::chore_day_key(e, &tz))
+        .collect();
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    let key: Value = serde_json::from_str(&keys[0]).unwrap();
+    assert_eq!(key[2], "milk", "{key}");
+    assert_eq!(key[3], day.to_string(), "{key}");
+}

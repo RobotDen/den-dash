@@ -57,6 +57,11 @@ their turns (17), their coins (18), and which chore and day a coin proposal is f
 
 ### Fixed
 
+- **A demo install acts on its fixed day.** With `DEN_DASH_NOW` (screenshots and demos of a sample), the cards were
+  drawn at the fixed moment but a tick, a timer and the chores' day took the real clock, so a chore ticked from the card
+  could be found missed. Den Dash's timers, chores and their days, Settings → Chores, the agent surface, the event
+  log's times, a display's Undo and the ledger's chore day now all follow that one clock; sign-ins and pairing codes
+  keep the real one. Nothing changes on an install without it.
 - **A chore pays once a day.** Ticking a chore off again the same day (on a display or by an agent) proposed its coins
   again, so an adult could approve both. Now a chore and day has at most one proposal waiting or approved in each
   unit, whichever rule made it (stars beside coins both pay, two coin rules don't), for Den Dash's chores and for

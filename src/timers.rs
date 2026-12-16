@@ -39,7 +39,7 @@ pub fn execute(
     params: &Map<String, Value>,
     who: &str,
 ) -> Result<Value, String> {
-    let now = jiff::Timestamp::now().as_second();
+    let now = store.now().as_second();
     let text = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or_default();
     let fail = |e: StoreError| e.to_string();
     match intent {

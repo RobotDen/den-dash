@@ -73,7 +73,7 @@ pub fn today_here(store: &Store) -> Result<Date, StoreError> {
 /// Today in the household's zone, and the zone.
 fn today(store: &Store) -> Result<(TimeZone, Date, i64), StoreError> {
     let tz = crate::zone::household(store)?.tz;
-    let now = jiff::Timestamp::now();
+    let now = store.now();
     Ok((tz.clone(), now.to_zoned(tz).date(), now.as_second()))
 }
 
