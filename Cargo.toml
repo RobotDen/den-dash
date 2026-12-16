@@ -51,6 +51,8 @@ wasmtime-wasi = { version = "36.0.23", default-features = false }
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem", "ring"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
+# SQLite's statement trace, for the tests that count what a chores read asks the database.
+rusqlite = { version = "0.41", features = ["bundled", "trace"] }
 wat = "1.264.0"
 
 [profile.release]

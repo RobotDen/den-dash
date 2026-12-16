@@ -601,11 +601,10 @@ fn one(conn: &Connection, id: &str) -> Result<Option<Chore>> {
 
 fn one_day(conn: &Connection, chore: &str, day: Date) -> Result<Option<ChoreDay>> {
     Ok(conn
-        .query_row(
-            &format!("SELECT {DAY_COLUMNS} FROM chore_days WHERE chore = ?1 AND day = ?2"),
-            params![chore, day.to_string()],
-            day_row,
-        )
+        .prepare_cached(&format!(
+            "SELECT {DAY_COLUMNS} FROM chore_days WHERE chore = ?1 AND day = ?2"
+        ))?
+        .query_row(params![chore, day.to_string()], day_row)
         .optional()?)
 }
 
@@ -623,11 +622,8 @@ fn plus_days(day: Date, n: i64) -> Date {
 /// The swap an adult made of `chore`'s turn on `day`, if any.
 fn swap(conn: &Connection, chore: &str, day: Date) -> Result<Option<String>> {
     Ok(conn
-        .query_row(
-            "SELECT person FROM chore_swaps WHERE chore = ?1 AND day = ?2",
-            params![chore, day.to_string()],
-            |r| r.get(0),
-        )
+        .prepare_cached("SELECT person FROM chore_swaps WHERE chore = ?1 AND day = ?2")?
+        .query_row(params![chore, day.to_string()], |r| r.get(0))
         .optional()?)
 }
 
@@ -639,11 +635,13 @@ fn turn_index(conn: &Connection, c: &Chore, day: Date) -> Result<i64> {
     if day <= from {
         return Ok(0);
     }
-    let (recorded, last): (i64, Option<String>) = conn.query_row(
-        "SELECT COUNT(*), MAX(day) FROM chore_days WHERE chore = ?1 AND day >= ?2 AND day < ?3",
-        params![c.id, from.to_string(), day.to_string()],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (recorded, last): (i64, Option<String>) = conn
+        .prepare_cached(
+            "SELECT COUNT(*), MAX(day) FROM chore_days WHERE chore = ?1 AND day >= ?2 AND day < ?3",
+        )?
+        .query_row(params![c.id, from.to_string(), day.to_string()], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
     let after_last = last.and_then(|d| d.parse::<Date>().ok()).and_then(next_day);
     let mut d = [Some(from), Some(c.since), after_last]
         .into_iter()
@@ -704,11 +702,31 @@ fn ahead(conn: &Connection, c: &Chore, today: Date) -> Result<Vec<(Date, Option<
     // The index of the first day, then one more for each due day counted after it.
     let from = c.turns_from.unwrap_or(Date::MIN);
     let mut k = turn_index(conn, c, d)?;
+    // The window's recorded days and swaps, in one query (not two a day).
+    let mut recorded = std::collections::HashMap::new();
+    let mut swaps = std::collections::HashMap::new();
+    {
+        let mut q = conn.prepare_cached(
+            "SELECT 0, day, assignee FROM chore_days WHERE chore = ?1 AND day >= ?2 AND day <= ?3 \
+             UNION ALL \
+             SELECT 1, day, person FROM chore_swaps WHERE chore = ?1 AND day >= ?2 AND day <= ?3",
+        )?;
+        let mut rows = q.query(params![c.id, d.to_string(), end.to_string()])?;
+        while let Some(r) = rows.next()? {
+            let (swap, day): (i64, String) = (r.get(0)?, r.get(1)?);
+            let person: Option<String> = r.get(2)?;
+            if swap == 1 {
+                swaps.insert(day, person);
+            } else {
+                recorded.insert(day, person);
+            }
+        }
+    }
     while out.len() < TURNS_AHEAD && d <= end {
         if c.due_on(d) {
-            let recorded = one_day(conn, &c.id, d)?;
-            let who = match (recorded, swap(conn, &c.id, d)?) {
-                (Some(r), _) => r.assignee,
+            let key = d.to_string();
+            let who = match (recorded.get(&key), swaps.get(&key).cloned().flatten()) {
+                (Some(r), _) => r.clone(),
                 (None, Some(p)) => Some(p),
                 (None, None) if c.has_turns() => c
                     .turns
@@ -734,22 +752,22 @@ fn ahead(conn: &Connection, c: &Chore, today: Date) -> Result<Vec<(Date, Option<
 
 /// `person`'s streak on `chore` as recorded, on `today` (see [`Store::chore_streak`]).
 fn streak(conn: &Connection, chore: &str, person: &str, today: Date) -> Result<u32> {
-    let mut q = conn.prepare(
+    // Read back from today only as far as the run goes: a streak costs its length, not the
+    // chore's history.
+    let mut q = conn.prepare_cached(
         "SELECT day, state FROM chore_days \
          WHERE chore = ?1 AND assignee = ?2 AND day <= ?3 AND day >= ?4 ORDER BY day DESC",
     )?;
     let floor = plus_days(today, -MAX_STREAK_DAYS);
-    let rows = q.query_map(
-        params![chore, person, today.to_string(), floor.to_string()],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-    )?;
+    let today_text = today.to_string();
+    let mut rows = q.query(params![chore, person, today_text, floor.to_string()])?;
     let mut n = 0;
-    for r in rows {
-        let (day, state) = r?;
+    while let Some(r) = rows.next()? {
+        let state: String = r.get(1)?;
         match DayState::parse(&state) {
             DayState::Done => n += 1,
             // Today, still open: not over yet, so it neither counts nor ends the run.
-            DayState::Open if day == today.to_string() => {}
+            DayState::Open if r.get::<_, String>(0)? == today_text => {}
             _ => break,
         }
     }
@@ -777,18 +795,29 @@ fn roll(conn: &Connection, c: &Chore, today: Date) -> Result<()> {
     if c.repeats == Repeats::Once {
         return insert(c.since, DayState::Open);
     }
-    conn.execute(
-        "UPDATE chore_days SET state = 'missed' WHERE chore = ?1 AND state = 'open' AND day < ?2",
-        params![c.id, today.to_string()],
-    )?;
-    let last: Option<String> = conn.query_row(
-        "SELECT MAX(day) FROM chore_days WHERE chore = ?1",
-        [&c.id],
-        |r| r.get(0),
-    )?;
-    let after_last = last
-        .and_then(|d| d.parse::<Date>().ok())
-        .and_then(|d| d.tomorrow().ok());
+    // One statement when there is nothing to do (the usual read, after today's first): the last
+    // day on record and its state. Only the last day can still be open (each rollover marks the
+    // days before the one it records), so an open last day before today means days to mark.
+    let (last, last_open): (Option<String>, bool) = conn
+        .prepare_cached(
+            "SELECT day, state = 'open' FROM chore_days WHERE chore = ?1 ORDER BY day DESC LIMIT 1",
+        )?
+        .query_row([&c.id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .map_or((None, false), |(d, o)| (Some(d), o));
+    if last_open
+        && last
+            .as_deref()
+            .is_some_and(|d| d < today.to_string().as_str())
+    {
+        conn.prepare_cached(
+            "UPDATE chore_days SET state = 'missed' \
+             WHERE chore = ?1 AND state = 'open' AND day < ?2",
+        )?
+        .execute(params![c.id, today.to_string()])?;
+    }
+    let last = last.and_then(|d| d.parse::<Date>().ok());
+    let after_last = last.and_then(|d| d.tomorrow().ok());
     let floor = today
         .checked_sub(jiff::Span::new().days(MAX_CATCH_UP_DAYS))
         .unwrap_or(c.since);
@@ -806,10 +835,110 @@ fn roll(conn: &Connection, c: &Chore, today: Date) -> Result<()> {
             Err(_) => break,
         };
     }
-    if c.due_on(today) {
+    if c.due_on(today) && last != Some(today) {
         insert(today, DayState::Open)?;
     }
     Ok(())
+}
+
+/// The day of `c` a read shows on `today` (rolled over already): its open one, or today's done.
+fn shown_day(conn: &Connection, c: &Chore, today: Date) -> Result<Option<ChoreDay>> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT {DAY_COLUMNS} FROM chore_days WHERE chore = ?1 AND \
+             ((state = 'open' AND day <= ?2) OR (state = 'done' AND day = ?2)) \
+             ORDER BY day DESC LIMIT 1"
+        ))?
+        .query_row(params![c.id, today.to_string()], day_row)
+        .optional()?)
+}
+
+/// A chore's day as a read shows it ([`Store::chore_list`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChoreShown {
+    pub chore: Chore,
+    pub day: ChoreDay,
+    /// For a chore with turns, its next due days and whose each is; empty otherwise.
+    pub ahead: Vec<(Date, Option<String>)>,
+    /// The day's person's streak, when the day has a person.
+    pub streak: Option<u32>,
+}
+
+/// Whether [`roll`] has anything to do for `c` on `today`, given its last day on record: a day
+/// to record (missed, or today's), or a day still open to mark missed.
+fn roll_needed(c: &Chore, today: Date, last: Option<&ChoreDay>) -> bool {
+    if c.paused || c.since > today {
+        return false;
+    }
+    if c.repeats == Repeats::Once {
+        // Its one day is recorded first, so it is on record once anything is.
+        return last.is_none();
+    }
+    let Some(last) = last else {
+        return true;
+    };
+    if last.state == DayState::Open && last.day < today {
+        return true;
+    }
+    let floor = plus_days(today, -MAX_CATCH_UP_DAYS);
+    let mut day = [Some(c.since), next_day(last.day), Some(floor)]
+        .into_iter()
+        .flatten()
+        .max()
+        .unwrap_or(today);
+    while day <= today {
+        if c.due_on(day) {
+            return true;
+        }
+        day = match next_day(day) {
+            Some(d) => d,
+            None => break,
+        };
+    }
+    false
+}
+
+/// [`Store::chore_list`] in `conn`.
+fn list_in(conn: &Connection, today: Date) -> Result<Vec<ChoreShown>> {
+    let mut out = Vec::new();
+    for c in all(conn)?.into_iter().filter(|c| !c.paused) {
+        // The usual read (rolled over today already) asks once for the last day, which is the
+        // one shown: only the last day can still be open, and today's is the last.
+        let last = conn
+            .prepare_cached(&format!(
+                "SELECT {DAY_COLUMNS} FROM chore_days WHERE chore = ?1 ORDER BY day DESC LIMIT 1"
+            ))?
+            .query_row([&c.id], day_row)
+            .optional()?;
+        let shown = if roll_needed(&c, today, last.as_ref()) {
+            roll(conn, &c, today)?;
+            shown_day(conn, &c, today)?
+        } else {
+            last.filter(|d| {
+                d.day <= today
+                    && (d.state == DayState::Open || (d.state == DayState::Done && d.day == today))
+            })
+        };
+        let Some(day) = shown else {
+            continue;
+        };
+        let ahead = if c.has_turns() {
+            ahead(conn, &c, today)?
+        } else {
+            Vec::new()
+        };
+        let streak = match &day.assignee {
+            Some(p) => Some(streak(conn, &c.id, p, today)?),
+            None => None,
+        };
+        out.push(ChoreShown {
+            chore: c,
+            day,
+            ahead,
+            streak,
+        });
+    }
+    Ok(out)
 }
 
 impl Store {
@@ -894,21 +1023,23 @@ impl Store {
         let mut out = Vec::new();
         for c in chores.into_iter().filter(|c| !c.paused) {
             roll(&tx, &c, today)?;
-            let shown: Option<ChoreDay> = tx
-                .query_row(
-                    &format!(
-                        "SELECT {DAY_COLUMNS} FROM chore_days WHERE chore = ?1 AND \
-                         ((state = 'open' AND day <= ?2) OR (state = 'done' AND day = ?2)) \
-                         ORDER BY day DESC LIMIT 1"
-                    ),
-                    params![c.id, today.to_string()],
-                    day_row,
-                )
-                .optional()?;
-            if let Some(d) = shown {
+            if let Some(d) = shown_day(&tx, &c, today)? {
                 out.push((c, d));
             }
         }
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// What a read of the Chores list shows ([`crate::chores::list`]), in one transaction: each
+    /// chore's day on `today` as [`Store::chore_days`] gives it, with, for a chore with turns, its
+    /// days ahead ([`Store::chore_ahead`]), and the day's person's streak
+    /// ([`Store::chore_streak`]). Each chore costs a few statements, whatever its history: its
+    /// days ahead are read as one window, and each is rolled over once.
+    pub fn chore_list(&self, today: Date) -> Result<Vec<ChoreShown>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let out = list_in(&tx, today)?;
         tx.commit()?;
         Ok(out)
     }
@@ -1587,6 +1718,97 @@ mod tests {
             paused: false,
             since,
         }
+    }
+
+    /// A store with `n` daily chores (half with turns between Kit and Sam, half Kit's), each
+    /// started `history` days before `today`, every day before today done.
+    fn many(n: usize, history: i64, today: Date) -> Store {
+        let s = store();
+        s.conn()
+            .execute(
+                "INSERT INTO people (id, name, role) VALUES ('sam', 'Sam', 'child')",
+                [],
+            )
+            .unwrap();
+        let since = plus_days(today, -history);
+        for i in 0..n {
+            let name = format!("Chore {i}");
+            let mut c = new(&name, Repeats::Daily, &[], since);
+            let turns = ["kit", "sam"];
+            if i % 2 == 0 {
+                c.turns = &turns;
+            } else {
+                c.assignee = Some("kit");
+            }
+            s.add_chore(&c, "t").unwrap();
+        }
+        s.chore_days(today).unwrap();
+        s.conn()
+            .execute(
+                "UPDATE chore_days SET state = 'done' WHERE day < ?1",
+                [today.to_string()],
+            )
+            .unwrap();
+        s
+    }
+
+    /// The statements SQLite runs for one read of the chores list on `today`.
+    fn statements_per_read(s: &Store, today: Date) -> usize {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let n = Arc::new(AtomicUsize::new(0));
+        let counter = n.clone();
+        s.conn()
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |e: TraceEvent<'_>| {
+                    if let TraceEvent::Stmt(_, sql) = e
+                        && !sql.starts_with("BEGIN")
+                        && !sql.starts_with("COMMIT")
+                    {
+                        counter.fetch_add(1, Ordering::Relaxed);
+                    }
+                }),
+            )
+            .unwrap();
+        let shown = s.chore_list(today).unwrap();
+        s.conn()
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                None::<fn(TraceEvent<'_>)>,
+            )
+            .unwrap();
+        assert!(!shown.is_empty());
+        n.load(Ordering::Relaxed)
+    }
+
+    /// A read of the chores list asks the database a few things per chore, however long each
+    /// chore's history and however far ahead its turns are shown (#201 n3): no query per day.
+    #[test]
+    fn a_chores_read_is_a_few_statements_per_chore_whatever_the_history() {
+        let today = date(2026, 12, 14);
+        let short = many(10, 3, today);
+        let long = many(10, 300, today);
+        let wide = many(40, 3, today);
+        // Rolled over once already (today's days are recorded): the steady read.
+        let (a, b, c) = (
+            statements_per_read(&short, today),
+            statements_per_read(&long, today),
+            statements_per_read(&wide, today),
+        );
+        assert_eq!(a, b, "a longer history asks no more");
+        // Per chore: its last day (the one shown, once rolled over today), the streak, and for a
+        // chore with turns its place in the order and its days ahead. Half have turns: 3 each.
+        assert_eq!(c - a, 30 * 3, "({a}, {c})");
+        assert_eq!(a, 1 + 10 * 3, "the chores, then 3 per chore");
+        // The shown days ahead still say whose turn each is, and the streaks count the history.
+        let list = long.chore_list(today).unwrap();
+        let turn = list.iter().find(|s| s.chore.has_turns()).unwrap();
+        assert_eq!(turn.ahead.len(), TURNS_AHEAD);
+        assert!(turn.ahead.iter().all(|(_, p)| p.is_some()));
+        let kit = list.iter().find(|s| !s.chore.has_turns()).unwrap();
+        assert_eq!(kit.streak, Some(300));
     }
 
     fn states(s: &Store, id: &str, today: Date) -> Vec<(String, DayState)> {

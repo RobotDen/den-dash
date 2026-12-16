@@ -769,21 +769,50 @@ async fn a_task_list_is_named_as_read_shows_it_or_by_id_or_left_out_when_there_i
     assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
     assert_eq!(last(), Some(("tasks.add_item".into(), "groceries".into())));
     // By the name read shows, in any case and with spaces around it.
-    let r = call(&app, &token, "tasks_add_item", add(Some(" CHORES "), None)).await;
+    let r = call(
+        &app,
+        &token,
+        "tasks_add_item",
+        add(Some(" GROCERIES "), None),
+    )
+    .await;
     assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
-    assert_eq!(last(), Some(("tasks.add_item".into(), "chores".into())));
+    assert_eq!(last(), Some(("tasks.add_item".into(), "groceries".into())));
     // A name that matches nothing: refused, with the lists there are, so one more try is enough.
+    // Den Dash's own Chores list isn't one to add an item to (that is chores.add): it isn't
+    // offered, and isn't counted below either.
     let r = call(&app, &token, "tasks_add_item", add(Some("Reminders"), None)).await;
     assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
     let reason = r["structuredContent"]["reason"].as_str().unwrap();
     assert!(
         reason.contains("no list is called Reminders")
             && reason.contains("Groceries (groceries)")
-            && reason.contains("Chores (chores)"),
+            && !reason.contains("Chores (chores)"),
         "{reason}"
     );
-    // Left out, with more than one list: refused the same way.
+    let r = call(&app, &token, "tasks_add_item", add(Some("Chores"), None)).await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    // Left out, with only the groceries to add to: that list.
     let r = call(&app, &token, "tasks_add_item", add(None, None)).await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    assert_eq!(last(), Some(("tasks.add_item".into(), "groceries".into())));
+    // Left out, with more than one list (the sample lab's runbook and experiment log, bound
+    // too): refused the same way.
+    st.store
+        .save_binding(
+            &Binding {
+                id: "lab-lists".into(),
+                capability: den_dash::capability::Capability::Tasks,
+                provider: "sample-data/lab".into(),
+                label: "Lab lists".into(),
+                settings: Default::default(),
+                is_default: false,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    let r = call(&app, &token, "tasks_add_item", add(None, Some("lab-lists"))).await;
     assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
     assert!(
         r["structuredContent"]["reason"]

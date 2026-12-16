@@ -1,7 +1,10 @@
 //! The ledger engine (D16) on the sample household: a chore ticked off proposes coins for whoever
-//! it was assigned to; an adult approves or declines; balances and the card follow. Only the
-//! tasks provider is stood in for (the sample data takes no actions); everything else is the real
-//! path: the intent, the event log, the rule, the proposal, the adult's decision, the posting.
+//! it was assigned to; an adult approves or declines; balances and the card follow. Most tests tick
+//! off a chore on a bound to-do list (a small static pack of their own, as Home Assistant's list
+//! would be), where the Chore coins pack's flat 5-coin rule pays; one ticks off the sample's own
+//! chores, which Den Dash keeps with their own coins. Only the tasks provider's actions are stood in
+//! for; everything else is the real path: the intent, the event log, the rule, the proposal, the
+//! adult's decision, the posting.
 
 use den_dash::capability::Binding;
 use den_dash::integration_host::Integrations;
@@ -42,13 +45,82 @@ impl Executor for Unreachable {
     }
 }
 
+/// A bound to-do list, as a household's Home Assistant would have one: a static pack with a
+/// list of jobs for the sample's children, and groceries.
+const TODO_PACK: &str = r#"
+format = "den-dash/pack@0"
+id = "to-do"
+name = "To-do lists"
+version = "0.1.0"
+description = "A to-do list for the ledger tests."
+license = "Apache-2.0"
+
+[[integrations]]
+id = "lists"
+name = "To-do lists"
+provides = ["tasks"]
+source = "static"
+data = "data/lists.toml"
+"#;
+
+const TODO_DATA: &str = r#"
+[tasks]
+lists = [
+  { id = "jobs", name = "Jobs", items = [
+    { id = "j1", text = "Sweep the porch", assignee = "juniper", due = "2026-12-03" },
+    { id = "j2", text = "Tidy the shoes", assignee = "pip" },
+  ] },
+  { id = "groceries", name = "Groceries", items = [
+    { id = "g1", text = "Oats" },
+  ] },
+]
+"#;
+
+/// The built-in packs and the to-do pack.
+fn registry() -> Registry {
+    let todo = pack::Pack::load(pack::Source::Builtin, &|p| match p {
+        "den-pack.toml" => Some(TODO_PACK.as_bytes().to_vec()),
+        "data/lists.toml" => Some(TODO_DATA.as_bytes().to_vec()),
+        _ => None,
+    })
+    .unwrap();
+    let mut packs = pack::builtin();
+    packs.push(todo);
+    Registry::from_packs(packs)
+}
+
+/// The sample household, its tasks bound to the to-do pack's lists.
 fn household() -> (Store, Registry, Integrations) {
+    let (store, _, ints) = sample();
+    store
+        .save_binding(
+            &Binding {
+                id: "sample-tasks".into(),
+                capability: den_dash::capability::Capability::Tasks,
+                provider: "to-do/lists".into(),
+                label: "To-do lists".into(),
+                settings: Default::default(),
+                is_default: true,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    (store, registry(), ints)
+}
+
+/// The sample household as it comes, bound to the sample data, with the chores it keeps.
+fn sample() -> (Store, Registry, Integrations) {
     let store = Store::open_in_memory().unwrap();
     store
         .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
         .unwrap();
     den_dash::settings::bind_samples(&store, "test").unwrap();
     (store, Registry::builtin_only(), Integrations::inert())
+}
+
+fn today(store: &Store) -> jiff::civil::Date {
+    den_dash::chores::today_here(store).unwrap()
 }
 
 fn params(v: Value) -> Map<String, Value> {
@@ -64,7 +136,7 @@ fn complete(store: &Store, reg: &Registry, who: &str, item: &str) -> Outcome {
             actor: &Actor::Person(who.into()),
             intent: "tasks.complete_item",
             binding: None,
-            params: params(json!({ "list": "chores", "item": item })),
+            params: params(json!({ "list": "jobs", "item": item })),
         },
     )
     .unwrap()
@@ -100,7 +172,7 @@ fn a_chore_done_proposes_coins_and_an_adult_approves_them() {
 
     // Juniper (a child) ticks off her chore on the kitchen panel.
     assert!(matches!(
-        complete(&store, &reg, "juniper", "c1"),
+        complete(&store, &reg, "juniper", "j1"),
         Outcome::Executed { .. }
     ));
     // The rule proposes 5 coins for her, once however often the log is read.
@@ -112,7 +184,7 @@ fn a_chore_done_proposes_coins_and_an_adult_approves_them() {
     assert_eq!(p.params["person"], "juniper");
     assert_eq!(p.params["unit"], "ledger/coins");
     assert_eq!(p.params["amount"], 5);
-    assert_eq!(p.params["memo"], "Chore: Feed the cat");
+    assert_eq!(p.params["memo"], "Chore: Sweep the porch");
     assert_eq!(p.params["rule"], "ledger/chore-done");
     assert_eq!(p.proposed_by, "ledger:ledger/chore-done");
     // It waits a week, not the 15 minutes an agent's proposal does.
@@ -157,12 +229,12 @@ fn a_chore_done_proposes_coins_and_an_adult_approves_them() {
     );
     let r = ledger::report(&store, &reg, 10).unwrap();
     assert_eq!(balance(&r, "juniper"), (5, 0));
-    assert_eq!(r["recent"][0]["memo"], "Chore: Feed the cat");
+    assert_eq!(r["recent"][0]["memo"], "Chore: Sweep the porch");
     assert_eq!(r["recent"][0]["name"], "Juniper");
 
     // Pip's chore is declined: nothing lands.
     assert!(matches!(
-        complete(&store, &reg, "pip", "c2"),
+        complete(&store, &reg, "pip", "j2"),
         Outcome::Executed { .. }
     ));
     assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 1);
@@ -186,6 +258,47 @@ fn a_chore_done_proposes_coins_and_an_adult_approves_them() {
 }
 
 #[test]
+fn the_sample_s_own_chores_earn_their_own_coins_not_the_flat_five() {
+    let (store, reg, ints) = sample();
+    let day = today(&store);
+    let tick = |who: &str, chore: &str| {
+        intent::request(
+            &store,
+            &reg,
+            &Done,
+            Request {
+                actor: &Actor::Person(who.into()),
+                intent: "tasks.complete_item",
+                binding: None,
+                params: params(json!({ "list": "chores", "item": format!("chore-{chore}-{day}") })),
+            },
+        )
+        .unwrap()
+    };
+    // Pip feeds the cat (2 coins); Ada folds the laundry on a weekday (no coins).
+    assert!(matches!(
+        tick("pip", "feed-the-cat"),
+        Outcome::Executed { .. }
+    ));
+    if !matches!(
+        day.weekday(),
+        jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday
+    ) {
+        assert!(matches!(
+            tick("ada", "fold-the-laundry"),
+            Outcome::Executed { .. }
+        ));
+    }
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 1);
+    let w = waiting_postings(&store);
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0].params["person"], "pip");
+    assert_eq!(w[0].params["amount"], 2);
+    assert_eq!(w[0].params["memo"], "Chore: Feed the cat");
+    assert_eq!(w[0].params["rule"], "den-dash/chore-coins");
+}
+
+#[test]
 fn only_what_was_done_earns_and_the_ledger_never_feeds_itself() {
     let (store, reg, ints) = household();
     // A completion that fails earns nothing.
@@ -197,7 +310,7 @@ fn only_what_was_done_earns_and_the_ledger_never_feeds_itself() {
             actor: &Actor::Person("juniper".into()),
             intent: "tasks.complete_item",
             binding: None,
-            params: params(json!({ "list": "chores", "item": "c1" })),
+            params: params(json!({ "list": "jobs", "item": "j1" })),
         },
     )
     .unwrap();
@@ -311,8 +424,8 @@ impl RuleSource for Tiered {
 #[test]
 fn a_component_rule_proposes_through_the_same_door() {
     let (store, reg, ints) = household();
-    complete(&store, &reg, "juniper", "c1");
-    complete(&store, &reg, "pip", "c2");
+    complete(&store, &reg, "juniper", "j1");
+    complete(&store, &reg, "pip", "j2");
     assert_eq!(ledger::scan_with(&store, &reg, &ints, &Tiered).unwrap(), 2);
     let mut amounts: Vec<(String, i64)> = waiting_postings(&store)
         .iter()
@@ -331,11 +444,11 @@ fn a_component_rule_proposes_through_the_same_door() {
 #[test]
 fn the_balances_card_shows_everyone_and_what_waits() {
     let (store, reg, ints) = household();
-    complete(&store, &reg, "juniper", "c1");
+    complete(&store, &reg, "juniper", "j1");
     ledger::scan(&store, &reg, &ints).unwrap();
     let id = waiting_postings(&store)[0].id.clone();
     intent::decide(&store, &reg, &Done, &Actor::Admin, &id, true).unwrap();
-    complete(&store, &reg, "pip", "c2");
+    complete(&store, &reg, "pip", "j2");
     ledger::scan(&store, &reg, &ints).unwrap();
 
     let card = reg.card("ledger/balances").expect("the ledger pack's card");

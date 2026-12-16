@@ -692,7 +692,7 @@ fn resolve_task_list(
     args: &mut Map<String, Value>,
 ) -> Result<Result<(), String>, StoreError> {
     let reg = st.registry()?;
-    let lists: Vec<(String, String)> =
+    let mut lists: Vec<(String, String)> =
         match read_capability(st, &reg, actor, Capability::Tasks, binding)? {
             Ok(v) => v["tasks"]["lists"]
                 .as_array()
@@ -709,6 +709,19 @@ fn resolve_task_list(
                 .unwrap_or_default(),
             Err(_) => Vec::new(),
         };
+    // Den Dash's own chores list (crate::chores, added last to every read) takes only Done and
+    // Undo on one of its chores' days; anything else goes to the bound provider, so its lists are
+    // the ones to choose from.
+    let ours = args
+        .get("item")
+        .and_then(Value::as_str)
+        .is_some_and(|i| crate::store::chores::parse_task_id(i).is_some());
+    if !ours
+        && st.store.has_chores()?
+        && let Some(at) = lists.iter().rposition(|(id, _)| id == crate::chores::LIST)
+    {
+        lists.remove(at);
+    }
     let known = || {
         lists
             .iter()

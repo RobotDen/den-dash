@@ -165,7 +165,7 @@ async fn an_admin_edits_people_places_and_lists_and_each_change_is_logged() {
     let c = Some(cookie.as_str());
     let page = send(&app, get("/settings/household", c)).await;
     assert_eq!(page.status, StatusCode::OK);
-    for name in ["Ada", "Kitchen", "Chores"] {
+    for name in ["Ada", "Kitchen", "Take along"] {
         assert!(page.body.contains(name), "{name}");
     }
 
@@ -257,16 +257,16 @@ async fn an_admin_edits_people_places_and_lists_and_each_change_is_logged() {
     send(
         &app,
         post(
-            "/settings/household/lists/chores",
+            "/settings/household/lists/take-along",
             c,
-            "name=House+chores&items=Sweep%0D%0AWater+the+plants",
+            "name=Out+the+door&items=Keys%0D%0AUmbrella",
             HERE,
         ),
     )
     .await;
-    let chores = st.store.list("chores").unwrap().unwrap();
-    assert_eq!(chores.name, "House chores");
-    assert_eq!(chores.items.len(), 2);
+    let along = st.store.list("take-along").unwrap().unwrap();
+    assert_eq!(along.name, "Out the door");
+    assert_eq!(along.items.len(), 2);
 
     assert_eq!(
         events(&st),
@@ -292,7 +292,7 @@ async fn a_card_whose_list_was_removed_says_so() {
     assert!(!before.body.contains("This list was removed."));
     let r = send(
         &app,
-        post("/settings/household/lists/chores/delete", c, "", HERE),
+        post("/settings/household/lists/take-along/delete", c, "", HERE),
     )
     .await;
     assert_eq!(r.location.as_deref(), Some("/settings/household"));

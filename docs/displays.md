@@ -117,16 +117,16 @@ nothing bound at all, the screen shows one card instead, in the largest space th
 and that an adult connects things on **Settings**. The admin's preview still shows every card, each one with nothing
 connected marked "Only you see this", so you can see what to bind. A picture show is never left out: with nothing to
 show, it shows the time. Nor is a Timers card: Den Dash keeps timers itself, so a timer set on the panel shows and
-chimes with nothing bound ([timers Den Dash keeps](capabilities.md#timers-den-dash-keeps)).
+chimes with nothing bound ([timers Den Dash keeps](capabilities.md#timers-den-dash-keeps)). Nor is a chores card while
+Den Dash keeps chores, as the sample household does; a card for another list (the groceries) still needs a binding.
 
 **Ticking off a chore.** Each open chore has a **Done** button. On a display in safe mode, unlock it with its PIN
 first. A display ticks off a chore assigned to one of the household's people only if that person's role may act there;
 a chore with no assignee, or one assigned to a name that isn't one of the household's people, follows the display's
 grants alone. Either way the audience's roles must be granted `tasks.complete_item` (children are by default; guests
-aren't). With the [Chore coins](ledger.md) pack, a chore done proposes its coins for an adult to approve. On the sample
-household, **Done** ticks the sample's chores off in memory, so the demo works; they come back when Den Dash restarts.
-Bind a to-do list (Home Assistant, for one) to tick off real chores, or keep them in Den Dash
-([chores Den Dash keeps](capabilities.md#chores-den-dash-keeps)): the same rules hold for those.
+aren't). A chore with coins, done, proposes them for an adult to approve ([the ledger](ledger.md)). The sample
+household's chores are [kept by Den Dash](capabilities.md#chores-den-dash-keeps), so a tick on them is saved like any
+other. A bound to-do list (Home Assistant's, for one) ticks off the same way, under the same rules.
 
 **Undo.** For 10 seconds after a tick, the screen shows what was done with an **Undo** button. Undo reopens the chore
 (`tasks.reopen_item`), through the same checks as the tick: the same paired screen, unlocked in safe mode, with its

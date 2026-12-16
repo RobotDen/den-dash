@@ -413,8 +413,8 @@ impl Executor for Providers {
             Some(i) if i.entry.source == crate::pack::IntegrationSource::Component => {
                 self.integrations.act(b, &intent.name, params)
             }
-            // The sample's chores tick off (and back on) in memory, so "Done" and its undo work on
-            // a sample install.
+            // A sample list's items (its groceries) tick off (and back on) in memory, so "Done"
+            // and its undo work on a sample install. The sample's chores are Den Dash's own.
             Some(i)
                 if i.entry.source == crate::pack::IntegrationSource::Static
                     && crate::integration_host::Integrations::is_sample(b)

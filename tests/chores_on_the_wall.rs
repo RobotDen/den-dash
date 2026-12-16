@@ -2,6 +2,10 @@
 //! a paired screen uses it. Safe mode keeps a display read-only until its PIN (D37), a display acts
 //! only as its audience may, and only for the people its audience lets act there; a chore done
 //! proposes its coins for an adult to approve, as any other way of ticking it off does.
+//!
+//! The chores are the sample household's own, which Den Dash keeps (ADR 0001): a tick is carried
+//! out by Den Dash itself, with no binding, and is kept. "Feed the cat" is Pip's every day and earns
+//! 2 coins; "Set the table" takes turns, Juniper's on the day the sample is installed, for 1.
 
 use axum::Router;
 use axum::body::Body;
@@ -12,8 +16,10 @@ use den_dash::intent::{Executor, Intent};
 use den_dash::pack::Registry;
 use den_dash::samples;
 use den_dash::store::Store;
+use den_dash::store::chores::DayState;
 use den_dash::web::{self, AppState};
 use http_body_util::BodyExt;
+use jiff::civil::Date;
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
@@ -81,6 +87,33 @@ fn household(panel: impl FnOnce(&mut fixture::Audience)) -> (Arc<AppState>, Rout
     let rec = Recorder::default();
     let st = AppState::with_executor(store, None, None, Box::new(rec.clone()));
     (st.clone(), web::router(st), rec)
+}
+
+/// Today in the household's zone, as the chores count it.
+fn today(store: &Store) -> Date {
+    den_dash::chores::today_here(store).unwrap()
+}
+
+/// The task id of `chore`'s day today.
+fn item(store: &Store, chore: &str) -> String {
+    format!("chore-{chore}-{}", today(store))
+}
+
+/// How many of the sample's chores are due today (each has a Done button while open).
+fn due_today(store: &Store) -> usize {
+    store.chore_days(today(store)).unwrap().len()
+}
+
+/// The state of `chore`'s day today (after the day's rollover).
+fn state(store: &Store, chore: &str) -> DayState {
+    let day = today(store);
+    store
+        .chore_history(chore, day)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.day == day)
+        .expect("today's chore is on record")
+        .state
 }
 
 async fn send(app: &Router, req: Request<Body>) -> Res {
@@ -183,12 +216,21 @@ async fn buttons(app: &Router, device: &str) -> Vec<Value> {
     out
 }
 
-/// What the "Done" button on Juniper's chore asks for.
+/// What the "Done" button on today's "Feed the cat" (Pip's) asks for.
 fn tick_feed_the_cat(buttons: &[Value]) -> Value {
+    tick_of(buttons, "chore-feed-the-cat-")
+}
+
+/// What the "Done" button on today's day of the chore whose task ids start with `prefix` asks for.
+fn tick_of(buttons: &[Value], prefix: &str) -> Value {
     let b = buttons
         .iter()
-        .find(|b| b["params"]["item"] == "c1")
-        .unwrap_or_else(|| panic!("a Done button on Feed the cat: {buttons:?}"));
+        .find(|b| {
+            b["params"]["item"]
+                .as_str()
+                .is_some_and(|i| i.starts_with(prefix))
+        })
+        .unwrap_or_else(|| panic!("a Done button on {prefix}: {buttons:?}"));
     json!({ "intent": b["intent"], "binding": b["binding"], "params": b["params"] })
 }
 
@@ -209,32 +251,30 @@ async fn a_family_display_ticks_a_chore_off_once_unlocked_and_the_coins_wait_for
     assert_eq!(info(format!("dd_display={device}")).await, json!(true));
     assert_eq!(info(format!("dd_admin={ADMIN}")).await, json!(false));
 
-    // Each open chore has its button, naming the chore, its list and the binding it is on.
+    // Each open chore has its button, naming the chore's day and its list. The card's binding
+    // comes along, but Den Dash carries out its own chores' ticks, whatever binding is named.
     let bs = buttons(&app, &device).await;
-    assert_eq!(bs.len(), 2, "{bs:?}");
+    assert_eq!(bs.len(), due_today(&st.store), "{bs:?}");
     let tick = tick_feed_the_cat(&bs);
+    let cat = item(&st.store, "feed-the-cat");
     assert_eq!(tick["intent"], "tasks.complete_item");
-    assert_eq!(tick["params"], json!({ "list": "chores", "item": "c1" }));
-    assert!(tick["binding"].is_string(), "{tick}");
+    assert_eq!(tick["params"], json!({ "list": "chores", "item": cat }));
 
     // In safe mode, locked: refused, and nothing is carried out.
     let uri = "/api/v0/displays/kitchen-panel/intents";
     let r = screen_json(&app, uri, &device, tick.clone()).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert!(r.body.contains("safe mode"), "{}", r.body);
-    assert!(rec.0.lock().unwrap().is_empty());
+    assert_eq!(state(&st.store, "feed-the-cat"), DayState::Open);
 
-    // Unlocked with the PIN: done, on the chores binding, with the chore's list and id.
+    // Unlocked with the PIN: done, by Den Dash (no provider is asked), and kept.
     unlock(&app, &device).await;
     let r = screen_json(&app, uri, &device, tick.clone()).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    let done = rec.0.lock().unwrap().clone();
-    assert_eq!(done.len(), 1);
-    assert_eq!(done[0].0, "tasks.complete_item");
-    assert_eq!(Some(json!(done[0].1)), Some(tick["binding"].clone()));
-    assert_eq!(done[0].2["item"], "c1");
+    assert_eq!(state(&st.store, "feed-the-cat"), DayState::Done);
+    assert!(rec.0.lock().unwrap().is_empty());
 
-    // The ledger's chore rule proposes Juniper's coins, for an adult to approve.
+    // The chore's own coins are proposed for Pip, for an adult to approve.
     let reg = st.registry().unwrap();
     assert_eq!(
         den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap(),
@@ -248,15 +288,16 @@ async fn a_family_display_ticks_a_chore_off_once_unlocked_and_the_coins_wait_for
         .filter(|p| p.intent == "ledger.post")
         .collect();
     assert_eq!(waiting.len(), 1);
-    assert_eq!(waiting[0].params["person"], "juniper");
+    assert_eq!(waiting[0].params["person"], "pip");
     assert_eq!(waiting[0].params["unit"], "ledger/coins");
+    assert_eq!(waiting[0].params["amount"], 2);
 }
 
 #[tokio::test]
 async fn a_display_whose_audience_may_not_tick_chores_shows_no_button_and_is_refused() {
     // Children and guests see the panel; only guests act there, and guests aren't granted
     // tasks.complete_item by default.
-    let (_, app, rec) = household(|a| {
+    let (st, app, rec) = household(|a| {
         a.see = vec![Role::Child, Role::Guest];
         a.act = vec![Role::Guest];
     });
@@ -267,12 +308,14 @@ async fn a_display_whose_audience_may_not_tick_chores_shows_no_button_and_is_ref
         &app,
         "/api/v0/displays/kitchen-panel/intents",
         &device,
-        json!({ "intent": "tasks.complete_item", "params": { "list": "chores", "item": "c1" } }),
+        json!({ "intent": "tasks.complete_item",
+            "params": { "list": "chores", "item": item(&st.store, "feed-the-cat") } }),
     )
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert!(r.body.contains("not granted"), "{}", r.body);
     assert!(rec.0.lock().unwrap().is_empty());
+    assert_eq!(state(&st.store, "feed-the-cat"), DayState::Open);
 }
 
 #[tokio::test]
@@ -299,13 +342,16 @@ async fn a_guest_display_cant_tick_a_childs_chore_even_when_guests_may() {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert!(r.body.contains("doesn't act on this display"), "{}", r.body);
     assert!(rec.0.lock().unwrap().is_empty());
+    assert_eq!(state(&st.store, "feed-the-cat"), DayState::Open);
 }
 
-/// On a sample install (the sample data pack's binding, the real executor), "Done" works too: the
-/// sample's chores are ticked off in memory, so the demo works, until a restart.
+/// On a sample install (the sample's providers bound, the real executor), "Done" works and is
+/// kept: the sample's chores are Den Dash's, so a tick is still there after a restart.
 #[tokio::test]
-async fn on_a_sample_install_done_ticks_the_chore_off_in_memory() {
-    let store = Store::open_in_memory().unwrap();
+async fn on_a_sample_install_done_is_kept_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = den_dash::store::prepare_data_dir(dir.path()).unwrap();
+    let store = Store::open(&db).unwrap();
     store
         .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
         .unwrap();
@@ -315,39 +361,41 @@ async fn on_a_sample_install_done_ticks_the_chore_off_in_memory() {
     let app = web::router(st.clone());
     let device = pair(&app).await;
     unlock(&app, &device).await;
+    let due = due_today(&st.store);
 
     let uri = "/api/v0/displays/kitchen-panel/intents";
     let tick = tick_feed_the_cat(&buttons(&app, &device).await);
     let r = screen_json(&app, uri, &device, tick.clone()).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 
-    // Done: it leaves the card, and only Pip's chore has its button.
+    // Done: it leaves the card's buttons; the others stay.
     let left = buttons(&app, &device).await;
-    assert_eq!(left.len(), 1, "{left:?}");
-    assert_eq!(left[0]["params"]["item"], "c2");
-    // Its coins wait for an adult, as for a real to-do list.
+    assert_eq!(left.len(), due - 1, "{left:?}");
+    assert!(
+        !left
+            .iter()
+            .any(|b| b["params"]["item"] == tick["params"]["item"]),
+        "{left:?}"
+    );
+    // Its coins wait for an adult.
     let reg = st.registry().unwrap();
     assert_eq!(
         den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap(),
         1
     );
-    // Only an item that is on the sample's list.
+    // Only a day the chore has: one long gone isn't there to tick.
     let mut nope = tick.clone();
-    nope["params"]["item"] = json!("c99");
+    nope["params"]["item"] = json!("chore-feed-the-cat-1999-01-01");
     let r = screen_json(&app, uri, &device, nope).await;
-    assert_eq!(r.status, StatusCode::BAD_GATEWAY, "{}", r.body);
-    assert!(r.body.contains("no such item"), "{}", r.body);
+    assert_ne!(r.status, StatusCode::OK, "{}", r.body);
 
-    // Another install (a restart) starts from the sample as shipped.
-    let other = Store::open_in_memory().unwrap();
-    other
-        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
-        .unwrap();
-    den_dash::settings::bind_samples(&other, "test").unwrap();
-    other.add_admin_session(ADMIN, 3600).unwrap();
-    let app2 = web::router(AppState::new(other, None));
-    let device2 = pair(&app2).await;
-    assert_eq!(buttons(&app2, &device2).await.len(), 2);
+    // A restart: the same data, opened again. The tick is still there.
+    drop(app);
+    drop(st);
+    let again = AppState::new(Store::open(&db).unwrap(), None);
+    assert_eq!(state(&again.store, "feed-the-cat"), DayState::Done);
+    let app2 = web::router(again);
+    assert_eq!(buttons(&app2, &device).await.len(), due - 1);
 }
 
 /// The undo a tick's answer offers, as the screen would send it.
@@ -379,31 +427,23 @@ async fn an_undo_in_the_window_reopens_the_chore_and_withdraws_its_waiting_coins
     let v: Value = serde_json::from_str(&done.body).unwrap();
     assert_eq!(v["undo"]["label"], "Feed the cat");
     assert_eq!(v["undo"]["seconds"], 10);
+    let cat = item(&st.store, "feed-the-cat");
     assert_eq!(
         v["undo"]["params"],
-        json!({ "list": "chores", "item": "c1" })
+        json!({ "list": "chores", "item": cat })
     );
 
-    // The ledger has read the tick: Juniper's coins wait for an adult.
+    // The ledger has read the tick: Pip's coins wait for an adult.
     let reg = st.registry().unwrap();
     assert_eq!(
         den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap(),
         1
     );
     let id = waiting_coins(&st)[0].id.clone();
-    let binding = serde_json::from_str::<Value>(&done.body).unwrap()["undo"]["binding"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    assert!(v["undo"]["binding"].is_null(), "{v}");
     let seq = st
         .store
-        .recent_completion(
-            "display:kitchen-panel",
-            Some(binding.as_str()),
-            "chores",
-            "c1",
-            10,
-        )
+        .recent_completion("display:kitchen-panel", None, "chores", &cat, 10)
         .unwrap()
         .expect("the tick is in the log");
 
@@ -419,8 +459,9 @@ async fn an_undo_in_the_window_reopens_the_chore_and_withdraws_its_waiting_coins
         0
     );
     assert!(v.get("undo").is_none(), "an undo offers no undo");
-    let asked: Vec<_> = rec.0.lock().unwrap().iter().map(|d| d.0.clone()).collect();
-    assert_eq!(asked, ["tasks.complete_item", "tasks.reopen_item"]);
+    // Den Dash reopened its chore itself: no provider was asked either way.
+    assert_eq!(state(&st.store, "feed-the-cat"), DayState::Open);
+    assert!(rec.0.lock().unwrap().is_empty());
     assert!(waiting_coins(&st).is_empty());
     assert_eq!(st.store.proposal(&id).unwrap().unwrap().status, "declined");
 
@@ -460,8 +501,9 @@ async fn an_undo_is_this_displays_own_short_and_held_to_safe_mode() {
     let device = pair(&app).await;
     unlock(&app, &device).await;
     let uri = "/api/v0/displays/kitchen-panel/intents";
+    let cat = item(&st.store, "feed-the-cat");
     let reopen =
-        json!({ "intent": "tasks.reopen_item", "params": { "list": "chores", "item": "c1" } });
+        json!({ "intent": "tasks.reopen_item", "params": { "list": "chores", "item": cat } });
 
     // Nothing ticked off here: nothing to undo, even for a display allowed to reopen.
     let r = screen_json(&app, uri, &device, reopen.clone()).await;
@@ -476,46 +518,24 @@ async fn an_undo_is_this_displays_own_short_and_held_to_safe_mode() {
     )
     .await;
     assert_eq!(done.status, StatusCode::OK);
-    let binding = serde_json::from_str::<Value>(&done.body).unwrap()["undo"]["binding"]
-        .as_str()
-        .unwrap()
-        .to_string();
     // Another actor's completion of the same item isn't this display's to undo, and the window
     // is short: a second later, a one-second window has closed.
     assert!(
         st.store
-            .recent_completion(
-                "display:hall-glance",
-                Some(binding.as_str()),
-                "chores",
-                "c1",
-                10
-            )
+            .recent_completion("display:hall-glance", None, "chores", &cat, 10)
             .unwrap()
             .is_none()
     );
     assert!(
         st.store
-            .recent_completion(
-                "display:kitchen-panel",
-                Some(binding.as_str()),
-                "chores",
-                "c1",
-                10
-            )
+            .recent_completion("display:kitchen-panel", None, "chores", &cat, 10)
             .unwrap()
             .is_some()
     );
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     assert!(
         st.store
-            .recent_completion(
-                "display:kitchen-panel",
-                Some(binding.as_str()),
-                "chores",
-                "c1",
-                1
-            )
+            .recent_completion("display:kitchen-panel", None, "chores", &cat, 1)
             .unwrap()
             .is_none()
     );
@@ -531,7 +551,12 @@ async fn an_undo_is_this_displays_own_short_and_held_to_safe_mode() {
     let r = screen_json(&app, uri, &device, undo_of(&done)).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert!(r.body.contains("safe mode"), "{}", r.body);
-    assert_eq!(rec.0.lock().unwrap().len(), 1, "only the tick ran");
+    assert_eq!(
+        state(&st.store, "feed-the-cat"),
+        DayState::Done,
+        "only the tick ran"
+    );
+    assert!(rec.0.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -572,9 +597,11 @@ async fn on_a_sample_install_an_undo_puts_the_chore_back() {
         .unwrap();
     den_dash::settings::bind_samples(&store, "test").unwrap();
     store.add_admin_session(ADMIN, 3600).unwrap();
-    let app = web::router(AppState::new(store, None));
+    let st = AppState::new(store, None);
+    let app = web::router(st.clone());
     let device = pair(&app).await;
     unlock(&app, &device).await;
+    let due = due_today(&st.store);
     let uri = "/api/v0/displays/kitchen-panel/intents";
     let done = screen_json(
         &app,
@@ -583,10 +610,10 @@ async fn on_a_sample_install_an_undo_puts_the_chore_back() {
         tick_feed_the_cat(&buttons(&app, &device).await),
     )
     .await;
-    assert_eq!(buttons(&app, &device).await.len(), 1);
+    assert_eq!(buttons(&app, &device).await.len(), due - 1);
     let r = screen_json(&app, uri, &device, undo_of(&done)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(buttons(&app, &device).await.len(), 2, "the chore is back");
+    assert_eq!(buttons(&app, &device).await.len(), due, "the chore is back");
 }
 
 /// Every text of the scene's card `id`, joined.
@@ -624,7 +651,7 @@ async fn coins_an_undo_withdrew_show_as_withdrawn() {
     let uri = "/api/v0/displays/kitchen-panel/intents";
     let reg = st.registry().unwrap();
 
-    // Juniper's chore is ticked off; its coins wait; the tick is undone.
+    // Pip's chore is ticked off; its 2 coins wait; the tick is undone.
     let tick = tick_feed_the_cat(&buttons(&app, &device).await);
     let done = screen_json(&app, uri, &device, tick).await;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
@@ -632,24 +659,24 @@ async fn coins_an_undo_withdrew_show_as_withdrawn() {
     let r = screen_json(&app, uri, &device, undo_of(&done)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 
-    // The report: one withdrawn posting, from that display, and Juniper's row says so.
+    // The report: one withdrawn posting, from that display, and Pip's row says so.
     let report = den_dash::ledger::report(&st.store, &reg, 10).unwrap();
     let w = &report["withdrawn"];
     assert_eq!(w.as_array().unwrap().len(), 1, "{report}");
-    assert_eq!(w[0]["person"], "juniper");
+    assert_eq!(w[0]["person"], "pip");
     assert_eq!(w[0]["display"], "kitchen-panel");
-    assert_eq!(w[0]["amount"], 5);
-    let juniper = report["balances"]
+    assert_eq!(w[0]["amount"], 2);
+    let pip = report["balances"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|b| b["person"] == "juniper")
-        .expect("Juniper still has a row, though nothing landed");
+        .find(|b| b["person"] == "pip")
+        .expect("Pip still has a row, though nothing landed");
     assert_eq!(
-        (juniper["balance"].as_i64(), juniper["pending"].as_i64()),
+        (pip["balance"].as_i64(), pip["pending"].as_i64()),
         (Some(0), Some(0))
     );
-    assert_eq!(juniper["withdrawn"], 5);
+    assert_eq!(pip["withdrawn"], 2);
 
     // /ledger, for the admin.
     let page = get(&app, "/ledger", Some(&format!("dd_admin={ADMIN}"))).await;
@@ -672,14 +699,15 @@ async fn coins_an_undo_withdrew_show_as_withdrawn() {
     assert_eq!(scene.status, StatusCode::OK, "{}", scene.body);
     let coins = card_text(&serde_json::from_str(&scene.body).unwrap(), "coins");
     assert!(
-        coins.contains("5 withdrawn (undone on the display)"),
+        coins.contains("2 withdrawn (undone on the display)"),
         "{coins}"
     );
 
     // An adult declining a proposal is a decision, not a withdrawal: not listed.
-    let pip =
-        json!({ "intent": "tasks.complete_item", "params": { "list": "chores", "item": "c2" } });
-    let r = screen_json(&app, uri, &device, pip).await;
+    // Today's "Set the table" is Juniper's (the first of its turns, on the day the sample is
+    // installed).
+    let table = tick_of(&buttons(&app, &device).await, "chore-set-the-table-");
+    let r = screen_json(&app, uri, &device, table).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap();
     let id = waiting_coins(&st)[0].id.clone();

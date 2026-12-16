@@ -151,7 +151,7 @@ name = "Lists"
 grid = { columns = 12, rows = 8 }
 cards = [
   { id = "today", kind = "list", x = 0, y = 0, w = 6, h = 4, settings = { list = "today" } },
-  { id = "chores", kind = "list", x = 6, y = 0, w = 6, h = 4, settings = { list = "chores" } },
+  { id = "take-along", kind = "list", x = 6, y = 0, w = 6, h = 4, settings = { list = "take-along" } },
   { id = "shopping", kind = "list", x = 0, y = 4, w = 12, h = 4, settings = { list = "shopping" } },
 ]
 
@@ -215,16 +215,6 @@ items = [
 ]
 
 [[lists]]
-id = "chores"
-name = "Chores"
-items = [
-  { text = "Feed the cat", person = "pip" },
-  { text = "Water the plants", person = "juniper" },
-  { text = "Take out the recycling", person = "rowan" },
-  { text = "Fold the laundry", person = "ada" },
-]
-
-[[lists]]
 id = "shopping"
 name = "Shopping"
 items = [
@@ -242,3 +232,47 @@ items = [
   { text = "Library books", person = "pip" },
   { text = "Umbrella" },
 ]
+
+# --- chores Den Dash keeps (docs/capabilities.md#chores-den-dash-keeps) ----------------------------------------------
+# Each starts on the day the sample is installed. They show on the tasks capability as the list
+# "Chores", and a tick is kept: it is still there after a restart. Coins are proposed for an adult
+# to approve on the ledger.
+
+[[chores]]
+id = "feed-the-cat"
+name = "Feed the cat"
+repeats = "daily"
+by = "08:00"
+assignee = "pip"
+coins = 2
+
+[[chores]]
+id = "set-the-table"
+name = "Set the table"
+repeats = "daily"
+by = "18:30"
+turns = ["juniper", "pip"]
+coins = 1
+
+[[chores]]
+id = "water-the-plants"
+name = "Water the plants"
+repeats = "weekly"
+days = ["tue", "fri"]
+by = "17:00"
+assignee = "juniper"
+coins = 3
+
+[[chores]]
+id = "take-out-the-recycling"
+name = "Take out the recycling"
+repeats = "weekly"
+days = ["thu"]
+by = "19:00"
+assignee = "rowan"
+
+[[chores]]
+id = "fold-the-laundry"
+name = "Fold the laundry"
+repeats = "weekdays"
+assignee = "ada"

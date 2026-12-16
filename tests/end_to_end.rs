@@ -748,7 +748,7 @@ fn card_ids(scene: &Value) -> Vec<String> {
 // --- the tests -----------------------------------------------------------------------------------
 
 /// What each card of the day board's board scene must show, once the four are bound: the fakes'
-/// data where an integration is bound, the sample chores (the sample data keeps the tasks), and
+/// data where an integration is bound, the sample's chores (Den Dash keeps them, every day), and
 /// the date for the clock.
 fn board_expectations() -> Vec<(&'static str, Vec<String>)> {
     let year = time::OffsetDateTime::now_utc().year().to_string();
@@ -762,7 +762,7 @@ fn board_expectations() -> Vec<(&'static str, Vec<String>)> {
         ),
         (
             "chores",
-            vec!["Feed the cat".into(), "Water the plants".into()],
+            vec!["Feed the cat".into(), "Set the table".into()],
         ),
         ("coins", vec!["Coins".into()]),
         // Started from the template without choosing (the form's choices are tested elsewhere): each

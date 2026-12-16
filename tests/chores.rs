@@ -228,21 +228,22 @@ async fn a_bound_provider_s_lists_still_show_beside_chores() {
     let (_, app, _) = app(store(true));
     let token = agent(&app).await;
     let t = read_tasks(&app, &token).await;
-    // The sample provider's groceries and chores, then Den Dash's.
+    // The sample provider's groceries, then Den Dash's chores: one Chores list.
     let ids: Vec<&str> = t["tasks"]["lists"]
         .as_array()
         .unwrap()
         .iter()
         .map(|l| l["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["groceries", "chores", "chores"], "{t}");
+    assert_eq!(ids, ["groceries", "chores"], "{t}");
     assert_ne!(t["source"]["provider"], "den-dash/chores", "{t}");
-    let own = list(&t, "chores")[1];
+    let own = list(&t, "chores")[0];
     assert!(
-        own["items"][0]["id"]
+        own["items"].as_array().unwrap().iter().any(|i| i["id"]
             .as_str()
             .unwrap()
-            .starts_with("chore-feed-the-fish-")
+            .starts_with("chore-feed-the-fish-")),
+        "{own}"
     );
 }
 
@@ -333,8 +334,8 @@ repeats = "daily"
 coins = 2
 "#;
 
-/// The sample household, its providers bound (so the Chore coins pack's rule and the sample's
-/// bound chores list are live), with Den Dash chores with and without coins.
+/// The sample household, its providers bound (so the Chore coins pack's rule is live), with more
+/// Den Dash chores with and without coins.
 fn with_coins() -> Store {
     let s = Store::open_in_memory().unwrap();
     s.install_fixture(
@@ -420,17 +421,8 @@ fn a_den_dash_chore_without_coins_or_without_a_person_earns_nothing() {
     assert!(waiting_coins(&s).is_empty());
 }
 
-#[test]
-fn a_bound_list_s_chore_still_earns_the_pack_s_five_coins() {
-    let s = with_coins();
-    // The sample's bound chores list: c1 is Juniper's.
-    assert_eq!(tick_and_scan(&s, "c1"), 1);
-    let w = waiting_coins(&s);
-    assert_eq!(w.len(), 1, "{w:?}");
-    assert_eq!(w[0].params["person"], "juniper");
-    assert_eq!(w[0].params["amount"], 5);
-    assert_eq!(w[0].params["rule"], "ledger/chore-done");
-}
+// A bound list's chore still earning the pack's flat 5 coins beside Den Dash's chores is
+// tests/ledger.rs (a to-do list of its own, since the sample no longer has a bound chores list).
 
 #[test]
 fn the_core_s_chore_coins_are_for_den_dash_s_chores_only() {
@@ -670,13 +662,16 @@ fn a_household_file_s_chores_are_checked() {
     assert!(e.contains("is not a day"), "{e}");
     let e = bad("[[chores]]\nid = \"x\"\nname = \"X\"\nrepeats = \"daily\"\nassignee = \"sam\"\n");
     assert!(e.contains("unknown person sam"), "{e}");
-    // The sample household itself has none yet.
+    // The sample household keeps its chores this way: repeats, a time, turns and coins.
+    let sample = fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap().chores;
+    assert!(sample.iter().any(|c| c.repeats == "daily"));
     assert!(
-        fixture::parse(samples::SAMPLE_HOUSEHOLD)
-            .unwrap()
-            .chores
-            .is_empty()
+        sample
+            .iter()
+            .any(|c| c.repeats != "daily" && c.repeats != "once" && c.by.is_some())
     );
+    assert!(sample.iter().any(|c| c.turns.len() >= 2));
+    assert!(sample.iter().any(|c| c.coins.is_some()));
 }
 
 #[test]
@@ -700,10 +695,9 @@ fn an_export_carries_the_chores_and_their_days() {
     den_dash::ops::restore(&file, &data).unwrap();
     let s = Store::open(&data.join(store::DB_FILE)).unwrap();
     let chores = s.chores().unwrap();
-    assert_eq!(
-        chores.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
-        ["feed-the-fish", "bins"]
-    );
+    let ids: Vec<&str> = chores.iter().map(|c| c.id.as_str()).collect();
+    assert!(ids.ends_with(&["feed-the-fish", "bins"]), "{ids:?}");
+    let chores = &chores[chores.len() - 2..];
     assert_eq!(chores[1].days, [Weekday::Tuesday, Weekday::Friday]);
     assert_eq!(chores[1].by.as_deref(), Some("19:00"));
     let d = s.chore_day("feed-the-fish", day).unwrap().unwrap();
@@ -1335,7 +1329,7 @@ async fn a_bound_provider_s_tasks_have_none_of_it_and_still_validate() {
     let (_, app, _) = app(store(true));
     let token = agent(&app).await;
     let t = read_tasks(&app, &token).await;
-    let theirs = list(&t, "chores")[0];
+    let theirs = list(&t, "groceries")[0];
     assert!(!theirs["items"].as_array().unwrap().is_empty());
     for i in theirs["items"].as_array().unwrap() {
         for f in ["repeats", "by", "turns", "streak", "coins"] {
