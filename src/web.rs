@@ -108,9 +108,6 @@ pub struct AppState {
     pub asks: crate::assistant::Asks,
     /// What each display's screens should hear at once (crate::display_events).
     pub display_events: crate::display_events::DisplayEvents,
-    /// A fixed moment the cards are drawn at (`DEN_DASH_NOW`, for screenshots and demos of a
-    /// sample); the real clock when unset.
-    clock: Mutex<Option<jiff::Timestamp>>,
     /// Who hears when a display's ear changes (crate::voice).
     pub(crate) voice: crate::voice::Hub,
     /// Events displays added themselves, for their Undo (crate::display_web::RecentAdds).
@@ -205,7 +202,6 @@ impl AppState {
             pictures: Default::default(),
             asks: Default::default(),
             display_events: Default::default(),
-            clock: Mutex::new(None),
             shutdown: tokio::sync::watch::channel(false).0,
             showing: Mutex::default(),
             voice: Default::default(),
@@ -213,17 +209,17 @@ impl AppState {
         })
     }
 
-    /// Draw the cards as if it were `at`, whatever the real clock says.
+    /// Take `at` for now, whatever the real clock says: the store's clock ([`Store::fix_clock`]),
+    /// which the cards, the intent path and the event log all read.
     pub fn fix_clock(&self, at: jiff::Timestamp) {
-        *self.clock.lock().unwrap_or_else(|p| p.into_inner()) = Some(at);
+        if let Err(e) = self.store.fix_clock(at) {
+            tracing::warn!("fixing the clock: {e}");
+        }
     }
 
-    /// The moment the cards are drawn at.
+    /// Now, as Den Dash takes it: the store's clock ([`Store::now`]).
     pub fn now(&self) -> jiff::Timestamp {
-        self.clock
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .unwrap_or_else(jiff::Timestamp::now)
+        self.store.now()
     }
 
     /// The packs in use, reloaded when `den-dash pack` or `den-dash theme` has changed them.

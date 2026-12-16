@@ -447,6 +447,9 @@ pub const MAX_PAIRINGS_PER_DISPLAY: i64 = 5;
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// A fixed moment Den Dash takes for now (`DEN_DASH_NOW`, for screenshots and demos of a
+    /// sample); the real clock when unset. See [`Store::now`].
+    clock: Mutex<Option<jiff::Timestamp>>,
 }
 
 #[derive(Debug)]
@@ -615,9 +618,36 @@ impl Store {
                 "BEGIN; {pending} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?;
         }
+        // The fixed moment, where the event log's SQL can read it (empty: the real clock).
+        conn.execute_batch("CREATE TEMP TABLE fixed_clock (at TEXT NOT NULL);")?;
         Ok(Self {
             conn: Mutex::new(conn),
+            clock: Mutex::new(None),
         })
+    }
+
+    /// Take `at` for now from here on, whatever the real clock says (`DEN_DASH_NOW`): the cards,
+    /// ticks, timers, chores and their days, and the times the event log records all follow it.
+    /// The clock stands still at `at`.
+    pub fn fix_clock(&self, at: jiff::Timestamp) -> Result<()> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM temp.fixed_clock", [])?;
+        conn.execute(
+            "INSERT INTO temp.fixed_clock (at) \
+             VALUES (strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'unixepoch'))",
+            params![at.as_millisecond() as f64 / 1000.0],
+        )?;
+        *self.clock.lock().unwrap_or_else(|p| p.into_inner()) = Some(at);
+        Ok(())
+    }
+
+    /// Now, as Den Dash takes it: the fixed moment when one is set ([`Store::fix_clock`]), the
+    /// real clock otherwise.
+    pub fn now(&self) -> jiff::Timestamp {
+        self.clock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(jiff::Timestamp::now)
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -648,9 +678,7 @@ impl Store {
     pub fn install_fixture(&self, f: &Fixture, actor: &str) -> Result<()> {
         f.validate().map_err(StoreError::Invalid)?;
         // The day its chores start: today in the household's zone (before the connection is held).
-        let today = jiff::Timestamp::now()
-            .to_zoned(crate::zone::household(self)?.tz)
-            .date();
+        let today = self.now().to_zoned(crate::zone::household(self)?.tz).date();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         if setup_done(&tx)? {
@@ -3036,8 +3064,12 @@ fn log_event(
     subject: &str,
     detail: &serde_json::Value,
 ) -> Result<()> {
+    // At the store's fixed moment when one is set (Store::fix_clock), so a tick's day in the log
+    // is the day the cards show; the real clock otherwise, as the column's default has it.
     conn.execute(
-        "INSERT INTO events (actor, action, subject, detail) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO events (at, actor, action, subject, detail) VALUES ( \
+         COALESCE((SELECT at FROM temp.fixed_clock), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), \
+         ?1, ?2, ?3, ?4)",
         params![actor, action, subject, detail.to_string()],
     )?;
     Ok(())
