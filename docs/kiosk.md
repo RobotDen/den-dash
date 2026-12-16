@@ -222,7 +222,7 @@ To undo it, put the copy back:
 **Asked to pair again after a reboot.** If the screen shows a pairing code after a restart, though it was paired,
 Chromium dropped its cookies because it couldn't get its encryption key from a keyring at that start. In the
 profile's `Local State` file, `os_crypt` then says the portal key provider didn't start (`"prev_init_success":
-false`). Run `kiosk-setup.sh` from a release after 0.1.0-beta.21 again (`--profile` keeps the profile you have), restart
+false`). Run `kiosk-setup.sh` from 0.1.0-beta.22 or later again (`--profile` keeps the profile you have), restart
 the desktop, and pair once more: from then on the cookie doesn't depend on a keyring. For a kiosk set up by hand
 (your own unit or autostart line), add `--password-store=basic` to Chromium's command line, and put
 `DbusSecretPortal,SecretPortalKeyProviderUseForEncryption` into its one `--disable-features` list (add one if it has
