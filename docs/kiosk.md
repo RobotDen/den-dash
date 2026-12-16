@@ -72,7 +72,8 @@ chromium --kiosk --noerrdialogs --disable-infobars --no-first-run --password-sto
   With these, it keeps its secrets in the profile itself and doesn't ask the portal; no keyring prompt covers the page
   either. Chromium takes only the last `--disable-features` on its command line, and its own flags files
   (`/etc/chromium.d` on Debian and Raspberry Pi OS, `/etc/chromium-browser/customizations` on Ubuntu) can add one
-  before the kiosk's, so the script puts any features they disable into its list too: one list, with theirs. The
+  before the kiosk's, so the script puts any features they disable into its list too (not ones a comment only
+  mentions): one list, with theirs. The
   script prints the list.
 - **`--overscroll-history-navigation=0`:** a swipe sideways doesn't go back a page.
 - **`--disable-pinch`:** two fingers don't zoom the board.
