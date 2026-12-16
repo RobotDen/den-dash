@@ -7,8 +7,29 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 15 to 19** on the first start: chores Den Dash keeps, and each day of them (16),
-their turns (17), their coins (18), and which chore and day a coin proposal is for (19).
+## [0.1.0-beta.22] - 2026-12-16
+
+Chores Den Dash keeps (D48): repeats, turns and streaks, coins per chore and Settings → Chores; a kiosk that keeps its
+pairing without a keyring; a hint for a screen that lost its pairing; and ledger rules that say when they fail.
+
+**Upgrading from 0.1.0-beta.21.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.22` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.22` image or chart. **The database schema goes from version 15 to
+19** on the first start: chores Den Dash keeps, and each day of them (16), their turns (17), their coins (18), and which
+chore and day a coin proposal is for (19). 0.1.0-beta.21 refuses the upgraded database, and an export from this version,
+so going back means restoring the export you took first. Screens reload by themselves after the upgrade.
+
+- **Chores can live in Den Dash now.** They repeat, take turns, keep streaks and earn their own coins; set them on
+  **Settings → Chores**, which can also bring the open items of a bound list in as chores. Bound lists keep working as
+  they did ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
+- **A Den Dash chore without coins of its own earns nothing.** The Chore coins pack (0.3.0) still pays its flat 5 coins
+  for chores on bound lists, but not for Den Dash's chores, so nobody is paid twice. Give a chore its coins on
+  **Settings → Chores** if it should earn them ([ledger](docs/ledger.md#a-chores-own-coins)).
+- **On a kiosk, run `kiosk-setup.sh` again**, restart the desktop and pair once more, so the pairing survives a reboot
+  without a keyring. For a kiosk set up by hand, add the flags as the troubleshooting section says
+  ([kiosk](docs/kiosk.md#6-troubleshooting)).
+- **Rule budgets count CPU time now**, so a busy machine no longer blanks a card or skips a chore's coins, and a ledger
+  rule that fails shows on `/ledger` ([ledger](docs/ledger.md#a-rule-that-fails)). Nothing to do.
 
 ### Added
 
