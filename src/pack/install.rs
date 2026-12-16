@@ -24,6 +24,9 @@
 //! Left for later: the same rules for the component tier's `.wasm` files.
 
 use super::{Installed, MANIFEST_FILE, Pack, Source, builtin_ids, install_dir};
+
+/// The pack id no installed pack may take: Den Dash's own providers and rules are named under it.
+pub const RESERVED_ID: &str = "den-dash";
 use crate::store::{Store, StoreError};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -173,6 +176,13 @@ pub fn fetch(url: &str, commit: &str, work_dir: &Path, opts: &Options) -> Result
         return Err(format!(
             "{} is the id of a pack built into Den Dash; an installed pack needs its own id",
             manifest.id
+        ));
+    }
+    // Den Dash's own things are named under it (den-dash/timers, den-dash/chores, the ledger
+    // rule den-dash/chore-coins), so no pack may take it.
+    if manifest.id == RESERVED_ID {
+        return Err(format!(
+            "{RESERVED_ID} is reserved for what Den Dash keeps itself; an installed pack needs its own id"
         ));
     }
     let pack = Pack::load(

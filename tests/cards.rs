@@ -934,6 +934,10 @@ fn a_den_dash_chore_shows_its_streak_from_two_days_in_a_row() {
             { "day": "2026-12-05", "person": "kit" }, { "day": "2026-12-06", "person": "sam" }] } },
         { "id": "chore-bins-2026-12-05", "text": "Bins out", "assignee": "sam", "streak": 1 },
         { "id": "chore-sweep-2026-12-05", "text": "Sweep", "assignee": "sam", "streak": 2 },
+        { "id": "chore-fish-2026-12-05", "text": "Feed the fish", "assignee": "kit",
+          "coins": { "amount": 5, "unit": "ledger/coins" } },
+        { "id": "chore-plants-2026-12-05", "text": "Water plants", "assignee": "kit", "done": true,
+          "coins": { "amount": 3, "unit": "ledger/coins" } },
     ]}]});
     let t = texts(&render(
         "tasks",
@@ -942,7 +946,7 @@ fn a_den_dash_chore_shows_its_streak_from_two_days_in_a_row() {
     ));
     assert_eq!(
         t,
-        "To do | Dishes | kit | 6 in a row | Bins out | sam | Sweep | sam | 2 in a row"
+        "To do | Dishes | kit | 6 in a row | Bins out | sam | Sweep | sam | 2 in a row | Feed the fish | kit | +5"
     );
     // One person's card: their chores, with their streak.
     let t = texts(&render(
@@ -950,5 +954,6 @@ fn a_den_dash_chore_shows_its_streak_from_two_days_in_a_row() {
         json!({ "list": "chores", "assignee": "kit" }),
         json!({ "tasks": tasks, "source": connected() }),
     ));
-    assert_eq!(t, "To do | Dishes | 6 in a row");
+    // A chore that earns coins says how many while it's open (a done one isn't listed).
+    assert_eq!(t, "To do | Dishes | 6 in a row | Feed the fish | +5");
 }

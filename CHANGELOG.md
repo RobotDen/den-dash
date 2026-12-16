@@ -7,8 +7,8 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 15 to 17** on the first start: chores Den Dash keeps, and each day of them (16),
-and their turns (17).
+**The database schema goes from version 15 to 18** on the first start: chores Den Dash keeps, and each day of them (16),
+their turns (17), and their coins (18).
 
 ### Added
 
@@ -30,6 +30,12 @@ and their turns (17).
   were done by the end of the day (a missed day ends it; no forgiven day). The chores card says "6 in a row" from two
   in a row, and agents read each Den Dash chore's `repeats`, `by`, `turns` (whose the next days are) and `streak`
   ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
+- **Coins per chore** (D48, step 3 of 5). A Den Dash chore can earn its own coins (`coins`, and a `unit` such as
+  `ledger/coins`, in a household file): ticked off, it proposes them for the day's person (for a turn chore, whoever's
+  turn it was), to wait for an adult as every posting does, and an undo on the display withdraws them. A chore with
+  nobody earns nothing. The Chore coins pack's flat 5 coins stay for chores on bound lists and give way on Den Dash's
+  chores, so nobody is paid twice. The chores card shows "+5" on an open chore that earns coins. An installed pack
+  can't take the id `den-dash`, which Den Dash's own things are named under ([ledger](docs/ledger.md)).
 
 ### Changed
 
