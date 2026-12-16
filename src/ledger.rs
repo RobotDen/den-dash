@@ -119,6 +119,13 @@ fn task_of(
     ints: &crate::integration_host::Integrations,
     e: &Event,
 ) -> Value {
+    // An adult named who did one of Den Dash's chores (Settings → Chores): that day's task.
+    if e.action == crate::store::chores::DONE_BY {
+        return match e.detail["item"].as_str() {
+            Some(item) => crate::chores::task(store, crate::chores::LIST, item),
+            None => Value::Null,
+        };
+    }
     if !e.subject.starts_with("tasks.") {
         return Value::Null;
     }

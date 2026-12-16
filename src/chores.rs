@@ -23,7 +23,11 @@
 
 use crate::capability::model::{Task, TaskCoins, TaskTurn, TaskTurns};
 use crate::ledger::{MAX_MEMO, Proposed, RuleSource};
-use crate::store::chores::{Chore, ChoreDay, DayState, parse_task_id, task_id};
+use crate::pack::Registry;
+use crate::store::chores::{
+    Chore, ChoreChange, ChoreDay, Coins as StoreCoins, DEFAULT_UNIT, DONE_BY, DayState, NewChore,
+    Repeats, Who, parse_task_id, task_id,
+};
 use crate::store::{Store, StoreError};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -57,6 +61,11 @@ pub fn named(params: &Map<String, Value>) -> Option<(String, Date)> {
 /// Undo on one of its chores.
 pub fn runs_here(intent: &str, params: &Map<String, Value>) -> bool {
     matches!(intent, COMPLETE | REOPEN) && named(params).is_some()
+}
+
+/// Today in the household's zone (what a chore's day is counted against).
+pub fn today_here(store: &Store) -> Result<Date, StoreError> {
+    Ok(today(store)?.1)
 }
 
 /// Today in the household's zone, and the zone.
@@ -217,7 +226,8 @@ pub fn strip_own(item: &mut Value) {
 /// The core's ledger rule source for chores' coins ([`COINS_RULE`]): a Den Dash chore with
 /// coins, ticked off, proposes its amount of its unit for the day's person (the task's
 /// `assignee`), with the memo "Chore: " and its name. A tick that isn't one of Den Dash's chores,
-/// a chore without coins and an unassigned one propose nothing.
+/// a chore without coins and an unassigned one propose nothing. When an adult names who did it
+/// ([`DONE_BY`], on Settings → Chores), it proposes them for that person instead.
 ///
 /// A Den Dash chore is told by its event (no binding; list [`LIST`] and one of its chores' ids)
 /// and by its task, which has `repeats`: a bound list's task never does ([`strip_own`]).
@@ -225,19 +235,28 @@ pub struct Coins;
 
 impl RuleSource for Coins {
     fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed> {
-        let ours = event["action"] == "intent.executed"
+        let ticked = event["action"] == "intent.executed"
             && event["subject"] == COMPLETE
             && event["detail"]["binding"].is_null()
             && event["detail"]["params"]
                 .as_object()
-                .is_some_and(|p| named(p).is_some())
-            && task["list"] == LIST
-            && task["repeats"].is_string();
+                .is_some_and(|p| named(p).is_some());
+        // An adult named who did it on Settings → Chores: theirs, whoever's day it was.
+        let named_by_adult = event["action"] == DONE_BY
+            && event["detail"]["item"].is_string()
+            && event["detail"]["item"] == task["id"];
+        let ours =
+            (ticked || named_by_adult) && task["list"] == LIST && task["repeats"].is_string();
         if !ours {
             return Vec::new();
         }
+        let person = if named_by_adult {
+            event["detail"]["person"].as_str()
+        } else {
+            task["assignee"].as_str()
+        };
         let (Some(person), Some(amount), Some(unit)) = (
-            task["assignee"].as_str(),
+            person,
             task["coins"]["amount"].as_i64(),
             task["coins"]["unit"].as_str(),
         ) else {
@@ -289,6 +308,631 @@ pub fn task(store: &Store, list: &str, item: &str) -> Value {
         Ok(Some(v))
     })();
     found.ok().flatten().unwrap_or(Value::Null)
+}
+
+// --- the chores.* intents ----------------------------------------------------------------------
+
+/// Add a chore (sensitive: an agent's request is a proposal an adult confirms).
+pub const ADD: &str = "chores.add";
+/// Change a chore (sensitive).
+pub const CHANGE: &str = "chores.change";
+/// Remove a chore (sensitive).
+pub const REMOVE: &str = "chores.remove";
+/// Swap one day's turn of a chore with turns (sensitive).
+pub const SWAP: &str = "chores.swap_turn";
+
+/// The `chores.*` intents and their parameters (crate::intent): carried out by the core, with no
+/// binding, and sensitive by default (ADR 0001: they change what a child owes and what earns
+/// coins). Free text (`name`, `days`, `by`, `turns`, `clear`, `paused`) is never logged; ids and
+/// numbers are.
+pub const INTENTS: &[(&str, &[(&str, &str)])] = &[
+    (
+        ADD,
+        &[
+            ("name", "text"),
+            ("repeats", "id"),
+            ("days", "text?"),
+            ("by", "text?"),
+            ("person", "id?"),
+            ("turns", "text?"),
+            ("coins", "integer?"),
+            ("unit", "id?"),
+            ("day", "when?"),
+        ],
+    ),
+    (
+        CHANGE,
+        &[
+            ("chore", "id"),
+            ("name", "text?"),
+            ("repeats", "id?"),
+            ("days", "text?"),
+            ("by", "text?"),
+            ("person", "id?"),
+            ("turns", "text?"),
+            ("coins", "integer?"),
+            ("unit", "id?"),
+            ("paused", "text?"),
+            ("clear", "text?"),
+        ],
+    ),
+    (REMOVE, &[("chore", "id")]),
+    (SWAP, &[("chore", "id"), ("day", "when"), ("person", "id")]),
+];
+
+/// Whether `name` is one of the `chores.*` intents.
+pub fn is_intent(name: &str) -> bool {
+    INTENTS.iter().any(|(n, _)| *n == name)
+}
+
+/// What a `chores.*` intent's tool says it does, for an agent (crate::mcp).
+pub fn intent_about(name: &str) -> Option<&'static str> {
+    Some(match name {
+        ADD => {
+            "Add a chore Den Dash keeps: a name, how it repeats (once, daily, weekdays, or weekly \
+             with days), optionally a time it's due by, one person or turns among two or more, \
+             coins, and for a once chore its day."
+        }
+        CHANGE => {
+            "Change a chore Den Dash keeps (its id as read shows it: the task id \
+             chore-<id>-<day>): only what you give changes. A new order of turns applies from \
+             tomorrow; one person (or clearing who) applies to today's chore too."
+        }
+        REMOVE => "Remove a chore Den Dash keeps, with its history (its id as read shows it).",
+        SWAP => {
+            "Give one day's turn of a chore with turns to someone else: that day only, today's \
+             (still open) or a day ahead; the order goes on as before."
+        }
+        _ => return None,
+    })
+}
+
+/// What a `chores.*` intent's parameter is, for an agent (crate::mcp).
+pub fn param_about(intent: &str, p: &str) -> Option<&'static str> {
+    if !is_intent(intent) {
+        return None;
+    }
+    Some(match p {
+        "chore" => {
+            "The chore's id: in a task id chore-<id>-<YYYY-MM-DD> as read shows it, the <id>."
+        }
+        "name" => "What the chore is called, 1 to 200 characters (\"Feed the cat\").",
+        "repeats" => "once, daily, weekdays (Monday to Friday) or weekly (give days).",
+        "days" => {
+            "For a weekly chore, its days, comma-separated: mon, tue, wed, thu, fri, sat, sun."
+        }
+        "by" => {
+            "The time it's due by, HH:MM in 24 hours (\"18:00\"); without one, by the end of the day."
+        }
+        "person" if intent == SWAP => {
+            "Who does that day instead: a person's id, as read shows assignees."
+        }
+        "person" => {
+            "The one person who does it: a person's id, as read shows assignees. Not with turns."
+        }
+        "turns" => {
+            "Two or more people's ids in order, comma-separated (\"juniper, pip\"). Not with person."
+        }
+        "coins" => {
+            "What it earns when done (proposed for an adult to approve): a whole number from 1."
+        }
+        "unit" => {
+            "The ledger unit of its coins, pack-id/unit-id (\"ledger/coins\"); the household's usual one if left out."
+        }
+        "day" if intent == SWAP => {
+            "The day to swap, as a day (2026-12-18): today or one ahead when the chore is due."
+        }
+        "day" => "Its first day (a once chore's day), as a day (2026-12-18); today if left out.",
+        "paused" => "yes to pause it (its days don't count), no to resume it from today.",
+        "clear" => {
+            "What to take off, comma-separated: by (its time), coins, person (anyone may do it)."
+        }
+        _ => return None,
+    })
+}
+
+/// A `chores.*` request, checked and read.
+enum Plan {
+    Add {
+        name: String,
+        repeats: Repeats,
+        days: Vec<jiff::civil::Weekday>,
+        by: Option<String>,
+        who: OwnedWho,
+        coins: Option<StoreCoins>,
+        day: Option<Date>,
+    },
+    Change {
+        chore: String,
+        name: Option<String>,
+        schedule: Option<(Repeats, Vec<jiff::civil::Weekday>)>,
+        by: Option<Option<String>>,
+        who: Option<OwnedWho>,
+        coins: Option<Option<StoreCoins>>,
+        paused: Option<bool>,
+    },
+    Remove {
+        chore: String,
+    },
+    Swap {
+        chore: String,
+        day: Date,
+        person: String,
+    },
+}
+
+enum OwnedWho {
+    Anyone,
+    Person(String),
+    Turns(Vec<String>),
+}
+
+/// The days of a weekly chore from text (`tue, fri`), or why not.
+pub fn parse_days(s: &str) -> Result<Vec<jiff::civil::Weekday>, String> {
+    let days: Option<Vec<_>> = s
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|d| !d.is_empty())
+        .map(crate::store::chores::weekday)
+        .collect();
+    match days {
+        Some(d) if !d.is_empty() => Ok(d),
+        _ => Err("days are mon, tue, wed, thu, fri, sat or sun, like \"tue, fri\"".into()),
+    }
+}
+
+/// A chore's coins: `amount` (1 to the most a posting moves) of `unit`, which must be one the
+/// packs declare; with no unit, [`DEFAULT_UNIT`] when declared, else the only unit declared.
+pub fn coins_in(reg: &Registry, amount: i64, unit: Option<&str>) -> Result<StoreCoins, String> {
+    let max = crate::pack::ledger::MAX_AMOUNT;
+    if !(1..=max).contains(&amount) {
+        return Err(format!(
+            "a chore's coins are a whole number from 1 to {max}"
+        ));
+    }
+    let units: Vec<String> = reg.ledger_units().into_iter().map(|(u, _)| u).collect();
+    let unit = match unit.map(str::trim) {
+        Some(u) => units
+            .iter()
+            .find(|d| *d == u)
+            .ok_or("that unit isn't one the household's ledger declares")?
+            .clone(),
+        None if units.iter().any(|u| u == DEFAULT_UNIT) => DEFAULT_UNIT.to_string(),
+        None if units.len() == 1 => units[0].clone(),
+        None if units.is_empty() => {
+            return Err("no ledger unit is declared, so a chore can't have coins".into());
+        }
+        None => return Err("say which unit the coins are in".into()),
+    };
+    Ok(StoreCoins { amount, unit })
+}
+
+/// Read and check a `chores.*` request against the store and the declared units. The answers are
+/// fixed words, ids and dates: never the text it was given (a denial and a failure are logged).
+fn plan(
+    store: &Store,
+    reg: &Registry,
+    intent: &str,
+    params: &Map<String, Value>,
+) -> Result<Result<Plan, String>, StoreError> {
+    let text = |k: &str| {
+        params
+            .get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let bad = |e: StoreError| match e {
+        StoreError::Invalid(m) => Ok(Err(m)),
+        e => Err(e),
+    };
+    // One of the household's people who do chores (not an agent or a robot).
+    let person = |p: &str| -> Result<bool, StoreError> {
+        Ok(crate::pack::is_id(p) && store.person(p)?.is_some_and(|p| p.role != "service"))
+    };
+    let chore = match text("chore") {
+        Some(c) if crate::pack::is_id(c) && store.chore(c)?.is_some() => Some(c.to_string()),
+        Some(_) => return Ok(Err("no such chore: give its id as read shows it".into())),
+        None => None,
+    };
+    let repeats = match text("repeats") {
+        Some(r) => match Repeats::parse(r) {
+            Some(r) => Some(r),
+            None => return Ok(Err("repeats is once, daily, weekdays or weekly".into())),
+        },
+        None => None,
+    };
+    let days = match text("days") {
+        Some(d) => match parse_days(d) {
+            Ok(d) => d,
+            Err(e) => return Ok(Err(e)),
+        },
+        None => Vec::new(),
+    };
+    let by = match text("by") {
+        Some(b) => match crate::store::chores::check_by(b) {
+            Ok(b) => Some(b),
+            Err(e) => return bad(e),
+        },
+        None => None,
+    };
+    if let Some(n) = text("name")
+        && let Err(e) = crate::store::chores::check_name(n)
+    {
+        return bad(e);
+    }
+    let one = match text("person") {
+        Some(p) if person(p)? => Some(p.to_string()),
+        Some(_) => return Ok(Err("person isn't one of the household's people".into())),
+        None => None,
+    };
+    let turns = match text("turns") {
+        Some(t) => {
+            let ids: Vec<String> = t
+                .split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(str::to_string)
+                .collect();
+            for p in &ids {
+                if !person(p)? {
+                    return Ok(Err(
+                        "turns name someone who isn't one of the household's people".into(),
+                    ));
+                }
+            }
+            if ids.len() < 2 || ids.len() > crate::store::chores::MAX_TURNS {
+                return Ok(Err(format!(
+                    "turns are 2 to {} people",
+                    crate::store::chores::MAX_TURNS
+                )));
+            }
+            Some(ids)
+        }
+        None => None,
+    };
+    if one.is_some() && turns.is_some() && intent != SWAP {
+        return Ok(Err("a chore has one person or turns, not both".into()));
+    }
+    let unit = text("unit");
+    let coins = match params.get("coins").and_then(Value::as_i64) {
+        Some(n) => match coins_in(reg, n, unit) {
+            Ok(c) => Some(c),
+            Err(e) => return Ok(Err(e)),
+        },
+        None => None,
+    };
+    let day = match text("day") {
+        // Normalized already (crate::intent): a day is YYYY-MM-DD; a time is longer.
+        Some(d) => match d.parse::<Date>() {
+            Ok(day) if d.len() == 10 => Some(day),
+            _ => return Ok(Err("day is a day, like 2026-12-18".into())),
+        },
+        None => None,
+    };
+    let need_chore = || Err("give the chore's id".to_string());
+    Ok(Ok(match intent {
+        ADD => {
+            let Some(name) = text("name") else {
+                return Ok(Err("a chore needs a name".into()));
+            };
+            let Some(repeats) = repeats else {
+                return Ok(Err("repeats is once, daily, weekdays or weekly".into()));
+            };
+            if let Err(e) = crate::store::chores::check_schedule(repeats, &days) {
+                return bad(e);
+            }
+            if unit.is_some() && coins.is_none() {
+                return Ok(Err("a unit goes with coins".into()));
+            }
+            Plan::Add {
+                name: name.to_string(),
+                repeats,
+                days,
+                by,
+                who: match (one, turns) {
+                    (Some(p), _) => OwnedWho::Person(p),
+                    (None, Some(t)) => OwnedWho::Turns(t),
+                    (None, None) => OwnedWho::Anyone,
+                },
+                coins,
+                day,
+            }
+        }
+        CHANGE => {
+            let Some(chore) = chore else {
+                return Ok(need_chore());
+            };
+            let current = store.chore(&chore)?;
+            let clear: Vec<&str> = text("clear")
+                .map(|c| {
+                    c.split(',')
+                        .map(str::trim)
+                        .filter(|x| !x.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if clear
+                .iter()
+                .any(|c| !matches!(*c, "by" | "coins" | "person"))
+            {
+                return Ok(Err("clear takes by, coins or person".into()));
+            }
+            let clears = |k: &str| clear.contains(&k);
+            if (clears("by") && by.is_some())
+                || (clears("coins") && coins.is_some())
+                || (clears("person") && (one.is_some() || turns.is_some()))
+            {
+                return Ok(Err("don't give and clear the same thing".into()));
+            }
+            // Days without repeats keep the chore weekly; repeats without days keep its days
+            // only for a weekly chore.
+            let schedule = match (repeats, days.is_empty()) {
+                (None, true) => None,
+                (Some(r), true) if r == Repeats::Weekly => Some((
+                    r,
+                    current.as_ref().map(|c| c.days.clone()).unwrap_or_default(),
+                )),
+                (Some(r), _) => Some((r, days)),
+                (None, false) => Some((Repeats::Weekly, days)),
+            };
+            if let Some((r, d)) = &schedule
+                && let Err(e) = crate::store::chores::check_schedule(*r, d)
+            {
+                return bad(e);
+            }
+            // A unit alone changes the unit of the coins it has.
+            let coins = match (coins, unit, current.as_ref().and_then(|c| c.coins.clone())) {
+                (Some(c), _, _) => Some(Some(c)),
+                (None, Some(u), Some(had)) => match coins_in(reg, had.amount, Some(u)) {
+                    Ok(c) => Some(Some(c)),
+                    Err(e) => return Ok(Err(e)),
+                },
+                (None, Some(_), None) => return Ok(Err("a unit goes with coins".into())),
+                (None, None, _) if clears("coins") => Some(None),
+                (None, None, _) => None,
+            };
+            let paused = match text("paused").map(str::to_ascii_lowercase).as_deref() {
+                Some("yes" | "true") => Some(true),
+                Some("no" | "false") => Some(false),
+                Some(_) => return Ok(Err("paused is yes or no".into())),
+                None => None,
+            };
+            Plan::Change {
+                chore,
+                name: text("name").map(str::to_string),
+                schedule,
+                by: if clears("by") {
+                    Some(None)
+                } else {
+                    by.map(Some)
+                },
+                who: match (one, turns) {
+                    (Some(p), _) => Some(OwnedWho::Person(p)),
+                    (None, Some(t)) => Some(OwnedWho::Turns(t)),
+                    (None, None) if clears("person") => Some(OwnedWho::Anyone),
+                    (None, None) => None,
+                },
+                coins,
+                paused,
+            }
+        }
+        REMOVE => match chore {
+            Some(chore) => Plan::Remove { chore },
+            None => return Ok(need_chore()),
+        },
+        SWAP => {
+            let (Some(chore), Some(day), Some(person)) = (chore, day, one) else {
+                return Ok(Err("give the chore's id, the day and the person".into()));
+            };
+            Plan::Swap { chore, day, person }
+        }
+        _ => return Ok(Err("that is not a chores intent".into())),
+    }))
+}
+
+/// Check a `chores.*` request before it is proposed or carried out, so an agent hears at once
+/// what is wrong with it. The store checks again when it is carried out.
+pub fn check(
+    store: &Store,
+    reg: &Registry,
+    intent: &str,
+    params: &Map<String, Value>,
+) -> Result<Result<(), String>, StoreError> {
+    Ok(plan(store, reg, intent, params)?.map(|_| ()))
+}
+
+/// Carry out a `chores.*` intent (an adult confirmed it, or it isn't sensitive here), as `who`.
+/// The answer names the chore by id; errors are fixed words, ids and dates.
+pub fn run_intent(
+    store: &Store,
+    reg: &Registry,
+    intent: &str,
+    params: &Map<String, Value>,
+    who: &str,
+) -> Result<Value, String> {
+    let fail = |e: StoreError| match e {
+        StoreError::Invalid(m) => m,
+        _ => "Den Dash couldn't save that chore".to_string(),
+    };
+    let p = plan(store, reg, intent, params).map_err(fail)??;
+    let today = today_here(store).map_err(fail)?;
+    match p {
+        Plan::Add {
+            name,
+            repeats,
+            days,
+            by,
+            who: w,
+            coins,
+            day,
+        } => {
+            let (one, turns) = match &w {
+                OwnedWho::Person(p) => (Some(p.as_str()), Vec::new()),
+                OwnedWho::Turns(t) => (None, t.iter().map(String::as_str).collect()),
+                OwnedWho::Anyone => (None, Vec::new()),
+            };
+            let c = store
+                .add_chore(
+                    &NewChore {
+                        id: None,
+                        name: &name,
+                        repeats,
+                        days: &days,
+                        by: by.as_deref(),
+                        assignee: one,
+                        turns: &turns,
+                        coins,
+                        paused: false,
+                        since: day.unwrap_or(today),
+                    },
+                    who,
+                )
+                .map_err(fail)?;
+            Ok(json!({ "chore": c.id }))
+        }
+        Plan::Change {
+            chore,
+            name,
+            schedule,
+            by,
+            who: w,
+            coins,
+            paused,
+        } => {
+            let turns: Vec<&str> = match &w {
+                Some(OwnedWho::Turns(t)) => t.iter().map(String::as_str).collect(),
+                _ => Vec::new(),
+            };
+            let who_change = match &w {
+                Some(OwnedWho::Turns(_)) => Some(Who::Turns(&turns)),
+                Some(OwnedWho::Person(p)) => Some(Who::Person(p)),
+                Some(OwnedWho::Anyone) => Some(Who::Anyone),
+                None => None,
+            };
+            store
+                .change_chore(
+                    &chore,
+                    &ChoreChange {
+                        name: name.as_deref(),
+                        schedule: schedule.as_ref().map(|(r, d)| (*r, d.as_slice())),
+                        by: by.as_ref().map(|b| b.as_deref()),
+                        who: who_change,
+                        coins,
+                    },
+                    today,
+                    who,
+                )
+                .map_err(fail)?;
+            if let Some(p) = paused {
+                store
+                    .set_chore_paused(&chore, p, today, who)
+                    .map_err(fail)?;
+            }
+            Ok(json!({ "chore": chore }))
+        }
+        Plan::Remove { chore } => {
+            store.remove_chore(&chore, who).map_err(fail)?;
+            Ok(json!({ "removed": chore }))
+        }
+        Plan::Swap { chore, day, person } => {
+            store
+                .swap_chore_turn(&chore, day, &person, today, who)
+                .map_err(fail)?;
+            Ok(json!({ "chore": chore, "day": day.to_string(), "person": person }))
+        }
+    }
+}
+
+// --- bringing chores in from a list -----------------------------------------------------------
+
+/// The household's person `given` names: one whose id it is, else the one whose name it is in any
+/// case (none when two share it). `people` is (id, name).
+pub fn match_person(people: &[(String, String)], given: &str) -> Option<String> {
+    let given = given.trim();
+    if given.is_empty() {
+        return None;
+    }
+    if let Some((id, _)) = people.iter().find(|(id, _)| id == given) {
+        return Some(id.clone());
+    }
+    let lower = given.to_lowercase();
+    let mut named = people
+        .iter()
+        .filter(|(_, name)| name.trim().to_lowercase() == lower);
+    match (named.next(), named.next()) {
+        (Some((id, _)), None) => Some(id.clone()),
+        _ => None,
+    }
+}
+
+/// An open item of a bound list, as a chore that happens once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BringIn {
+    /// The item's text, as a chore's name (control characters made spaces, at most
+    /// [`crate::store::chores::MAX_NAME`] characters).
+    pub name: String,
+    /// Its due day, or today.
+    pub day: Date,
+    /// Its due time (`HH:MM`, in the household's zone), if it had one.
+    pub by: Option<String>,
+    /// The household's person its assignee names, if it names one.
+    pub person: Option<String>,
+}
+
+/// A due as a day and a time of day in zone `tz`: a day (`2026-12-18`), a moment (RFC 3339), or a
+/// time with no offset (the household's). None for anything else.
+fn due_parts(due: &str, tz: &TimeZone) -> Option<(Date, Option<String>)> {
+    let due = due.trim();
+    if due.len() == 10 {
+        return due.parse::<Date>().ok().map(|d| (d, None));
+    }
+    if let Ok(t) = due.parse::<jiff::Timestamp>() {
+        let z = t.to_zoned(tz.clone());
+        return Some((z.date(), Some(z.strftime("%H:%M").to_string())));
+    }
+    let dt = due.parse::<jiff::civil::DateTime>().ok()?;
+    Some((dt.date(), Some(dt.strftime("%H:%M").to_string())))
+}
+
+/// What bringing in `items` (one bound list's) adds: each open item, as a chore that happens once,
+/// in the list's order. Done items, and Den Dash's own chores, are left out, and so is an item with
+/// no text left once tidied.
+pub fn bring_in(
+    items: &[Task],
+    people: &[(String, String)],
+    tz: &TimeZone,
+    today: Date,
+) -> Vec<BringIn> {
+    items
+        .iter()
+        .filter(|i| !i.done && i.repeats.is_none())
+        .filter_map(|i| {
+            let name: String = i
+                .text
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>()
+                .trim()
+                .chars()
+                .take(crate::store::chores::MAX_NAME)
+                .collect();
+            let name = name.trim().to_string();
+            if name.is_empty() {
+                return None;
+            }
+            let (day, by) = i
+                .due
+                .as_deref()
+                .and_then(|d| due_parts(d, tz))
+                .unwrap_or((today, None));
+            Some(BringIn {
+                name,
+                day,
+                by,
+                person: i.assignee.as_deref().and_then(|a| match_person(people, a)),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -381,6 +1025,93 @@ mod tests {
                 "{item}"
             );
         }
+    }
+
+    #[test]
+    fn a_person_is_matched_by_id_or_by_name_in_any_case() {
+        let people = vec![
+            ("juniper".to_string(), "Juniper".to_string()),
+            ("elodie".to_string(), "Élodie".to_string()),
+            ("sam".to_string(), "Sam".to_string()),
+            ("sam-2".to_string(), "Sam".to_string()),
+        ];
+        assert_eq!(match_person(&people, "juniper").as_deref(), Some("juniper"));
+        assert_eq!(
+            match_person(&people, " JUNIPER ").as_deref(),
+            Some("juniper")
+        );
+        assert_eq!(match_person(&people, "élodie").as_deref(), Some("elodie"));
+        // Two share the name: neither. Nobody by that name: none.
+        assert_eq!(match_person(&people, "SAM"), None);
+        assert_eq!(match_person(&people, "sam-2").as_deref(), Some("sam-2"));
+        for nobody in ["", "Kit", "日本語"] {
+            assert_eq!(match_person(&people, nobody), None, "{nobody}");
+        }
+    }
+
+    #[test]
+    fn a_list_s_open_items_come_in_as_once_chores() {
+        let tz = TimeZone::get("Pacific/Auckland").unwrap();
+        let today = date(2026, 12, 14);
+        let people = vec![("juniper".to_string(), "Juniper".to_string())];
+        let item = |id: &str, text: &str, done: bool, due: Option<&str>, who: Option<&str>| Task {
+            id: id.into(),
+            text: text.into(),
+            done,
+            due: due.map(str::to_string),
+            assignee: who.map(str::to_string),
+            repeats: None,
+            by: None,
+            turns: None,
+            streak: None,
+            coins: None,
+        };
+        let mut ours = item("chore-x-2026-12-14", "Ours", false, None, None);
+        ours.repeats = Some("daily".into());
+        let items = vec![
+            item(
+                "1",
+                "Feed the cat",
+                false,
+                Some("2026-12-03"),
+                Some("Juniper"),
+            ),
+            item("2", "Done already", true, None, None),
+            item(
+                "3",
+                "Bins\tout",
+                false,
+                Some("2026-12-15T05:30:00Z"),
+                Some("Kit"),
+            ),
+            item("4", " \n ", false, None, None),
+            item("5", &"é".repeat(300), false, Some("not a date"), None),
+            item("6", "Call", false, Some("2026-12-16T09:15"), None),
+            ours,
+        ];
+        let got = bring_in(&items, &people, &tz, today);
+        assert_eq!(got.len(), 4, "{got:?}");
+        assert_eq!(
+            got[0],
+            BringIn {
+                name: "Feed the cat".into(),
+                day: date(2026, 12, 3),
+                by: None,
+                person: Some("juniper".into()),
+            }
+        );
+        // A moment is the household's day and time; a name not among the people is nobody.
+        assert_eq!(got[1].name, "Bins out");
+        assert_eq!(got[1].day, date(2026, 12, 15));
+        assert_eq!(got[1].by.as_deref(), Some("18:30"));
+        assert_eq!(got[1].person, None);
+        // A long name is cut on a character boundary; a due that isn't one is today.
+        assert_eq!(got[2].name.chars().count(), crate::store::chores::MAX_NAME);
+        assert_eq!(got[2].day, today);
+        assert_eq!(
+            (got[3].day, got[3].by.as_deref()),
+            (date(2026, 12, 16), Some("09:15"))
+        );
     }
 
     #[test]

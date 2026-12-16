@@ -339,6 +339,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::settings::routes())
         .merge(crate::display_web::routes())
         .merge(crate::household_web::routes())
+        .merge(crate::chores_web::routes())
         .merge(crate::intent_web::routes())
         .merge(crate::ledger_web::routes())
         .merge(crate::mcp::routes())
@@ -1083,37 +1084,7 @@ pub(crate) fn capability_data(
     }
     let (data, source) = match &binding {
         None => (serde_json::Value::Null, provider::source_json(None, None)),
-        Some(b) if is_live(reg, b) => live_data(reg, ints, b),
-        Some(b) => match provider::read(reg, b) {
-            Ok(d) => {
-                let mut v = serde_json::to_value(ints.with_sample_ticks(b, d)).unwrap_or_default();
-                // An invented sample's dates move with today, so it never goes stale.
-                if let Some(from) = reg
-                    .integration(&b.provider)
-                    .and_then(|i| i.entry.dates_from.clone())
-                {
-                    crate::today::shift_dates(&mut v, crate::today::days_since(&from, today));
-                }
-                // The sample household's photos have pictures the portal serves (samples.rs).
-                if cap == Capability::Photos
-                    && let Some(photos) = v.get_mut("photos").and_then(|p| p.as_array_mut())
-                {
-                    for p in photos {
-                        let id = p.get("id").and_then(|i| i.as_str()).unwrap_or_default();
-                        if crate::samples::sample_picture(&b.provider, id).is_some() {
-                            p["url"] = format!("/media/{}/{id}", b.id).into();
-                        }
-                    }
-                }
-                (v, provider::source_json(Some(b), None))
-            }
-            Err(e) => {
-                tracing::warn!("binding {}: {e}", b.id);
-                let mut source = provider::source_json(Some(b), Some(&e));
-                source["problem"] = serde_json::json!(problem(reg, b, Some(&e), None));
-                (serde_json::Value::Null, source)
-            }
-        },
+        Some(b) => binding_data(reg, ints, b, today),
     };
     let (mut data, mut source) = (data, source);
     if cap == Capability::Timers {
@@ -1140,6 +1111,52 @@ pub(crate) fn capability_data(
     out.insert(cap.id().into(), data);
     out.insert("source".into(), source);
     Ok(Some(serde_json::Value::Object(out)))
+}
+
+/// One binding's data as cards get it, and its `source`: a component's from the integrations
+/// host's cache, any other provider's read now (a sample's ticks, dates and pictures applied).
+/// Nothing of Den Dash's own (its timers, chores) is added. A failed read is null data, with the
+/// problem in `source`.
+pub(crate) fn binding_data(
+    reg: &Registry,
+    ints: &crate::integration_host::Integrations,
+    b: &crate::capability::Binding,
+    today: jiff::civil::Date,
+) -> (serde_json::Value, serde_json::Value) {
+    let cap = b.capability;
+    if is_live(reg, b) {
+        return live_data(reg, ints, b);
+    }
+    match provider::read(reg, b) {
+        Ok(d) => {
+            let mut v = serde_json::to_value(ints.with_sample_ticks(b, d)).unwrap_or_default();
+            // An invented sample's dates move with today, so it never goes stale.
+            if let Some(from) = reg
+                .integration(&b.provider)
+                .and_then(|i| i.entry.dates_from.clone())
+            {
+                crate::today::shift_dates(&mut v, crate::today::days_since(&from, today));
+            }
+            // The sample household's photos have pictures the portal serves (samples.rs).
+            if cap == Capability::Photos
+                && let Some(photos) = v.get_mut("photos").and_then(|p| p.as_array_mut())
+            {
+                for p in photos {
+                    let id = p.get("id").and_then(|i| i.as_str()).unwrap_or_default();
+                    if crate::samples::sample_picture(&b.provider, id).is_some() {
+                        p["url"] = format!("/media/{}/{id}", b.id).into();
+                    }
+                }
+            }
+            (v, provider::source_json(Some(b), None))
+        }
+        Err(e) => {
+            tracing::warn!("binding {}: {e}", b.id);
+            let mut source = provider::source_json(Some(b), Some(&e));
+            source["problem"] = serde_json::json!(problem(reg, b, Some(&e), None));
+            (serde_json::Value::Null, source)
+        }
+    }
 }
 
 /// Who may see a capability's data when an admin hasn't said (D37): lab status only adults and

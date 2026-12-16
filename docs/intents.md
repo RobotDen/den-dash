@@ -16,6 +16,9 @@ is written to the event log with the actor. Agents and robots reach the same int
   refused, not proposed, and the MCP server doesn't offer them.
 - The ledger's `ledger.post` (person, unit, amount, memo) is carried out by the core itself, through this same path
   ([ledger](ledger.md)). Agents can propose it through the [MCP server](mcp.md); it is sensitive, so an adult decides.
+- So are the chores Den Dash keeps: `chores.add`, `chores.change`, `chores.remove` and `chores.swap_turn`
+  ([capabilities](capabilities.md#chores-den-dash-keeps), [MCP](mcp.md#chores)). They are sensitive by default, since
+  they change what a child owes and what earns coins. An adult on **Settings → Chores** changes chores directly.
 - Every intent that is carried out or fails is logged with its id and number parameters (ids cut to 100 characters),
   so ledger rules can tell which chore was done. Free text (an item's text, a timer's name, a memo) is not logged:
   the log is append-only and travels in exports.
@@ -28,7 +31,8 @@ is written to the event log with the actor. Agents and robots reach the same int
 These are sensitive by default:
 - deletions (`tasks.remove_item`);
 - people, roles, grants, plugins and settings (every core intent);
-- ledger postings and approvals (`ledger.post`).
+- ledger postings and approvals (`ledger.post`);
+- changes to the chores Den Dash keeps (`chores.*`).
 
 Locks, doors, garage, alarm, cameras, money and messages to anyone outside the house will be sensitive by default
 when their capabilities arrive. Lights, scenes, media, timers and lists are everyday.

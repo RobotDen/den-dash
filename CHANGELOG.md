@@ -34,8 +34,16 @@ their turns (17), and their coins (18).
   `ledger/coins`, in a household file): ticked off, it proposes them for the day's person (for a turn chore, whoever's
   turn it was), to wait for an adult as every posting does, and an undo on the display withdraws them. A chore with
   nobody earns nothing. The Chore coins pack's flat 5 coins stay for chores on bound lists and give way on Den Dash's
-  chores, so nobody is paid twice. The chores card shows "+5" on an open chore that earns coins. An installed pack
+  chores, so nobody is paid twice: a Den Dash chore without coins of its own earns nothing, not the flat 5. The chores card shows "+5" on an open chore that earns coins. An installed pack
   can't take the id `den-dash`, which Den Dash's own things are named under ([ledger](docs/ledger.md)).
+- **Settings → Chores** (D48, step 4 of 5). Adults add, change, pause and remove Den Dash's chores there: repeats and a
+  time, one person or turns (a new order applies from tomorrow; swap one day), and coins in a unit a pack declares. It
+  **names who did a chore** when it wasn't the day's person, so its coins go to them (still for an adult to approve),
+  and **brings chores in from a bound list**: it shows what it will add first, then copies the open items as one-off
+  chores, matching each person by id or by name, and leaves the list itself as it was. Agents get `chores.add`,
+  `chores.change`, `chores.remove` and `chores.swap_turn`, all sensitive, so an agent's request is a proposal an adult
+  confirms. Errors and the event log name no chore or person
+  ([capabilities](docs/capabilities.md#chores-den-dash-keeps), [agents](docs/mcp.md)).
 
 ### Changed
 

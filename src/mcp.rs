@@ -336,6 +336,10 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
                         "type": "string", "minLength": 1, "maxLength": 500,
                         "description": "What to play: an item's id from read's library or a search (like library://playlist/12), or a name. A name the library has (any case) plays that item; any other name is searched for and the best match is played (an item called exactly that, an artist first; else one called that with a version, like 'Sample Song - Remastered', a track first; else the search's first result), and the answer's `played` says what it was (kind, name, id). Only items from the library or a search are ever played, never a web address.",
                     })
+                } else if let Some(about) = crate::chores::param_about(&i.name, p) {
+                    let mut schema = param_schema(kind);
+                    schema["description"] = about.into();
+                    schema
                 } else if player(p) {
                     json!({
                         "type": "string", "minLength": 1, "maxLength": 200,
@@ -384,6 +388,11 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
              items from the library or a search are played. Carried out at once."
         } else {
             "Carried out at once."
+        };
+        // What a chores.* intent does, before whether it only proposes it.
+        let what = match crate::chores::intent_about(&i.name) {
+            Some(about) => format!("{about} {what}"),
+            None => what.to_string(),
         };
         let siblings = if siblings.is_empty() {
             String::new()

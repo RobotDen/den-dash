@@ -1126,10 +1126,10 @@ fn a_swap_changes_that_day_only() {
         .unwrap()
         .into_iter()
         .rev()
-        .find(|e| e.action == "chores.changed")
+        .find(|e| e.action == "chores.turn_swapped")
         .unwrap();
     assert_eq!(e.subject, "dishes");
-    assert_eq!(e.detail, json!({ "swap": "2026-12-14", "person": "pip" }));
+    assert_eq!(e.detail, json!({ "day": "2026-12-14", "person": "pip" }));
 
     let today = date(2026, 12, 18);
     let refused = |chore: &str, d: Date, who: &str| {

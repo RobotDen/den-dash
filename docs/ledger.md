@@ -14,8 +14,13 @@ person (its assignee, or for a chore with turns whoever's turn the day was), for
 memo "Chore: " and the chore's name. Like every posting it waits for an adult, and an undo on the display withdraws it
 while it waits.
 
-- **An unassigned chore earns nothing.** A tick on a display doesn't say who ticked it. (Naming who did it, on
-  **Settings → Chores**, comes later.)
+- **An unassigned chore earns nothing, until an adult names who did it.** A tick on a display doesn't say who ticked
+  it. On **Settings → Chores** an adult marks today's chore done by a person (open or done already), and its coins are
+  proposed for that person, whoever's day it was. The event log gets `chores.done_by` with the chore's id, the day,
+  the task's id and the person's id, and the core's rule reads it. A tick of that day before it earns nothing more:
+  its coins still waiting are withdrawn, as an undo does, and once an adult has approved them, naming someone else is
+  refused (a correction is a posting). The pack's flat rule matches only ticks (`intent.executed`), so it doesn't pay
+  for a naming either.
 - **A chore without coins earns nothing.** The Chore coins pack's flat 5 is for chores on bound lists; on a Den Dash
   chore it gives way (its `when` ends `!has(task.repeats)`, and only Den Dash's chores have `repeats`), so nobody is
   paid twice.

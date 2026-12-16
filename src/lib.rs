@@ -6,6 +6,7 @@ pub mod art;
 pub mod assistant;
 pub mod capability;
 pub mod chores;
+pub mod chores_web;
 pub mod component;
 pub mod display_events;
 pub mod display_web;

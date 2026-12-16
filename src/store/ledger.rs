@@ -256,40 +256,9 @@ impl Store {
         let now = now_unix();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        // Once: a second undo of the same completion (two taps that crossed) logs nothing more.
-        if undone(&tx, event)? {
-            tx.commit()?;
-            return Ok(0);
-        }
-        log_event(
-            &tx,
-            by,
-            "intent.undone",
-            "tasks.complete_item",
-            &serde_json::json!({ "event": event }),
-        )?;
-        let ids: Vec<String> = {
-            let mut q = tx.prepare(
-                "SELECT id FROM proposals WHERE status = 'proposed' AND expires_at > ?1                  AND intent = 'ledger.post' AND json_extract(params, '$.event') = ?2",
-            )?;
-            q.query_map(params![now, event], |r| r.get(0))?
-                .collect::<std::result::Result<_, _>>()?
-        };
-        for id in &ids {
-            tx.execute(
-                "UPDATE proposals SET status = 'declined', decided_by = ?2, decided_at = ?3                  WHERE id = ?1 AND status = 'proposed'",
-                params![id, by, now],
-            )?;
-            log_event(
-                &tx,
-                by,
-                "intent.declined",
-                "ledger.post",
-                &serde_json::json!({ "proposal": id, "undone": event }),
-            )?;
-        }
+        let n = withdraw_completion(&tx, event, by, "tasks.complete_item", now)?;
         tx.commit()?;
-        Ok(ids.len())
+        Ok(n)
     }
 
     /// Propose a posting for `rule` and `event`, unless that rule already has for that event: the
@@ -356,6 +325,62 @@ pub struct Withdrawn {
     pub display: String,
     /// When, as RFC 3339.
     pub at: String,
+}
+
+/// Record (in `conn`, part of a caller's transaction) that completion `event` was undone by `by`,
+/// and decline the postings it proposed that still wait for an adult; logged as `intent.undone`
+/// of `subject`. Once: a completion undone already changes nothing more. How many were declined.
+pub(crate) fn withdraw_completion(
+    conn: &rusqlite::Connection,
+    event: i64,
+    by: &str,
+    subject: &str,
+    now: i64,
+) -> Result<usize> {
+    // Once: a second undo of the same completion (two taps that crossed) logs nothing more.
+    if undone(conn, event)? {
+        return Ok(0);
+    }
+    log_event(
+        conn,
+        by,
+        "intent.undone",
+        subject,
+        &serde_json::json!({ "event": event }),
+    )?;
+    let ids: Vec<String> = {
+        let mut q = conn.prepare(
+                "SELECT id FROM proposals WHERE status = 'proposed' AND expires_at > ?1                  AND intent = 'ledger.post' AND json_extract(params, '$.event') = ?2",
+            )?;
+        q.query_map(params![now, event], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?
+    };
+    for id in &ids {
+        conn.execute(
+                "UPDATE proposals SET status = 'declined', decided_by = ?2, decided_at = ?3                  WHERE id = ?1 AND status = 'proposed'",
+                params![id, by, now],
+            )?;
+        log_event(
+            conn,
+            by,
+            "intent.declined",
+            "ledger.post",
+            &serde_json::json!({ "proposal": id, "undone": event }),
+        )?;
+    }
+    Ok(ids.len())
+}
+
+/// Whether a posting landed for event `event` (an adult approved what it proposed).
+pub(crate) fn posted_for(conn: &rusqlite::Connection, event: i64) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM ledger_entries WHERE event = ?1 LIMIT 1",
+            [event],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
 }
 
 /// Whether completion `event` was undone (an `intent.undone` naming it).
