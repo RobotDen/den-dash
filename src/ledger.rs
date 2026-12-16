@@ -7,6 +7,10 @@
 //!   the event log past its cursor and, for each rule whose `when` holds, proposes the intent
 //!   `ledger.post`, once per rule and event. Proposals made this way wait a week, not the 15
 //!   minutes an agent's do, since chores are approved at the end of the day or the week.
+//! - **One proposal per chore and day.** A completion (a tick, or an adult naming who did a Den
+//!   Dash chore) proposes nothing while a proposal for the same chore and day, from any rule,
+//!   waits for an adult or was approved ([`chore_day_key`]): a re-tick doesn't pay twice. One an
+//!   undo withdrew, or an adult declined, doesn't count, so a later tick may propose again.
 //! - **Approval** is the same as for any sensitive intent: an adult confirms or declines the
 //!   proposal on the settings pages (and, with the agent surface, on a display or their own
 //!   device). Confirmed, [`execute`] records the posting, naming the adult who approved it.
@@ -181,9 +185,44 @@ pub fn task(
         .unwrap_or(Value::Null)
 }
 
+/// The chore and day a completion event is for, as a key: a tick (`tasks.complete_item`, carried
+/// out) or an adult naming who did one of Den Dash's chores ([`crate::store::chores::DONE_BY`]).
+/// None for any other event. For Den Dash's chores the task's id names the day already
+/// (`chore-<id>-<YYYY-MM-DD>`); a bound list's item has no day, so the day is the tick's, in the
+/// household's zone `tz`. The key is a JSON array, `[binding, list, item, day]` (binding null
+/// for Den Dash's own), so no id can run into another.
+///
+/// The ledger proposes at most one posting per key while one waits or was approved
+/// ([`Store::propose_posting`]): a chore re-ticked the same day doesn't pay twice.
+pub fn chore_day_key(e: &Event, tz: &jiff::tz::TimeZone) -> Option<String> {
+    let own = |item: &str| {
+        crate::store::chores::parse_task_id(item)
+            .map(|(_, day)| json!([Value::Null, crate::chores::LIST, item, day.to_string()]))
+    };
+    let key = if e.action == crate::store::chores::DONE_BY {
+        own(e.detail["item"].as_str()?)?
+    } else if e.action == "intent.executed" && e.subject == "tasks.complete_item" {
+        let d = &e.detail;
+        let (list, item) = (d["params"]["list"].as_str()?, d["params"]["item"].as_str()?);
+        match d["binding"].as_str() {
+            None if list == crate::chores::LIST => own(item)?,
+            None => return None,
+            Some(binding) => {
+                let at: jiff::Timestamp = e.at.parse().ok()?;
+                let day = at.to_zoned(tz.clone()).date();
+                json!([binding, list, item, day.to_string()])
+            }
+        }
+    } else {
+        return None;
+    };
+    Some(key.to_string())
+}
+
 /// Read the events past the ledger's cursor and propose what the rules say, each rule once per
-/// event: the packs' rule tables and the core's chore coins ([`crate::chores::Coins`]). Returns
-/// how many postings were proposed.
+/// event and at most one posting per chore and day ([`chore_day_key`]): the packs' rule tables
+/// and the core's chore coins ([`crate::chores::Coins`]). Returns how many postings were
+/// proposed.
 pub fn scan(
     store: &Store,
     reg: &Registry,
@@ -205,6 +244,7 @@ pub fn scan_with(
         return Ok(0);
     };
     let units: Vec<String> = reg.ledger_units().into_iter().map(|(u, _)| u).collect();
+    let tz = crate::zone::household(store)?.tz;
     let mut proposed = 0;
     for e in &events {
         // The ledger's own doings (and proposals of postings) never match: a rule can't feed
@@ -213,6 +253,7 @@ pub fn scan_with(
             continue;
         }
         let task = task_of(store, reg, ints, e);
+        let key = chore_day_key(e, &tz);
         for p in rules.postings(&event_json(e), &task) {
             if !units.contains(&p.unit) || store.person(&p.person)?.is_none() {
                 tracing::info!(
@@ -234,6 +275,7 @@ pub fn scan_with(
             if store.propose_posting(
                 &p.rule,
                 e.seq,
+                key.as_deref(),
                 &id,
                 POST,
                 &params,

@@ -125,7 +125,12 @@ refused, or stopped, instead of stalling or crashing the server:
 | Conditional (`? :`) operators | 8 | at load, before parsing |
 | Depth of the parsed expression | 64 levels | at load |
 | Loop iterations in one evaluation (`all`, `exists`, `map`, `filter`, nested ones counted together) | 10 000 | while evaluating |
-| Time for all of one card's conditions together | 100 ms | while evaluating |
+| Time for all of one card's conditions together | 100 ms of CPU time | while evaluating |
+
+**Why CPU time.** The time limit bounds the work a card's conditions do, so it counts the CPU time the rendering
+thread spends, not time on the clock. A busy machine that holds the thread back for a moment (a Raspberry Pi doing
+something else, a crowded CI runner) doesn't use up a card's budget: measured on the clock, such a pause once made a
+chores card's conditions count as false, and the card came back without its list.
 
 **Why the checks before parsing.** The CEL parser recurses for every level of nesting. A few dozen nested brackets
 are enough to exhaust a thread's stack, and a stack overflow ends the process rather than returning an error. So

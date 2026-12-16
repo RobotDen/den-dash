@@ -19,7 +19,9 @@
 //! - **Coins.** A chore with coins, ticked off, proposes `ledger.post` for the day's person, in
 //!   the chore's unit and amount ([`Coins`], a ledger rule source in the core). It waits for an
 //!   adult like any posting, and an undo on the wall withdraws it. An unassigned chore earns
-//!   nothing. The Chore coins pack's flat rule gives way on these chores.
+//!   nothing. The Chore coins pack's flat rule gives way on these chores. A day's chore ticked
+//!   off again proposes nothing more while its coins wait or were approved (the ledger's one
+//!   proposal per chore and day, [`crate::ledger::chore_day_key`]).
 
 use crate::capability::model::{Task, TaskCoins, TaskTurn, TaskTurns};
 use crate::ledger::{MAX_MEMO, Proposed, RuleSource};

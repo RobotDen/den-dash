@@ -442,6 +442,59 @@ fn a_component_rule_proposes_through_the_same_door() {
 }
 
 #[test]
+fn a_bound_list_s_chore_ticked_again_the_same_day_proposes_once() {
+    let (store, reg, ints) = household();
+    complete(&store, &reg, "juniper", "j1");
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 1);
+    // Ticked again (the provider may have reopened it, or two screens crossed): nothing more
+    // while Juniper's 5 coins wait, whether read separately or together.
+    complete(&store, &reg, "juniper", "j1");
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 0);
+    complete(&store, &reg, "ada", "j1");
+    complete(&store, &reg, "juniper", "j1");
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 0);
+    assert_eq!(waiting_postings(&store).len(), 1);
+    // Another item on the list is another chore.
+    complete(&store, &reg, "pip", "j2");
+    complete(&store, &reg, "pip", "j2");
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 1);
+    assert_eq!(waiting_postings(&store).len(), 2);
+    // Approved, it still holds the day.
+    let j1 = waiting_postings(&store)
+        .into_iter()
+        .find(|p| p.params["person"] == "juniper")
+        .unwrap();
+    let out = intent::decide(
+        &store,
+        &reg,
+        &Done,
+        &Actor::Person("ada".into()),
+        &j1.id,
+        true,
+    )
+    .unwrap();
+    assert!(matches!(out, Outcome::Executed { .. }), "{out:?}");
+    complete(&store, &reg, "juniper", "j1");
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 0);
+    assert_eq!(store.postings(10).unwrap().len(), 1);
+}
+
+#[test]
+fn one_chore_and_day_pays_once_whichever_rules_match() {
+    // Two rule sources match the same tick (the pack's flat 5 and a component's bonus): the chore
+    // and day get one proposal, the first rule's; and none more on a re-tick.
+    let (store, reg, ints) = household();
+    complete(&store, &reg, "juniper", "j1");
+    let both: [&dyn RuleSource; 2] = [&ledger::Tables(&reg), &Tiered];
+    assert_eq!(ledger::scan_with(&store, &reg, &ints, &both).unwrap(), 1);
+    complete(&store, &reg, "juniper", "j1");
+    assert_eq!(ledger::scan_with(&store, &reg, &ints, &both).unwrap(), 0);
+    let w = waiting_postings(&store);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].params["rule"], "ledger/chore-done");
+}
+
+#[test]
 fn the_balances_card_shows_everyone_and_what_waits() {
     let (store, reg, ints) = household();
     complete(&store, &reg, "juniper", "j1");
