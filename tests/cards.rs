@@ -924,3 +924,31 @@ fn a_task_due_at_a_time_shows_the_time() {
     ));
     assert!(t.contains("Mon 7 Dec, 9:30 PM"), "{t}");
 }
+
+#[test]
+fn a_den_dash_chore_shows_its_streak_from_two_days_in_a_row() {
+    // As Den Dash's own chores come (den_dash::chores): the day's person and their streak.
+    let tasks = json!({ "lists": [{ "id": "chores", "name": "Chores", "items": [
+        { "id": "chore-dishes-2026-12-05", "text": "Dishes", "assignee": "kit", "streak": 6,
+          "repeats": "daily", "turns": { "order": ["kit", "sam"], "next": [
+            { "day": "2026-12-05", "person": "kit" }, { "day": "2026-12-06", "person": "sam" }] } },
+        { "id": "chore-bins-2026-12-05", "text": "Bins out", "assignee": "sam", "streak": 1 },
+        { "id": "chore-sweep-2026-12-05", "text": "Sweep", "assignee": "sam", "streak": 2 },
+    ]}]});
+    let t = texts(&render(
+        "tasks",
+        json!({ "list": "chores" }),
+        json!({ "tasks": tasks.clone(), "source": connected() }),
+    ));
+    assert_eq!(
+        t,
+        "To do | Dishes | kit | 6 in a row | Bins out | sam | Sweep | sam | 2 in a row"
+    );
+    // One person's card: their chores, with their streak.
+    let t = texts(&render(
+        "tasks",
+        json!({ "list": "chores", "assignee": "kit" }),
+        json!({ "tasks": tasks, "source": connected() }),
+    ));
+    assert_eq!(t, "To do | Dishes | 6 in a row");
+}

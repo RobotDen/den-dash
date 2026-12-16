@@ -344,6 +344,7 @@ fn the_next_day_is_open_again_and_the_undone_day_is_missed() {
             days: &[],
             by: None,
             assignee: None,
+            turns: &[],
             paused: false,
             since: d,
         },
@@ -406,6 +407,7 @@ fn weekdays_and_weekly_chores_land_on_their_days() {
                 days,
                 by: None,
                 assignee: None,
+                turns: &[],
                 paused: false,
                 since: mon,
             },
@@ -570,6 +572,11 @@ async fn screen(app: &Router, uri: &str, device: &str, body: Value) -> Res {
 
 /// The Done button on today's Feed the fish, on the panel's chores scene.
 async fn fish_button(app: &Router, device: &str) -> Value {
+    button(app, device, "chore-feed-the-fish-").await
+}
+
+/// The Done button on the chore whose task id starts `prefix`, on the panel's chores scene.
+async fn button(app: &Router, device: &str, prefix: &str) -> Value {
     let r = send(
         app,
         Request::get("/api/v0/displays/kitchen-panel/scenes/chores")
@@ -594,9 +601,9 @@ async fn fish_button(app: &Router, device: &str) -> Value {
         .find(|b| {
             b["params"]["item"]
                 .as_str()
-                .is_some_and(|i| i.starts_with("chore-feed-the-fish-"))
+                .is_some_and(|i| i.starts_with(prefix))
         })
-        .unwrap_or_else(|| panic!("a Done button on Feed the fish: {out:?}"));
+        .unwrap_or_else(|| panic!("a Done button on {prefix}: {out:?}"));
     json!({ "intent": b["intent"], "binding": b["binding"], "params": b["params"] })
 }
 
@@ -716,5 +723,560 @@ async fn an_agent_ticks_off_a_chore_by_its_list_and_id() {
             .unwrap()
             .state,
         DayState::Done
+    );
+}
+
+// Turns and streaks (ADR 0001, step 2).
+
+/// The sample household, with no chores yet.
+fn household() -> Store {
+    let s = Store::open_in_memory().unwrap();
+    s.install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    s
+}
+
+/// Add a chore with turns (or none), from `since`.
+fn add(s: &Store, id: &str, repeats: Repeats, days: &[Weekday], turns: &[&str], since: Date) {
+    s.add_chore(
+        &NewChore {
+            id: Some(id),
+            name: id,
+            repeats,
+            days,
+            by: None,
+            assignee: None,
+            turns,
+            paused: false,
+            since,
+        },
+        "test",
+    )
+    .unwrap();
+}
+
+fn day(d: Date, n: i64) -> Date {
+    d.checked_add(jiff::Span::new().days(n)).unwrap()
+}
+
+/// Read the board each day from `from` for `days` days, as a display would: whose `chore` is
+/// each day it shows.
+fn walk(s: &Store, chore: &str, from: Date, days: i64) -> Vec<(String, String)> {
+    (0..days)
+        .filter_map(|n| {
+            let today = day(from, n);
+            let shown = s.chore_days(today).unwrap();
+            let (_, d) = shown.into_iter().find(|(c, _)| c.id == chore)?;
+            Some((d.day.to_string(), d.assignee.unwrap_or_default()))
+        })
+        .collect()
+}
+
+/// Whose each of a chore's next due days is, as known on `today`.
+fn ahead(s: &Store, chore: &str, today: Date) -> Vec<(String, String)> {
+    s.chore_ahead(chore, today)
+        .unwrap()
+        .into_iter()
+        .map(|(d, p)| (d.to_string(), p.unwrap_or_default()))
+        .collect()
+}
+
+/// Review n1: someone leaving the turns mid-rotation never gives another person two days in a
+/// row. Juniper, Pip, Rowan from Monday: Thursday is Juniper's again; with Pip gone, Friday must
+/// be Rowan's, not Juniper's a second time.
+#[test]
+fn leaving_the_turns_never_gives_someone_two_days_in_a_row() {
+    let s = household();
+    let mon = date(2026, 12, 14);
+    add(
+        &s,
+        "dishes",
+        Repeats::Daily,
+        &[],
+        &["juniper", "pip", "rowan"],
+        mon,
+    );
+    let thu = day(mon, 3);
+    assert_eq!(walk(&s, "dishes", mon, 4)[3].1, "juniper");
+    s.remove_person("pip", "test").unwrap();
+    assert_eq!(
+        ahead(&s, "dishes", thu)[..3],
+        pairs(&[
+            ("2026-12-17", "juniper"),
+            ("2026-12-18", "rowan"),
+            ("2026-12-19", "juniper"),
+        ])[..]
+    );
+    // And what happens matches what was forecast.
+    let seen = walk(&s, "dishes", thu, 3);
+    assert_eq!(
+        seen.iter().map(|(_, p)| p.as_str()).collect::<Vec<_>>(),
+        ["juniper", "rowan", "juniper"]
+    );
+}
+
+fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
+    v.iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+}
+
+#[test]
+fn turns_follow_the_schedule_known_ahead() {
+    let s = household();
+    // Monday 2026-12-14.
+    let mon = date(2026, 12, 14);
+    add(&s, "dishes", Repeats::Daily, &[], &["juniper", "pip"], mon);
+    let want = pairs(&[
+        ("2026-12-14", "juniper"),
+        ("2026-12-15", "pip"),
+        ("2026-12-16", "juniper"),
+        ("2026-12-17", "pip"),
+        ("2026-12-18", "juniper"),
+        ("2026-12-19", "pip"),
+        ("2026-12-20", "juniper"),
+    ]);
+    // Known on the first day, and the same when each day comes; done or missed makes no
+    // difference (the schedule decides, not who did it last).
+    assert_eq!(ahead(&s, "dishes", mon), want);
+    s.complete_chore_day("dishes", mon, mon, "person:juniper", 1)
+        .unwrap();
+    assert_eq!(walk(&s, "dishes", mon, 7), want);
+
+    // Weekly on Tuesday and Friday, three people: each of its days is the next person's.
+    add(
+        &s,
+        "bins",
+        Repeats::Weekly,
+        &[Weekday::Tuesday, Weekday::Friday],
+        &["juniper", "pip", "rowan"],
+        mon,
+    );
+    let want = pairs(&[
+        ("2026-12-15", "juniper"),
+        ("2026-12-18", "pip"),
+        ("2026-12-22", "rowan"),
+        ("2026-12-25", "juniper"),
+    ]);
+    assert_eq!(ahead(&s, "bins", mon)[..4], want[..]);
+    assert_eq!(walk(&s, "bins", mon, 14), want);
+
+    // Read only once, after Den Dash was off for days: the same turns.
+    let t = household();
+    add(
+        &t,
+        "bins",
+        Repeats::Weekly,
+        &[Weekday::Tuesday, Weekday::Friday],
+        &["juniper", "pip", "rowan"],
+        mon,
+    );
+    let history: Vec<(String, String)> = t
+        .chore_history("bins", date(2026, 12, 25))
+        .unwrap()
+        .into_iter()
+        .map(|d| (d.day.to_string(), d.assignee.unwrap_or_default()))
+        .collect();
+    assert_eq!(history, want);
+}
+
+#[test]
+fn a_paused_chore_s_days_don_t_take_a_turn() {
+    let s = household();
+    let mon = date(2026, 12, 14);
+    add(&s, "dishes", Repeats::Daily, &[], &["juniper", "pip"], mon);
+    assert_eq!(
+        walk(&s, "dishes", mon, 2),
+        pairs(&[("2026-12-14", "juniper"), ("2026-12-15", "pip")])
+    );
+    // Paused on Wednesday (its day goes), resumed on Saturday.
+    s.set_chore_paused("dishes", true, date(2026, 12, 16), "test")
+        .unwrap();
+    assert!(ahead(&s, "dishes", date(2026, 12, 17)).is_empty());
+    s.set_chore_paused("dishes", false, date(2026, 12, 19), "test")
+        .unwrap();
+    assert_eq!(
+        walk(&s, "dishes", date(2026, 12, 19), 3),
+        pairs(&[
+            ("2026-12-19", "juniper"),
+            ("2026-12-20", "pip"),
+            ("2026-12-21", "juniper"),
+        ])
+    );
+}
+
+#[test]
+fn a_swap_changes_that_day_only() {
+    let s = household();
+    let mon = date(2026, 12, 14);
+    add(&s, "dishes", Repeats::Daily, &[], &["juniper", "pip"], mon);
+    // Rowan does Wednesday (Juniper's); today (Juniper's) goes to Pip.
+    s.swap_chore_turn("dishes", date(2026, 12, 16), "rowan", mon, "test")
+        .unwrap();
+    s.swap_chore_turn("dishes", mon, "pip", mon, "test")
+        .unwrap();
+    let want = pairs(&[
+        ("2026-12-14", "pip"),
+        ("2026-12-15", "pip"),
+        ("2026-12-16", "rowan"),
+        ("2026-12-17", "pip"),
+        ("2026-12-18", "juniper"),
+    ]);
+    assert_eq!(ahead(&s, "dishes", mon)[..5], want[..]);
+    assert_eq!(walk(&s, "dishes", mon, 5), want);
+    let e = s
+        .ledger_events(50)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|e| e.action == "chores.changed")
+        .unwrap();
+    assert_eq!(e.subject, "dishes");
+    assert_eq!(e.detail, json!({ "swap": "2026-12-14", "person": "pip" }));
+
+    let today = date(2026, 12, 18);
+    let refused = |chore: &str, d: Date, who: &str| {
+        s.swap_chore_turn(chore, d, who, today, "test")
+            .unwrap_err()
+            .to_string()
+    };
+    // A day gone by, a day done, someone who isn't one of the people, a chore without turns.
+    assert!(refused("dishes", date(2026, 12, 17), "rowan").contains("over"));
+    s.complete_chore_day("dishes", today, today, "person:juniper", 1)
+        .unwrap();
+    assert!(refused("dishes", today, "rowan").contains("done already"));
+    for who in ["nobody", "日本語", "ü"] {
+        let e = refused("dishes", day(today, 1), who);
+        assert!(e.contains("household's people") && !e.contains(who), "{e}");
+    }
+    add(&s, "sweep", Repeats::Daily, &[], &[], mon);
+    assert!(refused("sweep", today, "pip").contains("turns"));
+}
+
+#[test]
+fn an_order_change_applies_from_tomorrow() {
+    let s = household();
+    let mon = date(2026, 12, 14);
+    add(&s, "dishes", Repeats::Daily, &[], &["juniper", "pip"], mon);
+    let tue = date(2026, 12, 15);
+    assert_eq!(walk(&s, "dishes", mon, 2).len(), 2);
+    // On Tuesday (Pip's), the order becomes Rowan, Juniper, Pip.
+    let c = s
+        .set_chore_turns("dishes", &["rowan", "juniper", "pip"], tue, "test")
+        .unwrap();
+    assert_eq!(c.turns, ["rowan", "juniper", "pip"]);
+    assert_eq!(c.turns_from, Some(date(2026, 12, 16)));
+    assert_eq!(
+        ahead(&s, "dishes", tue)[..5],
+        pairs(&[
+            ("2026-12-15", "pip"),
+            ("2026-12-16", "rowan"),
+            ("2026-12-17", "juniper"),
+            ("2026-12-18", "pip"),
+            ("2026-12-19", "rowan"),
+        ])[..]
+    );
+    let walked = walk(&s, "dishes", tue, 4);
+    assert_eq!(walked[1], ("2026-12-16".to_string(), "rowan".to_string()));
+    // Today's and the days gone by keep who they had.
+    let history: Vec<(String, String)> = s
+        .chore_history("dishes", date(2026, 12, 18))
+        .unwrap()
+        .into_iter()
+        .map(|d| (d.day.to_string(), d.assignee.unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        history,
+        pairs(&[
+            ("2026-12-14", "juniper"),
+            ("2026-12-15", "pip"),
+            ("2026-12-16", "rowan"),
+            ("2026-12-17", "juniper"),
+            ("2026-12-18", "pip"),
+        ])
+    );
+    // A chore of one person's gets turns the same way.
+    add(&s, "sweep", Repeats::Daily, &[], &[], mon);
+    assert!(
+        s.set_chore_turns("sweep", &["pip"], tue, "test")
+            .unwrap_err()
+            .to_string()
+            .contains("2 to")
+    );
+}
+
+#[test]
+fn a_streak_counts_a_person_s_days_done_in_a_row() {
+    let s = household();
+    let mon = date(2026, 12, 14);
+    s.add_chore(
+        &NewChore {
+            id: Some("fish"),
+            name: "Feed the fish",
+            repeats: Repeats::Daily,
+            days: &[],
+            by: None,
+            assignee: Some("juniper"),
+            turns: &[],
+            paused: false,
+            since: mon,
+        },
+        "test",
+    )
+    .unwrap();
+    let streak = |today: Date| s.chore_streak("fish", "juniper", today).unwrap();
+    let tick = |d: Date| {
+        s.complete_chore_day("fish", d, d, "person:juniper", 1)
+            .unwrap();
+    };
+    for n in 0..3 {
+        tick(day(mon, n));
+    }
+    assert_eq!(streak(day(mon, 2)), 3);
+    // Thursday, still open: the run stands.
+    assert_eq!(streak(day(mon, 3)), 3);
+    // Friday: Thursday was missed, so it starts again.
+    assert_eq!(streak(day(mon, 4)), 0);
+    tick(day(mon, 4));
+    assert_eq!(streak(day(mon, 4)), 1);
+    tick(day(mon, 5));
+    assert_eq!(streak(day(mon, 5)), 2);
+    // An undo makes the day not done.
+    s.reopen_chore_day("fish", day(mon, 5), day(mon, 5))
+        .unwrap();
+    assert_eq!(streak(day(mon, 5)), 1);
+    assert_eq!(streak(day(mon, 6)), 0, "Saturday was left undone");
+    // Someone else's streak on it: none.
+    assert_eq!(s.chore_streak("fish", "pip", day(mon, 6)).unwrap(), 0);
+}
+
+#[test]
+fn a_turn_chore_s_streak_counts_only_the_person_s_own_days() {
+    let s = household();
+    let mon = date(2026, 12, 14);
+    add(&s, "dishes", Repeats::Daily, &[], &["juniper", "pip"], mon);
+    // Juniper's days: 14, 16, 18. Pip's: 15, 17. Pip misses the 15th.
+    for (n, who) in [(0, "juniper"), (2, "juniper"), (3, "pip"), (4, "juniper")] {
+        let d = day(mon, n);
+        s.chore_days(d).unwrap();
+        s.complete_chore_day("dishes", d, d, &format!("person:{who}"), 1)
+            .unwrap();
+    }
+    let fri = day(mon, 4);
+    assert_eq!(s.chore_streak("dishes", "juniper", fri).unwrap(), 3);
+    assert_eq!(s.chore_streak("dishes", "pip", fri).unwrap(), 1);
+    // A pause's days count neither way.
+    s.set_chore_paused("dishes", true, day(mon, 5), "test")
+        .unwrap();
+    s.set_chore_paused("dishes", false, day(mon, 9), "test")
+        .unwrap();
+    assert_eq!(s.chore_streak("dishes", "juniper", day(mon, 9)).unwrap(), 3);
+}
+
+/// The sample household with a chore with turns (Juniper's first, then Ada's) and a time.
+const TURNS: &str = r#"
+[[chores]]
+id = "dishes"
+name = "Dishes"
+repeats = "daily"
+by = "19:00"
+turns = ["juniper", "ada"]
+"#;
+
+fn with_turns() -> Store {
+    let s = Store::open_in_memory().unwrap();
+    s.install_fixture(
+        &fixture::parse(&format!("{}\n{TURNS}", household_text())).unwrap(),
+        "test",
+    )
+    .unwrap();
+    s
+}
+
+#[tokio::test]
+async fn an_agent_reads_repeats_time_turns_and_streak() {
+    let s = with_turns();
+    let today = today(&s);
+    s.complete_chore_day("feed-the-fish", today, today, "person:juniper", 1)
+        .unwrap();
+    let (_, app, _) = app(s);
+    let token = agent(&app).await;
+    let t = read_tasks(&app, &token).await;
+    let items = list(&t, "chores")[0]["items"].as_array().unwrap().clone();
+    let find = |text: &str| {
+        items
+            .iter()
+            .find(|i| i["text"] == text)
+            .unwrap_or_else(|| panic!("{text}: {items:?}"))
+            .clone()
+    };
+    let fish = find("Feed the fish");
+    assert_eq!(fish["repeats"], "daily");
+    assert_eq!(fish["streak"], 1);
+    assert!(fish.get("turns").is_none() && fish.get("by").is_none());
+    let dishes = find("Dishes");
+    assert_eq!(dishes["repeats"], "daily");
+    assert_eq!(dishes["by"], "19:00");
+    assert_eq!(dishes["assignee"], "juniper");
+    assert_eq!(dishes["streak"], 0);
+    assert_eq!(dishes["turns"]["order"], json!(["juniper", "ada"]));
+    let next = dishes["turns"]["next"].as_array().unwrap();
+    assert_eq!(next.len(), 7);
+    assert_eq!(
+        next[0],
+        json!({ "day": today.to_string(), "person": "juniper" })
+    );
+    assert_eq!(
+        next[1],
+        json!({ "day": day(today, 1).to_string(), "person": "ada" })
+    );
+}
+
+#[tokio::test]
+async fn a_bound_provider_s_tasks_have_none_of_it_and_still_validate() {
+    let (_, app, _) = app(store(true));
+    let token = agent(&app).await;
+    let t = read_tasks(&app, &token).await;
+    let theirs = list(&t, "chores")[0];
+    assert!(!theirs["items"].as_array().unwrap().is_empty());
+    for i in theirs["items"].as_array().unwrap() {
+        for f in ["repeats", "by", "turns", "streak"] {
+            assert!(i.get(f).is_none(), "{f}: {i}");
+        }
+    }
+    use den_dash::capability::Capability;
+    use den_dash::capability::model::Data;
+    let plain = json!({ "lists": [{ "id": "todo", "name": "To do", "items": [
+        { "id": "1", "text": "Call the plumber", "assignee": "ada" }] }] });
+    assert!(Data::parse(Capability::Tasks, plain).is_ok());
+    // The new fields are checked when given, and unknown ones are still refused.
+    let with = |extra: Value| {
+        let mut item = json!({ "id": "1", "text": "Dishes" });
+        item.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        Data::parse(
+            Capability::Tasks,
+            json!({ "lists": [{ "id": "l", "name": "L", "items": [item] }] }),
+        )
+    };
+    assert!(
+        with(json!({ "repeats": "daily", "by": "19:00", "streak": 2,
+            "turns": { "order": ["kit", "sam"], "next": [{ "day": "2026-12-14", "person": "kit" }] } }))
+        .is_ok()
+    );
+    assert!(with(json!({ "by": "7pm" })).is_err());
+    assert!(with(json!({ "by": "é:00" })).is_err());
+    assert!(with(json!({ "streak": -1 })).is_err());
+    assert!(
+        with(json!({ "turns": { "order": [], "next": [{ "day": "soon", "person": "kit" }] } }))
+            .is_err()
+    );
+    assert!(with(json!({ "coins": 5 })).is_err());
+}
+
+#[tokio::test]
+async fn a_display_ticks_off_a_turn_chore_only_for_the_day_s_person() {
+    // The panel's audience acts as adults only: today's dishes are Juniper's, so not the
+    // panel's to tick off, until an adult swaps today's turn to Ada.
+    let mut f = fixture::parse(&format!("{}\n{TURNS}", household_text())).unwrap();
+    f.displays
+        .iter_mut()
+        .find(|d| d.id == "kitchen-panel")
+        .unwrap()
+        .audience
+        .act = vec![Role::Adult];
+    let s = Store::open_in_memory().unwrap();
+    s.install_fixture(&f, "test").unwrap();
+    settings::bind_samples(&s, "test").unwrap();
+    let (st, app, _) = app(s);
+    let device = paired_and_unlocked(&app).await;
+    let tick = button(&app, &device, "chore-dishes-").await;
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let r = screen(&app, uri, &device, tick.clone()).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    let day = today(&st.store);
+    st.store
+        .swap_chore_turn("dishes", day, "ada", day, "test")
+        .unwrap();
+    let r = screen(&app, uri, &device, tick).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let d = st.store.chore_day("dishes", day).unwrap().unwrap();
+    assert_eq!(d.state, DayState::Done);
+    assert_eq!(d.assignee.as_deref(), Some("ada"));
+}
+
+#[test]
+fn a_household_file_s_turns_are_checked() {
+    let bad = |chore: &str| {
+        fixture::parse(&format!(
+            "{}\n[[chores]]\nid = \"x\"\nname = \"X\"\nrepeats = \"daily\"\n{chore}",
+            samples::SAMPLE_HOUSEHOLD
+        ))
+        .unwrap_err()
+    };
+    let e = bad("turns = [\"juniper\"]\n");
+    assert!(e.contains("turns are 2 to"), "{e}");
+    let e = bad("turns = [\"juniper\", \"sam\"]\n");
+    assert!(e.contains("unknown person sam in turns"), "{e}");
+    let e = bad("turns = [\"juniper\", \"juniper\"]\n");
+    assert!(e.contains("in turns twice"), "{e}");
+    let e = bad("assignee = \"pip\"\nturns = [\"juniper\", \"pip\"]\n");
+    assert!(e.contains("not both"), "{e}");
+    let s = with_turns();
+    assert_eq!(
+        s.chore("dishes").unwrap().unwrap().turns,
+        ["juniper", "ada"]
+    );
+}
+
+#[test]
+fn a_removed_person_leaves_the_turns() {
+    let s = household();
+    let mon = date(2026, 12, 14);
+    add(
+        &s,
+        "dishes",
+        Repeats::Daily,
+        &[],
+        &["juniper", "pip", "rowan"],
+        mon,
+    );
+    add(&s, "bins", Repeats::Daily, &[], &["pip", "juniper"], mon);
+    // Today (the 15th) is Pip's dishes; Pip has a swap on the 16th of the bins.
+    let tue = day(mon, 1);
+    assert_eq!(walk(&s, "dishes", mon, 2)[1].1, "pip");
+    s.swap_chore_turn("bins", day(mon, 3), "pip", tue, "test")
+        .unwrap();
+    s.remove_person("pip", "test").unwrap();
+    let dishes = s.chore("dishes").unwrap().unwrap();
+    // The same order without Pip, going on from where it was: today (Pip's) is Rowan's now, so
+    // the order is kept from Rowan.
+    assert_eq!(dishes.turns, ["rowan", "juniper"]);
+    // Left with one person, a chore is theirs alone.
+    let bins = s.chore("bins").unwrap().unwrap();
+    assert!(bins.turns.is_empty());
+    assert_eq!(bins.assignee.as_deref(), Some("juniper"));
+    assert!(
+        ahead(&s, "bins", tue).iter().all(|(_, p)| p == "juniper"),
+        "{:?}",
+        ahead(&s, "bins", tue)
+    );
+    // Pip's open day goes to whoever's turn it is now; Pip's done day keeps Pip.
+    let today_s = s.chore_day("dishes", tue).unwrap().unwrap();
+    assert_eq!(today_s.assignee.as_deref(), Some("rowan"));
+    assert_eq!(
+        s.chore_day("bins", mon)
+            .unwrap()
+            .unwrap()
+            .assignee
+            .as_deref(),
+        Some("pip"),
+        "a day gone by keeps who it had"
+    );
+    assert!(
+        ahead(&s, "dishes", tue)
+            .iter()
+            .all(|(_, p)| p == "juniper" || p == "rowan")
     );
 }

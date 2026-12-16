@@ -24,7 +24,7 @@ format is a draft that the first milestone's core reads directly, and it will ch
 | card | `id`, `kind` (one of the first-party cards: `clock`, `date`, `list`, `status`, `agenda`, `weather`, `tasks`, `groceries`, `dinner`, `timers`, `now-playing`, `photo`, the ledger pack's `ledger/balances`, and the lab pack's `lab/kubernetes`, `lab/proxmox`, `lab/gpus`, `lab/jobs`, `lab/alerts`, `lab/sensors`, `lab/cameras`, `lab/runbook` and `lab/experiment-log`), `x`, `y`, `w`, `h` in grid cells, `settings` |
 | `[[lists]]` | `id`, `name`, `items` (`text`, and optionally the `person` or `machine` it concerns) |
 | `[[machines]]` | lab only: `id`, `hostname`, `address`, `role` |
-| `[[chores]]` | optional, chores Den Dash keeps ([capabilities](../docs/capabilities.md#chores-den-dash-keeps)): `id`, `name`, `repeats` (`once`, `daily`, `weekdays` or `weekly`), `days` (for weekly, such as `["tue", "fri"]`), `by` (a time of day, `HH:MM`), `assignee` (one of the people), `paused`. Read on a new install only; each starts that day |
+| `[[chores]]` | optional, chores Den Dash keeps ([capabilities](../docs/capabilities.md#chores-den-dash-keeps)): `id`, `name`, `repeats` (`once`, `daily`, `weekdays` or `weekly`), `days` (for weekly, such as `["tue", "fri"]`), `by` (a time of day, `HH:MM`), `assignee` (one of the people) or `turns` (2 or more of the people, each once, in order, such as `["juniper", "pip"]`; not both), `paused`. Read on a new install only; each starts that day |
 
 Rules the tests enforce (`.github/scripts/test_fixtures.py`):
 

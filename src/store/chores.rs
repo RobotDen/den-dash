@@ -19,6 +19,19 @@
 //! A paused chore gets no occurrences, and an open one it had goes when it is paused: a paused
 //! chore's days don't count either way. Resuming starts it again from that day, so the days it
 //! was paused are not recorded missed.
+//!
+//! **Turns.** A chore may have turns: an order of two or more people instead of one assignee.
+//! The schedule decides whose day it is, not who did it last, so "whose turn is it on Friday"
+//! has one answer ahead of time: the k-th due day of the chore goes to `turns[k mod n]`, where k
+//! counts the chore's days on record (one for every due day it wasn't paused) and then the due
+//! days still ahead, from the day its order took effect ([`Chore::turns_from`]). Each day's
+//! chore records its person when it is recorded, so changing the order (from the next day) or
+//! removing a person never rewrites a day gone by. An adult can swap one day's turn to someone
+//! else; that day only, and the order goes on as before.
+//!
+//! **Streaks.** A person's streak on a chore is worked out from the days on record
+//! ([`Store::chore_streak`]), never stored apart: their days in a row done, counting back from
+//! the latest day that is over, at most [`MAX_STREAK_DAYS`] back.
 
 use super::{Result, Store, StoreError, log_event};
 use jiff::civil::{Date, Weekday};
@@ -30,6 +43,12 @@ pub const MAX_NAME: usize = 200;
 pub const MAX_CATCH_UP_DAYS: i64 = 366;
 /// The most chores an install keeps.
 pub const MAX_CHORES: i64 = 500;
+/// The most people in a chore's turns.
+pub const MAX_TURNS: usize = 20;
+/// How many due days ahead a chore's turns show, today's included.
+pub const TURNS_AHEAD: usize = 7;
+/// How far back a streak looks, in days: a streak is at most a year of a chore's days.
+pub const MAX_STREAK_DAYS: i64 = 366;
 
 /// How a chore repeats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,8 +123,14 @@ pub struct Chore {
     pub days: Vec<Weekday>,
     /// The time of day it is due by (`HH:MM`); without one, by the end of the day.
     pub by: Option<String>,
-    /// The person who does it; nobody means anyone may.
+    /// The person who does it; nobody means anyone may (or, with turns, whoever's turn it is).
     pub assignee: Option<String>,
+    /// Its turns: two or more people in order, or none. A chore has turns or an assignee, never
+    /// both.
+    pub turns: Vec<String>,
+    /// The first day its order counts from: the day after the order was last changed, or none
+    /// (from its first day).
+    pub turns_from: Option<Date>,
     pub paused: bool,
     /// The first day it can be due: the day it was added (or resumed), or the day given. A chore
     /// that happens once happens on this day.
@@ -125,6 +150,23 @@ impl Chore {
             Repeats::Daily => true,
             Repeats::Weekdays => !matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday),
             Repeats::Weekly => self.days.contains(&day.weekday()),
+        }
+    }
+
+    /// Whether it has turns.
+    pub fn has_turns(&self) -> bool {
+        self.turns.len() >= 2
+    }
+
+    /// How it repeats, in words a card or an agent reads: `once`, `daily`, `weekdays`, or
+    /// `weekly: tue, fri`.
+    pub fn repeats_text(&self) -> String {
+        match self.repeats {
+            Repeats::Weekly => {
+                let days: Vec<&str> = self.days.iter().map(|d| weekday_name(*d)).collect();
+                format!("weekly: {}", days.join(", "))
+            }
+            r => r.as_str().to_string(),
         }
     }
 }
@@ -165,6 +207,9 @@ pub struct ChoreDay {
     pub done_by: Option<String>,
     /// When (Unix seconds).
     pub done_at: Option<i64>,
+    /// Whose day it was, as recorded when the day was: the chore's assignee, or whoever's turn
+    /// it was (a swap included). Nobody for a chore anyone may do.
+    pub assignee: Option<String>,
 }
 
 /// What a new chore needs.
@@ -178,6 +223,8 @@ pub struct NewChore<'a> {
     pub days: &'a [Weekday],
     pub by: Option<&'a str>,
     pub assignee: Option<&'a str>,
+    /// Its turns, two or more people in order; empty for none. Not with an assignee.
+    pub turns: &'a [&'a str],
     pub paused: bool,
     /// Its first day: today, or the day given.
     pub since: Date,
@@ -204,10 +251,17 @@ pub fn parse_task_id(item: &str) -> Option<(&str, Date)> {
 
 /// A time of day, `HH:MM` in 24 hours.
 fn check_by(by: &str) -> Result<String> {
+    // Any text: split only where `get` finds a character boundary, never panic.
     let ok = by.len() == 5
-        && by.as_bytes()[2] == b':'
-        && by[..2].parse::<u8>().is_ok_and(|h| h < 24)
-        && by[3..].parse::<u8>().is_ok_and(|m| m < 60)
+        && by.as_bytes().get(2) == Some(&b':')
+        && by
+            .get(..2)
+            .and_then(|h| h.parse::<u8>().ok())
+            .is_some_and(|h| h < 24)
+        && by
+            .get(3..)
+            .and_then(|m| m.parse::<u8>().ok())
+            .is_some_and(|m| m < 60)
         && by.chars().filter(char::is_ascii_digit).count() == 4;
     if ok {
         Ok(by.to_string())
@@ -216,6 +270,39 @@ fn check_by(by: &str) -> Result<String> {
             "a chore's time is HH:MM, like 18:00, not {by:?}"
         )))
     }
+}
+
+/// Whether `id` is one of the household's people.
+fn is_person(conn: &Connection, id: &str) -> Result<bool> {
+    Ok(conn
+        .query_row("SELECT 1 FROM people WHERE id = ?1", [id], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+/// Check a chore's turns: two to [`MAX_TURNS`] different people of the household. The messages
+/// name no one, since the text may have come from a display or an agent.
+fn check_turns(conn: &Connection, turns: &[&str]) -> Result<Vec<String>> {
+    if turns.len() < 2 || turns.len() > MAX_TURNS {
+        return Err(StoreError::Invalid(format!(
+            "a chore's turns are 2 to {MAX_TURNS} people"
+        )));
+    }
+    let mut out: Vec<String> = Vec::with_capacity(turns.len());
+    for p in turns {
+        if !crate::pack::is_id(p) || !is_person(conn, p)? {
+            return Err(StoreError::Invalid(
+                "a chore's turns name someone who isn't one of the household's people".into(),
+            ));
+        }
+        if out.iter().any(|o| o == p) {
+            return Err(StoreError::Invalid(
+                "a chore's turns name each person once".into(),
+            ));
+        }
+        out.push(p.to_string());
+    }
+    Ok(out)
 }
 
 /// Check a new chore and give it an id, unused in `conn`.
@@ -258,6 +345,16 @@ fn checked(conn: &Connection, c: &NewChore<'_>) -> Result<Chore> {
             )));
         }
     }
+    let turns = if c.turns.is_empty() {
+        Vec::new()
+    } else {
+        if c.assignee.is_some() {
+            return Err(StoreError::Invalid(
+                "a chore has one person or turns, not both".into(),
+            ));
+        }
+        check_turns(conn, c.turns)?
+    };
     let taken = |id: &str| -> Result<bool> {
         Ok(conn
             .query_row("SELECT 1 FROM chores WHERE id = ?1", [id], |_| Ok(()))
@@ -309,6 +406,8 @@ fn checked(conn: &Connection, c: &NewChore<'_>) -> Result<Chore> {
         days,
         by,
         assignee: c.assignee.map(str::to_string),
+        turns,
+        turns_from: None,
         paused: c.paused,
         since: c.since,
         created_at: super::now_unix(),
@@ -326,8 +425,9 @@ pub(crate) fn insert(conn: &Connection, c: &NewChore<'_>, actor: &str) -> Result
     let chore = checked(conn, c)?;
     let days: Vec<&str> = chore.days.iter().map(|d| weekday_name(*d)).collect();
     conn.execute(
-        "INSERT INTO chores (id, name, repeats, days, by_time, assignee, paused, since, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO chores \
+         (id, name, repeats, days, by_time, assignee, paused, since, created_at, turns) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             chore.id,
             chore.name,
@@ -337,7 +437,8 @@ pub(crate) fn insert(conn: &Connection, c: &NewChore<'_>, actor: &str) -> Result
             chore.assignee,
             chore.paused,
             chore.since.to_string(),
-            chore.created_at
+            chore.created_at,
+            chore.turns.join(",")
         ],
     )?;
     log_event(
@@ -350,12 +451,15 @@ pub(crate) fn insert(conn: &Connection, c: &NewChore<'_>, actor: &str) -> Result
     Ok(chore)
 }
 
-const COLUMNS: &str = "id, name, repeats, days, by_time, assignee, paused, since, created_at";
+const COLUMNS: &str =
+    "id, name, repeats, days, by_time, assignee, paused, since, created_at, turns, turns_from";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Chore> {
     let repeats: String = r.get(2)?;
     let days: String = r.get(3)?;
     let since: String = r.get(7)?;
+    let turns: String = r.get(9)?;
+    let turns_from: Option<String> = r.get(10)?;
     Ok(Chore {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -366,6 +470,12 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Chore> {
         paused: r.get(6)?,
         since: since.parse().unwrap_or(Date::MIN),
         created_at: r.get(8)?,
+        turns: turns
+            .split(',')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+        turns_from: turns_from.and_then(|d| d.parse().ok()),
     })
 }
 
@@ -378,10 +488,11 @@ fn day_row(r: &rusqlite::Row) -> rusqlite::Result<ChoreDay> {
         state: DayState::parse(&state),
         done_by: r.get(3)?,
         done_at: r.get(4)?,
+        assignee: r.get(5)?,
     })
 }
 
-const DAY_COLUMNS: &str = "chore, day, state, done_by, done_at";
+const DAY_COLUMNS: &str = "chore, day, state, done_by, done_at, assignee";
 
 fn all(conn: &Connection) -> Result<Vec<Chore>> {
     let mut q = conn.prepare(&format!(
@@ -411,15 +522,168 @@ fn one_day(conn: &Connection, chore: &str, day: Date) -> Result<Option<ChoreDay>
         .optional()?)
 }
 
+/// The day after `day` (none past the calendar's end).
+fn next_day(day: Date) -> Option<Date> {
+    day.tomorrow().ok()
+}
+
+/// `day` plus `n` days, or the calendar's end.
+fn plus_days(day: Date, n: i64) -> Date {
+    day.checked_add(jiff::Span::new().days(n))
+        .unwrap_or(Date::MAX)
+}
+
+/// The swap an adult made of `chore`'s turn on `day`, if any.
+fn swap(conn: &Connection, chore: &str, day: Date) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT person FROM chore_swaps WHERE chore = ?1 AND day = ?2",
+            params![chore, day.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Where `day` falls in a turn chore's order: the number of its due days before `day`, from the
+/// day its order counts from. Days on record count as they are (a paused chore has none); after
+/// the last one, the due days from its first day (or the day it was resumed) count.
+fn turn_index(conn: &Connection, c: &Chore, day: Date) -> Result<i64> {
+    let from = c.turns_from.unwrap_or(Date::MIN);
+    if day <= from {
+        return Ok(0);
+    }
+    let (recorded, last): (i64, Option<String>) = conn.query_row(
+        "SELECT COUNT(*), MAX(day) FROM chore_days WHERE chore = ?1 AND day >= ?2 AND day < ?3",
+        params![c.id, from.to_string(), day.to_string()],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let after_last = last.and_then(|d| d.parse::<Date>().ok()).and_then(next_day);
+    let mut d = [Some(from), Some(c.since), after_last]
+        .into_iter()
+        .flatten()
+        .max()
+        .unwrap_or(day);
+    // Bounded: a chore's days ahead are never asked for much more than a year out.
+    d = d.max(plus_days(day, -2 * MAX_CATCH_UP_DAYS));
+    let mut ahead = 0;
+    while d < day {
+        if c.due_on(d) {
+            ahead += 1;
+        }
+        d = match next_day(d) {
+            Some(n) => n,
+            None => break,
+        };
+    }
+    Ok(recorded + ahead)
+}
+
+/// Whose day `day` is by the chore's schedule alone, a swap aside: for a chore with turns,
+/// `turns[k mod n]` for its k-th due day ([`turn_index`]); otherwise its assignee.
+fn scheduled(conn: &Connection, c: &Chore, day: Date) -> Result<Option<String>> {
+    if !c.has_turns() {
+        return Ok(c.assignee.clone());
+    }
+    let k = turn_index(conn, c, day)?;
+    let n = c.turns.len() as i64;
+    Ok(c.turns.get(k.rem_euclid(n) as usize).cloned())
+}
+
+/// Whose day `day` is: as recorded, once it is; else a swap, else the schedule.
+fn person_on(conn: &Connection, c: &Chore, day: Date) -> Result<Option<String>> {
+    if let Some(d) = one_day(conn, &c.id, day)? {
+        return Ok(d.assignee);
+    }
+    match swap(conn, &c.id, day)? {
+        Some(p) => Ok(Some(p)),
+        None => scheduled(conn, c, day),
+    }
+}
+
+/// The chore's next [`TURNS_AHEAD`] due days from `today` on (today's when due) and whose each
+/// is. None for a paused chore; a once chore has at most its one day.
+fn ahead(conn: &Connection, c: &Chore, today: Date) -> Result<Vec<(Date, Option<String>)>> {
+    let mut out = Vec::new();
+    if c.paused {
+        return Ok(out);
+    }
+    // A once chore has its one day, past or not.
+    let mut d = if c.repeats == Repeats::Once {
+        c.since
+    } else {
+        today.max(c.since)
+    };
+    let end = plus_days(d, MAX_CATCH_UP_DAYS);
+    // The index of the first day, then one more for each due day counted after it.
+    let from = c.turns_from.unwrap_or(Date::MIN);
+    let mut k = turn_index(conn, c, d)?;
+    while out.len() < TURNS_AHEAD && d <= end {
+        if c.due_on(d) {
+            let recorded = one_day(conn, &c.id, d)?;
+            let who = match (recorded, swap(conn, &c.id, d)?) {
+                (Some(r), _) => r.assignee,
+                (None, Some(p)) => Some(p),
+                (None, None) if c.has_turns() => c
+                    .turns
+                    .get(k.rem_euclid(c.turns.len() as i64) as usize)
+                    .cloned(),
+                (None, None) => c.assignee.clone(),
+            };
+            out.push((d, who));
+            if d >= from {
+                k += 1;
+            }
+            if c.repeats == Repeats::Once {
+                break;
+            }
+        }
+        d = match next_day(d) {
+            Some(n) => n,
+            None => break,
+        };
+    }
+    Ok(out)
+}
+
+/// `person`'s streak on `chore` as recorded, on `today` (see [`Store::chore_streak`]).
+fn streak(conn: &Connection, chore: &str, person: &str, today: Date) -> Result<u32> {
+    let mut q = conn.prepare(
+        "SELECT day, state FROM chore_days \
+         WHERE chore = ?1 AND assignee = ?2 AND day <= ?3 AND day >= ?4 ORDER BY day DESC",
+    )?;
+    let floor = plus_days(today, -MAX_STREAK_DAYS);
+    let rows = q.query_map(
+        params![chore, person, today.to_string(), floor.to_string()],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    )?;
+    let mut n = 0;
+    for r in rows {
+        let (day, state) = r?;
+        match DayState::parse(&state) {
+            DayState::Done => n += 1,
+            // Today, still open: not over yet, so it neither counts nor ends the run.
+            DayState::Open if day == today.to_string() => {}
+            _ => break,
+        }
+    }
+    Ok(n)
+}
+
 /// Bring one chore up to `today` (see the module's notes). Idempotent.
 fn roll(conn: &Connection, c: &Chore, today: Date) -> Result<()> {
     if c.paused || c.since > today {
         return Ok(());
     }
+    // Each day records its person as it is recorded, in day order, so a turn chore's index
+    // counts the days before it.
     let insert = |day: Date, state: DayState| -> Result<()> {
+        if one_day(conn, &c.id, day)?.is_some() {
+            return Ok(());
+        }
+        let who = person_on(conn, c, day)?;
         conn.execute(
-            "INSERT OR IGNORE INTO chore_days (chore, day, state) VALUES (?1, ?2, ?3)",
-            params![c.id, day.to_string(), state.as_str()],
+            "INSERT INTO chore_days (chore, day, state, assignee) VALUES (?1, ?2, ?3, ?4)",
+            params![c.id, day.to_string(), state.as_str(), who],
         )?;
         Ok(())
     };
@@ -637,6 +901,147 @@ impl Store {
         Ok(d)
     }
 
+    /// Whose day `day` of `chore` is: as recorded, once the day is; ahead of it, an adult's swap
+    /// or the schedule (for a chore with turns), else its assignee. None for no such chore.
+    pub fn chore_person(&self, chore: &str, day: Date) -> Result<Option<String>> {
+        let conn = self.conn();
+        match one(&conn, chore)? {
+            Some(c) => person_on(&conn, &c, day),
+            None => Ok(None),
+        }
+    }
+
+    /// A chore's next [`TURNS_AHEAD`] due days from `today` on (today's when due) and whose each
+    /// is, after the rollover. None for a paused chore.
+    pub fn chore_ahead(&self, chore: &str, today: Date) -> Result<Vec<(Date, Option<String>)>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let Some(c) = one(&tx, chore)? else {
+            return Ok(Vec::new());
+        };
+        roll(&tx, &c, today)?;
+        let out = ahead(&tx, &c, today)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// `person`'s streak on `chore` on `today`: how many of their days of it in a row were done,
+    /// counting back from the latest day that is over. Today counts once it's done; today still
+    /// open doesn't end it. A missed day ends it (an undone day was not done); for a chore with
+    /// turns only the person's own days count, and a paused chore's days count neither way (it
+    /// has none). Worked out from the days on record, at most [`MAX_STREAK_DAYS`] back.
+    pub fn chore_streak(&self, chore: &str, person: &str, today: Date) -> Result<u32> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        if let Some(c) = one(&tx, chore)? {
+            roll(&tx, &c, today)?;
+        }
+        let n = streak(&tx, chore, person, today)?;
+        tx.commit()?;
+        Ok(n)
+    }
+
+    /// Swap `chore`'s turn on `day` to `person`, that day only: today's while still open, or a
+    /// due day ahead (at most a year). The order goes on as before. Only a chore with turns, not
+    /// paused. Logged as `chores.changed` with the day and the person's id.
+    pub fn swap_chore_turn(
+        &self,
+        chore: &str,
+        day: Date,
+        person: &str,
+        today: Date,
+        actor: &str,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let Some(c) = one(&tx, chore)? else {
+            return Err(StoreError::Invalid("no such chore".into()));
+        };
+        if !c.has_turns() {
+            return Err(StoreError::Invalid(
+                "only a chore with turns has a turn to swap".into(),
+            ));
+        }
+        if c.paused {
+            return Err(StoreError::Invalid("that chore is paused".into()));
+        }
+        if day < today {
+            return Err(StoreError::Invalid(format!("{day} is over")));
+        }
+        if day > plus_days(today, MAX_CATCH_UP_DAYS) || !c.due_on(day) {
+            return Err(StoreError::Invalid(format!(
+                "that chore isn't due on {day}, or not within a year"
+            )));
+        }
+        if !crate::pack::is_id(person) || !is_person(&tx, person)? {
+            return Err(StoreError::Invalid(
+                "that isn't one of the household's people".into(),
+            ));
+        }
+        roll(&tx, &c, today)?;
+        if let Some(d) = one_day(&tx, chore, day)? {
+            if d.state != DayState::Open {
+                return Err(StoreError::Invalid(format!(
+                    "that chore on {day} is done already"
+                )));
+            }
+            tx.execute(
+                "UPDATE chore_days SET assignee = ?3 WHERE chore = ?1 AND day = ?2",
+                params![chore, day.to_string(), person],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO chore_swaps (chore, day, person) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (chore, day) DO UPDATE SET person = excluded.person",
+            params![chore, day.to_string(), person],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "chores.changed",
+            chore,
+            &serde_json::json!({ "swap": day.to_string(), "person": person }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Change `chore`'s turns to `turns` (two or more people, in order), on `today`. The new
+    /// order applies from tomorrow, starting with its first person on the next due day; today's
+    /// and earlier days keep who they had. A chore with one person gets turns the same way.
+    /// Swaps already made stay. Logged as `chores.changed` with the people's ids.
+    pub fn set_chore_turns(
+        &self,
+        chore: &str,
+        turns: &[&str],
+        today: Date,
+        actor: &str,
+    ) -> Result<Chore> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let Some(c) = one(&tx, chore)? else {
+            return Err(StoreError::Invalid("no such chore".into()));
+        };
+        let turns = check_turns(&tx, turns)?;
+        // Today is recorded first, with the person it had.
+        roll(&tx, &c, today)?;
+        let from = next_day(today).unwrap_or(today);
+        tx.execute(
+            "UPDATE chores SET turns = ?2, turns_from = ?3, assignee = NULL WHERE id = ?1",
+            params![chore, turns.join(","), from.to_string()],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "chores.changed",
+            chore,
+            &serde_json::json!({ "turns": turns }),
+        )?;
+        let c = one(&tx, chore)?.ok_or_else(|| StoreError::Invalid("no such chore".into()))?;
+        tx.commit()?;
+        Ok(c)
+    }
+
     /// Open `chore`'s chore of `day` again (an undo), on `today`. Only today's: a day gone by
     /// stays as it was. A once chore has only its one day, so it may be opened again whenever.
     /// Opening one that is open changes nothing.
@@ -683,13 +1088,92 @@ impl Store {
     }
 }
 
-/// Chores whose person is gone do without one: anyone may do them.
+/// Chores whose person is gone do without one: anyone may do them. A person who is gone leaves
+/// every chore's turns too: the order goes on without them from where it was (kept from whoever
+/// is next, so the stored order may start elsewhere in the same cycle), and a chore left with one person
+/// becomes that person's alone (with nobody, anyone's). Their swaps go, and a day of theirs
+/// still open goes to whoever's day it is now. Days gone by keep who they had.
 pub(crate) fn unassign_missing(conn: &Connection) -> Result<()> {
     conn.execute(
         "UPDATE chores SET assignee = NULL \
          WHERE assignee IS NOT NULL AND assignee NOT IN (SELECT id FROM people)",
         [],
     )?;
+    conn.execute(
+        "DELETE FROM chore_swaps WHERE person NOT IN (SELECT id FROM people)",
+        [],
+    )?;
+    for c in all(conn)?.into_iter().filter(|c| !c.turns.is_empty()) {
+        let mut left = Vec::new();
+        for p in &c.turns {
+            if is_person(conn, p)? {
+                left.push(p.clone());
+            }
+        }
+        if left.len() == c.turns.len() {
+            continue;
+        }
+        if left.len() >= 2 {
+            // The order goes on without them, from where it was: re-based (as set_chore_turns
+            // does) at the latest day still open, else the day after the last one on record,
+            // with whoever the old order gives that day first, skipping anyone gone. Without
+            // this, a shorter order counted from the start could give someone two days in a row.
+            let last: Option<(String, String)> = conn
+                .query_row(
+                    "SELECT day, state FROM chore_days WHERE chore = ?1 ORDER BY day DESC LIMIT 1",
+                    params![c.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let from = match last.and_then(|(d, st)| Some((d.parse::<Date>().ok()?, st))) {
+                Some((d, st)) if st == "open" => d,
+                Some((d, _)) => next_day(d).unwrap_or(d),
+                None => c.since,
+            };
+            let first = scheduled(conn, &c, from)?;
+            let n = c.turns.len();
+            let start = first
+                .and_then(|p| c.turns.iter().position(|x| *x == p))
+                .unwrap_or(0);
+            if let Some(next) = (0..n)
+                .map(|i| &c.turns[(start + i) % n])
+                .find(|p| left.contains(p))
+                && let Some(at) = left.iter().position(|p| p == next)
+            {
+                left.rotate_left(at);
+            }
+            conn.execute(
+                "UPDATE chores SET turns = ?2, assignee = NULL, turns_from = ?3 WHERE id = ?1",
+                params![c.id, left.join(","), from.to_string()],
+            )?;
+            continue;
+        }
+        conn.execute(
+            "UPDATE chores SET turns = '', assignee = ?2 WHERE id = ?1",
+            params![c.id, left.pop()],
+        )?;
+    }
+    let gone: Vec<(String, String)> = {
+        let mut q = conn.prepare(
+            "SELECT chore, day FROM chore_days WHERE state = 'open' \
+             AND assignee IS NOT NULL AND assignee NOT IN (SELECT id FROM people)",
+        )?;
+        q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for (chore, day) in gone {
+        let (Some(c), Ok(d)) = (one(conn, &chore)?, day.parse::<Date>()) else {
+            continue;
+        };
+        let who = match swap(conn, &c.id, d)? {
+            Some(p) => Some(p),
+            None => scheduled(conn, &c, d)?,
+        };
+        conn.execute(
+            "UPDATE chore_days SET assignee = ?3 WHERE chore = ?1 AND day = ?2",
+            params![chore, day, who],
+        )?;
+    }
     Ok(())
 }
 
@@ -717,6 +1201,7 @@ mod tests {
             days,
             by: None,
             assignee: None,
+            turns: &[],
             paused: false,
             since,
         }
@@ -976,6 +1461,99 @@ mod tests {
         p.paused = true;
         s.add_chore(&p, "t").unwrap();
         assert_eq!(s.chore_days(back).unwrap().len(), 1);
+    }
+
+    fn person(s: &Store, id: &str) {
+        s.conn()
+            .execute(
+                "INSERT INTO people (id, name, role) VALUES (?1, ?1, 'child')",
+                [id],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn turns_are_checked() {
+        let s = store();
+        person(&s, "sam");
+        let d = date(2026, 12, 14);
+        let refused = |turns: &[&str], assignee: Option<&str>| {
+            let mut c = new("Dishes", Repeats::Daily, &[], d);
+            c.turns = turns;
+            c.assignee = assignee;
+            match s.add_chore(&c, "t") {
+                Err(StoreError::Invalid(e)) => e,
+                other => panic!("{turns:?}: {other:?}"),
+            }
+        };
+        assert!(refused(&["kit"], None).contains("2 to"));
+        assert!(refused(&["kit", "kit"], None).contains("once"));
+        // Text from anywhere: no panic, and the message doesn't repeat it.
+        let e = refused(&["kit", "日本語"], None);
+        assert!(!e.contains("日本語"), "{e}");
+        assert!(refused(&["kit", "sam"], Some("kit")).contains("not both"));
+        let mut c = new("Dishes", Repeats::Daily, &[], d);
+        let turns = ["sam", "kit"];
+        c.turns = &turns;
+        let c = s.add_chore(&c, "t").unwrap();
+        assert_eq!(c.turns, ["sam", "kit"]);
+        assert!(c.has_turns());
+        assert_eq!(s.chore(&c.id).unwrap().unwrap(), c);
+    }
+
+    #[test]
+    fn repeats_read_as_words() {
+        let d = date(2026, 12, 14);
+        let s = store();
+        let days = [Weekday::Friday, Weekday::Tuesday];
+        let c = s
+            .add_chore(&new("Bins", Repeats::Weekly, &days, d), "t")
+            .unwrap();
+        assert_eq!(c.repeats_text(), "weekly: tue, fri");
+        let c = s
+            .add_chore(&new("Lunches", Repeats::Weekdays, &[], d), "t")
+            .unwrap();
+        assert_eq!(c.repeats_text(), "weekdays");
+    }
+
+    #[test]
+    fn a_once_chore_with_turns_is_the_first_person_s() {
+        let s = store();
+        person(&s, "sam");
+        let d = date(2026, 12, 14);
+        let mut c = new("Fix the gate", Repeats::Once, &[], d);
+        let turns = ["sam", "kit"];
+        c.turns = &turns;
+        let c = s.add_chore(&c, "t").unwrap();
+        // Long after its day, it still has just its one day, quickly.
+        let later = date(2027, 6, 1);
+        assert_eq!(
+            s.chore_ahead(&c.id, later).unwrap(),
+            vec![(d, Some("sam".to_string()))]
+        );
+    }
+
+    #[test]
+    fn version_16_days_get_their_chore_s_assignee() {
+        let conn = Connection::open_in_memory().unwrap();
+        let v16: String = super::super::MIGRATIONS[..16].concat();
+        conn.execute_batch(&format!("BEGIN; {v16} PRAGMA user_version = 16; COMMIT;"))
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO people (id, name, role) VALUES ('kit', 'Kit', 'child');
+             INSERT INTO chores (id, name, repeats, assignee, since, created_at)
+               VALUES ('feed', 'Feed the cat', 'daily', 'kit', '2026-12-14', 1),
+                      ('sweep', 'Sweep', 'daily', NULL, '2026-12-14', 2);
+             INSERT INTO chore_days (chore, day, state) VALUES
+               ('feed', '2026-12-14', 'done'), ('sweep', '2026-12-14', 'missed');",
+        )
+        .unwrap();
+        let s = Store::init(conn).unwrap();
+        let day = |c: &str| s.chore_day(c, date(2026, 12, 14)).unwrap().unwrap();
+        assert_eq!(day("feed").assignee.as_deref(), Some("kit"));
+        assert_eq!(day("sweep").assignee, None);
+        let c = s.chore("feed").unwrap().unwrap();
+        assert!(c.turns.is_empty() && c.turns_from.is_none());
     }
 
     #[test]

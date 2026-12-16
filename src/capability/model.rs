@@ -137,6 +137,28 @@ impl Data {
                         {
                             instant("due", d)?;
                         }
+                        if let Some(r) = &i.repeats {
+                            text("item repeats", r)?;
+                        }
+                        if let Some(b) = &i.by
+                            && !is_hh_mm(b)
+                        {
+                            return Err("an item's by is a time of day, HH:MM".into());
+                        }
+                        if let Some(t) = &i.turns {
+                            if t.order.len() > 50 || t.next.len() > 31 {
+                                return Err(
+                                    "an item's turns are at most 50 people and 31 days".into()
+                                );
+                            }
+                            for p in &t.order {
+                                text("turns person", p)?;
+                            }
+                            for x in &t.next {
+                                date("turns day", &x.day)?;
+                                text("turns person", &x.person)?;
+                            }
+                        }
                     }
                 }
                 Ok(())
@@ -307,6 +329,19 @@ pub fn checked_result(intent: &str, v: serde_json::Value) -> Result<serde_json::
         }
         _ => Err(format!("{intent} returns no answer")),
     }
+}
+
+/// A time of day, `HH:MM` in 24 hours (any text: never a panic).
+fn is_hh_mm(s: &str) -> bool {
+    s.len() == 5
+        && s.as_bytes().get(2) == Some(&b':')
+        && s.get(..2)
+            .and_then(|h| h.parse::<u8>().ok())
+            .is_some_and(|h| h < 24)
+        && s.get(3..)
+            .and_then(|m| m.parse::<u8>().ok())
+            .is_some_and(|m| m < 60)
+        && s.chars().filter(char::is_ascii_digit).count() == 4
 }
 
 fn text(what: &str, s: &str) -> Result<(), String> {
@@ -591,6 +626,37 @@ pub struct Task {
     pub due: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee: Option<String>,
+    /// How it repeats (`once`, `daily`, `weekdays`, `weekly: tue, fri`). Den Dash's own chores
+    /// only ([`crate::chores`]), as are `by`, `turns` and `streak`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeats: Option<String>,
+    /// The time of day it is due by (`HH:MM`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// For a chore with turns: the order, and whose the next few due days are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns: Option<TaskTurns>,
+    /// The assignee's streak: their days of it done in a row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streak: Option<u32>,
+}
+
+/// A chore's turns: the people in order, and the next due days with whose turn each is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskTurns {
+    pub order: Vec<String>,
+    #[serde(default)]
+    pub next: Vec<TaskTurn>,
+}
+
+/// One due day of a chore with turns, and whose turn it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskTurn {
+    /// `YYYY-MM-DD`.
+    pub day: String,
+    pub person: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
