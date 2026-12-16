@@ -7,6 +7,18 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 15 to 16** on the first start: chores Den Dash keeps, and each day of them.
+
+### Added
+
+- **Chores Den Dash keeps** (D48, [ADR 0001](docs/adr/0001-chores-den-dash-keeps.md), step 1 of 5). A chore repeats
+  once, daily, on weekdays or weekly on chosen days, optionally by a time, for one person or anyone; each day it's due
+  shows as a task on a **Chores** list of the `tasks` capability, beside any bound lists, with nothing bound needed.
+  Done and Undo work on it as on any list, with the same checks, and the ledger's chore rule finds its assignee. A day
+  left open is recorded missed when the next one comes (also across days Den Dash was off), so there is only ever one
+  open chore of each. Set them in a household file's `[[chores]]` for now; turns, streaks, coins per chore and a
+  Settings page follow ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
+
 ## [0.1.0-beta.21] - 2026-12-13
 
 Choosing a theme with `den-dash-admin` on the one-line install, adding an event from the board's agenda, and the

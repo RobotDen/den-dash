@@ -125,7 +125,8 @@ a chore with no assignee, or one assigned to a name that isn't one of the househ
 grants alone. Either way the audience's roles must be granted `tasks.complete_item` (children are by default; guests
 aren't). With the [Chore coins](ledger.md) pack, a chore done proposes its coins for an adult to approve. On the sample
 household, **Done** ticks the sample's chores off in memory, so the demo works; they come back when Den Dash restarts.
-Bind a to-do list (Home Assistant, for one) to tick off real chores.
+Bind a to-do list (Home Assistant, for one) to tick off real chores, or keep them in Den Dash
+([chores Den Dash keeps](capabilities.md#chores-den-dash-keeps)): the same rules hold for those.
 
 **Undo.** For 10 seconds after a tick, the screen shows what was done with an **Undo** button. Undo reopens the chore
 (`tasks.reopen_item`), through the same checks as the tick: the same paired screen, unlocked in safe mode, with its

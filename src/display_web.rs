@@ -2802,8 +2802,12 @@ async fn display_intent(
         };
         return Ok((status, Json(o)).into_response());
     }
+    // One of Den Dash's own chores (crate::chores): it acts on no binding, whichever the card
+    // named, and has no audience of its own (like Den Dash's timers).
+    let own_chore = crate::chores::runs_here(&body.intent, &body.params);
     // The binding it would act on: the one named, or the capability's default.
     let target = match body.binding.as_deref() {
+        _ if own_chore => None,
         Some(b) => st.store.binding(b)?,
         None => match intent::find(&body.intent).and_then(|i| i.capability) {
             Some(cap) => st.store.default_binding(cap)?,
@@ -2816,37 +2820,43 @@ async fn display_intent(
         return deny("that is not shown on this display");
     }
     let reg = st.registry()?;
+    // The chore a tick or its undo is about: its list and item, on the binding it acts on (none
+    // for one of Den Dash's own chores).
+    let chore = match (&target, body.params.get("list"), body.params.get("item")) {
+        (b, Some(serde_json::Value::String(l)), Some(serde_json::Value::String(i)))
+            if b.is_some() || own_chore =>
+        {
+            Some((b.clone(), l.clone(), i.clone()))
+        }
+        _ => None,
+    };
+    // The task as its binding (or Den Dash, for its own chores) has it now.
+    let task_now = |b: &Option<crate::capability::Binding>, l: &str, i: &str| match b {
+        Some(b) => crate::ledger::task(&reg, &st.integrations, b, l, i),
+        None => crate::chores::task(&st.store, l, i),
+    };
     // A display acts only for the people its audience lets act there (D37): a chore assigned to
     // someone whose role may not act on this display is not this display's to tick off.
     if body.intent == "tasks.complete_item"
         && crate::intent::allowed(&st.store, &actor, &body.intent)?
-        && let Some(b) = &target
-        && let (Some(list), Some(item)) = (
-            body.params.get("list").and_then(|v| v.as_str()),
-            body.params.get("item").and_then(|v| v.as_str()),
-        )
-        && let Some(assignee) =
-            crate::ledger::task(&reg, &st.integrations, b, list, item)["assignee"].as_str()
+        && let Some((b, list, item)) = &chore
+        && let Some(assignee) = task_now(b, list, item)["assignee"].as_str()
         && let Some(p) = st.store.person(assignee)?
         && !d.audience.act.iter().any(|r| r.as_str() == p.role)
     {
         return deny("that chore is for someone who doesn't act on this display");
     }
-    // The chore a tick or its undo is about: its list and item, on the binding it acts on.
-    let chore = match (&target, body.params.get("list"), body.params.get("item")) {
-        (Some(b), Some(serde_json::Value::String(l)), Some(serde_json::Value::String(i))) => {
-            Some((b.clone(), l.clone(), i.clone()))
-        }
-        _ => None,
-    };
     // Undo is this display's own, and short: only a chore this display ticked off in the last
     // UNDO_SECS. After that, reopening it is an adult's job, where the list lives.
     let undoing = match (body.intent.as_str(), &chore) {
         ("tasks.reopen_item", Some((b, l, i))) => {
-            match st
-                .store
-                .recent_completion(&actor.log_name(), &b.id, l, i, UNDO_SECS)?
-            {
+            match st.store.recent_completion(
+                &actor.log_name(),
+                b.as_ref().map(|b| b.id.as_str()),
+                l,
+                i,
+                UNDO_SECS,
+            )? {
                 Some(seq) => Some(seq),
                 None => return deny("too late to undo that here: ask an adult"),
             }
@@ -2856,9 +2866,7 @@ async fn display_intent(
     };
     let label = match (body.intent.as_str(), &chore) {
         ("tasks.complete_item", Some((b, l, i))) => {
-            crate::ledger::task(&reg, &st.integrations, b, l, i)["text"]
-                .as_str()
-                .map(str::to_string)
+            task_now(b, l, i)["text"].as_str().map(str::to_string)
         }
         _ => None,
     };

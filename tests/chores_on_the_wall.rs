@@ -397,7 +397,13 @@ async fn an_undo_in_the_window_reopens_the_chore_and_withdraws_its_waiting_coins
         .to_string();
     let seq = st
         .store
-        .recent_completion("display:kitchen-panel", &binding, "chores", "c1", 10)
+        .recent_completion(
+            "display:kitchen-panel",
+            Some(binding.as_str()),
+            "chores",
+            "c1",
+            10,
+        )
         .unwrap()
         .expect("the tick is in the log");
 
@@ -478,20 +484,38 @@ async fn an_undo_is_this_displays_own_short_and_held_to_safe_mode() {
     // is short: a second later, a one-second window has closed.
     assert!(
         st.store
-            .recent_completion("display:hall-glance", &binding, "chores", "c1", 10)
+            .recent_completion(
+                "display:hall-glance",
+                Some(binding.as_str()),
+                "chores",
+                "c1",
+                10
+            )
             .unwrap()
             .is_none()
     );
     assert!(
         st.store
-            .recent_completion("display:kitchen-panel", &binding, "chores", "c1", 10)
+            .recent_completion(
+                "display:kitchen-panel",
+                Some(binding.as_str()),
+                "chores",
+                "c1",
+                10
+            )
             .unwrap()
             .is_some()
     );
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     assert!(
         st.store
-            .recent_completion("display:kitchen-panel", &binding, "chores", "c1", 1)
+            .recent_completion(
+                "display:kitchen-panel",
+                Some(binding.as_str()),
+                "chores",
+                "c1",
+                1
+            )
             .unwrap()
             .is_none()
     );

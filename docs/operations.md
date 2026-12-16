@@ -33,8 +33,9 @@ install on every pull request.
 `docker exec den-dash /usr/local/bin/den-dash export --to - > den-dash-export.db`; restore with the container
 stopped and the volume mounted into a one-off container running `restore -`.
 
-**An export is one file:** a copy of the database (displays, scenes, people, places, lists, bindings, grants, the event
-log) with the installed packs' files inside it. It can be taken while Den Dash runs, and it doesn't change the install:
+**An export is one file:** a copy of the database (displays, scenes, people, places, lists, chores and their days,
+bindings, grants, the event log) with the installed packs' files inside it. It can be taken while Den Dash runs, and it
+doesn't change the install:
 it is written at the database's own schema version, even by a newer Den Dash (a restore brings it up to date). It is written only for its owner
 (`0600`); keep it like any file with the household's names in it.
 
