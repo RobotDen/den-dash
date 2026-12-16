@@ -44,6 +44,11 @@ their turns (17), and their coins (18).
   `chores.change`, `chores.remove` and `chores.swap_turn`, all sensitive, so an agent's request is a proposal an adult
   confirms. Errors and the event log name no chore or person
   ([capabilities](docs/capabilities.md#chores-den-dash-keeps), [agents](docs/mcp.md)).
+- **The sample household keeps its chores in Den Dash** (D48, step 5 of 5). Its chores now repeat (daily, on weekdays,
+  on chosen days, by a time), one takes turns, and some earn their own coins; a tick on the sample's board is kept
+  across a restart instead of living in memory, and the sample has one Chores list. A chore added on Settings → Chores
+  or by an agent starts today or later. A read of the chores Den Dash keeps costs a few database statements per chore
+  however long their history ([getting started](docs/getting-started.md)).
 
 ### Changed
 

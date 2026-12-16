@@ -1529,6 +1529,8 @@ async fn an_unbound_board_shows_one_set_up_card_and_the_admin_sees_what_is_missi
     );
     // The timers stay: Den Dash keeps timers itself, so they work with nothing bound.
     assert!(on_screen.contains(&"timers".to_string()), "{on_screen:?}");
+    // So do the chores: the sample's are Den Dash's own. The groceries card's list isn't.
+    assert!(on_screen.contains(&"tasks".to_string()), "{on_screen:?}");
     for gone in ["weather", "agenda", "dinner", "groceries", "now-playing"] {
         assert!(
             !on_screen.contains(&gone.to_string()),

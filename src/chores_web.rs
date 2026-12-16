@@ -225,8 +225,8 @@ fn chore_fields(
     if c.is_none() {
         let _ = write!(
             out,
-            "<p><label>First day <input type=\"date\" name=\"day\" value=\"{today}\"></label> \
-             <span class=\"muted\">(a once chore happens on this day)</span></p>"
+            "<p><label>First day <input type=\"date\" name=\"day\" value=\"{today}\" min=\"{today}\"></label> \
+             <span class=\"muted\">(today or later; a once chore happens on this day)</span></p>"
         );
     }
     out
@@ -626,6 +626,9 @@ async fn chore_add(
     let r = (|| {
         let p = parse_form(&st, &f, None)?;
         let today = chores::today_here(&st.store)?;
+        if p.day.is_some_and(|d| d < today) {
+            return Err(invalid(chores::PAST_DAY));
+        }
         let turns: Vec<&str> = match &p.who {
             FormWho::Turns(t) => t.iter().map(String::as_str).collect(),
             _ => Vec::new(),
@@ -673,6 +676,9 @@ async fn chore_save(
             .ok_or_else(|| invalid("no such chore"))?;
         let p = parse_form(&st, &f, Some(&current))?;
         let today = chores::today_here(&st.store)?;
+        if p.day.is_some_and(|d| d < today) {
+            return Err(invalid(chores::PAST_DAY));
+        }
         let turns: Vec<&str> = match &p.who {
             FormWho::Turns(t) => t.iter().map(String::as_str).collect(),
             _ => Vec::new(),

@@ -63,8 +63,7 @@ timer by that name (see the last point):
 ## Chores Den Dash keeps
 
 A to-do list doesn't repeat. Den Dash keeps chores itself ([ADR 0001](adr/0001-chores-den-dash-keeps.md)), as a list
-called **Chores** (`chores`, provider `den-dash/chores`) on the `tasks` capability, the way it keeps timers. So far
-it gives:
+called **Chores** (`chores`, provider `den-dash/chores`) on the `tasks` capability, the way it keeps timers. It gives:
 
 - **Repeats.** A chore happens **once**, **daily**, on **weekdays** (Monday to Friday) or **weekly** on chosen days,
   optionally **by** a time of day, for one person, in **turns** or for anyone. Days are in the household's time zone.
@@ -116,7 +115,8 @@ it gives:
 - **Settings → Chores.** The signed-in admin sees every chore there: how it repeats, its time, who does it (one
   person, turns in order, or anyone), its coins, whether it is paused, today's state and the day's person's streak,
   and the days missed in the last two weeks. On the same page an adult:
-  - **adds** a chore, and **changes** one: its name, repeats and days, time, person or turns (a new order applies from
+  - **adds** a chore (its first day today or later: a day gone by is refused, as it is for `chores.add`), and
+    **changes** one: its name, repeats and days, time, person or turns (a new order applies from
     tomorrow; one person, or anyone, applies to today's chore too), and coins, in a unit the household's ledger
     declares (the Chore coins pack's `ledger/coins`, say: the page offers only those);
   - **pauses** and **resumes** it, and **removes** it after a confirm step (its days and swaps go with it);
@@ -142,7 +142,8 @@ it gives:
   needs a grant (`chores.*`).
 - **A household file.** A household file's `[[chores]]` sets them on a new install
   ([fixtures](../fixtures/README.md)), coins included; replacing the household keeps the chores as they are. The
-  sample household's chores move over in the next step. An export carries every chore, its coins, its days and its
+  sample household keeps its chores this way (repeats, a turn chore and coins), so on the sample the list is always
+  there and its ticks are saved. An export carries every chore, its coins, its days and its
   swaps.
 
 ## A card on a capability

@@ -157,7 +157,7 @@ impl AppState {
         setup_code: Option<String>,
         packs_dir: Option<PathBuf>,
     ) -> Arc<Self> {
-        // One host for the executor and the cards, so a sample chore ticked off shows as done.
+        // One host for the executor and the cards, so a sample list item ticked off shows as done.
         let integrations = Arc::new(crate::integration_host::Integrations::inert());
         Self::with_integrations(
             store,
@@ -806,8 +806,16 @@ fn unbound(store: &Store, reg: &Registry, card: &fixture::Card) -> Result<bool, 
     if cap == Capability::Timers {
         return Ok(false);
     }
-    // Nor a tasks card while Den Dash keeps chores (crate::chores).
-    if cap == Capability::Tasks && store.has_chores()? {
+    // Nor a tasks card that shows Den Dash's chores (every list, or its list) while it keeps
+    // some (crate::chores). A card for another list (the groceries) still needs a binding.
+    if cap == Capability::Tasks
+        && card
+            .settings
+            .get("list")
+            .and_then(|v| v.as_str())
+            .is_none_or(|l| l == crate::chores::LIST)
+        && store.has_chores()?
+    {
         return Ok(false);
     }
     let bound = match card.settings.get("binding").and_then(|v| v.as_str()) {

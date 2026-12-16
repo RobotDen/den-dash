@@ -170,7 +170,7 @@ description says so. Grant them with `chores.*`.
 
 | Tool | Parameters |
 |---|---|
-| `chores_add` | `name`, `repeats` (`once`, `daily`, `weekdays`, `weekly`); optional `days` (`"tue, fri"`, for weekly), `by` (`HH:MM`), `person` (an id) or `turns` (ids in order, `"juniper, pip"`), `coins` and `unit` (a declared unit; the usual one if left out), `day` (its first day) |
+| `chores_add` | `name`, `repeats` (`once`, `daily`, `weekdays`, `weekly`); optional `days` (`"tue, fri"`, for weekly), `by` (`HH:MM`), `person` (an id) or `turns` (ids in order, `"juniper, pip"`), `coins` and `unit` (a declared unit; the usual one if left out), `day` (its first day, today or later; today if left out) |
 | `chores_change` | `chore` (its id: the `<id>` in a task id `chore-<id>-<day>`); any of `add`'s, plus `paused` (`yes` or `no`) and `clear` (`by`, `coins`, `person`) |
 | `chores_remove` | `chore` |
 | `chores_swap_turn` | `chore`, `day`, `person`: that day only |

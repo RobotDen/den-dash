@@ -37,6 +37,11 @@ From another computer, open an SSH tunnel to the machine (`ssh -L 8080:127.0.0.1
 `http://127.0.0.1:8080/setup` on that computer and enter the code. Start from **the sample household**: it gives you
 displays and cards with invented data, which you replace in the next steps.
 
+The sample's chores are [kept by Den Dash](capabilities.md#chores-den-dash-keeps), so they work as yours will: some
+come back every day, one on weekdays and some weekly by a time, "Set the table" takes turns between the two children,
+and some earn coins for an adult to approve. Ticking one off on the kitchen panel is saved, so it is still done after
+a restart.
+
 **You should now see** the landing page with **Next steps**: get an admin code, sign in and pair a screen, connect
 your services.
 
@@ -66,8 +71,11 @@ out of Git, shared folders and bug reports.
 Then set **Time zone** on **Settings** (an IANA name like `Europe/Berlin`). Until you do, the machine's zone is
 used, and clocks, dates and the night scene follow it.
 
-**You should now see** your people, places and lists on **Settings → Household**, and **Settings** naming your time
-zone.
+Replacing the household keeps the sample's chores (a removed person's chores become anyone's). Change or remove them,
+and add your own, on **Settings → Chores**.
+
+**You should now see** your people, places and lists on **Settings → Household**, your chores on **Settings →
+Chores**, and **Settings** naming your time zone.
 
 ## 5. Connect your services
 

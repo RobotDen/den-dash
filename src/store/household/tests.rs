@@ -72,19 +72,19 @@ fn people_are_added_changed_and_removed_with_their_grants() {
     // Their own grants and their name on list items go with them; the items stay.
     s.set_grants(&format!("person:{id}"), &["lights.*".to_string()], "admin")
         .unwrap();
-    s.update_list("chores", "Chores", "Water the plants", "admin")
+    s.update_list("today", "Today", "Library books due", "admin")
         .unwrap();
     {
         let conn = s.conn();
         let items: String = conn
-            .query_row("SELECT items FROM lists WHERE id = 'chores'", [], |r| {
+            .query_row("SELECT items FROM lists WHERE id = 'today'", [], |r| {
                 r.get(0)
             })
             .unwrap();
         let mut items: Vec<ListItem> = serde_json::from_str(&items).unwrap();
         items[0].person = Some(id.clone());
         conn.execute(
-            "UPDATE lists SET items = ?1 WHERE id = 'chores'",
+            "UPDATE lists SET items = ?1 WHERE id = 'today'",
             [serde_json::to_string(&items).unwrap()],
         )
         .unwrap();
@@ -92,9 +92,9 @@ fn people_are_added_changed_and_removed_with_their_grants() {
     s.remove_person(&id, "admin").unwrap();
     assert!(s.person(&id).unwrap().is_none());
     assert!(s.grants(&format!("person:{id}")).unwrap().is_empty());
-    let chores = s.list("chores").unwrap().unwrap();
-    assert_eq!(chores.items.len(), 1);
-    assert_eq!(chores.items[0].person, None);
+    let today = s.list("today").unwrap().unwrap();
+    assert_eq!(today.items.len(), 1);
+    assert_eq!(today.items[0].person, None);
     assert_eq!(events(&s, "people.removed"), [id]);
 }
 
@@ -160,34 +160,33 @@ fn a_place_with_a_display_in_it_stays() {
 #[test]
 fn list_items_are_one_per_line_and_keep_who_they_name() {
     let s = sample();
-    let before = s.list("chores").unwrap().unwrap();
+    let before = s.list("today").unwrap().unwrap();
     let named = before
         .items
         .iter()
         .find(|i| i.person.is_some())
-        .expect("the sample names someone on a chore")
+        .expect("the sample names someone on today's list")
         .clone();
-    let text = format!("New chore\n\n  {}  \nAnother", named.text);
-    s.update_list("chores", "House chores", &text, "admin")
-        .unwrap();
-    let after = s.list("chores").unwrap().unwrap();
-    assert_eq!(after.name, "House chores");
+    let text = format!("Pack lunch\n\n  {}  \nAnother", named.text);
+    s.update_list("today", "Our day", &text, "admin").unwrap();
+    let after = s.list("today").unwrap().unwrap();
+    assert_eq!(after.name, "Our day");
     let texts: Vec<&str> = after.items.iter().map(|i| i.text.as_str()).collect();
-    assert_eq!(texts, ["New chore", named.text.as_str(), "Another"]);
+    assert_eq!(texts, ["Pack lunch", named.text.as_str(), "Another"]);
     assert_eq!(after.items[1].person, named.person);
     assert_eq!(after.items[0].person, None);
 
     let too_many = vec!["x"; MAX_ITEMS + 1].join("\n");
-    assert!(s.update_list("chores", "C", &too_many, "admin").is_err());
+    assert!(s.update_list("today", "C", &too_many, "admin").is_err());
     assert!(
-        s.update_list("chores", "C", &"y".repeat(MAX_ITEM + 1), "admin")
+        s.update_list("today", "C", &"y".repeat(MAX_ITEM + 1), "admin")
             .is_err()
     );
     let id = s.add_list("Packing", "admin").unwrap();
     assert!(s.list(&id).unwrap().unwrap().items.is_empty());
     s.remove_list(&id, "admin").unwrap();
     assert!(s.list(&id).unwrap().is_none());
-    assert_eq!(s.lists().unwrap().len(), 4);
+    assert_eq!(s.lists().unwrap().len(), 3);
 }
 
 #[test]
@@ -210,7 +209,7 @@ fn replacing_the_household_keeps_the_displays_and_says_what_changes() {
     assert_eq!(plan.lists.kept, ["shopping"]);
     assert_eq!(plan.grants_dropped, ["person:juniper"]);
     assert_eq!(plan.displays_kept.len(), displays_before);
-    // The sample's list cards for "today" and "chores" lose their list.
+    // The sample's list cards for "today" and "take-along" lose their list.
     assert!(
         plan.cards_without_list
             .iter()
@@ -218,7 +217,7 @@ fn replacing_the_household_keeps_the_displays_and_says_what_changes() {
             && plan
                 .cards_without_list
                 .iter()
-                .any(|c| c.contains("list chores")),
+                .any(|c| c.contains("list take-along")),
         "{:?}",
         plan.cards_without_list
     );

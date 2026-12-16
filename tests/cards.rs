@@ -7,10 +7,21 @@ use serde_json::{Value, json};
 
 const HOUSEHOLD: &str = include_str!("../packs/sample-data/data/household.toml");
 
-/// The sample household's data for one capability, as a card bound to it sees it.
+/// The sample household's data for one capability, as a card bound to it sees it. For tasks, a
+/// chores list as a bound to-do list (Home Assistant's, say) has it follows the sample's groceries:
+/// the sample's own chores are Den Dash's (tests/chores.rs), and the cards draw both alike.
 fn sample(cap: &str) -> Value {
     let all: toml::Value = toml::from_str(HOUSEHOLD).unwrap();
-    serde_json::to_value(&all[cap]).unwrap()
+    let mut v = serde_json::to_value(&all[cap]).unwrap();
+    if cap == "tasks" {
+        v["lists"].as_array_mut().unwrap().push(json!({
+            "id": "chores", "name": "Chores", "items": [
+                { "id": "c1", "text": "Feed the cat", "assignee": "juniper", "due": "2026-12-03" },
+                { "id": "c2", "text": "Water the plants", "assignee": "pip" },
+            ]
+        }));
+    }
+    v
 }
 
 fn connected() -> Value {

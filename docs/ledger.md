@@ -3,8 +3,11 @@
 Den Dash keeps a household ledger: accounts per person, units such as coins, points or minutes, and rules that propose
 postings when something happens, for an adult to approve. At 1.0 it is a ledger only: nothing here moves money.
 
-The built-in **Chore coins** pack (`packs/ledger`) shows it working on the sample household. A chore on a bound list
-ticked off earns its assignee 5 coins, once an adult approves, and the **Balances** card shows everyone's coins.
+The sample household shows it working. Its chores are [kept by Den Dash](capabilities.md#chores-den-dash-keeps), and
+some have coins of their own ("Feed the cat" earns Pip 2): ticked off, a chore proposes its coins for whoever's day it
+was, they land once an adult approves, and the **Balances** card shows everyone's coins. The built-in **Chore coins**
+pack (`packs/ledger`) adds the unit and the card, and a rule for chores on a bound list (Home Assistant's, say):
+ticked off, one of those earns its assignee a flat 5 coins.
 
 ## A chore's own coins
 

@@ -415,7 +415,7 @@ pub struct Integrations {
     /// The household's time zone ([`crate::zone`]): what a component's empty `time_zone` setting
     /// means.
     zone: Mutex<String>,
-    /// The sample's chores ticked off since this process started, by binding: (list, item). The
+    /// The sample lists' items ticked off since this process started, by binding: (list, item). The
     /// sample serves fixed data; this lets "Done" work on a sample install, until a restart.
     sample_done: Mutex<HashMap<String, HashSet<(String, String)>>>,
     /// Pictures the service didn't give when a display asked (`crate::media`), by binding,
@@ -496,7 +496,8 @@ impl Integrations {
         })
     }
 
-    /// Whether `b` is served by the sample data pack: fixed data, with chores ticked off in memory.
+    /// Whether `b` is served by the sample data pack: fixed data, with list items ticked off in
+    /// memory.
     pub fn is_sample(b: &Binding) -> bool {
         b.provider.starts_with("sample-data/")
     }
@@ -543,7 +544,7 @@ impl Integrations {
         Ok(json!({ "done": false }))
     }
 
-    /// A sample binding's data with the chores ticked off since start marked done.
+    /// A sample binding's data with the items ticked off since start marked done.
     pub fn with_sample_ticks(&self, b: &Binding, mut data: Data) -> Data {
         if let Data::Tasks(t) = &mut data
             && let Some(done) = self

@@ -109,6 +109,27 @@ pub fn shown(
     tz: &TimeZone,
     today: Date,
 ) -> Result<Task, StoreError> {
+    let ahead = if c.has_turns() && !c.paused {
+        store.chore_ahead(&c.id, today)?
+    } else {
+        Vec::new()
+    };
+    let streak = match &d.assignee {
+        Some(p) => Some(store.chore_streak(&c.id, p, today)?),
+        None => None,
+    };
+    Ok(task_of(c, d, tz, ahead, streak))
+}
+
+/// A chore's day as a task, from its days ahead (for a chore with turns) and the day's person's
+/// streak, worked out already.
+fn task_of(
+    c: &Chore,
+    d: &ChoreDay,
+    tz: &TimeZone,
+    ahead: Vec<(Date, Option<String>)>,
+    streak: Option<u32>,
+) -> Task {
     let due = match c.by.as_deref().and_then(|by| {
         let t: jiff::civil::Time = format!("{by}:00").parse().ok()?;
         d.day.to_datetime(t).to_zoned(tz.clone()).ok()
@@ -117,8 +138,7 @@ pub fn shown(
         None => d.day.to_string(),
     };
     let turns = if c.has_turns() && !c.paused {
-        let next = store
-            .chore_ahead(&c.id, today)?
+        let next = ahead
             .into_iter()
             .filter_map(|(day, person)| {
                 Some(TaskTurn {
@@ -134,15 +154,11 @@ pub fn shown(
     } else {
         None
     };
-    let streak = match &d.assignee {
-        Some(p) => Some(store.chore_streak(&c.id, p, today)?),
-        None => None,
-    };
     let coins = c.coins.as_ref().map(|k| TaskCoins {
         amount: k.amount,
         unit: k.unit.clone(),
     });
-    Ok(Task {
+    Task {
         id: task_id(&c.id, d.day),
         text: c.name.clone(),
         done: d.state == DayState::Done,
@@ -153,7 +169,7 @@ pub fn shown(
         turns,
         streak,
         coins,
-    })
+    }
 }
 
 /// Den Dash's chores list on `today` (after the day's rollover), or none while the household keeps
@@ -163,11 +179,12 @@ pub fn list(store: &Store, today: Date) -> Result<Option<Value>, StoreError> {
         return Ok(None);
     }
     let tz = crate::zone::household(store)?.tz;
+    // One transaction for the lot, a few statements a chore (Store::chore_list).
     let items: Vec<Task> = store
-        .chore_days(today)?
-        .iter()
-        .map(|(c, d)| shown(store, c, d, &tz, today))
-        .collect::<Result<_, _>>()?;
+        .chore_list(today)?
+        .into_iter()
+        .map(|s| task_of(&s.chore, &s.day, &tz, s.ahead, s.streak))
+        .collect();
     Ok(Some(
         json!({ "id": LIST, "name": LIST_NAME, "items": items }),
     ))
@@ -312,6 +329,9 @@ pub fn task(store: &Store, list: &str, item: &str) -> Value {
 
 // --- the chores.* intents ----------------------------------------------------------------------
 
+/// Why an added chore's first day is refused: it is before today.
+pub const PAST_DAY: &str = "a chore's first day is today or later";
+
 /// Add a chore (sensitive: an agent's request is a proposal an adult confirms).
 pub const ADD: &str = "chores.add";
 /// Change a chore (sensitive).
@@ -422,7 +442,9 @@ pub fn param_about(intent: &str, p: &str) -> Option<&'static str> {
         "day" if intent == SWAP => {
             "The day to swap, as a day (2026-12-18): today or one ahead when the chore is due."
         }
-        "day" => "Its first day (a once chore's day), as a day (2026-12-18); today if left out.",
+        "day" => {
+            "Its first day (a once chore's day), today or later, as a day (2026-12-18); today if left out."
+        }
         "paused" => "yes to pause it (its days don't count), no to resume it from today.",
         "clear" => {
             "What to take off, comma-separated: by (its time), coins, person (anyone may do it)."
@@ -623,6 +645,13 @@ fn plan(
             }
             if unit.is_some() && coins.is_none() {
                 return Ok(Err("a unit goes with coins".into()));
+            }
+            // A first day before today would record every day since as missed (up to a year of
+            // them for a repeating chore): a chore added now starts today or later.
+            if let Some(d) = day
+                && d < today_here(store)?
+            {
+                return Ok(Err(PAST_DAY.into()));
             }
             Plan::Add {
                 name: name.to_string(),

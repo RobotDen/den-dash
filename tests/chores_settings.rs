@@ -87,6 +87,76 @@ fn app(s: Store) -> (Arc<web::AppState>, Router) {
     (st.clone(), web::router(st))
 }
 
+/// A household's to-do lists as Home Assistant would hold them: a pack with a static chores list,
+/// its dates moving so 5 December 2026 is today, as the sample's do.
+const TODO_PACK: &str = r#"
+format = "den-dash/pack@0"
+id = "to-do"
+name = "To-do lists"
+version = "0.1.0"
+description = "A bound chores list to bring chores in from."
+license = "Apache-2.0"
+
+[[integrations]]
+id = "lists"
+name = "To-do lists"
+provides = ["tasks"]
+source = "static"
+data = "data/lists.toml"
+dates_from = "2026-12-05"
+"#;
+
+const TODO_DATA: &str = r#"
+[tasks]
+lists = [
+  { id = "chores", name = "Chores", items = [
+    { id = "c1", text = "Feed the cat", assignee = "juniper", due = "2026-12-03" },
+    { id = "c2", text = "Water the plants", assignee = "pip" },
+    { id = "c3", text = "Wash the car", done = true },
+  ] },
+]
+"#;
+
+/// The app with the to-do pack installed under `packs` and the household's tasks bound to it (as
+/// `sample-tasks`, in place of the sample's lists).
+fn app_with_todo_list(s: Store, packs: &std::path::Path) -> (Arc<web::AppState>, Router) {
+    let commit = "0".repeat(40);
+    let dir = den_dash::pack::install_dir(packs, "to-do", &commit);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(dir.join("den-pack.toml"), TODO_PACK).unwrap();
+    std::fs::write(dir.join("data/lists.toml"), TODO_DATA).unwrap();
+    s.record_pack(
+        "to-do",
+        "To-do lists",
+        "0.1.0",
+        "https://git.example/to-do.git",
+        &commit,
+        "{}",
+        "test",
+    )
+    .unwrap();
+    s.save_binding(
+        &Binding {
+            id: "sample-tasks".into(),
+            capability: den_dash::capability::Capability::Tasks,
+            provider: "to-do/lists".into(),
+            label: "To-do lists".into(),
+            settings: Default::default(),
+            is_default: true,
+            secret_keys: vec![],
+        },
+        "test",
+    )
+    .unwrap();
+    s.add_admin_session(ADMIN, 3600).unwrap();
+    let st = web::AppState::with_executor(s, None, Some(packs.to_path_buf()), Box::new(Nothing));
+    assert!(
+        st.registry().unwrap().integration("to-do/lists").is_some(),
+        "the to-do pack loads"
+    );
+    (st.clone(), web::router(st))
+}
+
 struct Res {
     status: StatusCode,
     headers: HeaderMap,
@@ -543,7 +613,8 @@ async fn naming_who_did_it_gives_that_person_the_coins_and_the_pack_doesn_t_pay_
 
 #[tokio::test]
 async fn chores_are_brought_in_from_a_bound_list_after_a_preview() {
-    let (st, app) = app(store());
+    let packs = tempfile::tempdir().unwrap();
+    let (st, app) = app_with_todo_list(store(), packs.path());
     let day = today(&st.store);
     let r = send(&app, get("/settings/chores", true)).await;
     assert!(
@@ -570,7 +641,8 @@ async fn chores_are_brought_in_from_a_bound_list_after_a_preview() {
     ] {
         assert!(r.body.contains(want), "{want}: {}", r.body);
     }
-    // The sample's own Den Dash chore "Water the plants" shares a name: the preview says so.
+    // Den Dash's own "Water the plants" (the sample's, and this test's) shares a name: the preview
+    // says so.
     assert!(r.body.contains("kept already"), "{}", r.body);
     assert_eq!(st.store.chores().unwrap().len(), before);
 
@@ -802,6 +874,89 @@ async fn an_agent_s_chores_intents_are_proposals_an_adult_confirms() {
     // Its required ids (optional ones aren't logged, as for every intent); never the name.
     assert_eq!(add.detail["params"], json!({ "repeats": "weekly" }));
     assert_log_has_no_names(&st.store, &[ODD, "Juniper", "Rowan"]);
+}
+
+/// A chore added now starts today or later (#203 n1): a first day gone by would record every day
+/// since as missed, up to a year of them for a repeating chore. Settings and `chores.add` refuse
+/// it, for a once chore too, in fixed words; today and days ahead are fine.
+#[tokio::test]
+async fn a_chore_added_now_starts_today_or_later() {
+    let (st, app) = app(store());
+    let day = today(&st.store);
+    let yesterday = day.yesterday().unwrap();
+    let long_ago = day.checked_sub(jiff::Span::new().days(300)).unwrap();
+    let before = st.store.chores().unwrap().len();
+
+    // The page's first-day field starts at today.
+    let page = send(&app, get("/settings/chores", true)).await;
+    assert!(
+        page.body.contains(&format!("min=\"{day}\"")),
+        "{}",
+        page.body
+    );
+    for (repeats, past) in [
+        ("daily", long_ago),
+        ("weekdays", yesterday),
+        ("once", yesterday),
+    ] {
+        let r = send(
+            &app,
+            form(
+                "/settings/chores",
+                &format!("name={}&repeats={repeats}&who=&day={past}", enc(ODD)),
+            ),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{repeats}: {}", r.body);
+        assert!(r.body.contains("today or later"), "{}", r.body);
+    }
+    assert_eq!(st.store.chores().unwrap().len(), before);
+    assert!(st.store.chore(ODD_ID).unwrap().is_none());
+    // Nothing missed was recorded for a chore that wasn't added.
+    assert!(!log(&st.store).iter().any(|e| e.action == "chores.missed"));
+
+    // Today and a day ahead are fine.
+    for (n, d) in [(1, day), (2, day.tomorrow().unwrap())] {
+        let r = send(
+            &app,
+            form(
+                "/settings/chores",
+                &format!("name=Chore+{n}&repeats=daily&who=&day={d}"),
+            ),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER, "{d}: {}", r.body);
+    }
+    assert_eq!(st.store.chores().unwrap().len(), before + 2);
+
+    // chores.add: refused before it is even proposed, in fixed words.
+    st.store
+        .set_grants("person:house-helper", &["chores.*".into()], "test")
+        .unwrap();
+    let token = agent(&app).await;
+    for (repeats, past) in [("daily", long_ago), ("once", yesterday)] {
+        let r = call(
+            &app,
+            &token,
+            "chores_add",
+            json!({ "name": ODD, "repeats": repeats, "day": past.to_string() }),
+        )
+        .await;
+        assert_eq!(r["status"], "denied", "{r}");
+        let reason = r["reason"].as_str().unwrap();
+        assert!(reason.contains("first day is today or later"), "{reason}");
+        assert!(!reason.to_lowercase().contains("zanzibar"), "{reason}");
+    }
+    assert!(st.store.waiting_proposals().unwrap().is_empty());
+    let r = call(
+        &app,
+        &token,
+        "chores_add",
+        json!({ "name": ODD, "repeats": "daily", "day": day.to_string() }),
+    )
+    .await;
+    assert_eq!(r["status"], "proposed", "{r}");
+    assert_log_has_no_names(&st.store, &[ODD]);
 }
 
 #[tokio::test]

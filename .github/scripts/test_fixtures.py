@@ -50,6 +50,8 @@ CARD_KINDS = {
     "lab/runbook",
     "lab/experiment-log",
 }
+REPEATS = {"once", "daily", "weekdays", "weekly"}
+DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 DOC_NETS = [
     ipaddress.ip_network(n)
     for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
@@ -180,6 +182,21 @@ class Fixtures(unittest.TestCase):
                     self.assertIn(item["person"], people, f"{name} list {lst['id']}")
                 if "machine" in item:
                     self.assertIn(item["machine"], machines, f"{name} list {lst['id']}")
+
+        ids(fx.get("chores", []), f"{name} chores")
+        for c in fx.get("chores", []):
+            where = f"{name} chore {c['id']}"
+            self.assertTrue(c.get("name"), f"{where}: name")
+            self.assertIn(c.get("repeats"), REPEATS, where)
+            self.assertEqual(
+                bool(c.get("days")), c["repeats"] == "weekly", f"{where}: days"
+            )
+            self.assertTrue(set(c.get("days", [])) <= DAYS, f"{where}: days")
+            self.assertFalse("assignee" in c and "turns" in c, f"{where}: not both")
+            if "assignee" in c:
+                self.assertIn(c["assignee"], people, where)
+            for p in c.get("turns", []):
+                self.assertIn(p, people, f"{where} turns")
 
         for m in fx.get("machines", []):
             where = f"{name} machine {m['id']}"

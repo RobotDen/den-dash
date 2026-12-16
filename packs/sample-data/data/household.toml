@@ -45,10 +45,6 @@ lists = [
     { id = "g2", text = "Lemons" },
     { id = "g3", text = "Bread", done = true },
   ] },
-  { id = "chores", name = "Chores", items = [
-    { id = "c1", text = "Feed the cat", assignee = "juniper", due = "2026-12-03" },
-    { id = "c2", text = "Water the plants", assignee = "pip" },
-  ] },
 ]
 
 [timers]
