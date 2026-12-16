@@ -7,6 +7,19 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **A screen that lost its pairing is told why.** When a screen is asked to pair again and the display has a paired
+  screen of the same kind (the few words Settings shows, such as "Chromium on Linux (ARM)"), the pairing page adds:
+  "This display had a paired screen like this one, last seen Sun 13 Dec. If this screen lost its pairing, an adult
+  can remove the old one on Settings → Displays." It says nothing else about the old screen
+  ([displays](docs/displays.md#pairing-a-screen)).
+
+### Changed
+
+- **Settings → Displays marks a screen not seen for a week**, with "not seen since" the day in the household's time
+  zone. It used to mark one after a day, so a screen switched off for a weekend looked stale.
+
 ## [0.1.0-beta.21] - 2026-12-13
 
 Choosing a theme with `den-dash-admin` on the one-line install, adding an event from the board's agenda, and the

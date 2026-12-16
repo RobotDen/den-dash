@@ -2413,6 +2413,64 @@ async fn pair_as(app: &Router, display: &str, ua: &str) -> String {
 }
 
 #[tokio::test]
+async fn a_screen_that_lost_its_pairing_is_told_why_and_nothing_more() {
+    let (_, app) = household();
+    let pi = "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chromium/120.0 Chrome/120.0 Safari/537.36";
+    let phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+    let open = |ua: Option<&'static str>| {
+        let app = app.clone();
+        async move {
+            let mut r = Request::get("/d/kitchen-panel");
+            if let Some(ua) = ua {
+                r = r.header(header::USER_AGENT, ua);
+            }
+            send(&app, r.body(Body::empty()).unwrap()).await
+        }
+    };
+    // Nothing paired yet: no note.
+    let before = open(Some(pi)).await;
+    assert!(before.body.contains("Pair this screen"));
+    assert!(
+        !before.body.contains("paired screen like this one"),
+        "{}",
+        before.body
+    );
+
+    pair_as(&app, "kitchen-panel", pi).await;
+    // The same kind of screen, its cookie gone (a restart that lost it, say): asked to pair again,
+    // and told why, with the day the old one was last seen. Not what kind it was, or anything else.
+    let again = open(Some(pi)).await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert!(again.body.contains("Pair this screen"));
+    assert!(
+        again.body.contains(
+            "This display had a paired screen like this one, last seen today. If this screen lost \
+             its pairing, an adult can remove the old one on Settings → Displays."
+        ),
+        "{}",
+        again.body
+    );
+    assert!(
+        !again.body.contains("Chromium") && !again.body.contains("Linux"),
+        "{}",
+        again.body
+    );
+    // Another kind of screen, or one that says nothing of itself, gets no note.
+    assert!(
+        !open(Some(phone))
+            .await
+            .body
+            .contains("paired screen like this one")
+    );
+    assert!(
+        !open(None)
+            .await
+            .body
+            .contains("paired screen like this one")
+    );
+}
+
+#[tokio::test]
 async fn the_displays_page_tells_paired_screens_apart_and_forgets_one() {
     let (st, app) = household();
     let admin = format!("dd_admin={ADMIN}");

@@ -527,6 +527,14 @@ pub fn pair_screen(
 ) -> Result<Response, StoreError> {
     let reg = st.registry()?;
     let held = held_pairing(headers);
+    // A screen that lost its pairing (its cookie gone after a restart, say) is told why it's asked
+    // again, if one like it was paired here: its kind and the day it was last seen, nothing more.
+    let note = earlier_screen_note(
+        screen_kind(headers).as_deref(),
+        &st.store.screens(&d.id)?,
+        crate::store::now_unix(),
+        &crate::zone::household(&st.store)?.tz,
+    );
     if let Some((req, code)) = &held {
         match st.store.pairing(&d.id, req, code)? {
             Pairing::Approved => {
@@ -547,7 +555,7 @@ pub fn pair_screen(
                     return Ok(res);
                 }
             }
-            Pairing::Waiting => return Ok(pairing_page(&reg, d, code, None)),
+            Pairing::Waiting => return Ok(pairing_page(&reg, d, code, note.as_deref(), None)),
             Pairing::Unknown => {}
         }
     }
@@ -565,7 +573,7 @@ pub fn pair_screen(
         "/",
         PAIRING_TTL_SECS,
     );
-    Ok(pairing_page(&reg, d, &code, Some(set)))
+    Ok(pairing_page(&reg, d, &code, note.as_deref(), Some(set)))
 }
 
 /// Too many screens are already waiting with a code for this display.
@@ -594,6 +602,7 @@ fn pairing_page(
     reg: &crate::pack::Registry,
     d: &DisplayView,
     code: &str,
+    note: Option<&str>,
     set_cookie: Option<String>,
 ) -> Response {
     let shown = if code.len() == 10 {
@@ -607,10 +616,13 @@ fn pairing_page(
          <strong>Settings → Displays</strong>, find {name}, and enter this code:</p>\
          <p class=\"pair-code\">{code}</p>\
          <p class=\"muted\">The code works once, for {minutes} minutes. This page checks every \
-         few seconds and shows the display once it is paired.</p>",
+         few seconds and shows the display once it is paired.</p>{note}",
         name = esc(&d.name),
         code = esc(&shown),
         minutes = PAIRING_TTL_SECS / 60,
+        note = note
+            .map(|n| format!("<p class=\"muted pair-earlier\">{}</p>", esc(n)))
+            .unwrap_or_default(),
     );
     let html = page(reg, &format!("Pair: {}", d.name), &body).replacen(
         "<head>",
@@ -681,7 +693,46 @@ fn age(secs: i64) -> String {
 }
 
 /// A screen not seen for this long is marked stale on Settings → Displays.
-const STALE_SECS: i64 = 24 * 60 * 60;
+const STALE_SECS: i64 = 7 * 24 * 60 * 60;
+
+/// The day of `t` (Unix seconds) in the household's zone, in a few words: "today", "yesterday" or
+/// "Tue 8 Dec". A day, never a time: all a screen's sighting needs.
+fn seen_day(t: i64, now: i64, tz: &jiff::tz::TimeZone) -> String {
+    let day = |s: i64| {
+        jiff::Timestamp::from_second(s)
+            .ok()
+            .map(|t| t.to_zoned(tz.clone()).date())
+    };
+    match (day(t), day(now)) {
+        (Some(d), Some(today)) if d == today => "today".into(),
+        (Some(d), Some(today)) if today.yesterday().ok() == Some(d) => "yesterday".into(),
+        (Some(d), _) => d.strftime("%a %-d %b").to_string(),
+        _ => "some time ago".into(),
+    }
+}
+
+/// For the pairing page: if this display has a paired screen of the same kind as the browser
+/// asking (the same few fixed words, [`screen_kind`]), the one line saying so, with the day it was
+/// last seen. Nothing else about that screen, and nothing when the browser's kind isn't known or
+/// no such screen was ever seen.
+fn earlier_screen_note(
+    kind: Option<&str>,
+    screens: &[crate::store::Screen],
+    now: i64,
+    tz: &jiff::tz::TimeZone,
+) -> Option<String> {
+    let kind = kind?;
+    let seen = screens
+        .iter()
+        .filter(|s| s.kind.as_deref() == Some(kind))
+        .filter_map(|s| s.last_seen)
+        .max()?;
+    Some(format!(
+        "This display had a paired screen like this one, last seen {}. If this screen lost its \
+         pairing, an adult can remove the old one on Settings → Displays.",
+        seen_day(seen, now, tz)
+    ))
+}
 
 /// How long ago, in words, for a screen's pairing and last sighting.
 fn ago(secs: i64) -> String {
@@ -695,7 +746,11 @@ fn ago(secs: i64) -> String {
 
 /// A display's paired screens, one line each, so the admin can tell which device is which and
 /// forget a stale one: what it is, when it was paired and when last seen.
-fn screens_html(display: &str, screens: &[crate::store::Screen]) -> String {
+fn screens_html(
+    display: &str,
+    screens: &[crate::store::Screen],
+    tz: &jiff::tz::TimeZone,
+) -> String {
     if screens.is_empty() {
         return String::new();
     }
@@ -705,8 +760,8 @@ fn screens_html(display: &str, screens: &[crate::store::Screen]) -> String {
         let seen = match s.last_seen {
             Some(t) if now - t >= STALE_SECS => {
                 format!(
-                    "<span class=\"error\">not seen for {}</span>",
-                    ago(now - t).trim_end_matches(" ago")
+                    "<span class=\"error\">not seen since {}</span>",
+                    seen_day(t, now, tz)
                 )
             }
             Some(t) => format!("last seen {}", ago(now - t)),
@@ -842,6 +897,7 @@ fn displays_html_with(
             continue;
         };
         let screens = st.store.screens(&d.id)?;
+        let tz = crate::zone::household(&st.store)?.tz;
         let paired = screens.len();
         let has_pin = st.store.display_pin(&d.id)?.is_some();
         let id = esc(&d.id);
@@ -863,7 +919,7 @@ fn displays_html_with(
                 ""
             },
         );
-        body.push_str(&screens_html(&d.id, &screens));
+        body.push_str(&screens_html(&d.id, &screens, &tz));
         let _ = write!(
             body,
             "<form method=\"post\" action=\"/settings/displays/{id}/pair\"><label>Code shown on the \
@@ -3043,7 +3099,7 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_not_seen_for_a_day_stands_out() {
+    fn a_screen_not_seen_for_a_week_stands_out() {
         let now = crate::store::now_unix();
         let screens = [
             crate::store::Screen {
@@ -3055,7 +3111,7 @@ mod tests {
             crate::store::Screen {
                 id: 2,
                 paired_at: now - 9 * 86400,
-                last_seen: Some(now - 5 * 86400),
+                last_seen: Some(now - 8 * 86400),
                 kind: Some("Safari on iPhone".into()),
             },
             crate::store::Screen {
@@ -3065,13 +3121,21 @@ mod tests {
                 kind: None,
             },
         ];
-        let html = screens_html("hall", &screens);
+        let html = screens_html("hall", &screens, &jiff::tz::TimeZone::UTC);
+        let eight = jiff::Timestamp::from_second(now - 8 * 86400)
+            .unwrap()
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .date()
+            .strftime("%a %-d %b")
+            .to_string();
         assert!(
             html.contains("Chromium on Linux (ARM) · paired 3 days ago · last seen just now"),
             "{html}"
         );
         assert!(
-            html.contains("<span class=\"error\">not seen for 5 days</span>"),
+            html.contains(&format!(
+                "<span class=\"error\">not seen since {eight}</span>"
+            )),
             "{html}"
         );
         assert!(html.contains("A screen · paired 20 days ago · <span class=\"error\">not seen since this was recorded</span>"), "{html}");
@@ -3079,7 +3143,67 @@ mod tests {
             html.contains("/settings/displays/hall/screens/2/forget"),
             "{html}"
         );
-        assert_eq!(screens_html("hall", &[]), "");
+        assert_eq!(screens_html("hall", &[], &jiff::tz::TimeZone::UTC), "");
+        // Six days is still just "last seen".
+        let six = [crate::store::Screen {
+            id: 4,
+            paired_at: now - 9 * 86400,
+            last_seen: Some(now - 6 * 86400),
+            kind: None,
+        }];
+        let html = screens_html("hall", &six, &jiff::tz::TimeZone::UTC);
+        assert!(
+            html.contains("last seen 6 days ago") && !html.contains("error"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn a_screen_like_one_paired_before_is_told_why_and_nothing_more() {
+        let tz = crate::zone::lookup("Asia/Tokyo").unwrap();
+        // 23:30 UTC on Tuesday 15 December is Wednesday the 16th in Tokyo.
+        let now = "2026-12-15T23:30:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_second();
+        let screen = |id, seen: Option<i64>, kind: Option<&str>| crate::store::Screen {
+            id,
+            paired_at: now - 30 * 86400,
+            last_seen: seen,
+            kind: kind.map(str::to_string),
+        };
+        let pi = "Chromium on Linux (ARM)";
+        let screens = [
+            screen(1, Some(now - 600), Some("Safari on iPad")),
+            screen(2, Some(now - 3 * 86400), Some(pi)),
+            screen(3, Some(now - 9 * 86400), Some(pi)),
+        ];
+        // The most recent of its kind, by day in the household's zone.
+        assert_eq!(
+            earlier_screen_note(Some(pi), &screens, now, &tz).as_deref(),
+            Some(
+                "This display had a paired screen like this one, last seen Sun 13 Dec. If this \
+                 screen lost its pairing, an adult can remove the old one on Settings → Displays."
+            )
+        );
+        let ipad = earlier_screen_note(Some("Safari on iPad"), &screens, now, &tz).unwrap();
+        assert!(ipad.contains("last seen today."), "{ipad}");
+        let y = [screen(4, Some(now - 86400), Some(pi))];
+        assert!(
+            earlier_screen_note(Some(pi), &y, now, &tz)
+                .unwrap()
+                .contains("last seen yesterday.")
+        );
+        // Nothing for another kind, an unknown kind, or a screen never seen.
+        assert_eq!(
+            earlier_screen_note(Some("Firefox on Windows"), &screens, now, &tz),
+            None
+        );
+        assert_eq!(earlier_screen_note(None, &screens, now, &tz), None);
+        assert_eq!(
+            earlier_screen_note(Some(pi), &[screen(5, None, Some(pi))], now, &tz),
+            None
+        );
     }
 
     fn wrong(l: &Limiter, key: &str, p: Policy) {
