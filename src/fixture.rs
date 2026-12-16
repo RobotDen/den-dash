@@ -61,6 +61,9 @@ pub struct Fixture {
     pub lists: Vec<List>,
     #[serde(default)]
     pub machines: Vec<Machine>,
+    /// Chores Den Dash keeps (ADR 0001), read on a new install.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chores: Vec<Chore>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -294,6 +297,25 @@ pub struct Machine {
     pub role: String,
 }
 
+/// A chore Den Dash keeps (ADR 0001): `repeats` is `once`, `daily`, `weekdays` or `weekly` (with
+/// `days`, such as `["tue", "fri"]`); `by` an optional time of day (`HH:MM`); `assignee` one of
+/// the people. Its first day is the day the install is set up.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Chore {
+    pub id: String,
+    pub name: String,
+    pub repeats: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
+}
+
 /// Parse a fixture and check it with [`Fixture::validate`].
 pub fn parse(text: &str) -> Result<Fixture, String> {
     let fixture: Fixture = toml::from_str(text).map_err(|e| format!("not a valid fixture: {e}"))?;
@@ -353,6 +375,51 @@ impl Fixture {
                 {
                     errs.push(format!("list {}: unknown machine {m}", l.id));
                 }
+            }
+        }
+
+        unique_ids("chore", self.chores.iter().map(|c| &c.id), &mut errs);
+        for c in &self.chores {
+            use crate::store::chores::{MAX_NAME, Repeats, weekday};
+            if !crate::pack::is_id(&c.id) {
+                errs.push(format!(
+                    "chore {}: an id is lower-case letters, digits and dashes",
+                    c.id
+                ));
+            }
+            let name = c.name.trim();
+            if name.is_empty() || name.chars().count() > MAX_NAME {
+                errs.push(format!(
+                    "chore {}: a name is 1 to {MAX_NAME} characters",
+                    c.id
+                ));
+            }
+            match Repeats::parse(&c.repeats) {
+                None => errs.push(format!(
+                    "chore {}: repeats is once, daily, weekdays or weekly",
+                    c.id
+                )),
+                Some(Repeats::Weekly) if c.days.is_empty() => {
+                    errs.push(format!("chore {}: a weekly chore needs its days", c.id))
+                }
+                Some(Repeats::Weekly) => {}
+                Some(_) if !c.days.is_empty() => {
+                    errs.push(format!("chore {}: only a weekly chore has days", c.id))
+                }
+                Some(_) => {}
+            }
+            for d in &c.days {
+                if weekday(d).is_none() {
+                    errs.push(format!(
+                        "chore {}: {d:?} is not a day (mon, tue, wed, thu, fri, sat, sun)",
+                        c.id
+                    ));
+                }
+            }
+            if let Some(p) = &c.assignee
+                && !person_ids.contains(p.as_str())
+            {
+                errs.push(format!("chore {}: unknown person {p}", c.id));
             }
         }
 

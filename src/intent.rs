@@ -694,6 +694,11 @@ fn binding_for(
     let Some(cap) = i.capability else {
         return Ok(Ok(None));
     };
+    // Den Dash keeps its chores itself (crate::chores): Done and Undo on one need no binding, and
+    // never go to a bound provider, whichever binding a card named.
+    if crate::chores::runs_here(&i.name, params) {
+        return Ok(Ok(None));
+    }
     // A new event goes to the calendar the household picked, through its binding, and only there;
     // an event is removed only from there too.
     if i.name == ADD_EVENT || i.name == REMOVE_EVENT {
@@ -963,13 +968,20 @@ fn run(
     };
     let timer_here = crate::timers::runs_here(&i.name, params)
         && !(i.name == crate::timers::START && binding.is_some_and(provider_has));
-    let binding = if timer_here { None } else { binding };
+    let chore_here = crate::chores::runs_here(&i.name, params);
+    let binding = if timer_here || chore_here {
+        None
+    } else {
+        binding
+    };
     let result = if core_runs(&i.name) {
         crate::ledger::execute(store, reg, &i.name, params, proposal, who)
     } else if i.name == HIDE_PHOTO {
         hide_photo(store, binding, params, who)
     } else if timer_here {
         crate::timers::execute(store, &i.name, params, who)
+    } else if chore_here {
+        crate::chores::execute(store, &i.name, params, who)
     } else {
         exec.execute(reg, binding, i, params)
     };
@@ -1165,8 +1177,11 @@ pub fn confirm_on_display(
         Some(id) => store.binding(id)?,
         None => None,
     };
-    // A Den Dash timer needs no binding (crate::timers).
-    if i.capability.is_some() && binding.is_none() && !crate::timers::runs_here(&i.name, &p.params)
+    // A Den Dash timer or chore needs no binding (crate::timers, crate::chores).
+    if i.capability.is_some()
+        && binding.is_none()
+        && !crate::timers::runs_here(&i.name, &p.params)
+        && !crate::chores::runs_here(&i.name, &p.params)
     {
         return refuse("the proposal's binding is gone");
     }
@@ -1227,10 +1242,10 @@ pub fn decide(
         Some(id) => store.binding(id)?,
         None => None,
     };
-    // A Den Dash timer needs no binding (crate::timers).
-    let core_timer = waiting
-        .as_ref()
-        .is_some_and(|p| crate::timers::runs_here(&i.name, &p.params));
+    // A Den Dash timer or chore needs no binding (crate::timers, crate::chores).
+    let core_timer = waiting.as_ref().is_some_and(|p| {
+        crate::timers::runs_here(&i.name, &p.params) || crate::chores::runs_here(&i.name, &p.params)
+    });
     if confirm && i.capability.is_some() && binding.is_none() && !core_timer {
         return refuse("the proposal's binding is gone");
     }

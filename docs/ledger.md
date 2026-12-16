@@ -65,7 +65,8 @@ memo = '"Chore: " + task.text'
   - `event`: the logged event, with `seq`, `at`, `actor`, `action`, `subject` and `detail`. The `detail` of a carried-out
     intent holds its `binding` and its id and number `params` (the log keeps no free text).
   - `task`: for a `tasks.*` intent, the task it named as its binding has it now (`id`, `text`, `due`, `assignee`,
-    `list`). Null otherwise.
+    `list`), or, for one of [the chores Den Dash keeps](capabilities.md#chores-den-dash-keeps), as Den Dash has
+    it. Null otherwise.
 - `person` must give the id of a person on the install, and `memo` some text (at most 200 characters). If either
   doesn't, the rule proposes nothing for that event.
 - `amount` is a whole number from 1 to 1,000,000, or negative to take away (a fine). A unit with cents counts cents.

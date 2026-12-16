@@ -101,8 +101,8 @@ fn event_json(e: &Event) -> Value {
     serde_json::to_value(e).unwrap_or(Value::Null)
 }
 
-/// For a task intent, the task it named, as the binding's data has it now: `{id, text, done,
-/// due, assignee, list}`. Null otherwise.
+/// For a task intent, the task it named, as the binding's data has it now (or as Den Dash keeps
+/// it, for one of its own chores): `{id, text, done, due, assignee, list}`. Null otherwise.
 fn task_of(
     store: &Store,
     reg: &Registry,
@@ -113,6 +113,13 @@ fn task_of(
         return Value::Null;
     }
     let d = &e.detail;
+    // One of Den Dash's own chores (crate::chores): no binding; Den Dash has the task.
+    if d["binding"].is_null()
+        && let (Some(list), Some(item)) =
+            (d["params"]["list"].as_str(), d["params"]["item"].as_str())
+    {
+        return crate::chores::task(store, list, item);
+    }
     let (Some(binding), Some(list), Some(item)) = (
         d["binding"].as_str(),
         d["params"]["list"].as_str(),

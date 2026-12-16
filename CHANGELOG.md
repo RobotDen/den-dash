@@ -7,6 +7,8 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 15 to 16** on the first start: chores Den Dash keeps, and each day of them.
+
 ### Added
 
 - **A screen that lost its pairing is told why.** When a screen is asked to pair again and the display has a paired
@@ -14,6 +16,13 @@ checks all three.
   "This display had a paired screen like this one, last seen Sun 13 Dec. If this screen lost its pairing, an adult
   can remove the old one on Settings → Displays." It says nothing else about the old screen
   ([displays](docs/displays.md#pairing-a-screen)).
+- **Chores Den Dash keeps** (D48, [ADR 0001](docs/adr/0001-chores-den-dash-keeps.md), step 1 of 5). A chore repeats
+  once, daily, on weekdays or weekly on chosen days, optionally by a time, for one person or anyone; each day it's due
+  shows as a task on a **Chores** list of the `tasks` capability, beside any bound lists, with nothing bound needed.
+  Done and Undo work on it as on any list, with the same checks, and the ledger's chore rule finds its assignee. A day
+  left open is recorded missed when the next one comes (also across days Den Dash was off), so there is only ever one
+  open chore of each. Set them in a household file's `[[chores]]` for now; turns, streaks, coins per chore and a
+  Settings page follow ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
 
 ### Changed
 

@@ -433,6 +433,7 @@ impl Store {
         let expired = expire_proposals_by(&tx, id)?;
         let revoked = revoke_tokens_of(&tx, id, Tokens::All, "people.removed", actor)?;
         tx.execute("DELETE FROM people WHERE id = ?1", [id])?;
+        super::chores::unassign_missing(&tx)?;
         log_event(
             &tx,
             actor,
@@ -640,6 +641,9 @@ impl Store {
                 ],
             )?;
         }
+        // Den Dash's chores stay as they are (a household file's chores are read on a new install
+        // only); one whose person is gone may be done by anyone.
+        super::chores::unassign_missing(&tx)?;
         // Places a display stands in are updated in place (the foreign key holds); the rest are
         // replaced.
         for place in &f.places {

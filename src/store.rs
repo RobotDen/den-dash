@@ -13,6 +13,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+pub mod chores;
 pub mod household;
 pub mod ledger;
 pub mod timers;
@@ -373,9 +374,35 @@ CREATE TABLE hidden_photos (
 );
 "#;
 
-const MIGRATIONS: [&str; 15] = [
+/// Version 16: chores Den Dash keeps itself (ADR 0001, D48), and each day's chore
+/// (`store::chores`). A chore repeats once, daily, on weekdays or weekly on its `days` (`mon` to
+/// `sun`, comma-separated); `since` is the first day it can be due, in the household's zone. A
+/// day's chore is open, done or missed, one row per chore and day.
+const SCHEMA_V16: &str = r#"
+CREATE TABLE chores (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    repeats    TEXT NOT NULL CHECK (repeats IN ('once', 'daily', 'weekdays', 'weekly')),
+    days       TEXT NOT NULL DEFAULT '',
+    by_time    TEXT,
+    assignee   TEXT,
+    paused     INTEGER NOT NULL DEFAULT 0,
+    since      TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE chore_days (
+    chore   TEXT NOT NULL REFERENCES chores (id) ON DELETE CASCADE,
+    day     TEXT NOT NULL,
+    state   TEXT NOT NULL CHECK (state IN ('open', 'done', 'missed')),
+    done_by TEXT,
+    done_at INTEGER,
+    PRIMARY KEY (chore, day)
+);
+"#;
+
+const MIGRATIONS: [&str; 16] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
-    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15,
+    SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -584,6 +611,10 @@ impl Store {
     /// First-run setup from a fixture (a sample, or a file given with `--fixture`).
     pub fn install_fixture(&self, f: &Fixture, actor: &str) -> Result<()> {
         f.validate().map_err(StoreError::Invalid)?;
+        // The day its chores start: today in the household's zone (before the connection is held).
+        let today = jiff::Timestamp::now()
+            .to_zoned(crate::zone::household(self)?.tz)
+            .date();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         if setup_done(&tx)? {
@@ -614,6 +645,24 @@ impl Store {
             tx.execute(
                 "INSERT INTO machines (id, hostname, address, role) VALUES (?1, ?2, ?3, ?4)",
                 params![m.id, m.hostname, m.address, m.role],
+            )?;
+        }
+        for c in &f.chores {
+            let days: Vec<jiff::civil::Weekday> =
+                c.days.iter().filter_map(|d| chores::weekday(d)).collect();
+            chores::insert(
+                &tx,
+                &chores::NewChore {
+                    id: Some(&c.id),
+                    name: &c.name,
+                    repeats: chores::Repeats::parse(&c.repeats).unwrap_or(chores::Repeats::Once),
+                    days: &days,
+                    by: c.by.as_deref(),
+                    assignee: c.assignee.as_deref(),
+                    paused: c.paused,
+                    since: today,
+                },
+                actor,
             )?;
         }
         tx.execute(

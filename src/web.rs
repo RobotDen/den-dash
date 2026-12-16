@@ -805,6 +805,10 @@ fn unbound(store: &Store, reg: &Registry, card: &fixture::Card) -> Result<bool, 
     if cap == Capability::Timers {
         return Ok(false);
     }
+    // Nor a tasks card while Den Dash keeps chores (crate::chores).
+    if cap == Capability::Tasks && store.has_chores()? {
+        return Ok(false);
+    }
     let bound = match card.settings.get("binding").and_then(|v| v.as_str()) {
         Some(id) => store.binding(id)?.is_some_and(|b| b.capability == cap),
         None => store.default_binding(cap)?.is_some(),
@@ -1114,6 +1118,9 @@ pub(crate) fn capability_data(
     let (mut data, mut source) = (data, source);
     if cap == Capability::Timers {
         crate::timers::merge_into(store, now, &mut data, &mut source)?;
+    }
+    if cap == Capability::Tasks {
+        crate::chores::merge_into(store, today, &mut data, &mut source)?;
     }
     // A photo the household hid never shows again, on any card (photos.hide).
     if cap == Capability::Photos

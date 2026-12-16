@@ -18,7 +18,7 @@ them before a card sees it: unknown fields, duplicate ids, bad times and out-of-
 | `lights` | `lights` (on, brightness 0 to 100, area) and `scenes` | `turn_on`, `turn_off`, `set_brightness`, `activate_scene` |
 | `sensors` | `sensors` (kind, value, unit, area, updated) | none |
 | `presence` | `people` (home, away or unknown, since) | none |
-| `tasks` | `lists`, each with `items` (done, due: a day or a time, assignee) | `add_item` (with an optional `due`: a reminder), `complete_item`, `reopen_item` (open a done item again), `remove_item` (sensitive) |
+| `tasks` | `lists`, each with `items` (done, due: a day or a time, assignee): the bound provider's, and Den Dash's own **Chores** ([chores](#chores-den-dash-keeps)) | `add_item` (with an optional `due`: a reminder), `complete_item`, `reopen_item` (open a done item again), `remove_item` (sensitive) |
 | `timers` | `timers` (running, paused or done, ends at, remaining): Den Dash's own and the bound provider's ([timers](#timers-den-dash-keeps)) | `start` (`name`, `seconds`), `pause`, `cancel` |
 | `calendar` | `calendars` and `events` (start and end: a time, or a date when all day) | `add_event` (`title`, `start`, an optional `end`: on the calendar picked for new events on **Settings**, and only there; a day is all day and ends the next day, a time ends an hour later), `remove_event` (`event`, its id as read shows it: on that same calendar only, not a repeating event; sensitive; with Home Assistant, 2026.5 or later) |
 | `photos` | `albums` and `photos` (caption, taken at, size, a portal address), without the photos the household hid | `hide` (`photo`, optional: never show that photo again; Den Dash keeps the list, the photo service is unchanged) |
@@ -59,6 +59,34 @@ timer by that name (see the last point):
 - **A provider's own timer.** When the bound provider that acts (Home Assistant) already has a timer with that name,
   in any case, or that id, `timers.start` starts that one there, as before. Any other name is a Den Dash timer, since
   a provider can only start a timer it already has.
+
+## Chores Den Dash keeps
+
+A to-do list doesn't repeat. Den Dash keeps chores itself ([ADR 0001](adr/0001-chores-den-dash-keeps.md)), as a list
+called **Chores** (`chores`, provider `den-dash/chores`) on the `tasks` capability, the way it keeps timers. This first
+step gives:
+
+- **Repeats.** A chore happens **once**, **daily**, on **weekdays** (Monday to Friday) or **weekly** on chosen days,
+  optionally **by** a time of day, for one person or for anyone. Days are in the household's time zone.
+- **Each day's chore.** On a day it repeats, the chore shows as an open task with the id `chore-<id>-<YYYY-MM-DD>`, due
+  that day (or at its time). Ticked off, it shows as done for the rest of the day. A once chore stays open until it is
+  done: it shows as late after its day, and is never missed.
+- **Missed days.** When a newer day of a chore comes, an earlier one left open is recorded as missed and leaves the
+  board, so there is only ever one open chore of each. If Den Dash was off over several midnights, each day the chore
+  was due meanwhile is recorded missed, once (at most a year back). A paused chore shows nothing, and its days are not
+  recorded either way.
+- **Where it shows.** After the bound provider's lists, or on its own with nothing bound, once the household keeps a
+  chore. The chores card and per-person cards show it like any list. Like Den Dash's timers, it has no binding and so
+  no audience: every display and agent that may read tasks sees it.
+- **Done and Undo.** `tasks.complete_item` and `tasks.reopen_item` on one of these tasks are carried out by Den Dash,
+  with nothing bound, through the same checks as any list's: grants, a display's audience and the rule that a display
+  ticks off a chore only for a person whose role acts there, safe mode and the PIN. The event log records them as for
+  any list (list `chores`, the task's id), so the ledger's rules find the task and its assignee. Only today's chore
+  can be opened again, so a tick just before midnight can't be undone just after it (the chore was done; an adult can
+  still sort it out).
+- **Setting them.** For now, in a household file's `[[chores]]` on a new install ([fixtures](../fixtures/README.md));
+  replacing the household keeps the chores as they are. A **Settings → Chores** page, turns, streaks and coins per
+  chore come in later steps. An export carries every chore and its days.
 
 ## A card on a capability
 

@@ -531,8 +531,14 @@ fn read_capability(
     let now = st.now();
     let today = now.to_zoned(crate::zone::household(&st.store)?.tz).date();
     let Some(b) = b else {
-        // Den Dash keeps timers itself (crate::timers): they read with no provider bound.
-        if cap == Capability::Timers && binding.is_none() {
+        // Den Dash keeps timers and chores itself (crate::timers, crate::chores): they read
+        // with no provider bound.
+        let own = match cap {
+            Capability::Timers => true,
+            Capability::Tasks => st.store.has_chores()?,
+            _ => false,
+        };
+        if own && binding.is_none() {
             let data = crate::web::capability_data(
                 &st.store,
                 reg,
@@ -543,7 +549,7 @@ fn read_capability(
                 today,
                 now,
             )?;
-            return Ok(data.ok_or_else(|| "timers are not shown to you".to_string()));
+            return Ok(data.ok_or_else(|| format!("{} are not shown to you", cap.id())));
         }
         return Ok(Err(match binding {
             Some(id) => format!("no {} binding {}", cap.id(), bounded(id)),
@@ -1165,8 +1171,10 @@ fn call_tool(
         }
     }
     // An agent acts only on what it may see, as a display does (D37): the binding named, or the
-    // capability's default, checked before the request.
+    // capability's default, checked before the request. Den Dash's own chores have no binding
+    // (crate::chores).
     let target = match binding.as_deref() {
+        _ if crate::chores::runs_here(&i.name, &args) => None,
         Some(id) => st.store.binding(id)?,
         None => match i.capability {
             Some(cap) => st.store.default_binding(cap)?,
