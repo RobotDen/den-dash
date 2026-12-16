@@ -2,7 +2,8 @@
 //! task on the tasks capability, with nothing bound or beside a bound provider's lists; Done and
 //! Undo work through the intent path and a display's, with the same checks as any list's; the
 //! event log and the ledger's chore rule find the task and its assignee; missed days are recorded
-//! once and never pile up; an export carries it all.
+//! once and never pile up; an export carries it all. Step 3: a chore's own coins, proposed for the
+//! day's person, with the Chore coins pack's flat rule giving way.
 
 use axum::Router;
 use axum::body::Body;
@@ -307,29 +308,222 @@ fn done_and_undo_go_through_the_intent_path_and_the_log() {
     );
 }
 
-#[test]
-fn the_ledger_s_chore_rule_finds_the_chore_and_its_assignee() {
-    let s = store(true);
-    let reg = Registry::builtin_only();
-    let ints = den_dash::integration_host::Integrations::inert();
-    let item = format!("chore-feed-the-fish-{}", today(&s));
-    let out = ask(
-        &s,
-        &Recorder::default(),
-        "ada",
-        "tasks.complete_item",
-        &item,
-    );
-    assert!(matches!(out, Outcome::Executed { .. }), "{out:?}");
-    assert_eq!(den_dash::ledger::scan(&s, &reg, &ints).unwrap(), 1);
-    let p = s
-        .waiting_proposals()
+/// Chores with coins of their own (step 3): Juniper's, a turn chore (Pip's today, the first
+/// day), and one for anyone.
+const COINS: &str = r#"
+[[chores]]
+id = "water-plants"
+name = "Water the plants"
+repeats = "daily"
+assignee = "juniper"
+coins = 3
+unit = "ledger/coins"
+
+[[chores]]
+id = "sweep"
+name = "Sweep the hall"
+repeats = "daily"
+turns = ["pip", "juniper"]
+coins = 4
+
+[[chores]]
+id = "tidy"
+name = "Tidy the shelf"
+repeats = "daily"
+coins = 2
+"#;
+
+/// The sample household, its providers bound (so the Chore coins pack's rule and the sample's
+/// bound chores list are live), with Den Dash chores with and without coins.
+fn with_coins() -> Store {
+    let s = Store::open_in_memory().unwrap();
+    s.install_fixture(
+        &fixture::parse(&format!("{}\n{COINS}", household_text())).unwrap(),
+        "test",
+    )
+    .unwrap();
+    settings::bind_samples(&s, "test").unwrap();
+    s
+}
+
+fn waiting_coins(s: &Store) -> Vec<den_dash::store::Proposal> {
+    s.waiting_proposals()
         .unwrap()
         .into_iter()
-        .find(|p| p.intent == "ledger.post")
-        .expect("coins proposed");
+        .filter(|p| p.intent == "ledger.post")
+        .collect()
+}
+
+/// Tick a chore off as Ada (an adult may tick anyone's) and let the ledger read it. Returns how
+/// many postings it proposed.
+fn tick_and_scan(s: &Store, item: &str) -> usize {
+    let out = ask(s, &Recorder::default(), "ada", "tasks.complete_item", item);
+    assert!(matches!(out, Outcome::Executed { .. }), "{item}: {out:?}");
+    let ints = den_dash::integration_host::Integrations::inert();
+    den_dash::ledger::scan(s, &Registry::builtin_only(), &ints).unwrap()
+}
+
+#[test]
+fn a_den_dash_chore_s_own_coins_go_to_the_day_s_person_and_wait_for_an_adult() {
+    let s = with_coins();
+    let day = today(&s);
+    // The task shows its coins, for a card or an agent.
+    assert_eq!(
+        den_dash::chores::task(&s, "chores", &format!("chore-water-plants-{day}"))["coins"],
+        json!({ "amount": 3, "unit": "ledger/coins" })
+    );
+    // One proposal, the chore's own: the pack's flat 5 gives way.
+    assert_eq!(tick_and_scan(&s, &format!("chore-water-plants-{day}")), 1);
+    let w = waiting_coins(&s);
+    assert_eq!(w.len(), 1, "{w:?}");
+    let p = &w[0];
     assert_eq!(p.params["person"], "juniper");
-    assert_eq!(p.params["memo"], "Chore: Feed the fish");
+    assert_eq!(p.params["amount"], 3);
+    assert_eq!(p.params["unit"], "ledger/coins");
+    assert_eq!(p.params["memo"], "Chore: Water the plants");
+    assert_eq!(p.params["rule"], "den-dash/chore-coins");
+    assert_eq!(p.proposed_by, "ledger:den-dash/chore-coins");
+    // It waits: nothing is posted until an adult approves.
+    assert!(s.postings(10).unwrap().is_empty());
+    // Read again, nothing more.
+    let ints = den_dash::integration_host::Integrations::inert();
+    assert_eq!(
+        den_dash::ledger::scan(&s, &Registry::builtin_only(), &ints).unwrap(),
+        0
+    );
+
+    // A turn chore's coins go to whoever's turn the day is (the default unit).
+    assert_eq!(tick_and_scan(&s, &format!("chore-sweep-{day}")), 1);
+    let w = waiting_coins(&s);
+    assert_eq!(w.len(), 2, "{w:?}");
+    let sweep = w.iter().find(|p| p.params["amount"] == 4).unwrap();
+    assert_eq!(sweep.params["person"], "pip");
+    assert_eq!(sweep.params["unit"], "ledger/coins");
+    assert_eq!(sweep.params["memo"], "Chore: Sweep the hall");
+    // The event log has the proposals by id only: no chore's name.
+    let log = serde_json::to_string(&s.ledger_events(1000).unwrap()).unwrap();
+    assert!(
+        !log.contains("Water the plants") && !log.contains("Sweep the hall"),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_den_dash_chore_without_coins_or_without_a_person_earns_nothing() {
+    let s = with_coins();
+    let day = today(&s);
+    // Feed the fish has an assignee and no coins: the pack's rule gives way, and the chore has
+    // nothing of its own to give.
+    assert_eq!(tick_and_scan(&s, &format!("chore-feed-the-fish-{day}")), 0);
+    // Tidy the shelf has coins and nobody: a tick doesn't say who did it.
+    assert_eq!(tick_and_scan(&s, &format!("chore-tidy-{day}")), 0);
+    assert!(waiting_coins(&s).is_empty());
+}
+
+#[test]
+fn a_bound_list_s_chore_still_earns_the_pack_s_five_coins() {
+    let s = with_coins();
+    // The sample's bound chores list: c1 is Juniper's.
+    assert_eq!(tick_and_scan(&s, "c1"), 1);
+    let w = waiting_coins(&s);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].params["person"], "juniper");
+    assert_eq!(w[0].params["amount"], 5);
+    assert_eq!(w[0].params["rule"], "ledger/chore-done");
+}
+
+#[test]
+fn the_core_s_chore_coins_are_for_den_dash_s_chores_only() {
+    use den_dash::ledger::RuleSource;
+    let event = |binding: Value| {
+        json!({ "action": "intent.executed", "subject": "tasks.complete_item",
+            "detail": { "binding": binding,
+                "params": { "list": "chores", "item": "chore-sweep-2026-12-14" } } })
+    };
+    let task = json!({ "id": "chore-sweep-2026-12-14", "text": "Sweep", "list": "chores",
+        "assignee": "pip", "repeats": "daily", "coins": { "amount": 4, "unit": "ledger/coins" } });
+    let coins = den_dash::chores::Coins;
+    assert_eq!(coins.postings(&event(Value::Null), &task).len(), 1);
+    // A bound list's tick, even one whose task looks like ours, proposes nothing here.
+    assert!(coins.postings(&event(json!("tasks")), &task).is_empty());
+    let mut plain = task.clone();
+    plain.as_object_mut().unwrap().remove("repeats");
+    assert!(coins.postings(&event(Value::Null), &plain).is_empty());
+    // Nor does an undo, or an amount out of range.
+    let mut undo = event(Value::Null);
+    undo["subject"] = json!("tasks.reopen_item");
+    assert!(coins.postings(&undo, &task).is_empty());
+    let mut big = task.clone();
+    big["coins"]["amount"] = json!(1_000_001);
+    assert!(coins.postings(&event(Value::Null), &big).is_empty());
+    // A long name is cut to a memo's length, on a character boundary.
+    let mut long = task.clone();
+    long["text"] = json!("é".repeat(300));
+    let p = coins.postings(&event(Value::Null), &long);
+    assert_eq!(p[0].memo.chars().count(), den_dash::ledger::MAX_MEMO);
+}
+
+#[tokio::test]
+async fn an_undo_on_the_display_withdraws_the_chore_s_coins() {
+    let (st, app, _) = app(with_coins());
+    let device = paired_and_unlocked(&app).await;
+    let tick = button(&app, &device, "chore-water-plants-").await;
+    let uri = "/api/v0/displays/kitchen-panel/intents";
+    let done = screen(&app, uri, &device, tick).await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    // The ledger reads the tick before the undo: Juniper's 3 coins wait.
+    let reg = st.registry().unwrap();
+    assert_eq!(
+        den_dash::ledger::scan(&st.store, &reg, &st.integrations).unwrap(),
+        1
+    );
+    let id = waiting_coins(&st.store)[0].id.clone();
+    let answer: Value = serde_json::from_str(&done.body).unwrap();
+    let undo = json!({
+        "intent": answer["undo"]["intent"],
+        "binding": answer["undo"]["binding"],
+        "params": answer["undo"]["params"],
+    });
+    let r = screen(&app, uri, &device, undo).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["withdrawn"], 1, "{v}");
+    assert!(waiting_coins(&st.store).is_empty());
+    assert_eq!(st.store.proposal(&id).unwrap().unwrap().status, "declined");
+    let w = st.store.withdrawn_postings(0, 10).unwrap();
+    assert_eq!(w.len(), 1);
+    assert_eq!((w[0].person.as_str(), w[0].amount), ("juniper", 3));
+    assert_eq!(w[0].memo, "Chore: Water the plants");
+}
+
+#[test]
+fn a_household_file_s_coins_are_checked() {
+    let parse = |extra: &str| {
+        fixture::parse(&format!(
+            "{}\n[[chores]]\nid = \"x\"\nname = \"X\"\nrepeats = \"daily\"\n{extra}",
+            samples::SAMPLE_HOUSEHOLD
+        ))
+    };
+    for (extra, says) in [
+        ("coins = 0\n", "1 to 1000000"),
+        ("coins = -5\n", "1 to 1000000"),
+        ("coins = 1000001\n", "1 to 1000000"),
+        ("coins = 5\nunit = \"coins\"\n", "pack-id/unit-id"),
+        ("coins = 5\nunit = \"Ledger/Coins\"\n", "pack-id/unit-id"),
+        ("coins = 5\nunit = \"ledger/cöins\"\n", "pack-id/unit-id"),
+        ("coins = 5\nunit = \"/\"\n", "pack-id/unit-id"),
+        ("unit = \"ledger/coins\"\n", "a unit needs coins"),
+    ] {
+        let e = parse(extra).unwrap_err();
+        assert!(e.contains(says), "{extra}: {e}");
+    }
+    assert!(parse("coins = 1.5\n").is_err());
+    // The unit defaults to the Chore coins pack's coins.
+    let s = Store::open_in_memory().unwrap();
+    s.install_fixture(&parse("coins = 1000000\n").unwrap(), "test")
+        .unwrap();
+    let c = s.chore("x").unwrap().unwrap().coins.unwrap();
+    assert_eq!((c.amount, c.unit.as_str()), (1_000_000, "ledger/coins"));
 }
 
 #[test]
@@ -345,6 +539,7 @@ fn the_next_day_is_open_again_and_the_undone_day_is_missed() {
             by: None,
             assignee: None,
             turns: &[],
+            coins: None,
             paused: false,
             since: d,
         },
@@ -408,6 +603,7 @@ fn weekdays_and_weekly_chores_land_on_their_days() {
                 by: None,
                 assignee: None,
                 turns: &[],
+                coins: None,
                 paused: false,
                 since: mon,
             },
@@ -747,6 +943,7 @@ fn add(s: &Store, id: &str, repeats: Repeats, days: &[Weekday], turns: &[&str], 
             by: None,
             assignee: None,
             turns,
+            coins: None,
             paused: false,
             since,
         },
@@ -1018,6 +1215,7 @@ fn a_streak_counts_a_person_s_days_done_in_a_row() {
             by: None,
             assignee: Some("juniper"),
             turns: &[],
+            coins: None,
             paused: false,
             since: mon,
         },
@@ -1140,7 +1338,7 @@ async fn a_bound_provider_s_tasks_have_none_of_it_and_still_validate() {
     let theirs = list(&t, "chores")[0];
     assert!(!theirs["items"].as_array().unwrap().is_empty());
     for i in theirs["items"].as_array().unwrap() {
-        for f in ["repeats", "by", "turns", "streak"] {
+        for f in ["repeats", "by", "turns", "streak", "coins"] {
             assert!(i.get(f).is_none(), "{f}: {i}");
         }
     }
@@ -1173,6 +1371,16 @@ async fn a_bound_provider_s_tasks_have_none_of_it_and_still_validate() {
             .is_err()
     );
     assert!(with(json!({ "coins": 5 })).is_err());
+    assert!(with(json!({ "coins": { "amount": 5, "unit": "ledger/coins" } })).is_ok());
+    for bad in [
+        json!({ "amount": 0, "unit": "ledger/coins" }),
+        json!({ "amount": 1_000_001, "unit": "ledger/coins" }),
+        json!({ "amount": 5, "unit": "coins" }),
+        json!({ "amount": 5, "unit": "日本/語" }),
+        json!({ "amount": 5, "unit": "ledger/coins", "extra": 1 }),
+    ] {
+        assert!(with(json!({ "coins": bad })).is_err(), "{bad}");
+    }
 }
 
 #[tokio::test]

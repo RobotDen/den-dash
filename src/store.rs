@@ -419,10 +419,17 @@ CREATE TABLE chore_swaps (
 );
 "#;
 
-const MIGRATIONS: [&str; 17] = [
+/// Version 18: a chore's coins (ADR 0001, step 3). `coins` is the whole amount it earns when done
+/// (null: none) and `coins_unit` its ledger unit, `pack-id/unit-id`; both or neither.
+const SCHEMA_V18: &str = r#"
+ALTER TABLE chores ADD COLUMN coins INTEGER;
+ALTER TABLE chores ADD COLUMN coins_unit TEXT;
+"#;
+
+const MIGRATIONS: [&str; 18] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
-    SCHEMA_V17,
+    SCHEMA_V17, SCHEMA_V18,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -681,6 +688,13 @@ impl Store {
                     by: c.by.as_deref(),
                     assignee: c.assignee.as_deref(),
                     turns: &turns,
+                    coins: c.coins.map(|amount| chores::Coins {
+                        amount,
+                        unit: c
+                            .unit
+                            .clone()
+                            .unwrap_or_else(|| chores::DEFAULT_UNIT.to_string()),
+                    }),
                     paused: c.paused,
                     since: today,
                 },

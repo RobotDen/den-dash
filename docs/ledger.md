@@ -3,8 +3,26 @@
 Den Dash keeps a household ledger: accounts per person, units such as coins, points or minutes, and rules that propose
 postings when something happens, for an adult to approve. At 1.0 it is a ledger only: nothing here moves money.
 
-The built-in **Chore coins** pack (`packs/ledger`) shows it working on the sample household. A chore ticked off earns
-its assignee 5 coins, once an adult approves, and the **Balances** card shows everyone's coins.
+The built-in **Chore coins** pack (`packs/ledger`) shows it working on the sample household. A chore on a bound list
+ticked off earns its assignee 5 coins, once an adult approves, and the **Balances** card shows everyone's coins.
+
+## A chore's own coins
+
+A chore [Den Dash keeps itself](capabilities.md#chores-den-dash-keeps) can have coins of its own: a whole amount from 1
+to 1,000,000 of a unit (`ledger/coins` unless it says another). Ticked off, it proposes `ledger.post` for the day's
+person (its assignee, or for a chore with turns whoever's turn the day was), for that amount of that unit, with the
+memo "Chore: " and the chore's name. Like every posting it waits for an adult, and an undo on the display withdraws it
+while it waits.
+
+- **An unassigned chore earns nothing.** A tick on a display doesn't say who ticked it. (Naming who did it, on
+  **Settings → Chores**, comes later.)
+- **A chore without coins earns nothing.** The Chore coins pack's flat 5 is for chores on bound lists; on a Den Dash
+  chore it gives way (its `when` ends `!has(task.repeats)`, and only Den Dash's chores have `repeats`), so nobody is
+  paid twice.
+- **It is a rule source in the core** (`den-dash/chore-coins`, through `ledger::RuleSource`), since the amount
+  belongs to each chore rather than to one rule. The ledger reads it beside the packs' rules, and it too proposes at
+  most once per event.
+- The name is in the memo only. The event log keeps no free text: the proposal is logged by its id.
 
 ## How it works
 
@@ -52,7 +70,8 @@ name = "Coins"
 [[ledger.rules]]
 id = "chore-done"
 name = "A chore done"
-when = 'event.action == "intent.executed" && event.subject == "tasks.complete_item" && has(task.assignee)'
+# Not on a chore Den Dash keeps: it has its own coins (see "A chore's own coins").
+when = 'event.action == "intent.executed" && event.subject == "tasks.complete_item" && has(task.assignee) && !has(task.repeats)'
 person = "task.assignee"
 unit = "coins"
 amount = 5
@@ -66,7 +85,8 @@ memo = '"Chore: " + task.text'
     intent holds its `binding` and its id and number `params` (the log keeps no free text).
   - `task`: for a `tasks.*` intent, the task it named as its binding has it now (`id`, `text`, `due`, `assignee`,
     `list`), or, for one of [the chores Den Dash keeps](capabilities.md#chores-den-dash-keeps), as Den Dash has
-    it. Null otherwise.
+    it, with what only those have (`repeats`, `by`, `turns`, `streak` and `coins`; a bound list's task never has
+    them). Null otherwise.
 - `person` must give the id of a person on the install, and `memo` some text (at most 200 characters). If either
   doesn't, the rule proposes nothing for that event.
 - `amount` is a whole number from 1 to 1,000,000, or negative to take away (a fine). A unit with cents counts cents.
@@ -75,8 +95,8 @@ memo = '"Chore: " + task.text'
 - The ledger's own events (`ledger.*`) never match, so a rule can't feed itself.
 
 **Rules with real logic**, such as interest or tiered payouts, don't belong in a table. They are components: a rule
-source that turns an event into proposed postings through the same door (`ledger::RuleSource`). What it proposes
-still waits for an adult.
+source that turns an event into proposed postings through the same door (`ledger::RuleSource`), as a chore's own
+coins are in the core. What it proposes still waits for an adult.
 
 ## The intent
 

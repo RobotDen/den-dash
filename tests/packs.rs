@@ -325,6 +325,17 @@ fn refuses_unsafe_or_invalid_pack_contents() {
             "built into Den Dash",
         ),
         (
+            "Den Dash's own id",
+            vec![
+                (
+                    "den-pack.toml",
+                    THEME_MANIFEST.replace("\"night\"", "\"den-dash\""),
+                ),
+                ("tokens.toml", tokens("#101318")),
+            ],
+            "reserved for what Den Dash keeps itself",
+        ),
+        (
             "a script in the theme",
             vec![
                 ("den-pack.toml", THEME_MANIFEST.into()),

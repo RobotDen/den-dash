@@ -14,10 +14,15 @@
 //!   display's assignee rule.
 //! - **What only Den Dash's chores have.** Each also says how it `repeats` (`weekly: tue, fri`),
 //!   its time (`by`), for a chore with turns its `turns` (the order and whose the next few due
-//!   days are), and the assignee's `streak` (see [`Store::chore_streak`]). A bound provider's
-//!   items never have them.
+//!   days are), the assignee's `streak` (see [`Store::chore_streak`]), and its `coins` when it
+//!   has some. A bound provider's items never have them.
+//! - **Coins.** A chore with coins, ticked off, proposes `ledger.post` for the day's person, in
+//!   the chore's unit and amount ([`Coins`], a ledger rule source in the core). It waits for an
+//!   adult like any posting, and an undo on the wall withdraws it. An unassigned chore earns
+//!   nothing. The Chore coins pack's flat rule gives way on these chores.
 
-use crate::capability::model::{Task, TaskTurn, TaskTurns};
+use crate::capability::model::{Task, TaskCoins, TaskTurn, TaskTurns};
+use crate::ledger::{MAX_MEMO, Proposed, RuleSource};
 use crate::store::chores::{Chore, ChoreDay, DayState, parse_task_id, task_id};
 use crate::store::{Store, StoreError};
 use jiff::civil::Date;
@@ -28,9 +33,11 @@ use serde_json::{Map, Value, json};
 pub const LIST: &str = "chores";
 /// Its name.
 pub const LIST_NAME: &str = "Chores";
-/// The task fields only Den Dash's chores have (repeats, by, turns, streak): taken off a bound
-/// provider's tasks ([`merge_into`]).
-const OWN_FIELDS: &[&str] = &["repeats", "by", "turns", "streak"];
+/// The task fields only Den Dash's chores have (repeats, by, turns, streak, coins): taken off a
+/// bound provider's tasks ([`strip_own`]).
+const OWN_FIELDS: &[&str] = &["repeats", "by", "turns", "streak", "coins"];
+/// The id of the core's rule that proposes a chore's coins, as postings and proposals name it.
+pub const COINS_RULE: &str = "den-dash/chore-coins";
 /// Its provider, as a card's `source` names it.
 pub const PROVIDER: &str = "den-dash/chores";
 const COMPLETE: &str = "tasks.complete_item";
@@ -122,6 +129,10 @@ pub fn shown(
         Some(p) => Some(store.chore_streak(&c.id, p, today)?),
         None => None,
     };
+    let coins = c.coins.as_ref().map(|k| TaskCoins {
+        amount: k.amount,
+        unit: k.unit.clone(),
+    });
     Ok(Task {
         id: task_id(&c.id, d.day),
         text: c.name.clone(),
@@ -132,6 +143,7 @@ pub fn shown(
         by: c.by.clone(),
         turns,
         streak,
+        coins,
     })
 }
 
@@ -161,17 +173,13 @@ pub fn merge_into(
     data: &mut Value,
     source: &mut Value,
 ) -> Result<(), StoreError> {
-    // What only Den Dash's chores carry never comes from a bound provider (a component could
-    // send it; it would pass the checks, but a streak or turns there would mean nothing).
     if let Some(lists) = data.get_mut("lists").and_then(Value::as_array_mut) {
         for items in lists
             .iter_mut()
             .filter_map(|l| l.get_mut("items").and_then(Value::as_array_mut))
         {
-            for item in items.iter_mut().filter_map(Value::as_object_mut) {
-                for k in OWN_FIELDS {
-                    item.remove(*k);
-                }
+            for item in items.iter_mut() {
+                strip_own(item);
             }
         }
     }
@@ -193,6 +201,60 @@ pub fn merge_into(
         }
     }
     Ok(())
+}
+
+/// Take what only Den Dash's chores carry off a bound provider's task. A component could send
+/// it, and it would pass the checks, but a streak or turns there would mean nothing, and coins
+/// there would let a provider set what a tick earns.
+pub fn strip_own(item: &mut Value) {
+    if let Some(item) = item.as_object_mut() {
+        for k in OWN_FIELDS {
+            item.remove(*k);
+        }
+    }
+}
+
+/// The core's ledger rule source for chores' coins ([`COINS_RULE`]): a Den Dash chore with
+/// coins, ticked off, proposes its amount of its unit for the day's person (the task's
+/// `assignee`), with the memo "Chore: " and its name. A tick that isn't one of Den Dash's chores,
+/// a chore without coins and an unassigned one propose nothing.
+///
+/// A Den Dash chore is told by its event (no binding; list [`LIST`] and one of its chores' ids)
+/// and by its task, which has `repeats`: a bound list's task never does ([`strip_own`]).
+pub struct Coins;
+
+impl RuleSource for Coins {
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed> {
+        let ours = event["action"] == "intent.executed"
+            && event["subject"] == COMPLETE
+            && event["detail"]["binding"].is_null()
+            && event["detail"]["params"]
+                .as_object()
+                .is_some_and(|p| named(p).is_some())
+            && task["list"] == LIST
+            && task["repeats"].is_string();
+        if !ours {
+            return Vec::new();
+        }
+        let (Some(person), Some(amount), Some(unit)) = (
+            task["assignee"].as_str(),
+            task["coins"]["amount"].as_i64(),
+            task["coins"]["unit"].as_str(),
+        ) else {
+            return Vec::new();
+        };
+        if !(1..=crate::pack::ledger::MAX_AMOUNT).contains(&amount) {
+            return Vec::new();
+        }
+        let name = task["text"].as_str().unwrap_or_default();
+        vec![Proposed {
+            rule: COINS_RULE.into(),
+            person: person.into(),
+            unit: unit.into(),
+            amount,
+            memo: format!("Chore: {name}").chars().take(MAX_MEMO).collect(),
+        }]
+    }
 }
 
 /// The chore task `item` of list `list` names, as Den Dash keeps it now: `{id, text, done, due,
@@ -238,7 +300,8 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let mut data = json!({ "lists": [{ "id": "todo", "name": "To do", "items": [
             { "id": "1", "text": "Dishes", "assignee": "kit", "streak": 40, "repeats": "daily",
-              "by": "07:00", "turns": { "order": ["kit", "sam"], "next": [] } }] }] });
+              "by": "07:00", "turns": { "order": ["kit", "sam"], "next": [] },
+              "coins": { "amount": 1000, "unit": "ledger/coins" } }] }] });
         let mut source = json!({ "provider": "some/provider" });
         let today = jiff::civil::date(2026, 12, 14);
         merge_into(&store, today, &mut data, &mut source).unwrap();
@@ -265,6 +328,7 @@ mod tests {
                     by,
                     assignee: None,
                     turns: &[],
+                    coins: None,
                     paused: false,
                     since: d,
                 },

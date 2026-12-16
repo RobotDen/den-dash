@@ -50,6 +50,40 @@ pub const TURNS_AHEAD: usize = 7;
 /// How far back a streak looks, in days: a streak is at most a year of a chore's days.
 pub const MAX_STREAK_DAYS: i64 = 366;
 
+/// The unit a chore's coins are in when a household file gives none.
+pub const DEFAULT_UNIT: &str = "ledger/coins";
+
+/// What a chore earns its day's person when done (ADR 0001, step 3): a whole amount of a ledger
+/// unit. Proposed for an adult to approve, as every posting is ([`crate::chores::Coins`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Coins {
+    /// 1 to [`crate::pack::ledger::MAX_AMOUNT`].
+    pub amount: i64,
+    /// The ledger unit, `pack-id/unit-id` (such as `ledger/coins`).
+    pub unit: String,
+}
+
+/// Check a chore's coins: a whole amount from 1 to the most a posting moves, and a unit's shape.
+/// The messages name no chore, since the text may have come from a display or an agent.
+pub fn check_coins(c: &Coins) -> Result<Coins> {
+    use crate::pack::ledger::{MAX_AMOUNT, unit_shape_ok};
+    if !(1..=MAX_AMOUNT).contains(&c.amount) {
+        return Err(StoreError::Invalid(format!(
+            "a chore's coins are a whole number from 1 to {MAX_AMOUNT}"
+        )));
+    }
+    let unit = c.unit.trim();
+    if !unit_shape_ok(unit) {
+        return Err(StoreError::Invalid(
+            "a chore's unit is pack-id/unit-id, like ledger/coins".into(),
+        ));
+    }
+    Ok(Coins {
+        amount: c.amount,
+        unit: unit.to_string(),
+    })
+}
+
 /// How a chore repeats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Repeats {
@@ -131,6 +165,8 @@ pub struct Chore {
     /// The first day its order counts from: the day after the order was last changed, or none
     /// (from its first day).
     pub turns_from: Option<Date>,
+    /// What it earns its day's person when done, or nothing.
+    pub coins: Option<Coins>,
     pub paused: bool,
     /// The first day it can be due: the day it was added (or resumed), or the day given. A chore
     /// that happens once happens on this day.
@@ -225,6 +261,8 @@ pub struct NewChore<'a> {
     pub assignee: Option<&'a str>,
     /// Its turns, two or more people in order; empty for none. Not with an assignee.
     pub turns: &'a [&'a str],
+    /// What it earns when done, or nothing.
+    pub coins: Option<Coins>,
     pub paused: bool,
     /// Its first day: today, or the day given.
     pub since: Date,
@@ -355,6 +393,7 @@ fn checked(conn: &Connection, c: &NewChore<'_>) -> Result<Chore> {
         }
         check_turns(conn, c.turns)?
     };
+    let coins = c.coins.as_ref().map(check_coins).transpose()?;
     let taken = |id: &str| -> Result<bool> {
         Ok(conn
             .query_row("SELECT 1 FROM chores WHERE id = ?1", [id], |_| Ok(()))
@@ -408,6 +447,7 @@ fn checked(conn: &Connection, c: &NewChore<'_>) -> Result<Chore> {
         assignee: c.assignee.map(str::to_string),
         turns,
         turns_from: None,
+        coins,
         paused: c.paused,
         since: c.since,
         created_at: super::now_unix(),
@@ -426,8 +466,9 @@ pub(crate) fn insert(conn: &Connection, c: &NewChore<'_>, actor: &str) -> Result
     let days: Vec<&str> = chore.days.iter().map(|d| weekday_name(*d)).collect();
     conn.execute(
         "INSERT INTO chores \
-         (id, name, repeats, days, by_time, assignee, paused, since, created_at, turns) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+         (id, name, repeats, days, by_time, assignee, paused, since, created_at, turns, coins, \
+          coins_unit) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             chore.id,
             chore.name,
@@ -438,7 +479,9 @@ pub(crate) fn insert(conn: &Connection, c: &NewChore<'_>, actor: &str) -> Result
             chore.paused,
             chore.since.to_string(),
             chore.created_at,
-            chore.turns.join(",")
+            chore.turns.join(","),
+            chore.coins.as_ref().map(|c| c.amount),
+            chore.coins.as_ref().map(|c| c.unit.as_str())
         ],
     )?;
     log_event(
@@ -451,8 +494,8 @@ pub(crate) fn insert(conn: &Connection, c: &NewChore<'_>, actor: &str) -> Result
     Ok(chore)
 }
 
-const COLUMNS: &str =
-    "id, name, repeats, days, by_time, assignee, paused, since, created_at, turns, turns_from";
+const COLUMNS: &str = "id, name, repeats, days, by_time, assignee, paused, since, created_at, \
+     turns, turns_from, coins, coins_unit";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Chore> {
     let repeats: String = r.get(2)?;
@@ -460,6 +503,8 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Chore> {
     let since: String = r.get(7)?;
     let turns: String = r.get(9)?;
     let turns_from: Option<String> = r.get(10)?;
+    let coins: Option<i64> = r.get(11)?;
+    let coins_unit: Option<String> = r.get(12)?;
     Ok(Chore {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -476,6 +521,9 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Chore> {
             .map(str::to_string)
             .collect(),
         turns_from: turns_from.and_then(|d| d.parse().ok()),
+        coins: coins
+            .zip(coins_unit)
+            .map(|(amount, unit)| Coins { amount, unit }),
     })
 }
 
@@ -1202,6 +1250,7 @@ mod tests {
             by: None,
             assignee: None,
             turns: &[],
+            coins: None,
             paused: false,
             since,
         }
@@ -1275,6 +1324,31 @@ mod tests {
         assert_eq!(s.add_chore(&c, "t").unwrap().id, "bins-2");
         c.id = Some("bins");
         assert!(s.add_chore(&c, "t").is_err());
+        // Coins: a whole amount from 1, and a unit's shape; never a chore's name in the message.
+        c.id = None;
+        c.name = "Mop the floor";
+        let coins = |amount: i64, unit: &str| {
+            Some(Coins {
+                amount,
+                unit: unit.into(),
+            })
+        };
+        for (amount, unit) in [
+            (0, "ledger/coins"),
+            (-1, "ledger/coins"),
+            (1_000_001, "ledger/coins"),
+            (5, "coins"),
+            (5, "ledger/"),
+            (5, "lédger/coins"),
+        ] {
+            c.coins = coins(amount, unit);
+            let e = s.add_chore(&c, "t").unwrap_err().to_string();
+            assert!(!e.contains("Mop"), "{e}");
+        }
+        c.coins = coins(7, " ledger/coins ");
+        let m = s.add_chore(&c, "t").unwrap();
+        assert_eq!(m.coins, coins(7, "ledger/coins"));
+        assert_eq!(s.chore(&m.id).unwrap().unwrap(), m);
     }
 
     #[test]

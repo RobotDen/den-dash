@@ -101,16 +101,23 @@ it gives:
   latest day that is over. Today counts once it's done, and today still open doesn't end it; a missed day does (an
   undo makes the day not done). For a chore with turns only the person's own days count, and a paused chore's days
   count neither way. It is worked out from the days on record (at most a year back), never stored apart.
+- **Coins.** A chore can have coins: a whole amount from 1 to 1,000,000 of a ledger unit (`ledger/coins`, the Chore
+  coins pack's, unless it says another). Ticked off, it proposes `ledger.post` for the day's person (its assignee,
+  or whoever's turn the day was) with the memo "Chore: " and its name, and the posting waits for an adult like every
+  posting; an undo on the display withdraws it while it waits. An unassigned chore earns nothing, since a tick
+  doesn't say who did it, and a chore without coins earns nothing either: the Chore coins pack's flat 5 coins are
+  for chores on bound lists and give way on Den Dash's ([the ledger](ledger.md#a-chores-own-coins)).
 - **What only Den Dash's chores show.** Each of its tasks also has `repeats` (`once`, `daily`, `weekdays` or
   `weekly: tue, fri`), `by` (`HH:MM`, when it has a time), `turns` for a chore with turns (`order`, the people, and
-  `next`, the next 7 due days from today as `{day, person}`) and `streak` (the assignee's). An agent's `read` shows
-  them, so "whose turn are the bins on Friday?" and "how long is Kit's streak?" take one read. A bound provider's
-  items don't have them. The chores card and per-person cards show the streak beside a chore once it is 2 or more
+  `next`, the next 7 due days from today as `{day, person}`), `streak` (the assignee's) and `coins` (`{amount,
+  unit}`, when it has some). An agent's `read` shows them, so "whose turn are the bins on Friday?" and "how long is
+  Kit's streak?" take one read. A bound provider's items don't have them: Den Dash takes them off. The chores card and per-person cards show the streak beside a chore once it is 2 or more
   ("6 in a row").
-- **Setting them.** For now, in a household file's `[[chores]]` on a new install ([fixtures](../fixtures/README.md));
-  replacing the household keeps the chores as they are. Swapping a day and changing the order are in the store, for
-  the **Settings → Chores** page and the `chores.*` intents (`chores.swap_turn` among them) of a later step, with
-  coins per chore. An export carries every chore, its days and its swaps.
+- **Setting them.** For now, in a household file's `[[chores]]` on a new install ([fixtures](../fixtures/README.md)),
+  coins included; replacing the household keeps the chores as they are. Swapping a day and changing the order are in
+  the store. Still to come: the **Settings → Chores** page, naming who did an unassigned chore (so it earns), the
+  `chores.*` intents (`chores.swap_turn` among them) and bringing chores in from a bound list, in the next step; the
+  sample household's chores after that. An export carries every chore, its coins, its days and its swaps.
 
 ## A card on a capability
 

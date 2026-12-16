@@ -4,7 +4,7 @@
 format = "den-dash/pack@0"
 id = "ledger"
 name = "Chore coins"
-version = "0.1.0"
+version = "0.2.0"
 description = "Chores earn coins: each chore ticked off proposes coins for whoever it was assigned to, for an adult to approve. With a balances card."
 license = "Apache-2.0"
 
@@ -19,11 +19,14 @@ id = "coins"
 name = "Coins"
 
 # A chore ticked off (tasks.complete_item, as a display's chores card does it) earns its assignee
-# 5 coins, once an adult approves.
+# 5 coins, once an adult approves. This is for chores on a bound list (Home Assistant's, say). A
+# chore Den Dash keeps itself has its own coins, proposed by the core (den-dash/chore-coins), so
+# this rule gives way on it: only Den Dash's chores have `repeats`, so nobody is paid twice, and a
+# Den Dash chore without coins earns nothing.
 [[ledger.rules]]
 id = "chore-done"
 name = "A chore done"
-when = 'event.action == "intent.executed" && event.subject == "tasks.complete_item" && has(task.assignee)'
+when = 'event.action == "intent.executed" && event.subject == "tasks.complete_item" && has(task.assignee) && !has(task.repeats)'
 person = "task.assignee"
 unit = "coins"
 amount = 5

@@ -34,6 +34,13 @@ pub const MAX_AMOUNT: i64 = 1_000_000;
 pub fn amount_ok(n: i64) -> bool {
     n != 0 && (-MAX_AMOUNT..=MAX_AMOUNT).contains(&n)
 }
+
+/// Whether `s` has a unit's shape, `pack-id/unit-id` (such as `ledger/coins`). Whether a pack
+/// declares it is for the registry to say. Any text: never a panic.
+pub fn unit_shape_ok(s: &str) -> bool {
+    s.split_once('/')
+        .is_some_and(|(p, u)| super::is_id(p) && super::is_id(u))
+}
 const MAX_UNITS: usize = 16;
 const MAX_RULES: usize = 64;
 

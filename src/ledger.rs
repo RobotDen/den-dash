@@ -15,7 +15,9 @@
 //! - **Ledger only** at 1.0: nothing here moves money.
 //!
 //! Rules with real logic (interest, tiered payouts) are components: a [`RuleSource`] that turns
-//! an event into postings. The table rules here are one such source.
+//! an event into postings. The table rules here are one such source; the core has one more,
+//! [`crate::chores::Coins`], since a Den Dash chore's coins belong to each chore rather than to one
+//! rule. [`scan`] runs both.
 
 use crate::capability::Data;
 use crate::expr::{Deadline, Vars};
@@ -51,6 +53,14 @@ pub trait RuleSource {
     /// What this event should post, given the event and what it touched (`task`, for a task
     /// intent).
     fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed>;
+}
+
+/// Several rule sources as one: what each proposes, in turn. Each proposal still names its own
+/// rule, so the ledger's once per rule and event holds for each.
+impl<const N: usize> RuleSource for [&dyn RuleSource; N] {
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed> {
+        self.iter().flat_map(|r| r.postings(event, task)).collect()
+    }
 }
 
 /// The packs' rule tables.
@@ -156,6 +166,8 @@ pub fn task(
         .find(|(_, i)| i.id == item)
         .map(|(l, i)| {
             let mut v = serde_json::to_value(i).unwrap_or(Value::Null);
+            // A bound list's task never carries what only Den Dash's chores do (coins among it).
+            crate::chores::strip_own(&mut v);
             v["list"] = json!(l.id);
             v
         })
@@ -163,13 +175,15 @@ pub fn task(
 }
 
 /// Read the events past the ledger's cursor and propose what the rules say, each rule once per
-/// event. Returns how many postings were proposed.
+/// event: the packs' rule tables and the core's chore coins ([`crate::chores::Coins`]). Returns
+/// how many postings were proposed.
 pub fn scan(
     store: &Store,
     reg: &Registry,
     ints: &crate::integration_host::Integrations,
 ) -> Result<usize, StoreError> {
-    scan_with(store, reg, ints, &Tables(reg))
+    let sources: [&dyn RuleSource; 2] = [&Tables(reg), &crate::chores::Coins];
+    scan_with(store, reg, ints, &sources)
 }
 
 /// [`scan`] with any rule source.

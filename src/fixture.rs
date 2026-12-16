@@ -299,8 +299,9 @@ pub struct Machine {
 
 /// A chore Den Dash keeps (ADR 0001): `repeats` is `once`, `daily`, `weekdays` or `weekly` (with
 /// `days`, such as `["tue", "fri"]`); `by` an optional time of day (`HH:MM`); `assignee` one of
-/// the people, or `turns` two or more of them in order (not both). Its first day is the day the
-/// install is set up.
+/// the people, or `turns` two or more of them in order (not both); `coins` an optional whole amount
+/// it earns when done, in `unit` (`pack-id/unit-id`, `ledger/coins` when not given). Its first day
+/// is the day the install is set up.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Chore {
@@ -315,6 +316,10 @@ pub struct Chore {
     pub assignee: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coins: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
 }
@@ -440,6 +445,17 @@ impl Fixture {
                         errs.push(format!("chore {}: unknown person {p} in turns", c.id));
                     } else if c.turns[..i].contains(p) {
                         errs.push(format!("chore {}: {p} is in turns twice", c.id));
+                    }
+                }
+            }
+            match (c.coins, &c.unit) {
+                (None, Some(_)) => errs.push(format!("chore {}: a unit needs coins", c.id)),
+                (None, None) => {}
+                (Some(amount), unit) => {
+                    use crate::store::chores::{Coins, DEFAULT_UNIT, check_coins};
+                    let unit = unit.clone().unwrap_or_else(|| DEFAULT_UNIT.to_string());
+                    if let Err(e) = check_coins(&Coins { amount, unit }) {
+                        errs.push(format!("chore {}: {e}", c.id));
                     }
                 }
             }

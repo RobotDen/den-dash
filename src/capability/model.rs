@@ -159,6 +159,15 @@ impl Data {
                                 text("turns person", &x.person)?;
                             }
                         }
+                        if let Some(c) = &i.coins
+                            && (!(1..=crate::pack::ledger::MAX_AMOUNT).contains(&c.amount)
+                                || !crate::pack::ledger::unit_shape_ok(&c.unit))
+                        {
+                            return Err(format!(
+                                "an item's coins are 1 to {} of a unit, pack-id/unit-id",
+                                crate::pack::ledger::MAX_AMOUNT
+                            ));
+                        }
                     }
                 }
                 Ok(())
@@ -627,7 +636,7 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee: Option<String>,
     /// How it repeats (`once`, `daily`, `weekdays`, `weekly: tue, fri`). Den Dash's own chores
-    /// only ([`crate::chores`]), as are `by`, `turns` and `streak`.
+    /// only ([`crate::chores`]), as are `by`, `turns`, `streak` and `coins`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeats: Option<String>,
     /// The time of day it is due by (`HH:MM`).
@@ -639,6 +648,17 @@ pub struct Task {
     /// The assignee's streak: their days of it done in a row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub streak: Option<u32>,
+    /// What it earns its assignee when done, for an adult to approve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coins: Option<TaskCoins>,
+}
+
+/// What a chore earns when done: a whole amount of a ledger unit (`pack-id/unit-id`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCoins {
+    pub amount: i64,
+    pub unit: String,
 }
 
 /// A chore's turns: the people in order, and the next due days with whose turn each is.

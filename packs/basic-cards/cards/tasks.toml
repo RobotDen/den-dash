@@ -5,7 +5,7 @@
 # time ("12h", else 24-hour). Each item says who does it
 # (by name, when the assignee is one of the household's people; on a Den Dash chore with turns, whoever's
 # turn the day is), and a late one is marked; a Den Dash chore done 2 or more of its days in a row says so
-# ("6 in a row", the assignee's streak). "Done"
+# ("6 in a row", the assignee's streak), and one that earns coins shows how many ("+5", until it's done). "Done"
 # ticks it off (tasks.complete_item), on a display whose audience may, once safe mode is unlocked.
 [view]
 type = "stack"
@@ -21,6 +21,7 @@ children = [
       { type = "badge", tone = "accent", when = "has(item.assignee_name) && !has(settings.assignee)", text = "{{ item.assignee_name }}" },
       { type = "badge", tone = "accent", when = "has(item.assignee) && !has(item.assignee_name) && !has(settings.assignee)", text = "{{ item.assignee }}" },
       { type = "badge", when = "has(item.streak) && item.streak >= 2", text = "{{ item.streak }} in a row" },
+      { type = "badge", when = "has(item.coins) && !(has(item.done) && item.done)", text = "+{{ item.coins.amount }}" },
       { type = "badge", tone = "warning", when = "has(item.overdue) && item.overdue && !item.due.contains(\"T\")", text = "late: {{ item.due | date \"short\" }}" },
       { type = "badge", tone = "warning", when = "has(item.overdue) && item.overdue && item.due.contains(\"T\")", text = "late: {{ item.due | date \"short\" }}, {{ item.due | time settings.hour_cycle }}" },
       { type = "badge", when = "has(item.due) && !(has(item.overdue) && item.overdue) && !item.due.contains(\"T\")", text = "{{ item.due | date \"short\" }}" },
