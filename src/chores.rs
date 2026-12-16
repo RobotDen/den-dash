@@ -236,6 +236,13 @@ mod tests {
             "tasks.complete_item",
             &p("todo.chores", "chore-feed-the-cat-2026-12-14")
         ));
+        // Any text a display or agent sends: never a panic, just not one of ours.
+        for item in ["chore-éééééééééééé", "chore-日本語日本語"] {
+            assert!(
+                !runs_here("tasks.complete_item", &p("chores", item)),
+                "{item}"
+            );
+        }
     }
 
     #[test]

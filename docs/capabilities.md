@@ -82,7 +82,8 @@ step gives:
   with nothing bound, through the same checks as any list's: grants, a display's audience and the rule that a display
   ticks off a chore only for a person whose role acts there, safe mode and the PIN. The event log records them as for
   any list (list `chores`, the task's id), so the ledger's rules find the task and its assignee. Only today's chore
-  can be opened again.
+  can be opened again, so a tick just before midnight can't be undone just after it (the chore was done; an adult can
+  still sort it out).
 - **Setting them.** For now, in a household file's `[[chores]]` on a new install ([fixtures](../fixtures/README.md));
   replacing the household keeps the chores as they are. A **Settings → Chores** page, turns, streaks and coins per
   chore come in later steps. An export carries every chore and its days.

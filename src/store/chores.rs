@@ -191,8 +191,10 @@ pub fn task_id(chore: &str, day: Date) -> String {
 /// The chore and the day a task id names, if it is one of Den Dash's chores' ids.
 pub fn parse_task_id(item: &str) -> Option<(&str, Date)> {
     let rest = item.strip_prefix("chore-")?;
+    // The last 11 bytes are "-YYYY-MM-DD". An item is any text a display or agent sends, so
+    // split only on a character boundary (`get` is None inside a character), never panic.
     let split = rest.len().checked_sub(11)?;
-    let (id, day) = rest.split_at(split);
+    let (id, day) = (rest.get(..split)?, rest.get(split..)?);
     let day = day.strip_prefix('-')?;
     if !crate::pack::is_id(id) || day.len() != 10 {
         return None;
@@ -743,6 +745,11 @@ mod tests {
             "chore-X-2026-12-14",
             "chore-x2026-12-14",
             "todo-x-2026-12-14",
+            // Text that isn't ASCII, where the split would land inside a character.
+            "chore-éééééééééééé",
+            "chore-日本語日本語",
+            "chore-x-2026-12-1é",
+            "chore-é-2026-12-14",
         ] {
             assert_eq!(parse_task_id(bad), None, "{bad}");
         }
