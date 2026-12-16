@@ -11,6 +11,11 @@ checks all three.
 
 ### Added
 
+- **A screen that lost its pairing is told why.** When a screen is asked to pair again and the display has a paired
+  screen of the same kind (the few words Settings shows, such as "Chromium on Linux (ARM)"), the pairing page adds:
+  "This display had a paired screen like this one, last seen Sun 13 Dec. If this screen lost its pairing, an adult
+  can remove the old one on Settings → Displays." It says nothing else about the old screen
+  ([displays](docs/displays.md#pairing-a-screen)).
 - **Chores Den Dash keeps** (D48, [ADR 0001](docs/adr/0001-chores-den-dash-keeps.md), step 1 of 5). A chore repeats
   once, daily, on weekdays or weekly on chosen days, optionally by a time, for one person or anyone; each day it's due
   shows as a task on a **Chores** list of the `tasks` capability, beside any bound lists, with nothing bound needed.
@@ -18,6 +23,21 @@ checks all three.
   left open is recorded missed when the next one comes (also across days Den Dash was off), so there is only ever one
   open chore of each. Set them in a household file's `[[chores]]` for now; turns, streaks, coins per chore and a
   Settings page follow ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
+
+### Changed
+
+- **Settings → Displays marks a screen not seen for a week**, with "not seen since" the day in the household's time
+  zone. It used to mark one after a day, so a screen switched off for a weekend looked stale.
+
+### Fixed
+
+- **A kiosk stays paired across a restart without a keyring.** Found on a kitchen panel: after a reboot the screen asked
+  to pair again, because Chromium couldn't get its cookie key from the desktop portal at that start (a keyring
+  daemon still starting under autologin) and dropped the cookies it couldn't read. `kiosk-setup.sh` now starts
+  Chromium with `--password-store=basic` and
+  `--disable-features=DbusSecretPortal,SecretPortalKeyProviderUseForEncryption` (one list, with any features
+  Chromium's own flags files disable, leaving out what they only mention in a comment). Run `kiosk-setup.sh` again
+  and pair once more ([kiosk](docs/kiosk.md)).
 
 ## [0.1.0-beta.21] - 2026-12-13
 

@@ -49,6 +49,7 @@ chromium --kiosk --noerrdialogs --disable-infobars --no-first-run --password-sto
   --autoplay-policy=no-user-gesture-required --force-device-scale-factor=1 \
   --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble \
   --check-for-update-interval=31536000 \
+  --disable-features=DbusSecretPortal,SecretPortalKeyProviderUseForEncryption \
   --user-data-dir=$HOME/.config/den-dash-kiosk http://127.0.0.1:8080/d/<display>
 ```
 
@@ -64,7 +65,16 @@ chromium --kiosk --noerrdialogs --disable-infobars --no-first-run --password-sto
 - **`--autoplay-policy=no-user-gesture-required`** lets the timer chime and media sound play without a tap first.
 - **`--force-device-scale-factor=1`** draws the page at scale 1, whatever the desktop's scale. The display's layout
   is made for the screen's real pixels.
-- **`--password-store=basic`** stops a keyring prompt from covering the page.
+- **`--password-store=basic`** and **`--disable-features=DbusSecretPortal,SecretPortalKeyProviderUseForEncryption`**:
+  the pairing cookie doesn't depend on a keyring. A kiosk that logs in by itself has no unlocked keyring, and
+  Chromium on Linux also asks the desktop portal for the key it encrypts cookies with. When it can't get that key at
+  a start (a keyring daemon still starting), it drops the cookies it can't read, and the screen asks to pair again.
+  With these, it keeps its secrets in the profile itself and doesn't ask the portal; no keyring prompt covers the page
+  either. Chromium takes only the last `--disable-features` on its command line, and its own flags files
+  (`/etc/chromium.d` on Debian and Raspberry Pi OS, `/etc/chromium-browser/customizations` on Ubuntu) can add one
+  before the kiosk's, so the script puts any features they disable into its list too (not ones a comment only
+  mentions): one list, with theirs. The
+  script prints the list.
 - **`--overscroll-history-navigation=0`:** a swipe sideways doesn't go back a page.
 - **`--disable-pinch`:** two fingers don't zoom the board.
 - **`--disable-session-crashed-bubble`:** after a crash, Chromium starts again without a "Restore pages?" bubble over
@@ -208,6 +218,15 @@ touch. Check whether labwc is emulating a mouse for the touchscreen:
 
 To undo it, put the copy back:
 `mv ~/.config/labwc/rc.xml.before-den-dash ~/.config/labwc/rc.xml`, then run `labwc --reconfigure`.
+
+**Asked to pair again after a reboot.** If the screen shows a pairing code after a restart, though it was paired,
+Chromium dropped its cookies because it couldn't get its encryption key from a keyring at that start. In the
+profile's `Local State` file, `os_crypt` then says the portal key provider didn't start (`"prev_init_success":
+false`). Run `kiosk-setup.sh` from a release after 0.1.0-beta.21 again (`--profile` keeps the profile you have), restart
+the desktop, and pair once more: from then on the cookie doesn't depend on a keyring. For a kiosk set up by hand
+(your own unit or autostart line), add `--password-store=basic` to Chromium's command line, and put
+`DbusSecretPortal,SecretPortalKeyProviderUseForEncryption` into its one `--disable-features` list (add one if it has
+none; keep a single flag, as Chromium reads only the last), then restart it and pair once more.
 
 **Nothing to type with.** Tap the assistant's box on the board: keys should appear at the top or the bottom of the
 screen within a moment, and typing on them fills the box. If none appear, check that the display's profile says

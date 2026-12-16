@@ -201,10 +201,15 @@ A display shows only to the screens paired with it, and to the signed-in admin (
 - A display keeps at most five codes waiting. Past that, a new screen is asked to wait until one is used or
   expires: a waiting code is never pushed out by newer ones.
 - A screen can be paired with one display at a time.
+- **A screen that lost its pairing** (its cookie gone, after a restart that lost it, say) shows **Pair this screen**
+  again. If the display has a paired screen of the same kind (the same few words from its browser, as below), the page
+  adds one line: "This display had a paired screen like this one, last seen Sun 13 Dec. If this screen lost its
+  pairing, an adult can remove the old one on Settings → Displays." (or "today", "yesterday"). That is all it says of the old screen: not its kind, nor
+  anything else.
 - **Telling screens apart.** Under each display, **Settings → Displays** lists its paired screens, one line each:
   what the screen is in a few fixed words from its browser (for example "Chromium on Linux (ARM)" or "Safari on
   iPhone"; never the browser's full user agent), when it was paired, and when it was last seen. A screen not seen
-  for a day says so, so a stale pairing stands out. The display's line also shows its id (the address a screen opens,
+  for a week says **not seen since** the day, in the household's time zone, so a stale pairing stands out. The display's line also shows its id (the address a screen opens,
   `/d/<id>`) and whether its PIN is set, in safe mode or not.
 - **Forget this screen** unpairs that one screen: its cookie stops working, and that browser shows a new code.
   **Forget its paired screens** unpairs every screen of a display.

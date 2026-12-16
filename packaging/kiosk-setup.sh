@@ -145,6 +145,31 @@ esac
 # the screen's browser stays apart from any browser someone signs in to the settings with. --profile
 # keeps one a screen already uses, so it needn't pair again.
 PAGE="$URL/d/$DISPLAY_ID"
+
+# The pairing cookie must not depend on a keyring. A kiosk with autologin has no unlocked keyring, and
+# Chromium on Linux also asks the desktop portal for the key that encrypts its cookies: when it can't get
+# one at a start (a keyring daemon still starting), it drops the cookies it can't read, the pairing with
+# them. So the screen keeps its secrets in the profile itself (--password-store=basic) and doesn't ask the
+# portal (two features off). Chromium takes only the last --disable-features, and its own flags files
+# (/etc/chromium.d on Debian and Raspberry Pi OS, /etc/chromium-browser/customizations on Ubuntu, read
+# by the chromium wrapper before ours) may disable features too, so the kiosk's one list carries theirs.
+DISABLE_FEATURES=DbusSecretPortal,SecretPortalKeyProviderUseForEncryption
+# CI points this at a test directory.
+FLAGS_DIRS=${DEN_DASH_KIOSK_CHROMIUM_FLAGS_DIRS:-/etc/chromium.d /etc/chromium-browser/customizations}
+for d in $FLAGS_DIRS; do
+  [ -d "$d" ] || continue
+  # What the wrapper's shell would treat as a comment sets nothing, so it adds nothing: a line
+  # starting with # (after any spaces), and the rest of a line from a # after a space.
+  for feature in $(cat "$d"/* 2>/dev/null | sed -e 's/^[[:space:]]*#.*$//' -e 's/[[:space:]]#.*$//' |
+                   grep -o -e '--disable-features=[A-Za-z0-9_,]*' |
+                   sed 's/^--disable-features=//' | tr ',' ' '); do
+    case ",$DISABLE_FEATURES," in
+      *",$feature,"*) ;;
+      *) DISABLE_FEATURES="$DISABLE_FEATURES,$feature" ;;
+    esac
+  done
+done
+say "Chromium keeps the pairing without a keyring: --password-store=basic --disable-features=$DISABLE_FEATURES"
 UNIT_NAME=den-dash-kiosk.service
 UNIT="$HOME/.config/systemd/user/$UNIT_NAME"
 PRE_START="$HOME/.config/den-dash-kiosk-pre-start"
@@ -193,7 +218,8 @@ if [ "\${1:-}" = browser ]; then
   exec '$BROWSER' --kiosk --noerrdialogs --disable-infobars --no-first-run --password-store=basic \\
     --autoplay-policy=no-user-gesture-required --force-device-scale-factor=1 \\
     --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble \\
-    --check-for-update-interval=31536000 --user-data-dir='$PROFILE' '$PAGE'
+    --check-for-update-interval=31536000 --disable-features='$DISABLE_FEATURES' \\
+    --user-data-dir='$PROFILE' '$PAGE'
 fi
 # The pre-start step: an executable file of yours (pinning the sound output, say), run before the
 # browser each time the desktop starts, whatever keeps the browser running. At most 30 seconds; the
