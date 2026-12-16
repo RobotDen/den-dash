@@ -299,7 +299,8 @@ pub struct Machine {
 
 /// A chore Den Dash keeps (ADR 0001): `repeats` is `once`, `daily`, `weekdays` or `weekly` (with
 /// `days`, such as `["tue", "fri"]`); `by` an optional time of day (`HH:MM`); `assignee` one of
-/// the people. Its first day is the day the install is set up.
+/// the people, or `turns` two or more of them in order (not both). Its first day is the day the
+/// install is set up.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Chore {
@@ -312,6 +313,8 @@ pub struct Chore {
     pub by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
 }
@@ -420,6 +423,25 @@ impl Fixture {
                 && !person_ids.contains(p.as_str())
             {
                 errs.push(format!("chore {}: unknown person {p}", c.id));
+            }
+            if !c.turns.is_empty() {
+                use crate::store::chores::MAX_TURNS;
+                if c.assignee.is_some() {
+                    errs.push(format!(
+                        "chore {}: has an assignee or turns, not both",
+                        c.id
+                    ));
+                }
+                if c.turns.len() < 2 || c.turns.len() > MAX_TURNS {
+                    errs.push(format!("chore {}: turns are 2 to {MAX_TURNS} people", c.id));
+                }
+                for (i, p) in c.turns.iter().enumerate() {
+                    if !person_ids.contains(p.as_str()) {
+                        errs.push(format!("chore {}: unknown person {p} in turns", c.id));
+                    } else if c.turns[..i].contains(p) {
+                        errs.push(format!("chore {}: {p} is in turns twice", c.id));
+                    }
+                }
             }
         }
 

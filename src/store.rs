@@ -400,9 +400,29 @@ CREATE TABLE chore_days (
 );
 "#;
 
-const MIGRATIONS: [&str; 16] = [
+/// Version 17: turns on a chore (ADR 0001, step 2). `turns` is the order, person ids
+/// comma-separated (empty for a chore without turns), and `turns_from` the first day that order
+/// counts from (null: from the chore's first day), so a changed order applies from the next day.
+/// Each day's chore records the person whose day it was (`assignee`), so a later change never
+/// rewrites history; the days already kept get their chore's assignee. `chore_swaps` holds an
+/// adult's swap of one day's turn to another person.
+const SCHEMA_V17: &str = r#"
+ALTER TABLE chores ADD COLUMN turns TEXT NOT NULL DEFAULT '';
+ALTER TABLE chores ADD COLUMN turns_from TEXT;
+ALTER TABLE chore_days ADD COLUMN assignee TEXT;
+UPDATE chore_days SET assignee = (SELECT c.assignee FROM chores c WHERE c.id = chore_days.chore);
+CREATE TABLE chore_swaps (
+    chore  TEXT NOT NULL REFERENCES chores (id) ON DELETE CASCADE,
+    day    TEXT NOT NULL,
+    person TEXT NOT NULL,
+    PRIMARY KEY (chore, day)
+);
+"#;
+
+const MIGRATIONS: [&str; 17] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
+    SCHEMA_V17,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -650,6 +670,7 @@ impl Store {
         for c in &f.chores {
             let days: Vec<jiff::civil::Weekday> =
                 c.days.iter().filter_map(|d| chores::weekday(d)).collect();
+            let turns: Vec<&str> = c.turns.iter().map(String::as_str).collect();
             chores::insert(
                 &tx,
                 &chores::NewChore {
@@ -659,6 +680,7 @@ impl Store {
                     days: &days,
                     by: c.by.as_deref(),
                     assignee: c.assignee.as_deref(),
+                    turns: &turns,
                     paused: c.paused,
                     since: today,
                 },

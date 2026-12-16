@@ -7,7 +7,8 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 15 to 16** on the first start: chores Den Dash keeps, and each day of them.
+**The database schema goes from version 15 to 17** on the first start: chores Den Dash keeps, and each day of them (16),
+and their turns (17).
 
 ### Added
 
@@ -23,6 +24,12 @@ checks all three.
   left open is recorded missed when the next one comes (also across days Den Dash was off), so there is only ever one
   open chore of each. Set them in a household file's `[[chores]]` for now; turns, streaks, coins per chore and a
   Settings page follow ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
+- **Turns and streaks on chores** (D48, step 2 of 5). A chore can rotate among people (`turns` in a household file):
+  each day it's due goes to the next person by the schedule, so whose turn a day is is known ahead; an adult can swap
+  one day, and a new order applies from the next day. A streak is how many of a person's days of a chore in a row
+  were done by the end of the day (a missed day ends it; no forgiven day). The chores card says "6 in a row" from two
+  in a row, and agents read each Den Dash chore's `repeats`, `by`, `turns` (whose the next days are) and `streak`
+  ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
 
 ### Changed
 

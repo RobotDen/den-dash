@@ -4,15 +4,20 @@
 //!
 //! - **Reading.** Each chore's day is a task: its id is `chore-<chore id>-<YYYY-MM-DD>`, its text
 //!   the chore's name, `due` the day (or the day and the chore's time, with the household's
-//!   offset), and `assignee` its person. Today's done ones show as done. The list is there once
+//!   offset), and `assignee` the day's person (for a chore with turns, whoever's turn it is).
+//!   Today's done ones show as done. The list is there once
 //!   the household keeps a chore, with or without a tasks provider bound.
 //! - **Done and Undo.** `tasks.complete_item` and `tasks.reopen_item` on list [`LIST`] with one of
 //!   these ids are carried out here ([`runs_here`], [`execute`]), with no binding, through the same
 //!   intent checks as any other list's. The event log records them as for any list (list
 //!   `chores`, the item's id, no binding), so [`task`] finds the task for the ledger's rules and a
 //!   display's assignee rule.
+//! - **What only Den Dash's chores have.** Each also says how it `repeats` (`weekly: tue, fri`),
+//!   its time (`by`), for a chore with turns its `turns` (the order and whose the next few due
+//!   days are), and the assignee's `streak` (see [`Store::chore_streak`]). A bound provider's
+//!   items never have them.
 
-use crate::capability::model::Task;
+use crate::capability::model::{Task, TaskTurn, TaskTurns};
 use crate::store::chores::{Chore, ChoreDay, DayState, parse_task_id, task_id};
 use crate::store::{Store, StoreError};
 use jiff::civil::Date;
@@ -72,11 +77,19 @@ pub fn execute(
         _ => return Err(format!("{intent} is not carried out on Den Dash's chores")),
     };
     let c = store.chore(&chore).map_err(fail)?.ok_or("no such chore")?;
-    Ok(json!({ "item": shown(&c, &d, &tz) }))
+    let item = shown(store, &c, &d, &tz, today).map_err(fail)?;
+    Ok(json!({ "item": item }))
 }
 
-/// A chore's day as a task.
-pub fn shown(c: &Chore, d: &ChoreDay, tz: &TimeZone) -> Task {
+/// A chore's day as a task, on `today`: with the day's person, the chore's repeats, time and
+/// turns, and that person's streak.
+pub fn shown(
+    store: &Store,
+    c: &Chore,
+    d: &ChoreDay,
+    tz: &TimeZone,
+    today: Date,
+) -> Result<Task, StoreError> {
     let due = match c.by.as_deref().and_then(|by| {
         let t: jiff::civil::Time = format!("{by}:00").parse().ok()?;
         d.day.to_datetime(t).to_zoned(tz.clone()).ok()
@@ -84,13 +97,39 @@ pub fn shown(c: &Chore, d: &ChoreDay, tz: &TimeZone) -> Task {
         Some(z) => z.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
         None => d.day.to_string(),
     };
-    Task {
+    let turns = if c.has_turns() && !c.paused {
+        let next = store
+            .chore_ahead(&c.id, today)?
+            .into_iter()
+            .filter_map(|(day, person)| {
+                Some(TaskTurn {
+                    day: day.to_string(),
+                    person: person?,
+                })
+            })
+            .collect();
+        Some(TaskTurns {
+            order: c.turns.clone(),
+            next,
+        })
+    } else {
+        None
+    };
+    let streak = match &d.assignee {
+        Some(p) => Some(store.chore_streak(&c.id, p, today)?),
+        None => None,
+    };
+    Ok(Task {
         id: task_id(&c.id, d.day),
         text: c.name.clone(),
         done: d.state == DayState::Done,
         due: Some(due),
-        assignee: c.assignee.clone(),
-    }
+        assignee: d.assignee.clone(),
+        repeats: Some(c.repeats_text()),
+        by: c.by.clone(),
+        turns,
+        streak,
+    })
 }
 
 /// Den Dash's chores list on `today` (after the day's rollover), or none while the household keeps
@@ -103,8 +142,8 @@ pub fn list(store: &Store, today: Date) -> Result<Option<Value>, StoreError> {
     let items: Vec<Task> = store
         .chore_days(today)?
         .iter()
-        .map(|(c, d)| shown(c, d, &tz))
-        .collect();
+        .map(|(c, d)| shown(store, c, d, &tz, today))
+        .collect::<Result<_, _>>()?;
     Ok(Some(
         json!({ "id": LIST, "name": LIST_NAME, "items": items }),
     ))
@@ -140,7 +179,8 @@ pub fn merge_into(
 }
 
 /// The chore task `item` of list `list` names, as Den Dash keeps it now: `{id, text, done, due,
-/// assignee, list}`, or null when it names none (what [`crate::ledger::task`] is for a bound list).
+/// assignee, list}` (and what only Den Dash's chores have), or null when it names none (what
+/// [`crate::ledger::task`] is for a bound list). Its assignee is the person whose day it is.
 pub fn task(store: &Store, list: &str, item: &str) -> Value {
     let mut params = Map::new();
     params.insert("list".into(), list.into());
@@ -160,11 +200,12 @@ pub fn task(store: &Store, list: &str, item: &str) -> Value {
                 state: DayState::Open,
                 done_by: None,
                 done_at: None,
+                assignee: store.chore_person(&chore, day)?,
             },
             None => return Ok(None),
         };
-        let tz = crate::zone::household(store)?.tz;
-        let mut v = serde_json::to_value(shown(&c, &d, &tz))?;
+        let (tz, today, _) = today(store)?;
+        let mut v = serde_json::to_value(shown(store, &c, &d, &tz, today)?)?;
         v["list"] = json!(LIST);
         Ok(Some(v))
     })();
@@ -191,6 +232,7 @@ mod tests {
                     days: &[],
                     by,
                     assignee: None,
+                    turns: &[],
                     paused: false,
                     since: d,
                 },

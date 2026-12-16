@@ -409,8 +409,9 @@ impl Store {
         Ok(())
     }
 
-    /// Remove a person: their own grants go, and list items no longer name them. The last adult
-    /// can't be removed.
+    /// Remove a person: their own grants go, and list items no longer name them. Den Dash's chores
+    /// do without them (`chores::unassign_missing`): theirs become anyone's, and they leave every
+    /// chore's turns. The last adult can't be removed.
     pub fn remove_person(&self, id: &str, actor: &str) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
