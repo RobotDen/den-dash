@@ -55,6 +55,11 @@ version = "0.1.0"
 description = "A to-do list for the ledger tests."
 license = "Apache-2.0"
 
+# A second unit, for a reward in stars beside the coins.
+[[ledger.units]]
+id = "stars"
+name = "Stars"
+
 [[integrations]]
 id = "lists"
 name = "To-do lists"
@@ -492,6 +497,42 @@ fn one_chore_and_day_pays_once_whichever_rules_match() {
     let w = waiting_postings(&store);
     assert_eq!(w.len(), 1, "{w:?}");
     assert_eq!(w[0].params["rule"], "ledger/chore-done");
+}
+
+/// A reward in another unit (stars beside coins).
+struct Stars;
+
+impl RuleSource for Stars {
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed> {
+        if event["subject"] != "tasks.complete_item" || task["assignee"].is_null() {
+            return vec![];
+        }
+        vec![Proposed {
+            rule: "stars/bonus".into(),
+            person: task["assignee"].as_str().unwrap().into(),
+            unit: "to-do/stars".into(),
+            amount: 1,
+            memo: "A star".into(),
+        }]
+    }
+}
+
+#[test]
+fn a_chore_and_day_pays_once_in_each_unit() {
+    // Coins (the pack's flat 5, and a second coin rule) and stars match the same tick: one coin
+    // proposal and one star proposal; a re-tick adds neither.
+    let (store, reg, ints) = household();
+    complete(&store, &reg, "juniper", "j1");
+    let all: [&dyn RuleSource; 3] = [&ledger::Tables(&reg), &Tiered, &Stars];
+    assert_eq!(ledger::scan_with(&store, &reg, &ints, &all).unwrap(), 2);
+    complete(&store, &reg, "juniper", "j1");
+    assert_eq!(ledger::scan_with(&store, &reg, &ints, &all).unwrap(), 0);
+    let mut units: Vec<String> = waiting_postings(&store)
+        .iter()
+        .map(|p| p.params["unit"].as_str().unwrap().to_string())
+        .collect();
+    units.sort();
+    assert_eq!(units, ["ledger/coins", "to-do/stars"]);
 }
 
 #[test]

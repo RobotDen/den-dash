@@ -219,8 +219,20 @@ pub fn chore_day_key(e: &Event, tz: &jiff::tz::TimeZone) -> Option<String> {
     Some(key.to_string())
 }
 
+/// The key a posting is held to: its chore and day ([`chore_day_key`]) and its unit, so a chore and
+/// day pays once in each unit (stars beside coins both pay; two coin rules on one tick don't).
+pub fn posting_key(chore_day: &str, unit: &str) -> String {
+    match serde_json::from_str::<Value>(chore_day) {
+        Ok(Value::Array(mut k)) => {
+            k.push(json!(unit));
+            Value::Array(k).to_string()
+        }
+        _ => json!([chore_day, unit]).to_string(),
+    }
+}
+
 /// Read the events past the ledger's cursor and propose what the rules say, each rule once per
-/// event and at most one posting per chore and day ([`chore_day_key`]): the packs' rule tables
+/// event and at most one posting per chore, day and unit ([`chore_day_key`], [`posting_key`]): the packs' rule tables
 /// and the core's chore coins ([`crate::chores::Coins`]). Returns how many postings were
 /// proposed.
 pub fn scan(
@@ -272,10 +284,11 @@ pub fn scan_with(
             params.insert("rule".into(), json!(p.rule));
             params.insert("event".into(), json!(e.seq));
             let id = crate::settings::new_token()[..32].to_string();
+            let held_to = key.as_deref().map(|k| posting_key(k, &p.unit));
             if store.propose_posting(
                 &p.rule,
                 e.seq,
-                key.as_deref(),
+                held_to.as_deref(),
                 &id,
                 POST,
                 &params,

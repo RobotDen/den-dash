@@ -47,9 +47,10 @@ while it waits.
    - A chore ticked off and undone on the same display within its 10 seconds earns nothing: the undo logs
      `intent.undone`, the coins it proposed are declined if they still wait, and a rule never proposes for an undone
      completion, however late the ledger reads it ([displays](displays.md)).
-   - **One proposal per chore and day.** A chore ticked off again the same day (a second tap, an agent ticking it
-     too, a provider that reopened it) proposes nothing while that day's coins wait for an adult or were approved,
-     whichever rule proposed them: nobody is paid twice for one chore on one day. A Den Dash chore's day is in its
+   - **One proposal per chore, day and unit.** A chore ticked off again the same day (a second tap, an agent
+     ticking it too, a provider that reopened it) proposes nothing while that day's coins wait for an adult or were
+     approved, whichever rule proposed them: nobody is paid twice for one chore on one day. A reward in another unit
+     (stars beside coins) is its own, so both pay, once each. A Den Dash chore's day is in its
      task's id; a bound list's item has none, so its day is the day of the tick in the household's time zone, and
      the next day it may earn again. An undo frees the day (the coins it withdrew aren't paid), and so does an
      adult's decline: the adult said no to those coins, and a later tick that day proposes again, for an adult to

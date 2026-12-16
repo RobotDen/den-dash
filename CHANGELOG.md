@@ -58,8 +58,9 @@ their turns (17), their coins (18), and which chore and day a coin proposal is f
 ### Fixed
 
 - **A chore pays once a day.** Ticking a chore off again the same day (on a display or by an agent) proposed its coins
-  again, so an adult could approve both. Now a chore and day has at most one coin proposal waiting or approved,
-  whichever rule made it, for Den Dash's chores and for chores on bound lists alike (a bound list's day is the tick's
+  again, so an adult could approve both. Now a chore and day has at most one proposal waiting or approved in each
+  unit, whichever rule made it (stars beside coins both pay, two coin rules don't), for Den Dash's chores and for
+  chores on bound lists alike (a bound list's day is the tick's
   day in the household's zone). An undo, an adult's decline or an expired proposal frees the day for a later tick
   ([ledger](docs/ledger.md)).
 - **A busy machine no longer blanks a card or skips coins.** A card's conditions, scene rules and ledger rules share a
