@@ -158,7 +158,10 @@ DISABLE_FEATURES=DbusSecretPortal,SecretPortalKeyProviderUseForEncryption
 FLAGS_DIRS=${DEN_DASH_KIOSK_CHROMIUM_FLAGS_DIRS:-/etc/chromium.d /etc/chromium-browser/customizations}
 for d in $FLAGS_DIRS; do
   [ -d "$d" ] || continue
-  for feature in $(cat "$d"/* 2>/dev/null | grep -o -e '--disable-features=[A-Za-z0-9_,]*' |
+  # What the wrapper's shell would treat as a comment sets nothing, so it adds nothing: a line
+  # starting with # (after any spaces), and the rest of a line from a # after a space.
+  for feature in $(cat "$d"/* 2>/dev/null | sed -e 's/^[[:space:]]*#.*$//' -e 's/[[:space:]]#.*$//' |
+                   grep -o -e '--disable-features=[A-Za-z0-9_,]*' |
                    sed 's/^--disable-features=//' | tr ',' ' '); do
     case ",$DISABLE_FEATURES," in
       *",$feature,"*) ;;

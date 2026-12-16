@@ -455,7 +455,9 @@ jobs:
             # A Chromium flags file that already disables a feature, as /etc/chromium.d may.
             flagsd="$RUNNER_TEMP/chromium.d-$shell"; mkdir -p "$flagsd"
             # shellcheck disable=SC2016 # the file's own $CHROMIUM_FLAGS, written as it is
-            printf '%s\n' 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-features=ExampleFeature,DbusSecretPortal"' > "$flagsd/00-example"
+            printf '%s\n' 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-features=ExampleFeature,DbusSecretPortal"' \
+              '  # export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-features=CommentedOutFeature"' \
+              'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-pings" # --disable-features=TrailingCommentFeature' > "$flagsd/00-example"
             run() { HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$pol" DEN_DASH_KIOSK_CHROMIUM_FLAGS_DIRS="$flagsd" "$shell" packaging/kiosk-setup.sh --display kitchen-panel --ssid example-ssid "$@"; }
             entry="$home/.config/autostart/den-dash-kiosk.desktop"
             launcher="$home/.local/share/den-dash-kiosk/kiosk"
@@ -486,6 +488,8 @@ jobs:
               case ",$features," in *",$feature,"*) ;; *) echo "--disable-features lacks $feature: $features"; exit 1 ;; esac
             done
             test "$(printf '%s\n' "$features" | tr ',' '\n' | grep -c '^DbusSecretPortal$')" = 1
+            # A commented-out line in a flags file adds nothing.
+            case ",$features," in *,CommentedOutFeature,*|*,TrailingCommentFeature,*) echo "took a commented-out feature: $features"; exit 1 ;; esac
             grep -q 'without a keyring' out.txt
             grep -qx 'Restart=always' "$unit"
             grep -qx 'ExecStart=/bin/sh %h/.local/share/den-dash-kiosk/kiosk browser' "$unit"

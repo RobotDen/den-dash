@@ -14,7 +14,8 @@ checks all three.
   daemon still starting under autologin) and dropped the cookies it couldn't read. `kiosk-setup.sh` now starts
   Chromium with `--password-store=basic` and
   `--disable-features=DbusSecretPortal,SecretPortalKeyProviderUseForEncryption` (one list, with any features
-  Chromium's own flags files disable). Run `kiosk-setup.sh` again and pair once more ([kiosk](docs/kiosk.md)).
+  Chromium's own flags files disable, leaving out what they only mention in a comment). Run `kiosk-setup.sh` again
+  and pair once more ([kiosk](docs/kiosk.md)).
 
 ## [0.1.0-beta.21] - 2026-12-13
 
