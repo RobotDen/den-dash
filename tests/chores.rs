@@ -452,7 +452,10 @@ fn the_core_s_chore_coins_are_for_den_dash_s_chores_only() {
     let mut long = task.clone();
     long["text"] = json!("é".repeat(300));
     let p = coins.postings(&event(Value::Null), &long);
-    assert_eq!(p[0].memo.chars().count(), den_dash::ledger::MAX_MEMO);
+    assert_eq!(
+        p[0].as_ref().unwrap().memo.chars().count(),
+        den_dash::ledger::MAX_MEMO
+    );
 }
 
 #[tokio::test]

@@ -57,6 +57,13 @@ their turns (17), their coins (18), and which chore and day a coin proposal is f
 
 ### Fixed
 
+- **A ledger rule that fails says so.** A rule that couldn't be worked out for a tick (out of its time budget, or an
+  error in it) counted as not matching, and the ledger moved on, so that tick's coins were never proposed and nobody
+  knew. Now the failure is logged and kept as a `ledger.rule_failed` event (the rule and the tick, ids only), and
+  `/ledger` lists the rules that failed in the last day (also in `/api/v0/ledger`). A tick whose task can no longer be
+  read when the ledger reads it (removed meanwhile, or its service unreachable) shows there too
+  ([ledger](docs/ledger.md#a-rule-that-fails)).
+- **The ledger's "withdrawn in the last day" follows a demo install's clock** (`DEN_DASH_NOW`), as its events do.
 - **A demo install acts on its fixed day.** With `DEN_DASH_NOW` (screenshots and demos of a sample), the cards were
   drawn at the fixed moment but a tick, a timer and the chores' day took the real clock, so a chore ticked from the card
   could be found missed. Den Dash's timers, chores and their days, Settings → Chores, the agent surface, the event

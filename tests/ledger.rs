@@ -9,7 +9,7 @@
 use den_dash::capability::Binding;
 use den_dash::integration_host::Integrations;
 use den_dash::intent::{self, Actor, Executor, Intent, Outcome, Request};
-use den_dash::ledger::{self, Proposed, RuleSource};
+use den_dash::ledger::{self, Proposed, RuleFailure, RuleSource};
 use den_dash::pack::{self, Registry, View};
 use den_dash::store::Store;
 use den_dash::{fixture, samples};
@@ -142,6 +142,22 @@ fn complete(store: &Store, reg: &Registry, who: &str, item: &str) -> Outcome {
             intent: "tasks.complete_item",
             binding: None,
             params: params(json!({ "list": "jobs", "item": item })),
+        },
+    )
+    .unwrap()
+}
+
+/// A tick of `item` on list `list` of the bound to-do lists, by `who`.
+fn complete_on(store: &Store, reg: &Registry, who: &str, list: &str, item: &str) -> Outcome {
+    intent::request(
+        store,
+        reg,
+        &Done,
+        Request {
+            actor: &Actor::Person(who.into()),
+            intent: "tasks.complete_item",
+            binding: None,
+            params: params(json!({ "list": list, "item": item })),
         },
     )
     .unwrap()
@@ -412,17 +428,17 @@ fn a_posting_by_hand_is_sensitive_and_agents_need_a_grant() {
 struct Tiered;
 
 impl RuleSource for Tiered {
-    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed> {
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Result<Proposed, RuleFailure>> {
         if event["subject"] != "tasks.complete_item" || task["assignee"].is_null() {
             return vec![];
         }
-        vec![Proposed {
+        vec![Ok(Proposed {
             rule: "tiered/bonus".into(),
             person: task["assignee"].as_str().unwrap().into(),
             unit: "ledger/coins".into(),
             amount: if task["due"].is_null() { 1 } else { 3 },
             memo: "Bonus".into(),
-        }]
+        })]
     }
 }
 
@@ -503,17 +519,17 @@ fn one_chore_and_day_pays_once_whichever_rules_match() {
 struct Stars;
 
 impl RuleSource for Stars {
-    fn postings(&self, event: &Value, task: &Value) -> Vec<Proposed> {
+    fn postings(&self, event: &Value, task: &Value) -> Vec<Result<Proposed, RuleFailure>> {
         if event["subject"] != "tasks.complete_item" || task["assignee"].is_null() {
             return vec![];
         }
-        vec![Proposed {
+        vec![Ok(Proposed {
             rule: "stars/bonus".into(),
             person: task["assignee"].as_str().unwrap().into(),
             unit: "to-do/stars".into(),
             amount: 1,
             memo: "A star".into(),
-        }]
+        })]
     }
 }
 
@@ -799,4 +815,317 @@ fn amounts_are_held_to_their_range_even_at_the_ends_of_i64() {
         balance(&ledger::report(&store, &reg, 10).unwrap(), "pip").0,
         7
     );
+}
+
+/// Ledger rules that can't always be worked out: two whose evaluation fails on a tick (one in its
+/// `when`, one in its `memo`), one that never holds, and one whose person isn't a person's id.
+const PICKY_PACK: &str = r#"
+format = "den-dash/pack@0"
+id = "picky"
+name = "Picky rules"
+version = "0.1.0"
+description = "Ledger rules that can't always be worked out, for the ledger tests."
+license = "Apache-2.0"
+
+[[ledger.units]]
+id = "points"
+name = "Points"
+
+# Holds on a tick, then reads a field no task has: the evaluation fails.
+[[ledger.rules]]
+id = "missing-field"
+name = "Reads a missing field"
+when = 'event.subject == "tasks.complete_item" && task.nope == 1'
+person = "task.assignee"
+unit = "points"
+amount = 1
+memo = '"x"'
+
+# Holds on a tick with an assignee; its memo adds a number to text: the evaluation fails.
+[[ledger.rules]]
+id = "text-plus-number"
+name = "Adds a number to text"
+when = 'event.subject == "tasks.complete_item" && has(task.assignee)'
+person = "task.assignee"
+unit = "points"
+amount = 1
+memo = '"Points: " + event.seq'
+
+# Never holds: no match, and nothing to say.
+[[ledger.rules]]
+id = "never"
+name = "Never"
+when = 'event.subject == "no.such.intent"'
+person = "task.assignee"
+unit = "points"
+amount = 1
+memo = '"x"'
+
+# Holds, but its person is a number, not a person's id: no match either.
+[[ledger.rules]]
+id = "nobody"
+name = "Nobody"
+when = 'event.subject == "tasks.complete_item"'
+person = "event.seq"
+unit = "points"
+amount = 1
+memo = '"x"'
+"#;
+
+/// The household of [`household`], with the picky rules beside the built-in ones.
+fn picky_household() -> (Store, Registry, Integrations) {
+    let (store, _, ints) = household();
+    let todo = pack::Pack::load(pack::Source::Builtin, &|p| match p {
+        "den-pack.toml" => Some(TODO_PACK.as_bytes().to_vec()),
+        "data/lists.toml" => Some(TODO_DATA.as_bytes().to_vec()),
+        _ => None,
+    })
+    .unwrap();
+    let picky = pack::Pack::load(pack::Source::Builtin, &|p| match p {
+        "den-pack.toml" => Some(PICKY_PACK.as_bytes().to_vec()),
+        _ => None,
+    })
+    .unwrap();
+    let mut packs = pack::builtin();
+    packs.push(todo);
+    packs.push(picky);
+    (store, Registry::from_packs(packs), ints)
+}
+
+/// What `f` logged (tracing, at info and above), as text.
+fn logged<T>(f: impl FnOnce() -> T) -> (T, String) {
+    #[derive(Clone, Default)]
+    struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let buf = Buf::default();
+    let writer = buf.clone();
+    let sub = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let out = tracing::subscriber::with_default(sub, f);
+    let text = String::from_utf8_lossy(&buf.0.lock().unwrap()).into_owned();
+    (out, text)
+}
+
+/// Every `ledger.rule_failed` in the event log, oldest first. (Reads the whole log: it moves the
+/// ledger's cursor back, so call it last.)
+fn rule_failed_events(store: &Store) -> Vec<den_dash::store::ledger::Event> {
+    store.set_ledger_cursor(0).unwrap();
+    store
+        .ledger_events(10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.action == "ledger.rule_failed")
+        .collect()
+}
+
+#[tokio::test]
+async fn a_rule_that_can_t_be_worked_out_is_said_not_skipped_quietly() {
+    use axum::body::Body;
+    use axum::http::{Request as HttpRequest, StatusCode, header};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    let (store, reg, ints) = picky_household();
+    // Two ticks in one read, and a grocery with no assignee.
+    complete(&store, &reg, "juniper", "j1");
+    complete(&store, &reg, "pip", "j2");
+    complete_on(&store, &reg, "ada", "groceries", "g1");
+    let (proposed, logs) = logged(|| ledger::scan(&store, &reg, &ints).unwrap());
+    // The other rules aren't held up: the flat 5 is proposed for both chores.
+    assert_eq!(proposed, 2, "{logs}");
+    let w = waiting_postings(&store);
+    assert!(
+        w.iter().all(|p| p.params["rule"] == "ledger/chore-done"),
+        "{w:?}"
+    );
+
+    // Each failing rule warns once per event it failed on, naming the rule and the event.
+    let warnings: Vec<&str> = logs.lines().filter(|l| l.contains("WARN")).collect();
+    // The missing field fails on all three ticks; adding a number to text on the two with an
+    // assignee. The rule that never holds and the one with no person say nothing.
+    assert_eq!(warnings.len(), 5, "{logs}");
+    assert!(
+        warnings
+            .iter()
+            .all(|l| l.contains("rule=picky/") && l.contains("event=")),
+        "{logs}"
+    );
+    assert!(!logs.contains("picky/never"), "{logs}");
+    assert!(
+        !warnings.iter().any(|l| l.contains("picky/nobody")),
+        "{logs}"
+    );
+    assert!(!logs.contains("Sweep the porch"), "no free text: {logs}");
+
+    // Read again: nothing more proposed, nothing more failed; and a rule fails once per event.
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 0);
+    let report = ledger::report(&store, &reg, 50).unwrap();
+    let failed = report["failed"].as_array().unwrap().clone();
+    assert_eq!(failed.len(), 5, "{report}");
+    let first = failed.last().unwrap();
+    assert_eq!(first["rule"], "picky/missing-field");
+    assert_eq!(first["name"], "Reads a missing field");
+    let seq = first["event"].as_i64().unwrap();
+    assert!(!store.rule_failed("picky/missing-field", seq).unwrap());
+    assert!(
+        failed
+            .iter()
+            .all(|f| f["rule"] != "picky/never" && f["rule"] != "picky/nobody")
+    );
+
+    // Adults see it: /ledger and /api/v0/ledger.
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let st = den_dash::web::AppState::new(store, None);
+    let store = &st.store;
+    let app = den_dash::web::router(st.clone());
+    let get = |uri: &str| {
+        let req = HttpRequest::get(uri)
+            .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+            .body(Body::empty())
+            .unwrap();
+        let app = app.clone();
+        async move {
+            let res = app.oneshot(req).await.unwrap();
+            let status = res.status();
+            let body = res.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+    let (status, page) = get("/ledger").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("<h2>Rules that failed</h2>"), "{page}");
+    assert!(
+        page.contains(&format!(
+            "A rule couldn't be worked out for event {seq}; its posting wasn't proposed"
+        )) && page.contains("picky/missing-field"),
+        "{page}"
+    );
+    let (status, json) = get("/api/v0/ledger").await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["failed"].as_array().unwrap().len(), 5, "{v}");
+    assert_eq!(v["failed"][4]["event"], seq, "{v}");
+    assert!(v["failed"][4]["at"].is_string(), "{v}");
+
+    // The event log has one ledger.rule_failed per rule and event: ids and numbers only.
+    let events = rule_failed_events(store);
+    assert_eq!(events.len(), 5);
+    for e in &events {
+        let rule = e.detail["rule"].as_str().unwrap();
+        assert!(rule.starts_with("picky/"), "{e:?}");
+        assert_eq!(e.subject, rule);
+        assert_eq!(e.actor, format!("ledger:{rule}"));
+        assert_eq!(
+            e.detail,
+            json!({ "rule": rule, "event": e.detail["event"].as_i64().unwrap() })
+        );
+    }
+    // The ledger's own events never match a rule, its failures included.
+    assert_eq!(ledger::scan(store, &reg, &ints).unwrap(), 0);
+    assert_eq!(rule_failed_events(store).len(), 5);
+}
+
+#[test]
+fn a_rule_that_doesn_t_hold_says_nothing() {
+    let (store, reg, ints) = household();
+    complete(&store, &reg, "juniper", "j1");
+    complete_on(&store, &reg, "ada", "groceries", "g1");
+    let (proposed, logs) = logged(|| ledger::scan(&store, &reg, &ints).unwrap());
+    assert_eq!(proposed, 1);
+    assert!(!logs.contains("WARN"), "{logs}");
+    let report = ledger::report(&store, &reg, 50).unwrap();
+    assert_eq!(report["failed"], json!([]), "{report}");
+    assert!(rule_failed_events(&store).is_empty());
+}
+
+#[test]
+fn a_tick_whose_task_can_t_be_read_is_said_too() {
+    // A tick of an item the list doesn't have (removed before the ledger read it, say): the
+    // flat 5's `when` can't be worked out without the task, so it is said rather than skipped.
+    let (store, reg, ints) = household();
+    complete(&store, &reg, "juniper", "gone");
+    let (proposed, logs) = logged(|| ledger::scan(&store, &reg, &ints).unwrap());
+    assert_eq!(proposed, 0);
+    assert!(
+        logs.contains("WARN") && logs.contains("rule=ledger/chore-done"),
+        "{logs}"
+    );
+    let report = ledger::report(&store, &reg, 50).unwrap();
+    assert_eq!(report["failed"][0]["rule"], "ledger/chore-done", "{report}");
+    assert_eq!(report["failed"][0]["name"], "A chore done", "{report}");
+    assert_eq!(rule_failed_events(&store).len(), 1);
+}
+
+#[test]
+fn the_withdrawn_line_follows_the_store_s_clock() {
+    // A fixed-clock install (DEN_DASH_NOW) a long while back: an undo there is on the fixed day,
+    // and the report counts "the last day" from the fixed moment, not the real one.
+    let store = Store::open_in_memory().unwrap();
+    store
+        .fix_clock("2025-06-13T12:00:00Z".parse().unwrap())
+        .unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    let (reg, ints) = (Registry::builtin_only(), Integrations::inert());
+    let day = today(&store);
+    assert_eq!(day.to_string(), "2025-06-13");
+    let out = intent::request(
+        &store,
+        &reg,
+        &Done,
+        Request {
+            actor: &Actor::Person("pip".into()),
+            intent: "tasks.complete_item",
+            binding: None,
+            params: params(
+                json!({ "list": "chores", "item": format!("chore-feed-the-cat-{day}") }),
+            ),
+        },
+    )
+    .unwrap();
+    assert!(matches!(out, Outcome::Executed { .. }), "{out:?}");
+    assert_eq!(ledger::scan(&store, &reg, &ints).unwrap(), 1);
+    let tick = store
+        .recent_events(20)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.subject == "tasks.complete_item")
+        .unwrap();
+    assert_eq!(
+        store
+            .undo_completion(tick.seq, "display:kitchen-panel")
+            .unwrap(),
+        1
+    );
+    let report = ledger::report(&store, &reg, 10).unwrap();
+    let w = report["withdrawn"].as_array().unwrap();
+    assert_eq!(w.len(), 1, "{report}");
+    assert_eq!(w[0]["at"], "2025-06-13T12:00:00Z");
+    let pip = report["balances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["person"] == "pip")
+        .unwrap();
+    assert_eq!(pip["withdrawn"], 2, "{report}");
+    // Two days on, on that install's clock: it has left the window.
+    store
+        .fix_clock("2025-06-15T12:00:00Z".parse().unwrap())
+        .unwrap();
+    let report = ledger::report(&store, &reg, 10).unwrap();
+    assert_eq!(report["withdrawn"], json!([]), "{report}");
 }

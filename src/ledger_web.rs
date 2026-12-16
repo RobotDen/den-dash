@@ -1,5 +1,6 @@
 //! The ledger's report (D16) for the signed-in admin: balances per person, what waits for an
-//! adult's approval, the latest postings and the rules that propose them. `/ledger` is the page,
+//! adult's approval, the latest postings, the rules that propose them and any of those that
+//! couldn't be worked out for an event in the last day. `/ledger` is the page,
 //! `/api/v0/ledger` the same as JSON. Approving happens where every sensitive intent is decided
 //! (Settings, Intents), so there is one place to say yes or no.
 
@@ -131,6 +132,27 @@ async fn ledger_page(
                 esc(&s(w, "memo")),
                 esc(&s(w, "display")),
                 esc(&s(w, "at")),
+            );
+        }
+        body.push_str("</ul>");
+    }
+
+    let failed = r["failed"].as_array().cloned().unwrap_or_default();
+    if !failed.is_empty() {
+        body.push_str(
+            "<h2>Rules that failed</h2><p class=\"muted\">In the last day. A rule couldn't be worked \
+             out for an event (it ran out of time, or met a value it didn't expect), so its posting \
+             wasn't proposed. It isn't tried again for that event; check the rule in its pack.</p><ul>",
+        );
+        for f in &failed {
+            let _ = write!(
+                body,
+                "<li>A rule couldn't be worked out for event {}; its posting wasn't proposed: \
+                 <strong>{}</strong> <span class=\"muted\">({}) {}</span></li>",
+                n(f, "event"),
+                esc(&s(f, "name")),
+                esc(&s(f, "rule")),
+                esc(&s(f, "at")),
             );
         }
         body.push_str("</ul>");

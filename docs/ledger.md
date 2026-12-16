@@ -71,9 +71,28 @@ ledger, with every posting and every proposal.
   Whoever can see the card sees everyone's balances, as on a fridge door. Put it on displays whose audience that
   suits.
 - **The report**, `/ledger`, is for the signed-in admin. It has the balances, what waits (with a link to approve), the
-  latest postings, what an undo withdrew in the last day (who, how much, the memo, which display and when), and the
-  rules in use. `/api/v0/ledger` is the same as JSON (`withdrawn`, and `withdrawn` on each balance). A proposal an
+  latest postings, what an undo withdrew in the last day (who, how much, the memo, which display and when), the
+  rules that failed in the last day (below), and the rules in use. `/api/v0/ledger` is the same as JSON
+  (`withdrawn`, and `withdrawn` on each balance; `failed`, each with `rule`, `name`, `event` and `at`). A proposal an
   adult declines isn't shown as withdrawn: that is a decision, not an undo.
+- **"The last day"** is counted on Den Dash's clock: on an install with a fixed moment (`DEN_DASH_NOW`), from that
+  moment, which is also when its undos and events are recorded.
+
+## A rule that fails
+
+A rule that doesn't hold for an event, or whose `person` isn't a person's id, simply proposes nothing. A rule whose
+evaluation itself fails is different, and Den Dash says so: its `when`, `person` or `memo` ran out of its time
+budget, or met a value of the wrong type (adding a number to text, say), or read a field that isn't there (a tick
+whose task the ledger couldn't read: an item removed from its list before the ledger read the tick).
+
+- Den Dash logs a warning naming the rule and the event's number, and writes `ledger.rule_failed` to the event log
+  with `rule` and `event` (ids and numbers only, like the rest of the log).
+- `/ledger` lists it under **Rules that failed** for a day: "A rule couldn't be worked out for event 42; its posting
+  wasn't proposed", with the rule and when.
+- **It isn't tried again.** The ledger moves on past that event, as for any other, and the rule has had its turn at
+  it: once per rule and event, whether it proposed or failed. Other rules, and later events, aren't held up. If the
+  coins were owed, an adult can post them by hand (`ledger.post`), and fix the rule in its pack.
+- The ledger's own events, `ledger.rule_failed` among them, never match a rule.
 
 ## A pack's ledger rules
 
@@ -104,8 +123,9 @@ memo = '"Chore: " + task.text'
     `list`), or, for one of [the chores Den Dash keeps](capabilities.md#chores-den-dash-keeps), as Den Dash has
     it, with what only those have (`repeats`, `by`, `turns`, `streak` and `coins`; a bound list's task never has
     them). Null otherwise.
-- `person` must give the id of a person on the install, and `memo` some text (at most 200 characters). If either
-  doesn't, the rule proposes nothing for that event.
+- `person` must give the id of a person on the install, and `memo` some text (at most 200 characters). If `person`
+  doesn't, the rule proposes nothing for that event; a `memo` that isn't text leaves the memo empty. If either can't
+  be worked out at all, that is [a rule that fails](#a-rule-that-fails).
 - `amount` is a whole number from 1 to 1,000,000, or negative to take away (a fine). A unit with cents counts cents.
 - `unit` names a unit the same pack declares. Units and rules are known as `pack-id/unit-id` and `pack-id/rule-id`
   (`ledger/coins`, `ledger/chore-done`).
