@@ -7,6 +7,15 @@ checks all three.
 
 ## [Unreleased]
 
+### Changed
+
+- **Update a scene from its template asks before it adds.** The comparison lists the template's new cards, each to
+  untick. A card whose data isn't there starts unticked, with a line saying why: nothing bound for its capability, or
+  no coins given yet for the coins card. A new dinner, countdown or groceries card asks for its calendar or list, as
+  New display does. The scene keeps the display's layout: a card moves only where a new one needs the room, so a board
+  updated without the new cards keeps its agenda as tall as it was. **Show the result** draws the scene as chosen
+  before **Update** ([displays](docs/displays.md#starting-a-display)).
+
 ## [0.1.0-beta.22] - 2026-12-16
 
 Chores Den Dash keeps (D48): repeats, turns and streaks, coins per chore and Settings → Chores; a kiosk that keeps its
