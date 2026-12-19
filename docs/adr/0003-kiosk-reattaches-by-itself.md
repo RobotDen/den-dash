@@ -65,8 +65,8 @@ browser start, including restarts after a crash:
    `curl`). Den Dash serves nothing else on that socket.
    - It checks the caller's uid from the socket itself (`SO_PEERCRED`) against the uid the key was made for, that
      the key is live, and that it names this display.
-   - Refused requests (a wrong key, a revoked key, another uid) are logged and slowed down the way wrong PINs are, so
-     a local process hammering it shows up.
+   - Refused requests (a wrong key, a revoked key, another uid) are logged and slowed down per caller uid, the way wrong
+     PINs are per display. A local process hammering it shows up, and it can't slow the kiosk user's own requests.
    - It answers with a **ticket**: 128 random bits, kept in memory only (a hash, the display, the key's id), for
      **30 seconds**, usable **once**.
    - It records the key's `last_used`.
@@ -82,9 +82,11 @@ browser start, including restarts after a crash:
      its cookie, and shows the pairing code otherwise.
    - A browser that still has a working `dd_display` cookie for this display gets nothing new: the ticket is spent and
      it is simply redirected. Only a browser that lost its cookie gets a new device token.
-   - A key keeps at most **two** device rows: a new attach adds its row and drops the oldest one beyond two. So
-     attaching doesn't pile up screens on **Settings → Displays**, and an attach by someone else never removes the
-     kiosk's own working row (see the race below).
+   - A key keeps at most **two** device rows: a new attach adds its row and drops the one beyond two that was
+     **least recently seen**. The kiosk's screen reads its display all day, so its own row is the one seen last, and
+     a racer's attach drops an idle row, not the kiosk's. So attaching doesn't pile up screens on **Settings →
+     Displays**, and a racer can only push the kiosk out by keeping two of its own rows busier than the kiosk's (see
+     the race below).
 
 So the key stays in a file only the kiosk user reads, in the launcher's memory, and in one request over the kiosk socket.
 The ticket appears in Chromium's command line and its history, but it is spent within seconds and is useless after.
@@ -162,8 +164,11 @@ in the browser's profile, which the same desktop user can already read.
 and spend it first, within its 30 seconds. What that costs:
 - The racer gets a device for that one display: its view, as above.
 - The kiosk's attach then finds the ticket used and is redirected to the display page. If its browser still has its
-  cookie, it carries on. The racer's row doesn't remove the kiosk's, since a key keeps two. If it had lost the cookie
-  too, it shows the pairing code until its next start, when the launcher gets a fresh ticket.
+  cookie, it carries on: the racer's attach drops the least recently seen row, which isn't the kiosk's busy one. If it
+  had lost the cookie too, it shows the pairing code until its next start, when the launcher gets a fresh ticket.
+- A racer who wins at two starts and keeps both of its devices reading the display more often than the kiosk could
+  then push the kiosk's row out. That needs a local process polling the display all day. It shows as two kiosk
+  screens that aren't the kiosk, and **Revoke** clears all of them.
 - The racer's device shows on **Settings → Displays** under the kiosk key, as a second kiosk screen, and **Revoke**
   removes both.
 
