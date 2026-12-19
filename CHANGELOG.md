@@ -7,6 +7,23 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 19 to 20** on the first start. It records which binding a new binding's
+connection was copied from.
+
+### Added
+
+- **A new binding can use the connection of one you already have.** When you bind another capability to Home
+  Assistant (or another provider with a token), **Use the connection of** copies the address and token from a binding
+  of the same provider.
+  - The copy happens inside Den Dash, and the token is never sent to the browser.
+  - It's a copy, so changing or removing one binding leaves the other as it is.
+  - Settings says which binding the token came from ([Home Assistant](docs/home-assistant.md#binding-home-assistant)).
+
+### Fixed
+
+- **Saving a binding keeps who may see it.** Editing a binding, or making it the default, reset who may see it to the
+  capability's default.
+
 ## [0.1.0-beta.22] - 2026-12-16
 
 Chores Den Dash keeps (D48): repeats, turns and streaks, coins per chore and Settings → Chores; a kiosk that keeps its
