@@ -1060,6 +1060,52 @@ async fn a_new_binding_can_copy_another_binding_s_connection_without_seeing_its_
 }
 
 #[tokio::test]
+async fn a_refused_save_never_shows_what_was_copied_from_another_binding() {
+    let (app, st) = sample_app();
+    let cookie = sign_in(&app, &st).await;
+    let origin = Some("http://den.example");
+    const TOKEN: &str = "not-a-real-ha-token-789";
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            &format!(
+                "capability=lights&provider=home-assistant%2Fhub&id=house-lights&label=House&s_address=http%3A%2F%2Fhidden-hub.example%3A8123&s_token={TOKEN}"
+            ),
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    // The address saved as a secret too, as a key the manifest has since declared plain would be.
+    let mut src = st.store.binding("house-lights").unwrap().unwrap();
+    src.secret_keys.push("address".to_string());
+    st.store.save_binding(&src, "test").unwrap();
+
+    // Refused after the connection was chosen: a bad id, then a missing name.
+    for form in [
+        "capability=voice&provider=home-assistant%2Fhub&id=Not+An+Id&label=V&reuse=house-lights&s_address=&s_token=",
+        "capability=voice&provider=home-assistant%2Fhub&id=voice-hub&label=&reuse=house-lights&s_address=&s_token=",
+    ] {
+        let r = send(&app, post("/settings/bind", Some(&cookie), form, origin)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{form}: {}", r.body);
+        assert!(!r.body.contains(TOKEN), "{form}: the token is on the page");
+        assert!(
+            !r.body.contains("hidden-hub"),
+            "{form}: the copied address is on the page"
+        );
+        // The choice itself is kept, so the next try copies again.
+        assert!(
+            r.body.contains("value=\"house-lights\" selected"),
+            "{form}: {}",
+            r.body
+        );
+    }
+    assert!(st.store.binding("voice-hub").unwrap().is_none());
+}
+
+#[tokio::test]
 async fn a_connection_is_copied_only_into_a_new_binding_of_the_same_provider() {
     let (app, st) = sample_app();
     // The sample's bindings: sample-calendar is another provider's (with no token).

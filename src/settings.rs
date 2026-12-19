@@ -1084,8 +1084,7 @@ async fn bind_save(
     // A new binding taking its connection from another of the same provider's: each setting left
     // empty is copied from it, on this side. Never on an edit, and never across providers.
     let reuse = get("reuse");
-    let mut copied_from: Option<String> = None;
-    let mut copied_secrets: Vec<String> = Vec::new();
+    let mut reuse_src: Option<Binding> = None;
     let reuse_problem = if reuse.is_empty() {
         None
     } else if editing || existing.is_some() {
@@ -1093,21 +1092,7 @@ async fn bind_save(
     } else {
         match st.store.binding(&reuse)? {
             Some(src) if src.provider == provider => {
-                for f in &i.entry.settings {
-                    if settings.get(&f.key).is_none_or(|v| v.trim().is_empty())
-                        && let Some(v) = src.settings.get(&f.key)
-                    {
-                        let v = v
-                            .as_str()
-                            .map(str::to_string)
-                            .unwrap_or_else(|| v.to_string());
-                        settings.insert(f.key.clone(), v);
-                        if src.secret_keys.contains(&f.key) || f.kind == SettingKind::Secret {
-                            copied_secrets.push(f.key.clone());
-                        }
-                    }
-                }
-                copied_from = Some(src.id);
+                reuse_src = Some(src);
                 None
             }
             _ => Some("That connection is not one of this provider's bindings.".to_string()),
@@ -1132,6 +1117,32 @@ async fn bind_save(
     } else {
         None
     };
+    // What was typed, before any copy: a refused form comes back with this, so nothing copied
+    // from another binding (its token, or even its address) ever reaches the page.
+    let typed_settings = settings.clone();
+    // The copy itself, only once every other check has passed: each setting left empty is taken
+    // from the chosen binding.
+    let mut copied_from: Option<String> = None;
+    let mut copied_secrets: Vec<String> = Vec::new();
+    if problem.is_none()
+        && let Some(src) = reuse_src
+    {
+        for f in &i.entry.settings {
+            if settings.get(&f.key).is_none_or(|v| v.trim().is_empty())
+                && let Some(v) = src.settings.get(&f.key)
+            {
+                let v = v
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| v.to_string());
+                settings.insert(f.key.clone(), v);
+                if src.secret_keys.contains(&f.key) || f.kind == SettingKind::Secret {
+                    copied_secrets.push(f.key.clone());
+                }
+            }
+        }
+        copied_from = Some(src.id);
+    }
     let checked = match problem {
         Some(p) => Err(p),
         None => i.entry.check_settings(&settings),
@@ -1157,7 +1168,7 @@ async fn bind_save(
                         Some(&Typed {
                             id: &id,
                             label: &label,
-                            settings: &settings,
+                            settings: &typed_settings,
                             default: get("default") == "1",
                             reuse: &reuse,
                         }),
