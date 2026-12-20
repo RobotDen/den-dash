@@ -36,6 +36,8 @@ pub const ROOTS: &[&str] = &[
     "card",
     // Where the display stands: `display.place`, the name of its place.
     "display",
+    // A floor-plan card's plan (D58, crate::floor_plan).
+    "plan",
     "item",
     // A card on a capability (D14) reads its data under the capability's id, and where it came
     // from under `source`.
@@ -130,6 +132,17 @@ enum RawNode {
         name: String,
         /// The assistant binding's id (`{{ source.binding }}`).
         binding: String,
+    },
+    /// A floor plan (D58): the rooms at `plan` (a path to data the server worked out: a plan's size
+    /// and its rooms, each with its shape, its lights and whether there is motion in it), drawn to
+    /// scale. A room with lights is a button that turns them on (all) or off (the lit ones), as the
+    /// display, on `binding`; the server leaves the buttons out where a display may not use them.
+    Plan {
+        #[serde(default)]
+        when: Option<String>,
+        plan: String,
+        #[serde(default)]
+        binding: Option<String>,
     },
     /// A slider for an intent's 0-100 parameter (a light's brightness, a speaker's volume), as the
     /// display: `param` is that parameter, `value` (a binding) where the slider stands now, and
@@ -350,6 +363,14 @@ pub enum View {
         text: String,
         initial: String,
     },
+    /// A floor plan, `width` by `height` in its own units, with its rooms (D58).
+    Plan {
+        width: f64,
+        height: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        binding: Option<String>,
+        rooms: Vec<PlanRoom>,
+    },
     /// Set `param` (0 to 100, now `value`) by asking for `intent` with it and `params`, on
     /// `binding`, when let go.
     Slider {
@@ -443,6 +464,11 @@ enum Node {
         value: Interp,
         text: Interp,
         initial: Interp,
+    },
+    Plan {
+        when: Option<Cond>,
+        plan: Path,
+        binding: Option<Interp>,
     },
     Slider {
         when: Option<Cond>,
@@ -756,6 +782,18 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
                 initial: parse_interp(initial, in_each)?,
             }
         }
+        RawNode::Plan {
+            when,
+            plan,
+            binding,
+        } => Node::Plan {
+            when: cond(when)?,
+            plan: parse_path(plan, in_each).map_err(|e| format!("plan \"{plan}\": {e}"))?,
+            binding: binding
+                .as_deref()
+                .map(|b| parse_interp(b, in_each))
+                .transpose()?,
+        },
         RawNode::Slider {
             when,
             label,
@@ -1154,6 +1192,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         | Node::Entry { when, .. }
         | Node::Choose { when, .. }
         | Node::Slider { when, .. }
+        | Node::Plan { when, .. }
         | Node::List { when, .. } => when,
     };
     if !holds(when, scope) {
@@ -1283,6 +1322,13 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                 .map(|(k, p)| (k.clone(), button_param(intent, k, interp(p, scope))))
                 .collect(),
         },
+        Node::Plan { plan, binding, .. } => {
+            let binding = binding
+                .as_ref()
+                .map(|b| interp(b, scope))
+                .filter(|b| !b.is_empty());
+            plan_view(scope.get(plan), binding)?
+        }
         Node::Slider {
             label,
             step,
@@ -1380,6 +1426,85 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                 _ => View::List { items: rendered },
             }
         }
+    })
+}
+
+/// A floor plan's room as a screen draws it (D58): its name and shape (`rect` [x, y, w, h] or
+/// `points`), whether any of its lights is on (`lit`), whether there is motion in it (never who),
+/// whether the display is in it (`here`), and what a tap asks for: `intent` on each of `lights`
+/// (turn off the lit ones, or turn on all of them), as the display. No lights, no tap.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlanRoom {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rect: Option<[f64; 4]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 2]>,
+    pub lit: bool,
+    pub motion: bool,
+    pub here: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lights: Vec<String>,
+}
+
+/// The `plan` widget's view from its data (see [`crate::floor_plan`]), or nothing when the data
+/// isn't a plan.
+fn plan_view(v: &Value, binding: Option<String>) -> Option<View> {
+    let num = |v: &Value| v.as_f64().filter(|n| n.is_finite());
+    let (width, height) = (num(&v["width"])?, num(&v["height"])?);
+    let ids = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect()
+    };
+    let rooms = v["rooms"]
+        .as_array()?
+        .iter()
+        .take(crate::pack::plan::MAX_ROOMS)
+        .filter_map(|r| {
+            let rect = r["rect"].as_array().and_then(|a| {
+                let n: Vec<f64> = a.iter().filter_map(num).collect();
+                (n.len() == 4).then(|| [n[0], n[1], n[2], n[3]])
+            });
+            let points: Vec<[f64; 2]> = r["points"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(crate::pack::plan::MAX_POINTS)
+                .filter_map(|p| Some([num(&p[0])?, num(&p[1])?]))
+                .collect();
+            if rect.is_none() && points.len() < 3 {
+                return None;
+            }
+            let (lights, lit) = (ids(&r["lights"]), ids(&r["lit"]));
+            let (intent, lights) = if !lit.is_empty() {
+                (Some("lights.turn_off".to_string()), lit.clone())
+            } else if !lights.is_empty() {
+                (Some("lights.turn_on".to_string()), lights)
+            } else {
+                (None, Vec::new())
+            };
+            Some(PlanRoom {
+                name: r["name"].as_str().unwrap_or_default().to_string(),
+                rect,
+                points: if rect.is_some() { Vec::new() } else { points },
+                lit: !lit.is_empty(),
+                motion: r["motion"].as_bool() == Some(true),
+                here: r["here"].as_bool() == Some(true),
+                intent,
+                lights,
+            })
+        })
+        .collect();
+    Some(View::Plan {
+        width,
+        height,
+        binding,
+        rooms,
     })
 }
 

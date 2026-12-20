@@ -3,6 +3,8 @@
 purpose = "What the machines and jobs are doing, and what to do when one of them is not."
 home_scene = "overview"
 safe_mode = true
+# Locked in safe mode, nothing works until the PIN (D59).
+while_locked = "pin"
 profile = { width = 1920, height = 1080, orientation = "landscape", input = "none" }
 audience = { see = ["adult", "service"], act = [] }
 

@@ -155,6 +155,10 @@ pub struct Display {
     pub purpose: String,
     pub home_scene: String,
     pub safe_mode: bool,
+    /// What a screen in safe mode may do while it is locked (D59): everyday taps, or nothing
+    /// until the PIN (the default).
+    #[serde(default, skip_serializing_if = "WhileLocked::is_pin")]
+    pub while_locked: WhileLocked,
     pub profile: Profile,
     pub audience: Audience,
     pub scenes: Vec<Scene>,
@@ -173,6 +177,40 @@ pub struct SceneRule {
     pub show: String,
     #[serde(default)]
     pub back: Back,
+}
+
+/// What a display in safe mode lets its locked screens do (D59; the ruling of 2026-12-06: asking,
+/// reading and everyday intents need no PIN, safe mode or not).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WhileLocked {
+    /// Everyday taps work, as the display; a sensitive one becomes a proposal the screen can
+    /// confirm with the PIN.
+    Everyday,
+    /// Nothing until the PIN: a tap opens the PIN pad, and runs once it is unlocked.
+    #[default]
+    Pin,
+}
+
+impl WhileLocked {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WhileLocked::Everyday => "everyday",
+            WhileLocked::Pin => "pin",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "everyday" => Some(WhileLocked::Everyday),
+            "pin" => Some(WhileLocked::Pin),
+            _ => None,
+        }
+    }
+
+    pub fn is_pin(&self) -> bool {
+        *self == WhileLocked::Pin
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -537,14 +575,21 @@ fn card_kind_ok(kind: &str) -> bool {
 }
 
 /// The settings a display's choices set on a card of each kind when it was started (the dinner
-/// calendar, the groceries list, the album, the clock): copied onto a card a template update adds.
+/// calendar, the groceries list, the album, the clock), or the Calendars form on Settings →
+/// Displays (which calendars its calendar cards show): copied onto a card a template update adds.
 const CHOICE_KEYS: &[(&str, &[&str])] = &[
     ("dinner", &["calendar"]),
-    ("agenda", &["skip_calendar", "skip_calendars"]),
+    (
+        "agenda",
+        &["skip_calendar", "skip_calendars", "binding", "calendars"],
+    ),
+    ("week", &["binding", "calendars"]),
+    ("month", &["binding", "calendars"]),
     ("groceries", &["list"]),
     ("countdown", &["calendar"]),
     ("photo", &["album"]),
     ("clock", &["hour_cycle"]),
+    ("presence", &["people"]),
 ];
 
 /// A display's scene brought up to its template's version, with every new card the template has:
@@ -985,6 +1030,33 @@ mod tests {
             h: 1,
             settings,
         }
+    }
+
+    #[test]
+    fn a_new_who_s_home_card_takes_the_people_the_display_picked() {
+        use serde_json::json;
+        let old = Scene {
+            id: "home".into(),
+            name: "Home".into(),
+            grid: Grid {
+                columns: 1,
+                rows: 1,
+            },
+            cards: vec![],
+            dim: false,
+        };
+        let tpl = Scene {
+            cards: vec![card("home-people", "presence", 0, json!({}))],
+            ..old.clone()
+        };
+        let others = [card(
+            "people",
+            "presence",
+            0,
+            json!({ "people": ["ada", "pip"], "title": "Ours" }),
+        )];
+        let m = merge_template_scene(&old, &tpl, &others);
+        assert_eq!(m.cards[0].settings, json!({ "people": ["ada", "pip"] }));
     }
 
     #[test]

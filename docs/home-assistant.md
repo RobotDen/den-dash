@@ -44,7 +44,7 @@ and Den Dash reads its calendars with `calendar.get_events`, again after an even
 | Weather | `weather.*` entities: the current condition, temperature and humidity, and the daily forecast. Home Assistant's conditions map to the capability's (`partlycloudy` to `partly_cloudy`, `rainy` and `pouring` to `rain`, and so on). |
 | Lights | `light.*` entities (on or off, brightness as a percentage: Home Assistant's 0 to 255, so a light that is on is at least 1%) and `scene.*` entities. Unavailable lights are left out, and so are lights and scenes the entity registry files as `config` or `diagnostic` (a camera's status LED or infrared light: settings of a device, not lights of the house). |
 | Sensors | `sensor.*` entities with a known device class: temperature, humidity, power, energy, battery, carbon dioxide and illuminance. `binary_sensor.*` for motion, occupancy or presence, and doors, windows, openings and garage doors (as contacts). |
-| Presence | `person.*` entities: home, away (with the zone's name when in one other than home) or unknown. |
+| Presence | `person.*` entities: home, away (with the zone's name when in one other than home) or unknown. Every Home Assistant login is a person, so a login that isn't one (an assistant's) shows as always unknown: leave it out with **People** on **Settings → Displays** ([displays](displays.md)). |
 | Tasks | `todo.*` lists and their items, with due dates; completed items are done. |
 | Calendar | `calendar.*` entities and their events for the next 14 days, at most 100 each; an event with a day and no time is all day. An event's id is `<calendar>/<uid>` when Home Assistant gives its uid (2026.5 and later) and it doesn't repeat; otherwise it is named by its place in the list, which can change. |
 | Timers | `timer.*` entities: running (with when it ends), paused (with the time left), or done when idle. |
@@ -82,6 +82,11 @@ can be removed, and not a repeating one (removing it would take the whole series
 2026.5, or for a repeating event, the removal is refused, saying so, and the event is removed in Home Assistant's
 calendar. If an adult picks another calendar while a removal or an addition waits to be confirmed, confirming it is
 refused.
+
+A display's agenda, week and month cards read the default calendar binding unless its **Calendars** form on
+**Settings → Displays** picks another: when new events go to a Home Assistant calendar but the default is an iCal
+feed, pick the Home Assistant binding there (and tick its calendars), or the form warns that an event added on that
+display won't show on it ([displays](displays.md)).
 
 An intent for an entity Home Assistant hasn't reported is refused. While the connection is down, intents fail rather
 than wait.

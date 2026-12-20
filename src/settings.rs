@@ -1169,7 +1169,25 @@ async fn bind_save(
     let same_provider_edit = existing
         .as_ref()
         .filter(|b| editing && b.provider == provider);
+    // A saved secret is never sent to a new address: when an edit moves an address setting (a
+    // `url` or `local_url`), every secret it kept must be typed again.
+    let mut secret_problem: Option<String> = None;
     if let Some(old) = same_provider_edit {
+        let text = |v: &serde_json::Value| {
+            v.as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string())
+        };
+        let address_moved = i.entry.settings.iter().any(|f| {
+            matches!(f.kind, SettingKind::Url | SettingKind::LocalUrl)
+                && settings.get(&f.key).map(|v| v.trim().trim_end_matches('/'))
+                    != old
+                        .settings
+                        .get(&f.key)
+                        .map(text)
+                        .as_deref()
+                        .map(|v| v.trim().trim_end_matches('/'))
+        });
         // Only keys this manifest still declares: a setting a pack update dropped is dropped
         // from the binding too, rather than making every edit fail on a field the admin can't see.
         let declared = |k: &str| i.entry.settings.iter().any(|f| f.key == k);
@@ -1183,11 +1201,15 @@ async fn bind_save(
             if settings.get(key).is_none_or(|v| v.trim().is_empty())
                 && let Some(v) = old.settings.get(key)
             {
-                let v = v
-                    .as_str()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| v.to_string());
-                settings.insert(key.to_string(), v);
+                if address_moved {
+                    secret_problem = Some(
+                        "The address changed: type the token (and any other secret) again. Den \
+                         Dash never sends a saved secret to a new address."
+                            .to_string(),
+                    );
+                    continue;
+                }
+                settings.insert(key.to_string(), text(v));
             }
         }
     }
@@ -1216,6 +1238,8 @@ async fn bind_save(
     };
     let problem = if let Some(p) = reuse_problem {
         Some(p)
+    } else if let Some(p) = &secret_problem {
+        Some(p.clone())
     } else if let Some(Err(e)) = &audience {
         Some(e.clone())
     } else if !crate::capability::provider::is_binding_id(&id) {

@@ -3,6 +3,8 @@
 purpose = "Pictures, and the time at night."
 home_scene = "pictures"
 safe_mode = true
+# Locked in safe mode, everyday taps still work (D59): a sensitive one asks for the PIN.
+while_locked = "everyday"
 profile = { width = 1280, height = 800, orientation = "landscape", input = "touch" }
 audience = { see = ["adult", "child", "guest"], act = [] }
 

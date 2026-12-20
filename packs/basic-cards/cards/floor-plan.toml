@@ -1,0 +1,20 @@
+# The house's floor plan (D58), from the lights binding the card is bound to (the default, or
+# settings.binding): each room of the plan drawn to scale, lit where one of its lights is on, with a
+# mark where there is motion now (never who). Tapping a room with lights turns them on, or the lit
+# ones off, as the display (safe mode and the display's grants apply; a display that may not shows
+# the plan without the taps). The display's own room is outlined. Under it, the whole house's
+# scenes (those with no area) as buttons. The plan is a pack's (a plans file); the server works out
+# each room's lights and motion (crate::floor_plan).
+# settings: plan = a plan, as pack-id/plan-id (optional; the first any pack provides if unset);
+# binding (optional); title (optional).
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ settings.title | default plan.name | default \"Floor plan\" }}" },
+  { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No lights are connected." },
+  { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
+  { type = "text", style = "caption", when = "source.connected && !has(plan.rooms)", text = "No floor plan: a pack provides one." },
+  { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
+  { type = "plan", when = "source.connected && has(plan.rooms)", plan = "plan", binding = "{{ source.binding }}" },
+  { type = "list", when = "source.connected && lights.scenes.exists(s, !has(s.area))", each = "lights.scenes", plain = true, item = { type = "button", when = "!has(item.area)", text = "{{ item.name }}", intent = "lights.activate_scene", binding = "{{ source.binding }}", params = { scene = "{{ item.id }}" } } },
+]

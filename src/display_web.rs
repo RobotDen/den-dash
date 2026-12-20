@@ -247,6 +247,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         )
         .route("/settings/displays/{id}/pin", post(pin_submit))
         .route(
+            "/settings/displays/{id}/while-locked",
+            post(while_locked_submit),
+        )
+        .route(
             "/settings/displays/{id}/scenes/{scene}/update",
             get(scene_update_page).post(scene_update_submit),
         )
@@ -262,6 +266,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/settings/displays/{id}/assistant", post(assistant_submit))
         .route("/settings/displays/{id}/speakers", post(speakers_submit))
         .route("/settings/displays/{id}/lights", post(lights_submit))
+        .route("/settings/displays/{id}/calendars", post(calendars_submit))
+        .route("/settings/displays/{id}/people", post(people_submit))
         .route(
             "/settings/displays/{id}/kiosk-keys/{key}/revoke",
             post(kiosk_key_revoke),
@@ -996,14 +1002,19 @@ fn displays_html_with(
             purpose = esc(&d.purpose),
             s = if paired == 1 { "" } else { "s" },
             pin = if has_pin { "PIN set" } else { "no PIN" },
-            safe = if d.safe_mode {
-                if has_pin {
-                    " · safe mode"
-                } else {
+            safe = match (d.safe_mode, has_pin, d.while_locked) {
+                (false, _, _) => "",
+                (true, true, crate::fixture::WhileLocked::Everyday) => {
+                    " · safe mode: everyday taps work, the PIN is for the rest"
+                }
+                (true, true, crate::fixture::WhileLocked::Pin) =>
+                    " · safe mode: nothing until the PIN",
+                (true, false, crate::fixture::WhileLocked::Everyday) => {
+                    " · safe mode, and no PIN: everyday taps work, nothing else can be confirmed here"
+                }
+                (true, false, crate::fixture::WhileLocked::Pin) => {
                     " · safe mode, and no PIN: nobody can unlock it"
                 }
-            } else {
-                ""
             },
         );
         body.push_str(&screens_html(&d.id, &screens, &tz));
@@ -1060,6 +1071,18 @@ fn displays_html_with(
             } else {
                 ""
             },
+        );
+        // What its locked screens may do in safe mode (D59).
+        let every = d.while_locked == crate::fixture::WhileLocked::Everyday;
+        let _ = write!(
+            body,
+            "<form method=\"post\" action=\"/settings/displays/{id}/while-locked\"><label>While locked \
+             (in safe mode) <select name=\"while_locked\">\
+             <option value=\"everyday\"{e}>everyday taps work; ones that need an adult ask for the PIN</option>\
+             <option value=\"pin\"{p}>nothing until the PIN</option></select></label> \
+             <button type=\"submit\">Save</button></form>",
+            e = if every { " selected" } else { "" },
+            p = if every { "" } else { " selected" },
         );
         body.push_str(&template_scenes_html(st, &reg, &d)?);
         body.push_str(&scene_updates_html(st, &reg, &d)?);
@@ -1929,6 +1952,19 @@ fn choices_for(
     key: &str,
     items: &str,
 ) -> Result<Vec<(String, String)>, StoreError> {
+    choices_by(st, reg, cap, settings, key, items, "id")
+}
+
+/// [`choices_for`], with each entry's id under `id_key` (a person's is `person`).
+fn choices_by(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    cap: crate::capability::Capability,
+    settings: &serde_json::Value,
+    key: &str,
+    items: &str,
+    id_key: &str,
+) -> Result<Vec<(String, String)>, StoreError> {
     let today = st
         .now()
         .to_zoned(crate::zone::household(&st.store)?.tz)
@@ -1951,7 +1987,7 @@ fn choices_for(
         .into_iter()
         .flatten()
         .filter_map(|c| {
-            let id = c.get("id")?.as_str()?.to_string();
+            let id = c.get(id_key)?.as_str()?.to_string();
             let name = c
                 .get("name")
                 .and_then(|n| n.as_str())
@@ -2760,8 +2796,8 @@ fn ticks(name: &str, listed: &[(String, String)], saved: &[String]) -> String {
 }
 
 /// A display's card settings an admin picks from lists: the speaker its Music card plays on and the
-/// speakers its music cards offer, and the lights its Lights cards show. Each list is what the
-/// binding of the display's first such card lists now.
+/// speakers its music cards offer, the lights its Lights cards show, and the people its Who's home
+/// cards show. Each list is what the binding of the display's first such card lists now.
 fn card_settings_html(
     st: &AppState,
     reg: &crate::pack::Registry,
@@ -2851,7 +2887,183 @@ fn card_settings_html(
         }
         out.push_str("<button type=\"submit\">Save</button></fieldset></form>");
     }
+    out.push_str(&calendars_form_html(st, reg, d)?);
+    if let Some(first) = cards_of(d, &["presence"]).first() {
+        let people = choices_by(
+            st,
+            reg,
+            Capability::Presence,
+            &first.settings,
+            "presence",
+            "people",
+            "person",
+        )?;
+        let saved = saved_list(&first.settings, "people");
+        let _ = write!(
+            out,
+            "<form method=\"post\" action=\"/settings/displays/{id}/people\"><fieldset>\
+             <legend>People</legend>"
+        );
+        if people.is_empty() && saved.is_empty() {
+            out.push_str("<p class=\"muted\">No people are listed now.</p>");
+        } else {
+            out.push_str(
+                "<p class=\"muted\">Shown on Who's home (none ticked: everyone listed). Leave out \
+                 a login that isn't a person, such as an assistant's, which is never home or away:</p>",
+            );
+            out.push_str(&ticks("people", &people, &saved));
+        }
+        out.push_str("<button type=\"submit\">Save</button></fieldset></form>");
+    }
     Ok(out)
+}
+
+/// The kinds of card the Calendars form sets: the agenda, the week and the month.
+const CALENDAR_CARDS: &[&str] = &["agenda", "week", "month"];
+
+/// The Calendars form: which calendar binding a display's agenda, week and month cards read, and
+/// which of its calendars they show (none ticked: every one). The calendars listed are the ones
+/// the saved binding lists now; a saved one it doesn't list stays, ticked, saying so. When new
+/// events (Settings) go to a calendar these cards don't show, the form says so.
+fn calendars_form_html(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    d: &DisplayView,
+) -> Result<String, StoreError> {
+    use crate::capability::Capability;
+    let mut out = String::new();
+    let Some(first) = cards_of(d, CALENDAR_CARDS).first().copied() else {
+        return Ok(out);
+    };
+    let id = esc(&d.id);
+    let saved_binding = first.settings.get("binding").and_then(|b| b.as_str());
+    let bindings: Vec<_> = st
+        .store
+        .bindings()?
+        .into_iter()
+        .filter(|b| b.capability == Capability::Calendar)
+        .collect();
+    let default = bindings.iter().find(|b| b.is_default);
+    let _ = write!(
+        out,
+        "<form method=\"post\" action=\"/settings/displays/{id}/calendars\"><fieldset>\
+         <legend>Calendars</legend>"
+    );
+    if let Some(warning) = new_events_hidden(st, reg, d)? {
+        let _ = write!(out, "<p class=\"error\">{}</p>", esc(&warning));
+    }
+    let _ = write!(
+        out,
+        "<p><label>The agenda, week and month cards read <select name=\"binding\">\
+         <option value=\"\">The default calendar connection{}</option>",
+        default.map_or(String::new(), |b| format!(" ({})", esc(&b.label)))
+    );
+    let mut listed = false;
+    for b in &bindings {
+        let on = saved_binding == Some(b.id.as_str());
+        listed |= on;
+        let _ = write!(
+            out,
+            "<option value=\"{}\"{}>{}</option>",
+            esc(&b.id),
+            if on { " selected" } else { "" },
+            esc(&b.label)
+        );
+    }
+    if let (Some(b), false) = (saved_binding, listed) {
+        let _ = write!(
+            out,
+            "<option value=\"{v}\" selected>{v} (not there now)</option>",
+            v = esc(b)
+        );
+    }
+    out.push_str("</select></label></p>");
+    let calendars = choices_for(
+        st,
+        reg,
+        Capability::Calendar,
+        &first.settings,
+        "calendar",
+        "calendars",
+    )?;
+    let saved = saved_list(&first.settings, "calendars");
+    if calendars.is_empty() && saved.is_empty() {
+        out.push_str("<p class=\"muted\">No calendars are listed now.</p>");
+    } else {
+        out.push_str(
+            "<p class=\"muted\">Shown on those cards (none ticked: every calendar). This only \
+             narrows what the cards show; what the display may do stays as it is. After picking \
+             another connection, save, then tick its calendars.</p>",
+        );
+        out.push_str(&ticks("calendars", &calendars, &saved));
+    }
+    out.push_str("<button type=\"submit\">Save</button></fieldset></form>");
+    Ok(out)
+}
+
+/// Whether a calendar card with these settings shows `calendar` of `binding` (`default`: the
+/// default calendar binding's id): it reads that binding, its `calendars` (if any) has it, and
+/// neither `skip_calendar` nor `skip_calendars` leaves it out.
+fn card_shows(
+    settings: &serde_json::Value,
+    default: Option<&str>,
+    binding: &str,
+    calendar: &str,
+) -> bool {
+    let reads = settings.get("binding").and_then(|b| b.as_str()).or(default);
+    let allowed = saved_list(settings, "calendars");
+    reads == Some(binding)
+        && (allowed.is_empty() || allowed.iter().any(|c| c == calendar))
+        && !crate::today::skipped(settings, Some(calendar))
+}
+
+/// What to tell the admin when the calendar new events go to (Settings) is shown on none of a
+/// display's agenda, week and month cards: an event added there would vanish from view. `None`
+/// when one of them shows it, when the display has none of those cards, or when no calendar is
+/// picked for new events.
+fn new_events_hidden(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    d: &DisplayView,
+) -> Result<Option<String>, StoreError> {
+    use crate::capability::Capability;
+    let cards = cards_of(d, CALENDAR_CARDS);
+    let Some((binding, calendar)) = st.store.event_calendar()? else {
+        return Ok(None);
+    };
+    if cards.is_empty() {
+        return Ok(None);
+    }
+    let default = st
+        .store
+        .default_binding(Capability::Calendar)?
+        .map(|b| b.id);
+    if cards
+        .iter()
+        .any(|c| card_shows(&c.settings, default.as_deref(), &binding, &calendar))
+    {
+        return Ok(None);
+    }
+    let label = st
+        .store
+        .binding(&binding)?
+        .map_or_else(|| binding.clone(), |b| b.label);
+    let name = choices_for(
+        st,
+        reg,
+        Capability::Calendar,
+        &serde_json::json!({ "binding": binding }),
+        "calendar",
+        "calendars",
+    )?
+    .into_iter()
+    .find(|(id, _)| *id == calendar)
+    .map_or_else(|| calendar.clone(), |(_, n)| n);
+    Ok(Some(format!(
+        "New events go to the {name} calendar of {label}, and this display's calendar cards \
+         don't show it: an event added here won't appear on them. Pick {label} and tick {name} \
+         here, or choose another calendar for new events on Settings."
+    )))
 }
 
 /// The values a card-settings form sent under `name`: trimmed, without duplicates, each at most 200
@@ -2947,6 +3159,104 @@ async fn lights_submit(
         }
     };
     if save_list(&st, &id, &["lights"], "lights", lights)?.is_none() {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
+/// The calendar binding a display's agenda, week and month cards read (none: the default
+/// calendar binding) and which of its calendars they show (none: every one). Picking another
+/// binding keeps only the ticked calendars it lists now. Saved even when the calendar new events
+/// go to isn't among them (the admin may be partway through a change), with a warning saying so.
+async fn calendars_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let bad = |msg: &str| -> Result<Response, AppError> {
+        Ok((
+            StatusCode::BAD_REQUEST,
+            Html(displays_html(&st, Some(("error", msg)))?),
+        )
+            .into_response())
+    };
+    let (binding, mut calendars) = match (picked(&form, "binding"), picked(&form, "calendars")) {
+        (Ok(b), Ok(c)) if b.len() <= 1 => (b.into_iter().next(), c),
+        (Err(e), _) | (_, Err(e)) => return bad(e),
+        _ => return bad("Choose one calendar connection."),
+    };
+    let Some(d) = st.store.display(&id)? else {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    };
+    if let Some(b) = &binding
+        && !st
+            .store
+            .binding(b)?
+            .is_some_and(|b| b.capability == crate::capability::Capability::Calendar)
+    {
+        return bad("There is no such calendar connection.");
+    }
+    let reg = st.registry()?;
+    let before = cards_of(&d, CALENDAR_CARDS)
+        .first()
+        .and_then(|c| c.settings.get("binding"))
+        .and_then(|b| b.as_str())
+        .map(str::to_string);
+    if binding != before {
+        // Ticks from the form were the other binding's calendars: only those this one lists stay.
+        let settings = serde_json::json!({ "binding": binding });
+        let listed = choices_for(
+            &st,
+            &reg,
+            crate::capability::Capability::Calendar,
+            &settings,
+            "calendar",
+            "calendars",
+        )?;
+        calendars.retain(|c| listed.iter().any(|(l, _)| l == c));
+    }
+    let value = binding.map(serde_json::Value::from);
+    st.store
+        .set_card_setting(&id, CALENDAR_CARDS, "binding", value.as_ref(), "admin")?;
+    save_list(&st, &id, CALENDAR_CARDS, "calendars", calendars)?;
+    let Some(d) = st.store.display(&id)? else {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    };
+    if let Some(warning) = new_events_hidden(&st, &reg, &d)? {
+        return Ok(Html(displays_html(
+            &st,
+            Some(("error", &format!("Saved. {warning}"))),
+        )?)
+        .into_response());
+    }
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
+/// The people a display's Who's home cards show (none: everyone the presence binding lists).
+async fn people_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let people = match picked(&form, "people") {
+        Ok(p) => p,
+        Err(e) => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Html(displays_html(&st, Some(("error", e)))?),
+            )
+                .into_response());
+        }
+    };
+    if save_list(&st, &id, &["presence"], "people", people)?.is_none() {
         return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
     }
     Ok(Redirect::to("/settings/displays").into_response())
@@ -3151,6 +3461,44 @@ async fn pin_submit(
         .map_err(|e| AppError(StoreError::Invalid(e)))?;
     st.store.set_display_pin(&id, Some(&phc), "admin")?;
     Ok(Html(displays_html(&st, Some(("muted", "PIN set.")))?).into_response())
+}
+
+#[derive(Deserialize)]
+struct WhileLockedForm {
+    while_locked: String,
+}
+
+/// What a display's locked screens may do in safe mode (D59): everyday taps, or nothing until the
+/// PIN. Logged with what it was.
+async fn while_locked_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<WhileLockedForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let Some(to) = crate::fixture::WhileLocked::parse(&form.while_locked) else {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            Html(displays_html(
+                &st,
+                Some(("error", "Choose what works while locked.")),
+            )?),
+        )
+            .into_response());
+    };
+    if !st.store.set_while_locked(&id, to, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    let msg = match to {
+        crate::fixture::WhileLocked::Everyday => {
+            "Saved: while locked, everyday taps work; the rest asks for the PIN."
+        }
+        crate::fixture::WhileLocked::Pin => "Saved: while locked, nothing works until the PIN.",
+    };
+    Ok(Html(displays_html(&st, Some(("muted", msg)))?).into_response())
 }
 
 /// Make a voice key for a display (D46). The page that shows it once may not be cached.
@@ -3442,8 +3790,8 @@ struct ConfirmBody {
     digest: String,
 }
 
-/// Confirm one sensitive proposal the assistant made while it answered this display's question,
-/// with the display's PIN (ruling 2026-12-07; D44 as revised): the PIN stands in for an adult at
+/// Confirm one sensitive proposal asked for on this display (one the assistant made while it
+/// answered here, or a tap of the screen's own, D59), with the display's PIN (ruling 2026-12-07; D44 as revised): the PIN stands in for an adult at
 /// the screen. One proposal, by its id and digest, asked for on this display and still waiting;
 /// the same per-display limiter as unlocking (one count for both), so a pad here gives no extra
 /// guesses. A display with no PIN set can't confirm: Settings only. Locked or not, the PIN is the
@@ -3630,6 +3978,65 @@ fn is_added(r: &RecentAdd, e: &crate::capability::model::Event, tz: &jiff::tz::T
     e.calendar == r.calendar && e.title.trim() == r.title.trim() && same_start
 }
 
+/// How long a display's add waits for the event to show on its calendar.
+const ADDED_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// After a display added an event: wait (at most [`ADDED_WAIT`]) until the calendar it went to
+/// shows it, when that calendar's data comes from the integrations host's cache (a component that
+/// holds a connection, which is what takes new events: Home Assistant reads the calendar again,
+/// or its subscription brings the change). Every card reads a binding's data from that one cache,
+/// so the screen's next read shows the event on whichever card reads that calendar. A provider
+/// read on each render needs no wait. `named`: the calendar the add named (a dinner calendar),
+/// else the one picked for new events.
+async fn wait_for_added(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    display: &str,
+    named: Option<&str>,
+    title: &str,
+    start: &str,
+) -> Result<(), StoreError> {
+    let picked = st.store.event_calendar()?;
+    let target = match named {
+        Some(n) if picked.as_ref().is_none_or(|(_, c)| c != n) => {
+            crate::intent::dinner_calendars(&st.store, display)?
+                .into_iter()
+                .find(|(_, c)| c == n)
+        }
+        _ => picked,
+    };
+    let Some((bid, calendar)) = target else {
+        return Ok(());
+    };
+    let Some(b) = st.store.binding(&bid)? else {
+        return Ok(());
+    };
+    if !crate::web::is_live(reg, &b) {
+        return Ok(());
+    }
+    let tz = crate::zone::household(&st.store)?.tz;
+    let added = RecentAdd {
+        display: display.to_string(),
+        calendar,
+        title: title.to_string(),
+        start: start.to_string(),
+        at: std::time::Instant::now(),
+    };
+    let until = std::time::Instant::now() + ADDED_WAIT;
+    loop {
+        if st
+            .executor
+            .calendar_events(reg, &b)
+            .iter()
+            .any(|e| is_added(&added, e, &tz))
+            || std::time::Instant::now() >= until
+        {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 #[derive(Deserialize)]
 struct IntentBody {
     intent: String,
@@ -3638,6 +4045,11 @@ struct IntentBody {
     #[serde(default)]
     params: serde_json::Map<String, serde_json::Value>,
 }
+
+/// The most proposals one display may have waiting for an adult (D59): an 11th is refused.
+pub const MAX_WAITING_HERE: i64 = 10;
+/// What a tap is told when its display has that many waiting.
+pub const TOO_MANY_WAITING: &str = "too many changes are waiting for an adult on this display: confirm or decline some in Settings first";
 
 /// An action from a paired screen, as the display (D32). Refused outright while the display is in
 /// safe mode and locked (D37), and for a binding the display's audience may not see.
@@ -3710,8 +4122,24 @@ async fn display_intent(
         )
             .into_response())
     };
-    if acc.locked(&d) {
-        return deny("this display is in safe mode: unlock it with its PIN first");
+    // Safe mode (D37) and what a locked screen may do (D59). A display that lets everyday taps
+    // work acts as itself while locked (never as a person: nobody unlocked it), and a sensitive tap
+    // becomes a proposal this screen may confirm with the PIN (below). Otherwise nothing until the
+    // PIN: the answer says so (`unlock`), and the screen opens its pad and taps again once unlocked.
+    if acc.locked(&d) && d.while_locked == crate::fixture::WhileLocked::Pin {
+        let reason = "this display is in safe mode: unlock it with its PIN first";
+        st.store.log(
+            &actor.log_name(),
+            "intent.denied",
+            &body.intent.chars().take(100).collect::<String>(),
+            &serde_json::json!({ "reason": reason }),
+        )?;
+        let mut v = serde_json::to_value(Outcome::Denied {
+            reason: reason.into(),
+        })
+        .map_err(|e| AppError(e.into()))?;
+        v["unlock"] = true.into();
+        return Ok((StatusCode::FORBIDDEN, Json(v)).into_response());
     }
     // The Undo of an event this display just added: found on the calendar by what was added, and
     // removed at once (crate::intent::undo_added_event).
@@ -3832,7 +4260,18 @@ async fn display_intent(
     let added = (body.intent == crate::intent::ADD_EVENT)
         .then(|| text("title").zip(text("start")))
         .flatten();
-    let o = intent::request(
+    // A tap needing an adult makes a proposal with no PIN on an everyday board (D59): at most
+    // MAX_WAITING_HERE wait for an adult per display, so a passer-by can't fill Settings with them.
+    if let Some(i) = intent::find(&body.intent)
+        && intent::is_sensitive(&st.store, &i)?
+        && st.store.waiting_proposals_on(&id)? >= MAX_WAITING_HERE
+    {
+        return deny(TOO_MANY_WAITING);
+    }
+    // Asked on this display: a sensitive tap's proposal is this display's, and may be confirmed
+    // here with its PIN (the 2026-12-07 path, D59), or by an adult in Settings.
+    let named_calendar = text("calendar");
+    let o = intent::request_on(
         &st.store,
         &reg,
         st.executor.as_ref(),
@@ -3842,6 +4281,7 @@ async fn display_intent(
             binding: body.binding.as_deref(),
             params: body.params,
         },
+        Some(&id),
     )?;
     let status = match &o {
         Outcome::Executed { .. } => StatusCode::OK,
@@ -3850,6 +4290,24 @@ async fn display_intent(
         Outcome::Denied { .. } => StatusCode::FORBIDDEN,
     };
     let mut answer = serde_json::to_value(&o).map_err(|e| AppError(e.into()))?;
+    // Waiting for an adult, and this display's: what the screen shows to confirm it with the PIN,
+    // in Den Dash's own words, and the digest that binds the confirmation to exactly this proposal.
+    if let Outcome::Proposed { id: pid, .. } = &o
+        && st.store.proposal_display(pid)?.as_deref() == Some(id.as_str())
+        && let Some(p) = st
+            .store
+            .waiting_proposals()?
+            .into_iter()
+            .find(|p| &p.id == pid)
+    {
+        answer["confirm"] = serde_json::json!({
+            "id": p.id,
+            "words": intent::proposal_words(&st.store, &p)?,
+            "digest": intent::proposal_digest(&p),
+            "expires_at": p.expires_at,
+            "pin": st.store.display_pin(&id)?.is_some(),
+        });
+    }
     if let Outcome::Executed { .. } = &o {
         // Undone: the coins the tick proposed are withdrawn while they still wait for an adult.
         if let Some(seq) = undoing {
@@ -3859,6 +4317,11 @@ async fn display_intent(
                 .store
                 .undo_completion(seq, &format!("display:{id}"))?
                 .into();
+        }
+        // An event added here: once its calendar shows it, so the screen's next read of its
+        // cards (right after this answer) has it.
+        if let Some((title, start)) = &added {
+            wait_for_added(&st, &reg, &id, named_calendar.as_deref(), title, start).await?;
         }
         // An event added here: the screen offers to take it back for a short while.
         if let Some((title, start)) = added

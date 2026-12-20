@@ -7,8 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 20 to 24** on the first start: kiosk keys (21), chores that can repeat
-monthly (22), birthdays (23), and each person's own PIN with who a screen is unlocked as (24).
+**The database schema goes from version 20 to 25** on the first start: kiosk keys (21), chores that can repeat
+monthly (22), birthdays (23), each person's own PIN with who a screen is unlocked as (24), and what a display's
+locked screens may do in safe mode (25).
+
+**Safe mode on a day board changes on upgrade** (D59): a display started from the day-board template lets everyday
+taps work while locked, as the template now does; a tap that needs an adult asks for the PIN there. Every other display
+keeps nothing until the PIN. Either can be changed under **While locked** on **Settings → Displays**.
 
 **On a kiosk Pi with Den Dash on it: run `kiosk-setup.sh` again** (from this release) once, then restart the desktop.
 That gives the screen its kiosk key; until then it pairs by hand as before.
@@ -40,12 +45,24 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   ticked that way pays them. It never confirms a sensitive intent: the display's PIN stays the adult key. A person's
   PIN is never a display's, wrong tries count at the display and for the person, and an export leaves the PINs out
   ([displays](docs/displays.md#safe-mode), [household](docs/household.md#editing-it-on-settings--household)).
+- **Unlock as a person on the screen.** The safe-mode pad offers **Unlock as…** with the people who may unlock that
+  display as themselves; choose one, then enter their own PIN. The bar then says who the screen is unlocked as and
+  how many minutes are left ([displays](docs/displays.md#safe-mode)).
 - **A week and a month on the calendar.** The `week` card shows today and the six days after it side by side, each
   with its events. The `month` card shows this month in weeks from Monday, each day with its number and the first of
   its events, today marked. The day board has a new **Week** scene with both. A display started earlier gets it with
   **Add the template's new scenes** on **Settings → Displays**. A calendar connection reads only so far ahead (Home
   Assistant 14 days), so the month's later days can be empty. Templates' `date` formatter gains `"weekday-short"`,
   `"day-number"` and `"month"` ([packs](docs/packs.md)).
+- **Choose which calendars a display shows.** **Settings → Displays** has a **Calendars** form: pick the calendar
+  connection the display's agenda, week and month cards read, and tick which of its calendars they show (none ticked:
+  every one). When new events go to a calendar none of those cards shows, the form says so, and saves anyway. After
+  an event is added on a display, its cards show it at once: the display waits (2 seconds at most) until the calendar
+  lists it. A card's `skip_calendar` / `skip_calendars` still apply ([displays](docs/displays.md)).
+- **Choose who a display's Who's home shows.** **Settings → Displays** has a **People** form: tick the people its Who's
+  home cards show (none ticked: everyone). On Home Assistant, where every login is a person, that leaves out an
+  assistant's login, always "not known". Ticking never shows Who's home to a display whose audience may not see it
+  ([displays](docs/displays.md)).
 - **A kiosk key, for a kiosk that re-attaches to its display by itself** ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md)).
   `sudo den-dash-admin kiosk-key DISPLAY UID` makes a display's kiosk key for one desktop user on the Den Dash machine,
   prints it once, and sets up the kiosk socket for that user's group (`den-dash-kiosk.socket`). Den Dash trades the key
@@ -83,6 +100,14 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   board's default), and only the people its audience sees. They aren't in what an agent reads of the calendar. A household file takes
   `birthday = "12-12"` on a person. **The database schema goes from version 22 to 23** (the birthday)
   ([household](docs/household.md)).
+- **A house floor plan.** The new `floor-plan` card draws the house's rooms to scale from a plan a pack provides:
+  each room lit while one of its lights is on, a dot where there is motion now (never who: it reads motion and
+  occupancy sensors only, and only where the display may see the sensors), and the display's own room outlined. A tap
+  on a room turns its lights on, or its lit ones off, as the display (safe mode and its grants apply; a display that
+  may not shows the plan without the taps). The whole house's scenes are buttons under it. The day board has a new
+  **House** scene with it and the timers; a display started earlier gets it with **Add the template's new scenes**. A
+  pack lists plans under `[[plans]]`, each room a rectangle or a polygon tied to a place and an area; the sample
+  household has an invented one ([packs](docs/packs.md#floor-plans)).
 
 ### Fixed
 
@@ -95,6 +120,23 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   presses what is under it on the scene it comes back to. Screens reload by themselves
   ([displays](docs/displays.md#scene-rules)).
 
+- **A saved token never follows a new address.** Editing a binding's address with its token left empty kept the token
+  and sent it to the new address. Now an edit that changes the address asks for the token again
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
+
+### Changed
+
+- **Safe mode lets everyday taps work while locked** (D59; the ruling of 2026-12-06), per display: **While locked**
+  on **Settings → Displays**, logged when changed.
+  - **Everyday taps work** (the day board's and the picture frame's default): a locked screen acts as the display, so
+    New event, timers, lights, music and a chore's Done work without the PIN. A tap that needs an adult becomes a
+    proposal of that display's, shown in Den Dash's own words with **Confirm with the PIN**, or confirmed in Settings;
+    at most 10 wait per display. A locked board then does every everyday thing its `act` roles may, so a child there
+    can do more than unlocked as themselves; choose nothing until the PIN where that is unwanted.
+  - **Nothing until the PIN** (any other display's default, and the lab's): a tap opens the PIN pad, then runs once the
+    screen is unlocked.
+  - No button is greyed out for safe mode any more, and the bar says what the PIN is for. A template sets the default
+    (`while_locked`), and an export carries it ([displays](docs/displays.md#safe-mode)).
 
 ## [0.1.0-beta.23] - 2026-12-20
 
