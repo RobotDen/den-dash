@@ -93,6 +93,94 @@ display won't show on it ([displays](displays.md)).
 An intent for an entity Home Assistant hasn't reported is refused. While the connection is down, intents fail rather
 than wait.
 
+## Fixed sentences when the assistant is down
+
+A few things are said often enough that they should work even when the assistant (D18) isn't answering: add to the
+shopping list, set a timer, put something on today's calendar. Home Assistant's **sentence triggers** can call Den
+Dash's agent surface (`/mcp`) directly for these, with no assistant in between. Use a service actor that may do
+**only** these three things, so a mistaken or overheard sentence can't do more.
+
+**In Den Dash:**
+1. On **Settings → Household**, add a person with role **service**, kind *agent* (say `ha-sentences`, "Home Assistant
+   sentences").
+2. On **Settings → Intents**, give it exactly `calendar.add_event`, `timers.start` and `tasks.add_item`, and nothing
+   else (no `*`, no `tasks.*`). Anything else it asks for is refused (`not granted`) and logged.
+3. On **Settings → Agents and robots**, issue a token for it. It's shown once.
+
+Like any agent, it can still read what agents may see (`discover`, `read`); the grants above limit what it can *do*.
+
+**In Home Assistant's configuration** (`configuration.yaml`, and the token in `secrets.yaml` as
+`den_dash_bearer: "Bearer dd_agent_…"`):
+
+```yaml
+rest_command:
+  den_dash_call:
+    url: "http://den.example:8080/mcp"   # where Den Dash answers, as Home Assistant reaches it
+    method: post
+    headers:
+      Authorization: !secret den_dash_bearer
+    content_type: "application/json"
+    payload: >-
+      {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+       "params": {"name": "{{ tool }}", "arguments": {{ arguments | to_json }}}}
+
+automation:
+  - alias: "Den Dash: add to the shopping list"
+    triggers:
+      - trigger: conversation
+        command: "add {item} to the shopping list"
+    actions:
+      - action: rest_command.den_dash_call
+        data:
+          tool: tasks_add_item
+          arguments: { list: "Groceries", text: "{{ trigger.slots.item }}" }
+        response_variable: dd
+      - set_conversation_response: >-
+          {{ "Added " ~ trigger.slots.item if dd.status == 200 and
+             dd.content.result.structuredContent.status == "executed" else "Den Dash couldn't add that" }}
+
+  - alias: "Den Dash: a timer"
+    triggers:
+      - trigger: conversation
+        command: "set a timer for {minutes} minutes"
+    actions:
+      - action: rest_command.den_dash_call
+        data:
+          tool: timers_start
+          arguments: { name: "Timer", seconds: "{{ (trigger.slots.minutes | int) * 60 }}" }
+        response_variable: dd
+      - set_conversation_response: >-
+          {{ "Timer set" if dd.status == 200 and
+             dd.content.result.structuredContent.status == "executed" else "Den Dash couldn't set that timer" }}
+
+  - alias: "Den Dash: on today's calendar"
+    triggers:
+      - trigger: conversation
+        command: "put {title} on the calendar for today"
+    actions:
+      - action: rest_command.den_dash_call
+        data:
+          tool: calendar_add_event
+          arguments: { title: "{{ trigger.slots.title }}", start: "{{ now().date().isoformat() }}" }
+        response_variable: dd
+      - set_conversation_response: >-
+          {{ "On the calendar" if dd.status == 200 and
+             dd.content.result.structuredContent.status == "executed" else "Den Dash couldn't add that" }}
+```
+
+- **The tools** are the intents with `_` for `.`, and their arguments are as in [the agent surface](mcp.md): `list` is a
+  list's name as `read` shows it (or its id), a timer is `name` and `seconds`, and an event's `start` is a day
+  (all day) or a time.
+- **The timer** works with nothing bound: Den Dash keeps it itself, and it shows and chimes on the Timers cards.
+- **The event** goes to the calendar picked on **Settings → New calendar events**, as every new event does. `now()` is
+  Home Assistant's own clock: keep its time zone the household's (**Settings → Time zone**), or the day may be wrong
+  near midnight.
+- **What a refusal looks like:** a tool outside the three answers `isError: true` with `status: "denied"` and
+  `reason: "not granted"`, and nothing is done. A test holds this (`tests/mcp.rs`,
+  `a_sentence_trigger_actor_may_add_an_event_set_a_timer_and_add_an_item_and_nothing_else`).
+- **Keep the token secret,** as any agent token: anyone holding it can add items, timers and events. Revoke it on
+  **Settings → Agents and robots** and issue a new one if it leaks.
+
 ## When it goes wrong
 
 - **The connection drops.** Cards keep the last data, marked stale, and Den Dash reconnects with backoff (1 second,

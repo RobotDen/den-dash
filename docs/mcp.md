@@ -23,6 +23,9 @@ Issuing and revoking tokens are the core intents `tokens.issue` and `tokens.revo
 on the settings pages. An export leaves the tokens out ([operations](operations.md)); issue them again after a
 restore.
 
+**Fixed sentences without the assistant.** Home Assistant's sentence triggers can call this surface directly, as a
+service actor granted only a few everyday intents: see [Home Assistant](home-assistant.md#fixed-sentences-when-the-assistant-is-down).
+
 ## The transport
 
 - `POST /mcp` takes one JSON-RPC 2.0 message and answers with one JSON response (`application/json`). Batches are
