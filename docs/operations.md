@@ -45,6 +45,7 @@ it is written at the database's own schema version, even by a newer Den Dash (a 
 |---|---|
 | Secret settings: API keys, tokens, push secrets | Enter them again on `/settings`; the binding keeps all its other settings. |
 | Display PINs | A display in safe mode stays locked until you set its PIN again. |
+| People's own PINs (D49) | Set them again on **Settings → Household**; a short PIN's hash could be guessed offline from the file. |
 | Paired screens and waiting pairing codes | Each screen shows a pairing code again; pair it on `/settings`. |
 | Admin codes and sessions | Get a code with `den-dash admin code` and sign in again. |
 | Agent tokens ([MCP](mcp.md)) | Issue them again on **Settings → Agents and robots** and give them to the agents. |

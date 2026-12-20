@@ -245,7 +245,8 @@ pub fn strip_own(item: &mut Value) {
 /// The core's ledger rule source for chores' coins ([`COINS_RULE`]): a Den Dash chore with
 /// coins, ticked off, proposes its amount of its unit for the day's person (the task's
 /// `assignee`), with the memo "Chore: " and its name. A tick that isn't one of Den Dash's chores,
-/// a chore without coins and an unassigned one propose nothing. When an adult names who did it
+/// a chore without coins and an unassigned one propose nothing. Ticked by a person at a display
+/// with their own PIN (D49), it proposes them for that person. When an adult names who did it
 /// ([`DONE_BY`], on Settings → Chores), it proposes them for that person instead.
 ///
 /// A Den Dash chore is told by its event (no binding; list [`LIST`] and one of its chores' ids)
@@ -270,10 +271,15 @@ impl RuleSource for Coins {
         if !ours {
             return Vec::new();
         }
+        // Ticked by a person at a display, unlocked with their own PIN (D49): theirs, whoever's
+        // day it was. The event's structured `person`, never its actor's name.
+        let ticked_by = event["detail"]["person"]
+            .as_str()
+            .filter(|_| ticked && event["detail"]["display"].is_string());
         let person = if named_by_adult {
             event["detail"]["person"].as_str()
         } else {
-            task["assignee"].as_str()
+            ticked_by.or(task["assignee"].as_str())
         };
         let (Some(person), Some(amount), Some(unit)) = (
             person,

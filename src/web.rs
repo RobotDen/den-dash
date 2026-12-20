@@ -1482,6 +1482,16 @@ async fn api_display(
     crate::theme_web::words_for_scenes(&st.store, &*st.registry()?, &mut d)?;
     let mut v = serde_json::to_value(&d).map_err(|e| AppError(e.into()))?;
     v["locked"] = access.locked(&d).into();
+    // Who may unlock this display as themselves, with their own PIN (D49): ids and names only.
+    v["unlock_as"] = crate::display_web::may_unlock_as(&st, &d)?
+        .into_iter()
+        .map(|p| serde_json::json!({ "id": p.id, "name": p.name }))
+        .collect::<Vec<_>>()
+        .into();
+    // Who this screen is unlocked as right now, if a person's own PIN unlocked it.
+    if let Some(p) = crate::display_web::unlocked_as(&st, &headers, &id)? {
+        v["unlocked_as"] = serde_json::json!({ "id": p.id, "name": p.name });
+    }
     // Only a paired screen acts as the display; the admin's browser previews it.
     v["acts"] = matches!(access, crate::display_web::Access::Device { .. }).into();
     // The admin's preview says why this browser can't be one of the display's screens.

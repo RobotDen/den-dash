@@ -7,6 +7,18 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 20 to 21** on the first start: each person's own PIN, and who a screen is
+unlocked as.
+
+### Added
+
+- **Each person's own PIN at the wall** (D49, [ADR 0004](docs/adr/0004-a-persons-own-pin-at-the-wall.md)). An adult
+  sets a person's PIN on **Settings → Household**; a screen in safe mode can then be unlocked as that person, for
+  the same 5 minutes. It acts as the display, held to that person's grants as well, logged as them, and a chore
+  ticked that way pays them. It never confirms a sensitive intent: the display's PIN stays the adult key. A person's
+  PIN is never a display's, wrong tries count at the display and for the person, and an export leaves the PINs out
+  ([displays](docs/displays.md#safe-mode), [household](docs/household.md#editing-it-on-settings--household)).
+
 ## [0.1.0-beta.23] - 2026-12-20
 
 A security update for the components' sandbox (wasmtime), reusing a binding's connection for another capability,
