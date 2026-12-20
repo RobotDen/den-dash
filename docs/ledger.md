@@ -125,6 +125,17 @@ reward, the ask holds its price, and an adult says yes (the coins are spent) or 
   withdrawal or decision is `intent.denied` of `rewards.request`, `rewards.withdraw` or `rewards.decide` with a fixed
   reason code (`balance`, `three_waiting`, `reward_removed`, `unit_gone`, `role`, `not_waiting` or `actor_kind`)
   and ids, never the words on the screen or the page. Never a reward's name or a memo.
+- **The Rewards card** (`ledger/rewards` in the Chore coins pack, data `rewards`) shows the rewards with their prices,
+  everyone's requests waiting for an adult, and the last day's answers (yes, no, withdrawn or expired). On a screen
+  unlocked as a person with their own PIN ([D49](displays.md#safe-mode)), it also shows that person's coins free and
+  held, marks what they can ask for ("you can ask"), and says why not otherwise ("too few free", "three are
+  waiting"); their own requests are marked as theirs. Another screen of the same display, or the same screen once
+  locked, shows no one's coins. Whoever sees the card sees everyone's requests, as on the Balances card. It reads in
+  a plain read, never the write lock an ask or a decision takes: a request past its week drops off the card at once,
+  and the ledger's regular pass releases it.
+  - **Its buttons come with the wall's intents** (`rewards.request`, `rewards.withdraw`, `rewards.decide`): **Ask**
+    and **Withdraw** behind the person's own PIN, and **Yes** and **No** behind the display's. Until then, the card
+    shows, and decisions are made on **Settings → Rewards → Waiting**.
 - **No rule feeds on rewards.** The ledger skips `reward.*` events and the intent events of `rewards.*`, as it skips
   its own, so no pack's rule can pay for asking, withdrawing or spending.
 

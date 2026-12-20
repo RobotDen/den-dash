@@ -1042,6 +1042,14 @@ fn card_view(
         DataSource::Ledger => {
             serde_json::json!({ "ledger": crate::ledger::report(store, reg, 5)? })
         }
+        // The household's rewards (D50, ADR 0005): like the balances, whoever sees the card sees
+        // everyone's requests; the panel of their own coins only for the person this screen is
+        // unlocked as (D49). The last day's answers.
+        DataSource::Rewards => {
+            let viewer = display.and_then(|d| d.viewer.as_deref());
+            let since = now.as_second() - 24 * 60 * 60;
+            serde_json::json!({ "rewards": store.rewards_board(viewer, since)? })
+        }
         DataSource::List => {
             let id = card.settings.get("list").and_then(|v| v.as_str());
             let list = match id {
@@ -1847,6 +1855,8 @@ async fn api_scene(
     let Some(mut d) = st.store.display(&display)? else {
         return Ok(not_found("display"));
     };
+    // Who this screen is unlocked as (D49), for a card's own panel (the rewards card's).
+    d.viewer = crate::display_web::unlocked_as(&st, &headers, &display)?.map(|p| p.id);
     crate::theme_web::words_for_scenes(&st.store, &*st.registry()?, &mut d)?;
     let Some(s) = d.scenes.iter().find(|s| s.id == scene) else {
         return Ok(not_found("scene"));

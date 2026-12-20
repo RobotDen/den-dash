@@ -1353,6 +1353,11 @@ fn card_missing(
             (none("balances") && none("recent"))
                 .then(|| "nobody has coins yet: no ledger rule or posting has given any".into())
         }
+        DataSource::Rewards => st
+            .store
+            .rewards()?
+            .is_empty()
+            .then(|| "no rewards yet: an adult adds them on Settings → Rewards".into()),
         DataSource::List => {
             let list = c.settings.get("list").and_then(|v| v.as_str());
             match list {

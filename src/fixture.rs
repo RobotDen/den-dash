@@ -26,8 +26,9 @@ pub const CARD_KINDS: &[&str] = &[
     "now-playing",
     "photo",
     "chat",
-    // The ledger pack's balances card (D16).
+    // The ledger pack's balances card (D16) and rewards card (D50).
     "ledger/balances",
+    "ledger/rewards",
     // The lab pack's cards (D20).
     "lab/kubernetes",
     "lab/proxmox",

@@ -1,0 +1,37 @@
+# What coins can buy (D50, ADR 0005): the household's rewards, each with its price; for the person
+# this screen is unlocked as (with their own PIN, D49), their coins free and held, and Ask on what
+# they can ask for (with their PIN again, every time); everyone's requests waiting for an adult,
+# with Withdraw on one's own and Yes or No behind the display's PIN; and the last day's answers. From
+# the core's rewards (data "rewards"). Whoever sees the card sees everyone's requests, as on the
+# Balances card; only the unlocked person's own coins are theirs alone. settings: title (optional).
+# The buttons (Ask, Withdraw, Yes and No) come with the wall's intents (rewards.request,
+# rewards.withdraw, rewards.decide; D50 server part two): a template's button may name only a
+# capability's intent until then. Until they land the card shows what can be asked for, not the
+# buttons.
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ settings.title | default \"Rewards\" }}" },
+  { type = "stack", when = "has(rewards.unlocked)", children = [
+    { type = "text", style = "caption", text = "{{ rewards.unlocked.name }}" },
+    { type = "list", each = "rewards.unlocked.accounts", plain = true, item = { type = "stack", direction = "row", children = [
+      { type = "text", style = "title", text = "{{ item.available }} {{ item.unit_name }} free" },
+      { type = "badge", when = "item.held > 0", text = "{{ item.held }} held" },
+    ] } },
+  ] },
+  { type = "list", each = "rewards.rewards", plain = true, empty = "No rewards yet.", item = { type = "stack", direction = "row", children = [
+    { type = "text", style = "body", text = "{{ item.name }}" },
+    { type = "badge", text = "{{ item.price }} {{ item.unit_name }}" },
+    { type = "badge", tone = "accent", when = "item.can_ask", text = "you can ask" },
+    { type = "text", style = "caption", when = "has(item.why_not) && item.why_not == \"balance\"", text = "too few free" },
+    { type = "text", style = "caption", when = "has(item.why_not) && item.why_not == \"three_waiting\"", text = "three are waiting" },
+  ] } },
+  { type = "text", style = "caption", when = "rewards.waiting.size() > 0", text = "Waiting for an adult" },
+  { type = "list", each = "rewards.waiting", plain = true, item = { type = "stack", direction = "row", children = [
+    { type = "text", style = "body", text = "{{ item.person_name }}: {{ item.name }}" },
+    { type = "badge", text = "{{ item.price }} {{ item.unit_name }}" },
+    { type = "badge", when = "item.mine", text = "yours" },
+  ] } },
+  { type = "text", style = "caption", when = "rewards.answered.size() > 0", text = "The last day" },
+  { type = "list", each = "rewards.answered", plain = true, item = { type = "text", style = "caption", text = "{{ item.person_name }}: {{ item.name }}, {{ item.answer }}" } },
+]

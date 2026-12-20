@@ -745,6 +745,10 @@ pub struct DisplayView {
     pub profile: fixture::Profile,
     pub audience: fixture::Audience,
     pub scenes: Vec<SceneView>,
+    /// Who the requesting screen is unlocked as (D49), when a request's handler set it: the person
+    /// a card's own panel (the rewards card's, D50) is drawn for. Never from the store itself.
+    #[serde(skip)]
+    pub viewer: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1525,6 +1529,7 @@ impl Store {
             profile: serde_json::from_str(&profile)?,
             audience: serde_json::from_str(&audience)?,
             scenes,
+            viewer: None,
         }))
     }
 
