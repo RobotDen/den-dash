@@ -1,7 +1,7 @@
 //! What a display's own place means for its cards. A wall panel in the kitchen should play on the
 //! kitchen's speaker and show the kitchen's lights first, without the admin naming them, and the
-//! admin can narrow what a display offers with card settings. Before a card on the media player or
-//! lights capability is rendered, its data is arranged here:
+//! admin can narrow what a display offers with card settings. Before a card on the media player,
+//! lights or presence capability is rendered, its data is arranged here:
 //!
 //! - **media_player:** `settings.players` (a list of player ids or names, names in any case) keeps
 //!   only those players; empty or missing keeps every one. The player named by `settings.player`
@@ -13,6 +13,9 @@
 //!   Empty or missing: every light, the place's own first (a light whose `area` is the place, by its
 //!   name or id, in any case), then the rest by area, lights without an area last. Scenes of the
 //!   place come first too.
+//! - **presence:** `settings.people` (a list of person ids) keeps only those people, in the
+//!   provider's order. Empty or missing: everyone the provider lists (on Home Assistant, that can
+//!   include a login that isn't a person, such as an assistant's, always "not known").
 //!
 //! Only the order and the set of entries change, and only the one field above is added: a template
 //! that doesn't know about it still renders.
@@ -59,6 +62,7 @@ pub fn arrange(cap: Capability, data: &mut Value, settings: &Value, place: Optio
     match cap {
         Capability::MediaPlayer => players(d, settings, place),
         Capability::Lights => lights(d, settings, place),
+        Capability::Presence => people(d, settings),
         _ => {}
     }
 }
@@ -141,6 +145,17 @@ fn lights(d: &mut Value, settings: &Value, place: Option<&Place>) {
     }
     if let (Some(p), Some(scenes)) = (place, d.get_mut("scenes").and_then(Value::as_array_mut)) {
         scenes.sort_by_key(|s| !p.is_area(text(s, "area")));
+    }
+}
+
+/// Only the people `settings.people` names (by person id); none named: everyone.
+fn people(d: &mut Value, settings: &Value) {
+    let shown = list_setting(settings, "people");
+    if shown.is_empty() {
+        return;
+    }
+    if let Some(list) = d.get_mut("people").and_then(Value::as_array_mut) {
+        list.retain(|p| shown.iter().any(|s| s == text(p, "person")));
     }
 }
 
@@ -343,6 +358,51 @@ mod tests {
             Some(&kitchen()),
         );
         assert_eq!(ids(&d, "lights", "lights"), ["light.sofa", "light.ceiling"]);
+    }
+
+    #[test]
+    fn the_people_setting_keeps_only_those_people_in_the_provider_s_order() {
+        let house = || {
+            json!({ "presence": { "people": [
+                { "person": "ada", "name": "Ada", "state": "home" },
+                { "person": "assistant", "name": "Assistant", "state": "unknown" },
+                { "person": "rowan", "name": "Rowan", "state": "away" },
+            ] }, "source": {} })
+        };
+        let people = |d: &Value| -> Vec<String> {
+            d["presence"]["people"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["person"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let mut d = house();
+        arrange(
+            Capability::Presence,
+            &mut d,
+            &json!({ "people": ["rowan", "gone", "ada", " "] }),
+            Some(&kitchen()),
+        );
+        assert_eq!(people(&d), ["ada", "rowan"]);
+        // None named, or not a list: everyone.
+        for settings in [
+            json!({}),
+            json!({ "people": [] }),
+            json!({ "people": "ada" }),
+        ] {
+            let mut d = house();
+            arrange(Capability::Presence, &mut d, &settings, None);
+            assert_eq!(people(&d), ["ada", "assistant", "rowan"]);
+        }
+        let mut d = json!({ "presence": { "people": null } });
+        arrange(
+            Capability::Presence,
+            &mut d,
+            &json!({ "people": ["ada"] }),
+            None,
+        );
+        assert_eq!(d, json!({ "presence": { "people": null } }));
     }
 
     #[test]
