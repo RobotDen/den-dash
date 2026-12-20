@@ -204,7 +204,8 @@ enum RawNode {
     },
     /// A button that asks for an intent when tapped (D13), as the display: `intent` is an intent's
     /// name, written as it is (no bindings), and only a capability's intent (a device or a list,
-    /// never a setting). `params` are that intent's parameters, each text with bindings; `binding`
+    /// never a setting), or a reward's (`rewards.*`, ADR 0005: the screen asks for the PIN it needs
+    /// and sends it to the rewards endpoints; a tap through the plain intent path is refused). `params` are that intent's parameters, each text with bindings; `binding`
     /// names the binding it acts on (`{{ source.binding }}`). The server leaves the button out on
     /// a display that may not ask for the intent, and checks every tap as it checks any request.
     Button {
@@ -681,7 +682,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             choose,
         } => {
             let i = crate::intent::find(intent)
-                .filter(|i| i.capability.is_some())
+                .filter(|i| i.capability.is_some() || i.name.starts_with("rewards."))
                 .ok_or_else(|| {
                     format!(
                         "button intent \"{intent}\": not a capability's intent (a device or a list)"
@@ -2044,6 +2045,19 @@ params = { player = "{{ settings.id }}", volume = "{{ settings.volume | add 10 |
             let e = err(&button(intent, ""));
             assert!(e.contains("not a capability's intent"), "{intent}: {e}");
         }
+        // A reward's intents may be named (the screen sends them, with a PIN, to the rewards
+        // endpoints), with their own parameters only.
+        for (intent, params) in [
+            ("rewards.request", "reward = \"{{ settings.id }}\""),
+            ("rewards.withdraw", "request = \"{{ settings.id }}\""),
+            (
+                "rewards.decide",
+                "request = \"{{ settings.id }}\", answer = \"yes\"",
+            ),
+        ] {
+            Template::parse(&button(intent, params)).unwrap_or_else(|e| panic!("{intent}: {e}"));
+        }
+        assert!(err(&button("rewards.request", "person = \"x\"")).contains("person"));
         // Only the intent's own parameters.
         let e = err(&button(
             "tasks.complete_item",

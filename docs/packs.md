@@ -254,7 +254,9 @@ the binding the picture comes from. When `src` gives anything else (another site
 
 A button asks for an intent when it is tapped, as the display it is on (D13, D32). A template can't widen what a
 display may do:
-- the template is refused unless `intent` is a capability's intent and `params` are its own;
+- the template is refused unless `intent` is a capability's intent, or a reward's (`rewards.request`,
+  `rewards.withdraw`, `rewards.decide`: the screen asks for the PIN they need and sends them to the rewards endpoints,
+  [ledger](ledger.md#asking-at-the-wall); a plain tap of one is refused), and `params` are its own;
 - Den Dash leaves the button out on a display whose audience's roles may not ask for the intent;
 - a tap is checked like any request from a screen: on a display locked in safe mode, as its **While locked** says
   (everyday taps, or nothing until the PIN; D37, D59), for a binding its audience may not see, and for what its roles
