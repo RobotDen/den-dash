@@ -18,6 +18,9 @@ connection was copied from.
   - The copy happens inside Den Dash, and the token is never sent to the browser.
   - It's a copy, so changing or removing one binding leaves the other as it is.
   - Settings says which binding the token came from ([Home Assistant](docs/home-assistant.md#binding-home-assistant)).
+- **Choose who may see a binding on its edit form.** Under **Who may see it**, keep the capability's default or tick
+  adults, children, guests, or agents and robots. Settings shows the choice under the binding, and a change is logged
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
 
 ### Changed
 
