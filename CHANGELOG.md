@@ -136,6 +136,11 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   - No button is greyed out for safe mode any more, and the bar says what the PIN is for. A template sets the default
     (`while_locked`), and an export carries it ([displays](docs/displays.md#safe-mode)).
 
+### Fixed
+
+- **A household file's chore can say `day_of_month = "Last"`** (or `"LAST"`, with spaces around it): the last day is
+  read in any case, as Settings and agents already did.
+
 ## [0.1.0-beta.23] - 2026-12-20
 
 A security update for the components' sandbox (wasmtime), reusing a binding's connection for another capability,

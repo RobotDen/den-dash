@@ -9,7 +9,7 @@
 //! fill in must be on the form, with the value the test types, and every \`code\` item under
 //! "What you should now see" must be on the screen. With \`DEN_DASH_WALKTHROUGH_SHOTS\` set to a
 //! headless Chrome or Chromium, each test also takes the walkthrough's screenshot from the same run
-//! and writes it to docs/integrations/img/.
+//! and writes it to docs/integrations/img/, drawn by a screen paired with the display.
 
 use axum::Router;
 use axum::body::Body;
@@ -216,7 +216,21 @@ struct Resp {
     status: StatusCode,
     location: Option<String>,
     cookie: Option<String>,
+    /// Every Set-Cookie header, in order.
+    cookies: Vec<String>,
     body: String,
+}
+
+impl Resp {
+    /// The value the response sets for the cookie `name`.
+    fn cookie_named(&self, name: &str) -> Option<String> {
+        self.cookies.iter().find_map(|c| {
+            c.split(';')
+                .next()?
+                .strip_prefix(&format!("{name}="))
+                .map(str::to_string)
+        })
+    }
 }
 
 async fn send(app: &Router, req: Request<Body>) -> Resp {
@@ -228,12 +242,19 @@ async fn send(app: &Router, req: Request<Body>) -> Resp {
             .map(str::to_string)
     };
     let (status, location, cookie) = (res.status(), h(header::LOCATION), h(header::SET_COOKIE));
+    let cookies = res
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect();
     let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
         .unwrap_or_default();
     Resp {
         status,
         location,
         cookie,
+        cookies,
         body,
     }
 }
@@ -466,13 +487,51 @@ impl Install {
         panic!("{name}: the display doesn't show {missing:?}\n{scene}");
     }
 
+    /// Pair a new screen with the display, as a person does: the screen opens /d/<display> and
+    /// shows a code, the admin enters it on Settings → Displays, and the screen's next visit claims
+    /// its device token. Returns the `dd_display` cookie the screen then sends.
+    async fn pair_screen(&self) -> String {
+        let first = send(&self.router, get(&format!("/d/{DISPLAY}"), "")).await;
+        assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+        let pairing = first
+            .cookie_named("dd_pairing")
+            .expect("an unpaired screen gets a pairing cookie");
+        let code = pairing
+            .split_once('.')
+            .expect("a pairing cookie with its code")
+            .1;
+        let ok = send(
+            &self.router,
+            post(
+                &format!("/settings/displays/{DISPLAY}/pair"),
+                &self.cookie,
+                &[("code", code)],
+            ),
+        )
+        .await;
+        assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+        let claimed = send(
+            &self.router,
+            get(&format!("/d/{DISPLAY}"), &format!("dd_pairing={pairing}")),
+        )
+        .await;
+        assert_eq!(claimed.status, StatusCode::SEE_OTHER, "{}", claimed.body);
+        let device = claimed
+            .cookie_named("dd_display")
+            .filter(|t| !t.is_empty())
+            .expect("the paired screen's device token");
+        format!("dd_display={device}")
+    }
+
     /// With DEN_DASH_WALKTHROUGH_SHOTS naming a headless Chrome, take the walkthrough's
-    /// screenshot of the display, as the signed-in admin sees it.
+    /// screenshot of the display as a screen paired with it draws it: not the admin's preview,
+    /// which shows a preview note and the cards a screen leaves out. The kitchen panel is in safe
+    /// mode, so the screen is shown as it rests on the wall, locked.
     async fn screenshot(&self, name: &str) {
         let Some(chrome) = std::env::var_os("DEN_DASH_WALKTHROUGH_SHOTS") else {
             return;
         };
-        let cookie = header::HeaderValue::from_str(&self.cookie).unwrap();
+        let cookie = header::HeaderValue::from_str(&self.pair_screen().await).unwrap();
         let app = self.router.clone().layer(axum::middleware::map_request(
             move |mut req: Request<Body>| {
                 let cookie = cookie.clone();
@@ -491,24 +550,192 @@ impl Install {
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("docs/integrations/img/{name}.png"));
         std::fs::create_dir_all(out.parent().unwrap()).unwrap();
         let url = format!("http://127.0.0.1:{port}/d/{DISPLAY}?scene={SCENE}");
-        let args = [
-            "--headless".to_string(),
-            "--no-sandbox".into(),
-            "--hide-scrollbars".into(),
-            "--window-size=1280,800".into(),
-            "--virtual-time-budget=4000".into(),
-            format!("--screenshot={}", out.display()),
-            url,
-        ];
-        let status = tokio::task::spawn_blocking(move || {
-            std::process::Command::new(chrome).args(args).status()
-        })
+        // Never wait on Chrome for long: a stuck one fails the test in a minute, not CI's whole
+        // timeout.
+        let png = tokio::time::timeout(
+            Duration::from_secs(60),
+            screen_shot(Path::new(&chrome), &url),
+        )
         .await
-        .unwrap()
-        .unwrap();
-        assert!(status.success(), "the screenshot failed");
+        .expect("Chrome took over a minute for the screenshot");
+        std::fs::write(&out, png).unwrap();
         server.abort();
     }
+}
+
+/// A 1280x800 screenshot of `url` in a headless Chrome, taken once the screen's script has taken
+/// over from the server's page (it marks the page `dd-app`) and its fonts are in. Chrome's own
+/// `--screenshot` can't wait for that: it shoots at the page's load, before the script's first
+/// read is back, and a paired screen's open event stream keeps a virtual-time budget from ever
+/// running out. So this drives Chrome through its DevTools protocol, as the board's shots do.
+async fn screen_shot(chrome: &Path, url: &str) -> Vec<u8> {
+    use std::io::BufRead;
+    let profile = tempfile::tempdir().unwrap();
+    let mut child = std::process::Command::new(chrome)
+        .args([
+            "--headless",
+            "--no-sandbox",
+            "--hide-scrollbars",
+            "--window-size=1280,800",
+            "--remote-debugging-port=0",
+        ])
+        .arg(format!("--user-data-dir={}", profile.path().display()))
+        .arg("about:blank")
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map(Chrome)
+        .expect("Chrome starts");
+    // Chrome says where its DevTools listen on stderr; the rest of stderr is drained, unread.
+    let stderr = child.0.stderr.take().unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut tx = Some(tx);
+        for line in std::io::BufReader::new(stderr)
+            .lines()
+            .map_while(Result::ok)
+        {
+            if let Some(at) = line.find("ws://")
+                && let Some(tx) = tx.take()
+            {
+                let _ = tx.send(line[at..].trim().to_string());
+            }
+        }
+    });
+    let ws_url = rx.await.expect("Chrome said nothing of its DevTools");
+    let host = ws_url
+        .trim_start_matches("ws://")
+        .split('/')
+        .next()
+        .unwrap()
+        .to_string();
+    let tcp = tokio::net::TcpStream::connect(&host).await.unwrap();
+    let (ws, _) = tokio_tungstenite::client_async(ws_url.as_str(), tcp)
+        .await
+        .unwrap();
+    let mut cdp = DevTools { ws, next: 0 };
+    let target = cdp
+        .call("Target.createTarget", json!({ "url": "about:blank" }), None)
+        .await;
+    let attached = cdp
+        .call(
+            "Target.attachToTarget",
+            json!({ "targetId": target["targetId"], "flatten": true }),
+            None,
+        )
+        .await;
+    let session = attached["sessionId"].as_str().unwrap().to_string();
+    let s = Some(session.as_str());
+    cdp.call(
+        "Emulation.setDeviceMetricsOverride",
+        json!({ "width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": false }),
+        s,
+    )
+    .await;
+    cdp.call("Page.navigate", json!({ "url": url }), s).await;
+    let mut taken_over = false;
+    for _ in 0..150 {
+        let r = cdp
+            .call(
+                "Runtime.evaluate",
+                json!({ "returnByValue": true,
+                    "expression": "document.documentElement.classList.contains('dd-app')" }),
+                s,
+            )
+            .await;
+        if r["result"]["value"] == true {
+            taken_over = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(
+        taken_over,
+        "the screen's script never took over from the server's page in 30 seconds"
+    );
+    cdp.call(
+        "Runtime.evaluate",
+        json!({ "awaitPromise": true, "expression": "document.fonts.ready.then(() => true)" }),
+        s,
+    )
+    .await;
+    // The cards fit their text to their size once drawn, and pictures load: a moment for both.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let shot = cdp
+        .call("Page.captureScreenshot", json!({ "format": "png" }), s)
+        .await;
+    drop(child);
+    base64_decode(shot["data"].as_str().unwrap())
+}
+
+/// A Chrome that is killed when dropped, also when the test gives up on it.
+struct Chrome(std::process::Child);
+
+impl Drop for Chrome {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Chrome's DevTools protocol over its WebSocket: one call at a time.
+struct DevTools {
+    ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    next: u64,
+}
+
+impl DevTools {
+    /// Call `method` (on a page's `session`, or on the browser) and return its result; events
+    /// that arrive meanwhile are passed over.
+    async fn call(&mut self, method: &str, params: Value, session: Option<&str>) -> Value {
+        self.next += 1;
+        let mut m = json!({ "id": self.next, "method": method, "params": params });
+        if let Some(s) = session {
+            m["sessionId"] = s.into();
+        }
+        self.ws.send(Message::text(m.to_string())).await.unwrap();
+        loop {
+            let Some(Ok(Message::Text(t))) = self.ws.next().await else {
+                panic!("Chrome's DevTools closed during {method}");
+            };
+            let v: Value = serde_json::from_str(&t).unwrap();
+            if v["id"] == self.next {
+                assert!(v.get("error").is_none(), "{method}: {v}");
+                return v["result"].clone();
+            }
+        }
+    }
+}
+
+/// Standard base64, as DevTools sends a screenshot.
+fn base64_decode(text: &str) -> Vec<u8> {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text
+        .bytes()
+        .filter(|c| *c != b'=' && !c.is_ascii_whitespace())
+    {
+        let v = ALPHABET
+            .iter()
+            .position(|a| *a == c)
+            .expect("base64 from DevTools") as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out
+}
+
+#[test]
+fn base64_from_devtools_decodes() {
+    assert_eq!(base64_decode("aGVsbG8="), b"hello");
+    assert_eq!(base64_decode("aGk="), b"hi");
+    assert_eq!(base64_decode("AAEC/w=="), [0, 1, 2, 255]);
+    assert_eq!(base64_decode(""), b"");
 }
 
 /// A form field's name, by the label the form shows for it.

@@ -124,6 +124,10 @@ On **Settings → Displays**, under a display that has these cards, an adult can
 These narrow what the cards show, not what the display may do: its audience and grants stay as they are, and a
 calendar the display may not see is never shown, whatever is ticked.
 
+These settings narrow what the cards show, not what the display may control: a speaker or light left out isn't
+shown, but what the display may do is still decided by the grants of the roles its audience lets act there
+([safe mode](#safe-mode)).
+
 The lists are what the cards' binding lists now; one that is saved but not listed now stays, marked "not there now".
 
 **New events must show where they are added.** An event added from a display (its agenda's Add field, or the
