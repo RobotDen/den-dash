@@ -20,6 +20,10 @@ Install with `--listen` set to an address the proxy reaches ([install](install.m
 > `sudo ufw allow from 192.0.2.1 to any port 8080 proto tcp`, then `sudo ufw deny 8080/tcp`), or by listening on an
 > address only the proxy reaches. The display pages have no sign-in of their own.
 
+**With `--display-networks`** ([install](install.md#1-one-line-installer-a-pi-or-any-linux-machine-with-systemd)), Den
+Dash checks the connection's own address, which behind a proxy is the proxy's: list it (or its network), and limit which
+screens reach the displays at the proxy. A forwarded header is never read as the client's address.
+
 ## 2. Pass the original Host header
 
 The proxy **must** send the browser's own `Host` header on to Den Dash, port included if the address has one.

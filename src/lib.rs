@@ -9,6 +9,7 @@ pub mod chores;
 pub mod chores_web;
 pub mod component;
 pub mod display_events;
+pub mod display_networks;
 pub mod display_web;
 pub mod egress;
 pub mod expr;

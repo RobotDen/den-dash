@@ -45,8 +45,9 @@ pub async fn serve(
             state.begin_shutdown();
         }
     };
-    // The client's address is read by one route only: a kiosk's attach, which must come from this
-    // machine itself (crate::kiosk::local).
+    // The client's address is read by a kiosk's attach, which must come from this machine itself
+    // (crate::kiosk::local), and by the screens' network allowlist when it is set
+    // (crate::display_networks).
     let served = axum::serve(
         listener,
         router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
@@ -120,6 +121,8 @@ pub struct AppState {
     pub(crate) recent_adds: crate::display_web::RecentAdds,
     /// Kiosk tickets waiting to be spent (ADR 0003, crate::kiosk).
     pub(crate) kiosk: crate::kiosk::Kiosk,
+    /// The networks screens may connect from (`--display-networks`); unset, any.
+    display_networks: std::sync::OnceLock<crate::display_networks::Networks>,
 }
 
 impl AppState {
@@ -215,6 +218,7 @@ impl AppState {
             voice: Default::default(),
             recent_adds: Default::default(),
             kiosk: Default::default(),
+            display_networks: std::sync::OnceLock::new(),
         })
     }
 
@@ -224,6 +228,17 @@ impl AppState {
         if let Err(e) = self.store.fix_clock(at) {
             tracing::warn!("fixing the clock: {e}");
         }
+    }
+
+    /// Hold screens' routes to these networks (`--display-networks`, crate::display_networks). Set
+    /// once, at start; a second call changes nothing.
+    pub fn set_display_networks(&self, nets: crate::display_networks::Networks) {
+        let _ = self.display_networks.set(nets);
+    }
+
+    /// The networks screens may connect from, when the allowlist is set.
+    pub fn display_networks(&self) -> Option<&crate::display_networks::Networks> {
+        self.display_networks.get()
     }
 
     /// Now, as Den Dash takes it: the store's clock ([`Store::now`]).
@@ -354,6 +369,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::agents_web::routes())
         .merge(crate::photos_web::routes())
         .merge(crate::push::routes())
+        // Screens' routes, held to --display-networks when it is set (crate::display_networks).
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::display_networks::guard,
+        ))
         .with_state(state)
 }
 
