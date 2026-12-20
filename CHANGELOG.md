@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **The day board's picture show remembers this day.** When the photos include some taken on today's date in earlier
+  years, the picture show shows those large, with how long ago ("3 years ago") and the caption, and the day's first
+  calendar event as one line; otherwise it is the plain picture show. A board made before is offered it by
+  **Update** on its Picture show scene ([displays](docs/displays.md#starting-a-display)).
+
 ## [0.1.0-beta.23] - 2026-12-20
 
 A security update for the components' sandbox (wasmtime), reusing a binding's connection for another capability,

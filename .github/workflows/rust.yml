@@ -279,6 +279,24 @@ jobs:
             ${{ runner.temp }}/portrait-shots/*.png
             ${{ runner.temp }}/panorama-shots/*.png
           if-no-files-found: error
+      # The this-day picture show (D52) on the sample's Saturday: its on-this-day photo whole, with how
+      # long ago, its caption and the day's first event on top of it, light and then dark and dim.
+      - name: The this-day picture show, light and night
+        run: |
+          bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/this-day-shots"
+          SHOT_DIM=pictures bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/this-day-night-shots"
+        env:
+          CHROME: google-chrome
+          SHOT_WHOLE_PHOTO: "1"
+          SHOT_SCENES: pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: this-day-show-1920x860
+          path: |
+            ${{ runner.temp }}/this-day-shots/*.png
+            ${{ runner.temp }}/this-day-night-shots/*.png
+          if-no-files-found: error
       # The chat card's proposal pictures (SHOT_CHAT_STATES) are drawn by the UI's own components.
       - run: npm ci --no-audit --no-fund
         working-directory: ui
