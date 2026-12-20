@@ -155,6 +155,8 @@ const TASK_ACTIONS: &[Action] = &[
 const TIMER_ACTIONS: &[Action] = &[
     Action::new("start", &[("name", "text"), ("seconds", "number")], false),
     Action::new("pause", &[("timer", "id")], false),
+    // A paused timer runs on with what it had left.
+    Action::new("resume", &[("timer", "id")], false),
     Action::new("cancel", &[("timer", "id")], false),
 ];
 

@@ -19,7 +19,7 @@ them before a card sees it: unknown fields, duplicate ids, bad times and out-of-
 | `sensors` | `sensors` (kind, value, unit, area, updated) | none |
 | `presence` | `people` (home, away or unknown, since) | none |
 | `tasks` | `lists`, each with `items` (done, due: a day or a time, assignee; on Den Dash's own chores also repeats, by, turns and streak): the bound provider's, and Den Dash's own **Chores** ([chores](#chores-den-dash-keeps)) | `add_item` (with an optional `due`: a reminder), `complete_item`, `reopen_item` (open a done item again), `remove_item` (sensitive) |
-| `timers` | `timers` (running, paused or done, ends at, remaining): Den Dash's own and the bound provider's ([timers](#timers-den-dash-keeps)) | `start` (`name`, `seconds`), `pause`, `cancel` |
+| `timers` | `timers` (running, paused or done, ends at, remaining): Den Dash's own and the bound provider's ([timers](#timers-den-dash-keeps)) | `start` (`name`, `seconds`), `pause`, `resume`, `cancel` |
 | `calendar` | `calendars` and `events` (start and end: a time, or a date when all day) | `add_event` (`title`, `start`, an optional `end`: on the calendar picked for new events on **Settings**, and only there; a day is all day and ends the next day, a time ends an hour later), `remove_event` (`event`, its id as read shows it: on that same calendar only, not a repeating event; sensitive; with Home Assistant, 2026.5 or later) |
 | `photos` | `albums` and `photos` (caption, taken at, size, a portal address), without the photos the household hid | `hide` (`photo`, optional: never show that photo again; Den Dash keeps the list, the photo service is unchanged) |
 | `media_player` | `players` (state, title, artist, album, art, volume, and `joined_to` and `joined_to_name` for one playing along with another), and `library`: what can be played (playlists, albums, artists, radio stations; `id`, `name`, `kind`, `by`), favourites first, at most 200 | `play`, `pause`, `next`, `previous`, `set_volume`, `search` (returns up to ten items to play), `play_item` (`player`, `item`: play a library item or a search result on a player, in place of what it was playing; `item` is a catalog id, `<catalog>://<kind>/<id>`, never a web or file address), `join` (`player`, `leader`: play along with another player), `leave` (`player`) |
@@ -50,8 +50,8 @@ timer by that name (see the last point):
 - **Where it's kept.** In the install's database, with the moment it ends, so it ends on time across a restart.
 - **Done and the chime.** A timer is done once its time has passed. A Timers card then shows it as done and gives the
   chime its key, so a screen with sound chimes at its next refresh. A done timer stays for 15 minutes, then goes.
-- **Pause and cancel.** `timers.pause` keeps what a running timer has left (there is no resume: start a new one).
-  `timers.cancel` removes one, done or not. Both act on Den Dash's timer when the `timer` id is one of its own (it
+- **Pause, resume and cancel.** `timers.pause` keeps what a running timer has left, and `timers.resume` runs it on
+  from there. `timers.cancel` removes one, done or not. All three act on Den Dash's timer when the `timer` id is one of its own (it
   starts with `den-dash-timer-`), and go to the bound provider otherwise (refused when nothing is bound).
 - **Sensitive.** Timers aren't, by default. An admin who makes `timers.start` sensitive gets a proposal an adult
   confirms as usual, with nothing bound too.

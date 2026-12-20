@@ -2386,7 +2386,58 @@ async fn a_timer_by_duration_runs_on_den_dash_shows_and_chimes_when_done() {
     let left = paused["timer"]["remaining_seconds"].as_i64().unwrap();
     assert!((230..=240).contains(&left), "{paused}");
     assert!(texts_of(&board().await, "timers").contains("Tea | paused"));
-    act("timers.cancel", serde_json::json!({ "timer": tea_id })).await;
+    // Its Resume button on the card, sent as the screen sends it (with the card's binding): it
+    // runs on with what it had left.
+    let button = |scene: &serde_json::Value, intent: &str, timer: &str| {
+        fn find(v: &serde_json::Value, intent: &str, timer: &str) -> Option<serde_json::Value> {
+            match v {
+                serde_json::Value::Object(m) => {
+                    if m.get("type").and_then(|t| t.as_str()) == Some("button")
+                        && m.get("intent").and_then(|t| t.as_str()) == Some(intent)
+                        && m["params"]["timer"] == timer
+                    {
+                        return Some(v.clone());
+                    }
+                    m.values().find_map(|x| find(x, intent, timer))
+                }
+                serde_json::Value::Array(a) => a.iter().find_map(|x| find(x, intent, timer)),
+                _ => None,
+            }
+        }
+        find(scene, intent, timer)
+    };
+    let resume = button(&board().await, "timers.resume", &tea_id).expect("a Resume button");
+    assert!(button(&board().await, "timers.pause", &tea_id).is_none());
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        serde_json::json!({ "intent": resume["intent"], "binding": resume["binding"], "params": resume["params"] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["result"]["timer"]["state"], "running", "{}", r.body);
+    assert_eq!(
+        v["result"]["timer"]["remaining_seconds"], left,
+        "{}",
+        r.body
+    );
+    assert!(button(&board().await, "timers.pause", &tea_id).is_some());
+    // A card with nothing bound names an empty binding: the same as none, so a Den Dash timer
+    // still pauses.
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        serde_json::json!({ "intent": "timers.pause", "binding": "", "params": { "timer": tea_id } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // Cancel, from its button: it's gone.
+    let cancel = button(&board().await, "timers.cancel", &tea_id).expect("a Cancel button");
+    assert_eq!(cancel["text"], "Cancel");
+    act("timers.cancel", cancel["params"].clone()).await;
     assert!(!texts_of(&board().await, "timers").contains("Tea"));
 }
 
