@@ -32,6 +32,11 @@ the household's own names for scenes and ledger units (27).
   names are kept in the database, so an export carries them; the household's scene name wins over the theme's word and
   stays through **Update**, and empty gives back the default. Each rename is logged with ids only
   ([displays](docs/displays.md#naming-a-scene), [ledger](docs/ledger.md#seeing-it)).
+- **Seasonal themes.** On **Settings → Theme**, theme rules pick a theme for part of the year: each is a condition on the
+  household's date (`month`, `day`, `weekday`, as CEL) and a theme, and the first that holds is used, else the theme
+  chosen with `den-dash theme use`. Displays switch at once when a rule changes, and within a minute when the date
+  moves a rule on, without a reload
+  ([packs](docs/packs.md#seasonal-themes-theme-rules)).
 
 ### Fixed
 

@@ -39,6 +39,7 @@ import {
   setTimerSound,
   themeSound,
   undoOffer,
+  themeCssHref,
   confirmOffer,
   needsUnlock,
 } from "./view";
@@ -100,6 +101,16 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     if (chimesToPlay(chimes.current, keys).some((k) => !chimedRecently(k, now))) playTimerChime();
     chimes.current = new Set(keys);
   }, [data]);
+  // The theme changed while the page was open (a seasonal theme rule, or den-dash theme use): load
+  // its style sheet again, so the tokens, fonts and art follow without a reload.
+  const shownTheme = useRef(data.scene.theme?.id);
+  useEffect(() => {
+    const id = data.scene.theme?.id;
+    if (!id || id === shownTheme.current) return;
+    shownTheme.current = id;
+    const link = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"][href^="/theme.css"]');
+    if (link) link.href = themeCssHref(id);
+  }, [data.scene.theme?.id]);
   // A night scene darkens the whole page, the margins around the board too.
   useEffect(() => {
     document.documentElement.classList.toggle("dd-dim", data.scene.dim === true);
