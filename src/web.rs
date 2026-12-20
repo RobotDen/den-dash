@@ -348,6 +348,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::chores_web::routes())
         .merge(crate::intent_web::routes())
         .merge(crate::ledger_web::routes())
+        .merge(crate::rewards_web::routes())
         .merge(crate::mcp::routes())
         .merge(crate::assistant::routes())
         .merge(crate::display_events::routes())

@@ -7,11 +7,19 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 25 to 27** on the first start: whether a display shows birthdays (26), and
-the household's own names for scenes and ledger units (27).
+**The database schema goes from version 25 to 28** on the first start: whether a display shows birthdays (26), the
+household's own names for scenes and ledger units (27), and rewards and their requests (28).
 
 ### Added
 
+- **Rewards: coins buy something** (D50, ADR 0005, the server's part). **Settings → Rewards** adds, changes and
+  removes rewards, each with a name, a unit and a price. A request holds its price until an adult says yes (the coins
+  are spent, as one posting) or no on **Settings → Rewards → Waiting**; a yes that no longer fits is refused with the
+  reason on the page. At most three wait per person, an ask never passes what is available, and a request not
+  answered in 7 days is released. The ledger report and `/api/v0/ledger` show what is held and available beside each
+  balance, and the report gains **Give or take**, for an adult to give or take coins directly (a take never takes held
+  coins). The log keeps ids and numbers only, no rule feeds on rewards, and an export carries them. Asking at the
+  wall, and the rewards card, come next ([ledger](docs/ledger.md#rewards)).
 - **The chores card shows a row per person** when its list has two or more people's chores: their name, how many of
   theirs are done ("3 of 7 done"), and their open chores, each with a ✓ that ticks it off and "late" beside one that is.
   Chores nobody is down for come last, as "Anyone". On a small card (`compact = true`, set on the day board's Chores

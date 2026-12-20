@@ -275,6 +275,8 @@ pub fn scan_with(
     ints: &crate::integration_host::Integrations,
     rules: &dyn RuleSource,
 ) -> Result<usize, StoreError> {
+    // Requests for rewards that waited a week release what they held (ADR 0005).
+    store.expire_requests()?;
     let events = store.ledger_events(BATCH)?;
     let Some(last) = events.last().map(|e| e.seq) else {
         return Ok(0);
@@ -284,8 +286,12 @@ pub fn scan_with(
     let mut proposed = 0;
     for e in &events {
         // The ledger's own doings (and proposals of postings) never match: a rule can't feed
-        // itself.
-        if e.action.starts_with("ledger.") || e.subject.starts_with("ledger.") {
+        // itself. Nor do rewards (ADR 0005): no rule may pay for asking, withdrawing or spending.
+        if e.action.starts_with("ledger.")
+            || e.subject.starts_with("ledger.")
+            || e.action.starts_with("reward.")
+            || e.subject.starts_with("rewards.")
+        {
             continue;
         }
         let task = task_of(store, reg, ints, e);
@@ -404,9 +410,10 @@ pub fn unit_names(store: &Store, reg: &Registry) -> Result<Vec<(String, String)>
         .collect())
 }
 
-/// The ledger as a card or a report sees it: units, each person's balances, what waits for
-/// approval, the latest postings, what an undo withdrew in the last day, with people's names, and
-/// the rules that couldn't be worked out for an event in the last day (`failed`).
+/// The ledger as a card or a report sees it: units, each person's balances (with what requests
+/// for rewards hold, and what is available), what waits for approval, the latest postings, what
+/// an undo withdrew in the last day, with people's names, and the rules that couldn't be worked
+/// out for an event in the last day (`failed`).
 pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, StoreError> {
     let names: std::collections::HashMap<String, String> = store
         .people()?
@@ -457,10 +464,14 @@ pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, Store
             *e = e.saturating_add(w.amount);
         }
     }
-    let mut accounts: std::collections::BTreeMap<(String, String), (i64, i64, i64)> =
+    let mut accounts: std::collections::BTreeMap<(String, String), (i64, i64, i64, i64)> =
         Default::default();
     for b in store.balances()? {
         accounts.entry((b.person, b.unit)).or_default().0 = b.balance;
+    }
+    // Held: what requests for rewards hold while they wait (ADR 0005).
+    for h in store.held()? {
+        accounts.entry((h.person, h.unit)).or_default().3 = h.held;
     }
     for (k, v) in &pending {
         accounts.entry(k.clone()).or_default().1 = *v;
@@ -479,11 +490,12 @@ pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, Store
     });
     let balances: Vec<Value> = rows
         .into_iter()
-        .map(|((person, unit), (balance, pending, withdrawn))| {
+        .map(|((person, unit), (balance, pending, withdrawn, held))| {
             json!({
                 "person": person, "name": name(&person),
                 "unit": unit, "unit_name": unit_name(&unit),
                 "balance": balance, "pending": pending, "withdrawn": withdrawn,
+                "held": held, "available": balance - held,
             })
         })
         .collect();

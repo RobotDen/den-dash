@@ -1,6 +1,7 @@
 //! A readable export (D56): an export's data as files a person can open, for keeping or reading
 //! elsewhere: Markdown for the household's people, places and lists, Den Dash's chores, the
-//! ledger's postings and the proposals, and the event log as CSV. Not something to restore from.
+//! ledger's postings (with rewards and their requests) and the proposals, and the event log as
+//! CSV. Not something to restore from.
 //!
 //! It is made from an export file ([`crate::ops::export`]), never from the live
 //! database, so it leaves out exactly what an export leaves out: secrets, PINs and their hashes,
@@ -122,10 +123,16 @@ fn write_all(db: &Connection, dir: &Path) -> Result<Written, String> {
     }
     put(&mut files, "chores.md", t, n)?;
     let (mut t, n) = q.table_md("Ledger postings", "ledger_entries", "seq")?;
-    if q.has("unit_names")? {
-        let (more, _) = q.table_md("The household's names for units", "unit_names", "unit")?;
-        t.push('\n');
-        t.push_str(&more.replacen("# ", "## ", 1));
+    for (title, table, order) in [
+        ("The household's names for units", "unit_names", "unit"),
+        ("Rewards", "rewards", "id"),
+        ("Requests for rewards", "reward_requests", "id"),
+    ] {
+        if q.has(table)? {
+            let (more, _) = q.table_md(title, table, order)?;
+            t.push('\n');
+            t.push_str(&more.replacen("# ", "## ", 1));
+        }
     }
     put(&mut files, "ledger.md", t, n)?;
     let (t, n) = q.table_md("Proposals", "proposals", "created_at, id")?;
@@ -159,7 +166,7 @@ fn write_all(db: &Connection, dir: &Path) -> Result<Written, String> {
         "the household's places",
         "the household's own lists and their items",
         "the chores Den Dash keeps, each day of them, and swapped turns",
-        "the ledger's postings (coins, stars and other units)",
+        "the ledger's postings (coins, stars and other units), rewards and requests for them",
         "proposals waiting for an adult, and decided ones",
         "the event log: who did what, when (CSV)",
     ]) {

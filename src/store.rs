@@ -17,6 +17,7 @@ pub mod chores;
 pub mod household;
 pub mod ledger;
 pub mod pins;
+pub mod rewards;
 pub mod timers;
 pub use household::ReplacePlan;
 
@@ -567,11 +568,46 @@ CREATE TABLE unit_names (
 );
 "#;
 
-const MIGRATIONS: [&str; 27] = [
+/// Version 28: rewards that spend coins (D50, ADR 0005). A reward has a name, a unit and a price;
+/// removing it is soft (`removed_at`), so a request still names a reward that existed. A request
+/// holds its price while it waits: `unit`, `price` and `name` are copied from the reward at the
+/// ask. It ends spent (with the posting it became), declined, withdrawn or released; a released one
+/// says why (`reason`). Times are unix seconds on the store's clock.
+const SCHEMA_V28: &str = r#"
+CREATE TABLE rewards (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    unit       TEXT NOT NULL,
+    price      INTEGER NOT NULL CHECK (price BETWEEN 1 AND 1000000),
+    created_at INTEGER NOT NULL,
+    removed_at INTEGER
+);
+CREATE TABLE reward_requests (
+    id         INTEGER PRIMARY KEY,
+    reward     INTEGER NOT NULL REFERENCES rewards (id),
+    person     TEXT NOT NULL,
+    unit       TEXT NOT NULL,
+    price      INTEGER NOT NULL CHECK (price BETWEEN 1 AND 1000000),
+    name       TEXT NOT NULL,
+    asked_at   INTEGER NOT NULL,
+    display    TEXT,
+    state      TEXT NOT NULL DEFAULT 'waiting'
+        CHECK (state IN ('waiting', 'spent', 'declined', 'withdrawn', 'released')),
+    decided_by TEXT,
+    decided_at INTEGER,
+    posting    INTEGER,
+    reason     TEXT CHECK (reason IN ('expired', 'reward_removed', 'person_removed')),
+    CHECK ((state = 'released') = (reason IS NOT NULL)),
+    CHECK ((state = 'spent') = (posting IS NOT NULL))
+);
+CREATE INDEX reward_requests_waiting ON reward_requests (person, unit) WHERE state = 'waiting';
+"#;
+
+const MIGRATIONS: [&str; 28] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
     SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
-    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27,
+    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27, SCHEMA_V28,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -590,6 +626,9 @@ pub enum StoreError {
     /// First-run setup has already been done; the install can't be set up twice.
     AlreadySetUp,
     Invalid(String),
+    /// Refused for a reason with a fixed code (rewards, ADR 0005): the code is for the log, the
+    /// words for the page or screen that asked.
+    Refused(rewards::Refused),
     Db(rusqlite::Error),
 }
 
@@ -598,6 +637,7 @@ impl std::fmt::Display for StoreError {
         match self {
             StoreError::AlreadySetUp => write!(f, "this install is already set up"),
             StoreError::Invalid(msg) => write!(f, "{msg}"),
+            StoreError::Refused(r) => write!(f, "{}", r.message),
             StoreError::Db(e) => write!(f, "database error: {e}"),
         }
     }
@@ -4264,6 +4304,55 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    /// Version 28 (ADR 0005): rewards and their requests, empty, with their checks: a price a
+    /// posting may move, a known state, and a reason for exactly the released ones.
+    #[test]
+    fn version_28_adds_rewards_and_requests_with_their_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("den-dash.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            let v27: String = MIGRATIONS[..27].concat();
+            conn.execute_batch(&format!(
+                "{v27} PRAGMA user_version = 27; \
+                 INSERT INTO people (id, name, role) VALUES ('kit', 'Kit', 'child');"
+            ))
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert!(s.rewards().unwrap().is_empty());
+        assert!(s.waiting_requests().unwrap().is_empty());
+        let conn = s.conn();
+        conn.execute(
+            "INSERT INTO rewards (id, name, unit, price, created_at) \
+             VALUES (1, 'Kite', 'ledger/coins', 5, 0)",
+            [],
+        )
+        .unwrap();
+        for bad in [
+            "INSERT INTO rewards (name, unit, price, created_at) VALUES ('X', 'u/u', 0, 0)",
+            "INSERT INTO rewards (name, unit, price, created_at) VALUES ('X', 'u/u', 1000001, 0)",
+            "INSERT INTO reward_requests (reward, person, unit, price, name, asked_at, state) \
+             VALUES (1, 'kit', 'ledger/coins', 5, 'Kite', 0, 'maybe')",
+            "INSERT INTO reward_requests (reward, person, unit, price, name, asked_at, state) \
+             VALUES (1, 'kit', 'ledger/coins', 5, 'Kite', 0, 'released')",
+            "INSERT INTO reward_requests (reward, person, unit, price, name, asked_at, reason) \
+             VALUES (1, 'kit', 'ledger/coins', 5, 'Kite', 0, 'expired')",
+            "INSERT INTO reward_requests (reward, person, unit, price, name, asked_at, state) \
+             VALUES (1, 'kit', 'ledger/coins', 5, 'Kite', 0, 'spent')",
+            "INSERT INTO reward_requests (reward, person, unit, price, name, asked_at) \
+             VALUES (2, 'kit', 'ledger/coins', 5, 'Kite', 0)",
+        ] {
+            assert!(conn.execute(bad, []).is_err(), "{bad}");
+        }
+        conn.execute(
+            "INSERT INTO reward_requests (reward, person, unit, price, name, asked_at) \
+             VALUES (1, 'kit', 'ledger/coins', 5, 'Kite', 0)",
+            [],
+        )
+        .unwrap();
     }
 
     #[test]

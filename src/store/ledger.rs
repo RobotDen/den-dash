@@ -62,38 +62,9 @@ pub struct Event {
 impl Store {
     /// Record a posting (after an adult's approval) and log it. Returns its number.
     pub fn post(&self, p: &NewPosting<'_>, approved_by: &str) -> Result<i64> {
-        // The last guard before the append-only table: a balance is a SUM of these.
-        if !crate::pack::ledger::amount_ok(p.amount) {
-            return Err(super::StoreError::Invalid(format!(
-                "a posting moves 1 to {m} units either way, not {}",
-                p.amount,
-                m = crate::pack::ledger::MAX_AMOUNT
-            )));
-        }
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        tx.execute(
-            "INSERT INTO ledger_entries (person, unit, amount, memo, rule, event, proposal, approved_by) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                p.person,
-                p.unit,
-                p.amount,
-                p.memo,
-                p.rule,
-                p.event,
-                p.proposal,
-                approved_by
-            ],
-        )?;
-        let seq = tx.last_insert_rowid();
-        log_event(
-            &tx,
-            approved_by,
-            "ledger.posted",
-            p.person,
-            &serde_json::json!({ "posting": seq, "unit": p.unit, "amount": p.amount, "rule": p.rule }),
-        )?;
+        let seq = post_in(&tx, p, approved_by)?;
         tx.commit()?;
         Ok(seq)
     }
@@ -380,6 +351,48 @@ impl Store {
         tx.commit()?;
         Ok(fresh)
     }
+}
+
+/// Record a posting in `conn`, part of the caller's transaction, and log it as `ledger.posted`
+/// (the person, the unit, the amount and the number; never the memo). Returns its number. What
+/// [`Store::post`] does, for a caller whose checks and posting must commit together (a reward's
+/// yes, Give or take).
+pub(crate) fn post_in(
+    conn: &rusqlite::Connection,
+    p: &NewPosting<'_>,
+    approved_by: &str,
+) -> Result<i64> {
+    // The last guard before the append-only table: a balance is a SUM of these.
+    if !crate::pack::ledger::amount_ok(p.amount) {
+        return Err(super::StoreError::Invalid(format!(
+            "a posting moves 1 to {m} units either way, not {}",
+            p.amount,
+            m = crate::pack::ledger::MAX_AMOUNT
+        )));
+    }
+    conn.execute(
+        "INSERT INTO ledger_entries (person, unit, amount, memo, rule, event, proposal, approved_by) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            p.person,
+            p.unit,
+            p.amount,
+            p.memo,
+            p.rule,
+            p.event,
+            p.proposal,
+            approved_by
+        ],
+    )?;
+    let seq = conn.last_insert_rowid();
+    log_event(
+        conn,
+        approved_by,
+        "ledger.posted",
+        p.person,
+        &serde_json::json!({ "posting": seq, "unit": p.unit, "amount": p.amount, "rule": p.rule }),
+    )?;
+    Ok(seq)
 }
 
 /// The event a rule that couldn't be worked out logs ([`Store::rule_failed`]).

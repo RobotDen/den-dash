@@ -84,6 +84,49 @@ ledger, with every posting and every proposal.
 - **"The last day"** is counted on Den Dash's clock: on an install with a fixed moment (`DEN_DASH_NOW`), from that
   moment, which is also when its undos and events are recorded.
 
+## Rewards
+
+Rewards give coins something to buy (D50, [ADR 0005](adr/0005-rewards-spending-coins.md)). A person asks for a
+reward, the ask holds its price, and an adult says yes (the coins are spent) or no (they are free again).
+
+- **Settings → Rewards** is for the signed-in admin. **Add** a reward with a name (1 to 80 characters, one line), a
+  unit a pack declares and a price (a whole number from 1 to 1,000,000). **Change** its name and price; the unit is
+  fixed, so to change it remove the reward and add another. **Remove** it: it is kept (requests still name it), and
+  its waiting requests are released at once.
+- **A request holds the price.** It is a reservation, not a posting: nothing moves until an adult's yes. Each person
+  has a **balance** (the sum of their postings in a unit, as before), what is **held** (the prices of their waiting
+  requests in it) and what is **available** (the balance less what is held). An ask is refused when the price is
+  more than what is available, or when the person has three requests waiting already, in any unit. The check and
+  the hold are one transaction, so two asks from two screens can't both pass. A request keeps the name and price it
+  was asked at, whatever the reward becomes. Asking at the wall, behind the person's own PIN, comes with the
+  rewards card.
+- **Decide on Settings.** **Settings → Rewards → Waiting** lists every waiting request with **Yes** and **No**. A
+  yes checks that the person's balance, less their other waiting requests in the unit, still covers the price (a
+  fine could have taken it below), then posts the price taken away, with the memo "Reward: " and the reward's name,
+  approved by the adult. A no posts nothing. A yes that no longer fits is refused and the request keeps waiting:
+  the page says why ("Juniper has 30 coins free now, less than 40: say no, or give coins first.").
+- **A request runs out.** One still waiting 7 days after it was asked is released, counted on Den Dash's clock
+  (`DEN_DASH_NOW` on a demo install). It is checked whenever requests are read or changed, and on the ledger's
+  regular pass, so it never holds coins past its week. A person removed from the household has their waiting
+  requests released too.
+- **Give or take.** The report's **Give or take** form lets the signed-in admin give or take coins directly: a
+  person (not an agent or a robot), a unit, an amount (1 to 1,000,000) and a memo (required, 1 to 200 characters).
+  It posts at once, approved by `admin`, with no rule. A take never takes held coins ("12 of Juniper's coins are
+  held for requests; answer those first.") and doesn't go below zero; a fine below zero is a rule's, or a
+  `ledger.post` an adult confirms. A refused take is a message on the form, and nothing is logged.
+- **Seeing it.** The report and `/api/v0/ledger` show held and available beside the balance (`held` and
+  `available` on each balance); the page shows them where something is held. An export carries the rewards and every
+  request; restored, a waiting request waits again from when it was asked, and one whose week ran out meanwhile is
+  released at the first read. The readable export lists them in `ledger.md`.
+- **The log keeps ids and numbers only:** `reward.created`, `reward.changed` (old and new price) and
+  `reward.removed`; `reward.requested`, `reward.withdrawn`, `reward.declined`, `reward.spent` (with the posting's
+  number) and `reward.released` (with the reason: `expired`, `reward_removed` or `person_removed`); `ledger.given`
+  and `ledger.taken` (with the posting's number), and `ledger.posted` as for every posting. A refused decision is
+  `intent.denied` of `rewards.decide` with a fixed reason code (`balance`, `not_waiting`), never the words on the
+  page. Never a reward's name or a memo.
+- **No rule feeds on rewards.** The ledger skips `reward.*` events and the intent events of `rewards.*`, as it skips
+  its own, so no pack's rule can pay for asking, withdrawing or spending.
+
 ## A rule that fails
 
 A rule that doesn't hold for an event, or whose `person` isn't a person's id, simply proposes nothing. A rule whose
@@ -135,7 +178,8 @@ memo = '"Chore: " + task.text'
 - `amount` is a whole number from 1 to 1,000,000, or negative to take away (a fine). A unit with cents counts cents.
 - `unit` names a unit the same pack declares. Units and rules are known as `pack-id/unit-id` and `pack-id/rule-id`
   (`ledger/coins`, `ledger/chore-done`).
-- The ledger's own events (`ledger.*`) never match, so a rule can't feed itself.
+- The ledger's own events (`ledger.*`) never match, so a rule can't feed itself; nor do rewards' (`reward.*`, and
+  the intent events of `rewards.*`).
 
 **Rules with real logic**, such as interest or tiered payouts, don't belong in a table. They are components: a rule
 source that turns an event into proposed postings through the same door (`ledger::RuleSource`), as a chore's own
