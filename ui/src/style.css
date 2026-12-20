@@ -331,6 +331,19 @@ html.dd-app .card-month > .v-stack > .v-stack.v-column:last-child .v-caption {
   font-size: clamp(0.7rem, 3cqmin, 0.95rem);
 }
 
+/* The tasks card's row per person (two children's chores, D64): their open chores as buttons in one
+   wrapping row under their name and count, so a week's worth fits a small card. */
+html.dd-app .card-tasks .v-row > .v-list {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  gap: 0.25rem 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* The lights card's scenes: one row of buttons under the lights, wrapping when they don't fit. */
 html.dd-app .card-lights > .v-stack > .v-stack.v-column:last-child {
   flex-direction: row;

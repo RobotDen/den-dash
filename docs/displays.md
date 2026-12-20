@@ -192,8 +192,12 @@ allowed to add events. It needs Home Assistant 2026.5 or later, which names each
 Undo says the event can't be removed and it stays. After the 10 seconds, or from another screen, removing an event is
 a proposal an adult confirms, which shows the event's title and start.
 
-**Chores per person.** The day board's chores card shows every open chore with who does it, by name. For one card per
-person, add a to-do card with `list` and `assignee` set (and `title` to the person's name).
+**Chores per person.** When the chores card's list has two or more people's chores, it shows a row per person: their
+name, how many of theirs are done today ("3 of 7 done"), and each open chore with a ✓ that ticks it off, "late" beside
+one that is. Chores nobody is down for come last, as "Anyone". So two children's seven chores each fit a small card,
+where a list of them, a line each, stopped after the first few. A list with one person's chores (or nobody's) stays a
+list, a line each, with who does it, when it's due and the coins it earns. For one card per person, add a to-do card
+with `list` and `assignee` set (and `title` to the person's name); it is always a list.
 
 **A timer that is done chimes** once (one set on the panel by duration, which Den Dash keeps itself, or a bound
 provider's), on the screen, with a short tone the page makes itself (there is no sound file).

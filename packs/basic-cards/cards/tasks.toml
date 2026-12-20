@@ -7,6 +7,10 @@
 # turn the day is), and a late one is marked; a Den Dash chore done 2 or more of its days in a row says so
 # ("6 in a row", the assignee's streak), and one that earns coins shows how many ("+5", until it's done). "Done"
 # ticks it off (tasks.complete_item), on a display whose audience may, once safe mode is unlocked.
+# A list with two or more people's items (two children's chores) shows a row per person instead: their
+# name, how many of theirs are done ("3 of 7 done"), and each open one with a ✓ that ticks it off (and
+# "late" when it is);
+# "Anyone" last for those nobody is down for. One person's list, or a card with an assignee, stays a list.
 [view]
 type = "stack"
 children = [
@@ -16,7 +20,7 @@ children = [
   { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
   { type = "list", when = "source.connected", each = "tasks.lists", plain = true, empty = "No lists.", item = { type = "stack", when = "!has(settings.list) || item.id == settings.list", children = [
     { type = "text", style = "caption", when = "!has(settings.list)", text = "{{ item.name }}" },
-    { type = "list", each = "item.items", limit = "settings.max_items", empty = "Nothing to do.", item = { type = "stack", direction = "row", when = "(!has(item.done) || !item.done) && (!has(settings.assignee) || (has(item.assignee) && item.assignee == settings.assignee))", children = [
+    { type = "list", when = "!has(item.groups) || has(settings.assignee)", each = "item.items", limit = "settings.max_items", empty = "Nothing to do.", item = { type = "stack", direction = "row", when = "(!has(item.done) || !item.done) && (!has(settings.assignee) || (has(item.assignee) && item.assignee == settings.assignee))", children = [
       { type = "text", text = "{{ item.text }}" },
       { type = "badge", tone = "accent", when = "has(item.assignee_name) && !has(settings.assignee)", text = "{{ item.assignee_name }}" },
       { type = "badge", tone = "accent", when = "has(item.assignee) && !has(item.assignee_name) && !has(settings.assignee)", text = "{{ item.assignee }}" },
@@ -27,6 +31,15 @@ children = [
       { type = "badge", when = "has(item.due) && !(has(item.overdue) && item.overdue) && !item.due.contains(\"T\")", text = "{{ item.due | date \"short\" }}" },
       { type = "badge", when = "has(item.due) && !(has(item.overdue) && item.overdue) && item.due.contains(\"T\")", text = "{{ item.due | date \"short\" }}, {{ item.due | time settings.hour_cycle }}" },
       { type = "button", when = "has(item.list)", text = "Done", intent = "tasks.complete_item", binding = "{{ source.binding }}", params = { list = "{{ item.list }}", item = "{{ item.id }}" } },
+    ] } },
+    { type = "list", when = "has(item.groups) && !has(settings.assignee)", each = "item.groups", plain = true, item = { type = "stack", direction = "row", children = [
+      { type = "text", text = "{{ item.name }}" },
+      { type = "badge", tone = "accent", text = "{{ item.done }} of {{ item.total }} done" },
+      { type = "list", each = "item.open", empty = "All done.", item = { type = "stack", direction = "row", children = [
+        { type = "text", text = "{{ item.text }}" },
+        { type = "badge", tone = "warning", when = "has(item.overdue) && item.overdue", text = "late" },
+        { type = "button", when = "has(item.list)", text = "✓", intent = "tasks.complete_item", binding = "{{ source.binding }}", params = { list = "{{ item.list }}", item = "{{ item.id }}" } },
+      ] } },
     ] } },
   ] } },
 ]

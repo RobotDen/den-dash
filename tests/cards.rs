@@ -313,7 +313,7 @@ fn the_cards_know_what_day_it_is() {
     let w = on_saturday("weather", "weather", json!({ "days": 2 }));
     assert!(w.contains("Today | 8° / 2° | Tomorrow | 6° / -1°"), "{w}");
     assert!(!w.contains("Fri 4 Dec"), "{w}");
-    // Chores by name, and the one due on Thursday is late.
+    // Two people's chores: a row each, by name, and the one due on Thursday is late.
     let c = on_saturday(
         "tasks",
         "tasks",
@@ -321,8 +321,15 @@ fn the_cards_know_what_day_it_is() {
     );
     assert_eq!(
         c,
-        "Chores | Feed the cat | Juniper | late: Thu 3 Dec | [Done] | Water the plants | Pip | [Done]"
+        "Chores | Juniper | 0 of 1 done | Feed the cat | late | [✓] | Pip | 0 of 1 done | Water the plants | [✓]"
     );
+    // One person's card says when, as a list.
+    let c = on_saturday(
+        "tasks",
+        "tasks",
+        json!({ "list": "chores", "assignee": "juniper" }),
+    );
+    assert_eq!(c, "To do | Feed the cat | late: Thu 3 Dec | [Done]");
     // Each grocery has its tick: tasks.complete_item on that list and item (the screen then offers
     // Undo for a few seconds, as for a chore's Done).
     let g = on_saturday("groceries", "tasks", json!({ "list": "groceries" }));
@@ -1381,6 +1388,80 @@ fn a_den_dash_chore_shows_its_streak_from_two_days_in_a_row() {
     ));
     // A chore that earns coins says how many while it's open (a done one isn't listed).
     assert_eq!(t, "To do | Dishes | 6 in a row | Feed the fish | +5");
+}
+
+/// Two people's chores on one card (D64): a row per person with how many of theirs are done and
+/// their open chores as buttons, so two children's seven each fit a small card; one person's, or a
+/// card with an assignee, stays the list it was.
+#[test]
+fn two_peoples_chores_show_a_row_per_person() {
+    let now: jiff::Timestamp = "2026-12-05T09:30:00Z".parse().unwrap();
+    let names = std::collections::HashMap::from([
+        ("juniper".to_string(), "Juniper".to_string()),
+        ("pip".to_string(), "Pip".to_string()),
+    ]);
+    let chore = |id: &str, text: &str, who: Option<&str>, done: bool| {
+        let mut c = json!({ "id": id, "text": text, "done": done });
+        if let Some(w) = who {
+            c["assignee"] = json!(w);
+        }
+        c
+    };
+    let drawn = |items: Vec<Value>, settings: Value| {
+        let mut data = json!({ "tasks": { "lists": [{ "id": "chores", "name": "Chores", "items": items }] },
+                               "source": connected() });
+        den_dash::today::annotate(
+            den_dash::capability::Capability::Tasks,
+            &mut data,
+            &jiff::tz::TimeZone::UTC,
+            now,
+            &names,
+        );
+        texts(&render("tasks", settings, data))
+    };
+    let items = vec![
+        chore("1", "Make the bed", Some("juniper"), true),
+        chore("2", "Brush teeth", Some("juniper"), false),
+        chore("3", "Feed the cat", Some("pip"), false),
+        chore("4", "Tidy up", Some("pip"), false),
+        chore("5", "Sweep", None, false),
+    ];
+    assert_eq!(
+        drawn(
+            items.clone(),
+            json!({ "list": "chores", "title": "Chores" })
+        ),
+        "Chores | Juniper | 1 of 2 done | Brush teeth | [✓] | Pip | 0 of 2 done | Feed the cat | [✓] \
+         | Tidy up | [✓] | Anyone | 0 of 1 done | Sweep | [✓]"
+    );
+    // Everyone's done: the row says so.
+    let all_done: Vec<Value> = items
+        .iter()
+        .cloned()
+        .map(|mut c| {
+            c["done"] = json!(true);
+            c
+        })
+        .collect();
+    let t = drawn(all_done, json!({ "list": "chores" }));
+    assert!(t.contains("Juniper | 2 of 2 done | All done."), "{t}");
+    // A card for one person: their chores as a list, as before.
+    assert_eq!(
+        drawn(
+            items.clone(),
+            json!({ "list": "chores", "assignee": "pip" })
+        ),
+        "To do | Feed the cat | [Done] | Tidy up | [Done]"
+    );
+    // One person's chores (and some for anyone): the list, as before.
+    let t = drawn(
+        vec![items[2].clone(), items[3].clone(), items[4].clone()],
+        json!({ "list": "chores" }),
+    );
+    assert_eq!(
+        t,
+        "To do | Feed the cat | Pip | [Done] | Tidy up | Pip | [Done] | Sweep | [Done]"
+    );
 }
 
 /// A this-day picture show (D52): the photos taken on today's date in earlier years, each with how

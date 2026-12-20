@@ -20,6 +20,11 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
 
 ### Added
 
+- **The chores card shows a row per person** when its list has two or more people's chores: their name, how many of
+  theirs are done ("3 of 7 done"), and their open chores, each with a ✓ that ticks it off and "late" beside one that is.
+  Chores nobody is down for come last, as "Anyone". Two children's seven daily chores each now fit the card, where it
+  listed the first few and stopped. One person's list, and a card with an `assignee`, stay a list as before
+  ([displays](docs/displays.md)).
 - **The day board's picture show remembers this day.** When the photos include some taken on today's date in earlier
   years, the picture show shows those large, with how long ago ("3 years ago") and the caption, and the day's first
   calendar event as one line; otherwise it is the plain picture show. A board made before is offered it by
