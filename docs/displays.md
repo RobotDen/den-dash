@@ -339,8 +339,8 @@ audience; see **An assistant on a display** under [Starting a display](#starting
     bar says "Unlocked as <name> · 4 min left" beside the open padlock, which locks it again when tapped.
   - **On a display not in safe mode:** nothing is locked there, so the bar has a small person button, **Unlock as…**,
     instead of a padlock. It opens the same pad, where a person must be chosen (only their own PIN unlocks there).
-    Unlocked, what's tapped is theirs (for credit) and held to their grants as well; tapping "Unlocked as <name>"
-    ends it.
+    Unlocked, what's tapped is theirs (for credit) and held to their grants as well; a chore ticked then pays its
+    coins to the one unlocked, not to its assignee. Tapping "Unlocked as <name>" ends it.
   - It lasts the same 5 minutes. The screen then acts as the display, held to that person's grants as well (both
     must allow an action), and every action is logged as them at the display.
   - A chore ticked that way pays its coins to whoever ticked it; naming who did it on **Settings → Chores** still
@@ -440,9 +440,11 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 - An earlier rule wins over the scene a later one moved to: an idle board in the picture show (rule 2) goes to the
   night clock (rule 1) at 21:00, and comes back to the board, where it began, in the morning or on a touch. A later
   rule never moves a screen away from an earlier rule's scene.
-- A touch brings a screen back from a rule's scene, `back = "touch"` or `"clear"`, and does nothing else. A
+- A touch brings a screen back from a rule's scene, `back = "touch"` or `"clear"`, and does nothing else: not even
+  the click the same touch sends next, which would press what is under the finger on the scene it comes back to. A
   `"clear"` rule that still holds moves it there again once the screen has been unused for a minute: a touch on the
-  night clock shows the board for a minute.
+  night clock shows the board for a minute. A tap on a control of a `"clear"` scene (a timer's **Pause** on the night
+  clock) is for that control: it acts at once, and the screen stays.
 - No rule moves a screen in use: whatever the scene, the rules wait until a minute after its last use (a tap, a key,
   or an assistant's reply still arriving). Someone typing to the assistant at 20:59 isn't cut off by the night clock
   at 21:00. So a rule acts at the earliest a minute after the screen was last used, even one whose `when` holds
