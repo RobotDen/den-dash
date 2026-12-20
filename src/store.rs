@@ -556,11 +556,22 @@ const SCHEMA_V26: &str = r#"
 ALTER TABLE displays ADD COLUMN show_birthdays INTEGER CHECK (show_birthdays IN (0, 1));
 "#;
 
-const MIGRATIONS: [&str; 26] = [
+/// Version 27: the household's own words (D63). A scene an adult renamed in Settings
+/// (`named`) keeps its name through a template's update and over the theme's word for it; a
+/// ledger unit's name, as the household calls it, over the pack's (`unit_names`).
+const SCHEMA_V27: &str = r#"
+ALTER TABLE scenes ADD COLUMN named INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE unit_names (
+    unit TEXT PRIMARY KEY,
+    name TEXT NOT NULL
+);
+"#;
+
+const MIGRATIONS: [&str; 27] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
     SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
-    SCHEMA_V25, SCHEMA_V26,
+    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -700,6 +711,9 @@ pub struct DisplayView {
 pub struct SceneView {
     pub id: String,
     pub name: String,
+    /// Named by an adult in Settings (D63): the name stays through a template's update, and the
+    /// theme's word for the scene doesn't replace it.
+    pub named: bool,
     pub layout: Layout,
 }
 
@@ -1444,16 +1458,18 @@ impl Store {
         };
         // Anything else reads as the careful choice: nothing until the PIN.
         let while_locked = fixture::WhileLocked::parse(&while_locked).unwrap_or_default();
-        let mut stmt = conn
-            .prepare("SELECT id, name, layout FROM scenes WHERE display = ?1 ORDER BY position")?;
-        let raw: Vec<(String, String, String)> = stmt
-            .query_map([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        let mut stmt = conn.prepare(
+            "SELECT id, name, named, layout FROM scenes WHERE display = ?1 ORDER BY position",
+        )?;
+        let raw: Vec<(String, String, bool, String)> = stmt
+            .query_map([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<std::result::Result<_, _>>()?;
         let mut scenes = Vec::with_capacity(raw.len());
-        for (sid, sname, layout) in raw {
+        for (sid, sname, named, layout) in raw {
             scenes.push(SceneView {
                 id: sid,
                 name: sname,
+                named,
                 layout: serde_json::from_str(&layout)?,
             });
         }
@@ -1588,6 +1604,53 @@ impl Store {
         log_event(&tx, actor, "theme.chosen", id, &serde_json::json!({}))?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The theme rules kept on Settings (seasonal looks), in order.
+    pub fn theme_rules(&self) -> Result<Vec<crate::theme_rules::ThemeRule>> {
+        let raw: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'theme_rules'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default())
+    }
+
+    /// Keep the theme rules (already checked), logged with how many there are. Displays pick up the
+    /// theme they lead to at once: the packs' revision changes with them.
+    pub fn set_theme_rules(
+        &self,
+        rules: &[crate::theme_rules::ThemeRule],
+        actor: &str,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('theme_rules', ?1)",
+            [serde_json::to_string(rules)?],
+        )?;
+        bump_packs_rev(&tx)?;
+        log_event(
+            &tx,
+            actor,
+            "theme.rules_changed",
+            "theme",
+            &serde_json::json!({ "rules": rules.len() }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Bump the packs' revision: a theme rule switched the theme with the date (no change was
+    /// saved), and the theme's file addresses must change with it. The new revision.
+    pub fn bump_packs_rev(&self) -> Result<i64> {
+        bump_packs_rev(&self.conn())?;
+        self.packs_rev()
     }
 
     /// A number that changes whenever packs or the theme change.
@@ -2564,7 +2627,9 @@ impl Store {
             ));
         }
         tx.execute(
-            "UPDATE scenes SET name = ?3, layout = ?4 WHERE display = ?1 AND id = ?2",
+            // A name the household gave the scene stays (D63); otherwise the template's.
+            "UPDATE scenes SET name = CASE WHEN named THEN name ELSE ?3 END, layout = ?4 \
+             WHERE display = ?1 AND id = ?2",
             params![id, new.id, new.name, serde_json::to_string(&layout)?],
         )?;
         tx.execute(
@@ -3258,6 +3323,71 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(true)
+    }
+
+    /// Rename a display's scene (D63), as the household calls it. `None` gives it back its
+    /// template's name (`default`), and the theme's word for it again. False when there is no
+    /// such scene. The event log has the ids, not the name.
+    pub fn rename_scene(
+        &self,
+        display: &str,
+        scene: &str,
+        name: Option<&str>,
+        default: &str,
+        actor: &str,
+    ) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE scenes SET name = ?3, named = ?4 WHERE display = ?1 AND id = ?2",
+            params![display, scene, name.unwrap_or(default), name.is_some()],
+        )?;
+        if n == 0 {
+            return Ok(false);
+        }
+        log_event(
+            &tx,
+            actor,
+            "display.scene_renamed",
+            &format!("{display}/{scene}"),
+            &serde_json::json!({ "named": name.is_some() }),
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// The household's names for ledger units (D63), by unit (`pack-id/unit-id`).
+    pub fn unit_names(&self) -> Result<std::collections::BTreeMap<String, String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT unit, name FROM unit_names")?;
+        let out = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(out)
+    }
+
+    /// Name a ledger unit as the household calls it (D63); `None` gives it back the pack's name.
+    /// The event log has the unit, not the name.
+    pub fn set_unit_name(&self, unit: &str, name: Option<&str>, actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        match name {
+            Some(n) => tx.execute(
+                "INSERT INTO unit_names (unit, name) VALUES (?1, ?2) \
+                 ON CONFLICT (unit) DO UPDATE SET name = excluded.name",
+                params![unit, n],
+            )?,
+            None => tx.execute("DELETE FROM unit_names WHERE unit = ?1", params![unit])?,
+        };
+        log_event(
+            &tx,
+            actor,
+            "ledger.unit_renamed",
+            unit,
+            &serde_json::json!({ "named": name.is_some() }),
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Set a scene's cards (the Assistant choice on a display's row places or drops a chat card).

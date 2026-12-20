@@ -1,7 +1,7 @@
-import { useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useState } from "preact/hooks";
 import { Keys } from "./keyboard";
 import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Person, Scene, UndoOffer, View } from "./types";
-import { Act, CardChoices, ViewNode } from "./view";
+import { Act, CardChoices, SheetHost, SheetLayer, ViewNode } from "./view";
 import { PreviewNote, ProposalPin } from "./chat";
 import { type ShownPhoto, Showing } from "./slides";
 import { type VoiceInfo, VoiceIndicator } from "./voice";
@@ -67,8 +67,13 @@ export function Display({
   // A card with nothing to show (a timers strip with no timers) isn't drawn, and the rows only it
   // used go to the cards around it.
   const shown = scene.cards.filter((c) => c.unbound || !c.view || !emptyView(c.view));
+  // A sheet a card opened (a person's chores, D64): one at a time, gone with the scene.
+  const [sheet, setSheet] = useState<View[] | null>(null);
+  const closeSheet = useCallback(() => setSheet(null), []);
+  useEffect(() => setSheet(null), [scene.scene]);
   return (
     <Act.Provider value={act}>
+      <SheetHost.Provider value={setSheet}>
       <Showing.Provider value={display.acts === true ? (onShowing ?? null) : null}>
       <PreviewNote.Provider value={display.preview_note ?? null}>
       <div class={scene.dim ? "dd-display dd-dim" : "dd-display"}>
@@ -86,6 +91,14 @@ export function Display({
               as={display.unlocked_as ?? null}
             />
           )}
+          {!display.safe_mode && (display.unlock_as?.length || display.unlocked_as) ? (
+            <UnlockAs
+              onUnlock={onUnlock}
+              onLock={onLock}
+              people={display.unlock_as ?? []}
+              as={display.unlocked_as ?? null}
+            />
+          ) : null}
           {reconnecting ? (
             <span class="badge" role="status">
               reconnecting…
@@ -150,9 +163,11 @@ export function Display({
             </section>
           ))}
         </main>
+        <SheetLayer views={sheet} onClose={closeSheet} />
       </div>
       </PreviewNote.Provider>
       </Showing.Provider>
+      </SheetHost.Provider>
     </Act.Provider>
   );
 }
@@ -457,6 +472,132 @@ export function SafeMode({
   );
 }
 
+/** Whether an unlock pad may be sent: enough digits, and a person chosen where one must be (a
+ * display not in safe mode, where only a person's own PIN unlocks: ADR 0004). */
+export function canSubmit(pin: string, person: string | null, requirePerson: boolean): boolean {
+  return pin.length >= 4 && (!requirePerson || person !== null);
+}
+
+/** Unlock as a person on a display not in safe mode (ADR 0004): nothing is locked there, but a
+ * person may say it's them, with their own PIN, so what they tap is theirs (for credit) and held to
+ * their grants as well, for the same few minutes. Only a person's PIN: the display's isn't asked
+ * for. */
+export function UnlockAs({
+  onUnlock,
+  onLock,
+  people = [],
+  as = null,
+}: {
+  onUnlock?: (pin: string, person?: string) => Promise<string | null>;
+  onLock?: () => void;
+  people?: Person[];
+  as?: (Person & { seconds_left?: number }) | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const [person, setPerson] = useState<string | null>(null);
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const cancel = () => {
+    setOpen(false);
+    setPerson(null);
+    setPin("");
+    setError(null);
+    setBusy(false);
+  };
+  const submit = async () => {
+    if (busy || !onUnlock || !canSubmit(pin, person, true) || !person) return;
+    setBusy(true);
+    let err: string | null;
+    try {
+      err = await onUnlock(pin, person);
+    } catch {
+      err = "couldn't reach Den Dash: try again";
+    } finally {
+      setBusy(false);
+    }
+    setPin("");
+    setError(err);
+    if (!err) cancel();
+  };
+  const type = (d: string) => setPin((v) => (v.length < MAX_PIN ? v + d : v));
+  const back = () => setPin((v) => v.slice(0, -1));
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/^[0-9]$/.test(e.key)) type(e.key);
+      else if (e.key === "Backspace") back();
+      else if (e.key === "Enter") submit();
+      else if (e.key === "Escape") cancel();
+      else return;
+      e.preventDefault();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+  if (as) {
+    const mins = minutesLeft(as.seconds_left);
+    return (
+      <button
+        type="button"
+        class="dd-lock dd-lock-as"
+        aria-label={`Unlocked as ${as.name}${mins ? `, ${mins} min left` : ""}: tap to end it`}
+        title={`Unlocked as ${as.name}: tap to end it`}
+        onClick={() => onLock?.()}
+      >
+        <PersonIcon />
+        <span class="dd-unlocked-as">
+          Unlocked as {as.name}
+          {mins ? ` · ${mins} min left` : ""}
+        </span>
+      </button>
+    );
+  }
+  if (people.length === 0) return null;
+  if (!open || !onUnlock) {
+    return (
+      <button
+        type="button"
+        class="dd-lock dd-unlock-as-open"
+        aria-label="Unlock as… a person, with their own PIN"
+        title="Unlock as…"
+        onClick={() => setOpen(true)}
+      >
+        <PersonIcon />
+      </button>
+    );
+  }
+  return (
+    <UnlockPad
+      pin={pin}
+      error={error}
+      requirePerson
+      onKey={type}
+      onBack={back}
+      onEnter={submit}
+      onCancel={cancel}
+      people={people}
+      chosen={person}
+      onChoose={(id) => {
+        setPerson((p) => choosePerson(p, id));
+        setPin("");
+        setError(null);
+      }}
+    />
+  );
+}
+
+/** A small person, for Unlock as… on a display not in safe mode. */
+function PersonIcon() {
+  return (
+    <svg class="dd-lock-icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="10" cy="6.5" r="3.5" fill="none" stroke="currentColor" stroke-width="2" />
+      <path d="M3.5 18c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6" fill="none" stroke="currentColor" stroke-width="2" />
+    </svg>
+  );
+}
+
 /** The unlock pad itself: who it unlocks as (D49, when anyone may here), dots for the digits
  * entered, the digit keys, Cancel. No text field. */
 export function UnlockPad({
@@ -470,10 +611,13 @@ export function UnlockPad({
   people = [],
   chosen = null,
   onChoose,
+  requirePerson = false,
 }: {
   pin: string;
   error: string | null;
   everyday?: boolean;
+  /** Only a person's own PIN unlocks here (a display not in safe mode): one must be chosen. */
+  requirePerson?: boolean;
   onKey: (d: string) => void;
   onBack: () => void;
   onEnter: () => void;
@@ -506,6 +650,8 @@ export function UnlockPad({
       <p class="dd-unlock-why">
         {who
           ? `Enter ${who.name}'s own PIN.`
+          : requirePerson
+            ? "Choose who you are, then enter your own PIN."
           : everyday
             ? "Safe mode: everyday buttons work as they are. Enter the display's PIN for changes that need an adult."
           : "Safe mode: this screen is read-only. Enter the display's PIN to use its buttons."}

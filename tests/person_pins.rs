@@ -837,3 +837,76 @@ async fn a_tap_replayed_after_unlock_as_acts_as_that_person() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert!(ran(&st, &format!("display:{PANEL}")));
 }
+
+/// A display not in safe mode offers Unlock as… too (ADR 0004): unlocked as a person there, its
+/// taps are that person's at the display, held to both their grants and the display's; locked
+/// again, they are the display's.
+#[tokio::test]
+async fn a_display_not_in_safe_mode_unlocks_as_a_person_too() {
+    let mut f = fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap();
+    f.displays
+        .iter_mut()
+        .find(|d| d.id == PANEL)
+        .unwrap()
+        .safe_mode = false;
+    let store = Store::open_in_memory().unwrap();
+    store.install_fixture(&f, "test").unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let st = AppState::new(store, None);
+    let app = web::router(st.clone());
+    let device = pair(&app).await;
+    pins(&app).await;
+
+    // Not locked, and it says who may unlock as themselves.
+    let v = info(&app, &device).await;
+    assert_eq!(v["safe_mode"], false, "{v}");
+    assert_eq!(v["locked"], false, "{v}");
+    assert!(
+        v["unlock_as"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "pip"),
+        "{v}"
+    );
+
+    // As the display, an adult-only everyday thing works (its act roles include adults).
+    let hide = json!({ "intent": "photos.hide", "params": { "photo": "p1" } });
+    let r = act(&app, &device, hide.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // Unlocked as a child: their taps are theirs, and held to their grants too.
+    let r = unlock_as(&app, &device, "pip", PIP_PIN).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let v = info(&app, &device).await;
+    assert_eq!(v["unlocked_as"]["id"], "pip", "{v}");
+    let r = act(&app, &device, hide.clone()).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    let r = act(
+        &app,
+        &device,
+        json!({ "intent": "timers.start", "params": { "name": "Tea", "seconds": 60 } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let log = log_text(&st);
+    assert!(
+        log.contains("person:pip (at display:kitchen-panel)"),
+        "logged as the child at the display: {log}"
+    );
+
+    // Locked again: the display's own taps, as before.
+    let r = screen_json(
+        &app,
+        &format!("/api/v0/displays/{PANEL}/lock"),
+        &device,
+        json!({}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let v = info(&app, &device).await;
+    assert!(v["unlocked_as"].is_null(), "{v}");
+    let r = act(&app, &device, hide).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}

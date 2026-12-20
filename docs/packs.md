@@ -190,6 +190,28 @@ Keep text readable. Every built-in theme is tested for a contrast of 4.5:1 or be
 text with: `text` on `background`, `surface` and `border`; `muted`, `accent` (links) and `warning` (errors) on
 `background` and `surface`; and `on-accent` on `accent` and `warning`. Check your own theme's pairs the same way.
 
+### Seasonal themes: theme rules
+
+A theme can be used for part of the year only. On **Settings → Theme**, an admin adds **theme rules**, each a condition on
+the household's date and the theme to use while it holds:
+
+| When | Theme |
+|---|---|
+| `month == 12` | a winter theme |
+| `month == 10 && day >= 20` | an autumn one |
+
+- **What a condition reads:** `month` (1 to 12), `day` (1 to 31) and `weekday` (0 is Sunday), on the household's date
+  (**Settings → Time zone**). It's [CEL](templates.md#conditions-when), like a scene rule's `when`.
+- **Which theme is used:** the first rule that holds picks it. When none holds, displays use the theme chosen with
+  `den-dash theme use` (or the default). A rule naming a theme that is no longer installed is passed over, and
+  **Settings** marks it.
+- **When it applies:** at once when a rule is added or removed, and within a minute when the date moves a rule on.
+  A screen that is showing loads the new theme's style sheet, fonts and art without a reload.
+- **Limits:** at most 16 rules, each condition 1 to 200 characters. A condition that reads anything else, or doesn't
+  parse, is refused when it is added. One that can't be evaluated never holds.
+- **Who may change them:** a signed-in adult, on Settings. A change is logged (`theme.rules_changed`), and an export
+  carries the rules.
+
 ## Cards
 
 A card's template describes its face as a **view tree** built from Den Dash's own widgets. Den Dash renders the tree
@@ -211,7 +233,7 @@ Any widget can take a `when` condition, and it is left out when the condition is
 
 | Widget | Fields |
 |---|---|
-| `stack` | `children`; `direction`: `column` (default) or `row`. A card whose whole view is a stack with nothing in it (everything left out by `when`) isn't drawn on a screen, and grid rows only it used go to the cards around it |
+| `stack` | `children`; `direction`: `column` (default) or `row`. A card whose whole view is a stack with nothing in it (everything left out by `when`) isn't drawn on a screen, and grid rows only it used go to the cards around it. With `sheet = true`, the first child shows, as one large target, and a tap on it opens the other children in a sheet over the screen, which closes after a tap in it that worked, after 30 seconds, or on **Close** (the chores card's line per person, D64); the server-drawn first paint shows the first child alone |
 | `text` | `text`; `style`: `display`, `title`, `body` (default) or `caption` |
 | `badge` | `text`; `tone`: `neutral` (default), `accent` or `warning` |
 | `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path), `empty` (text shown when there is nothing to list), `plain` (`true`: a column without bullets, and no "+N more" when it doesn't fit; for picking items out, or a list nested in a list) and `rotate` (seconds, usually a binding such as `"{{ settings.every_secs | default 30 }}"`: the items one at a time, in order, the next every that many seconds, from 5 seconds to a day; 0 stays on the first; a screen loads the next picture before it shows it) |

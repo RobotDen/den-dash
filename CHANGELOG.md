@@ -7,20 +7,41 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 25 to 26** on the first start: whether a display shows birthdays (26).
+**The database schema goes from version 25 to 27** on the first start: whether a display shows birthdays (26), and
+the household's own names for scenes and ledger units (27).
 
 ### Added
 
-- **Displays for your own network only (optional).** `--display-networks` (`DEN_DASH_DISPLAY_NETWORKS`), such as
-  `192.0.2.0/24`: a display's page and its pairing code, the display API and the pictures screens show then answer only
-  connections from those networks and this machine. It reads the connection's address, never a forwarded header; the
-  signed-in admin and agents aren't held to it, a paired screen is (on every route). Behind a reverse proxy on the same
-  machine it lets every screen through: limit screens at the proxy. Off by default ([install](docs/install.md)).
+- **The chores card shows a row per person** when its list has two or more people's chores: their name, how many of
+  theirs are done ("3 of 7 done"), and their open chores, each with a ✓ that ticks it off and "late" beside one that is.
+  Chores nobody is down for come last, as "Anyone". On a small card (`compact = true`, set on the day board's Chores
+  card), each person's open chores are one line of text, so two children's seven daily chores each fit, where it
+  listed the first few and stopped; a tap on a person's line opens a sheet with their chores to tick off, which closes
+  after a tick or 30 seconds. One person's list, and a card with an `assignee`, stay a list as before
+  ([displays](docs/displays.md)). Templates' stacks gain `sheet = true` ([packs](docs/packs.md)).
 - **Show birthdays here.** Each display has **Show birthdays here** on **Settings → Displays**: *as its audience says*
   (as before: none where guests see the display), *on* or *off*. On a family kitchen board whose guests are family,
   *on* brings its countdowns and birthday days back, with only the birthdays of the people its audience sees; *off*
   hides them on a household-only display. Agents still never read birthdays. The choice is logged and goes with an
   export ([household](docs/household.md)).
+- **Unlock as a person on a display not in safe mode, too.** A small **Unlock as…** button in the bar opens the pad
+  for someone's own PIN, so what they tap is theirs (a chore's coins, for one) and held to their grants as well
+  ([displays](docs/displays.md#safe-mode)).
+- **The household's own words: rename a scene and a ledger unit** (D63). **Settings → Displays** renames each of a
+  display's scenes, and the Ledger page's **Unit names** gives a unit the household's word (Coins can be Acorns). The
+  names are kept in the database, so an export carries them; the household's scene name wins over the theme's word and
+  stays through **Update**, and empty gives back the default. Each rename is logged with ids only
+  ([displays](docs/displays.md#naming-a-scene), [ledger](docs/ledger.md#seeing-it)).
+- **Seasonal themes.** On **Settings → Theme**, theme rules pick a theme for part of the year: each is a condition on the
+  household's date (`month`, `day`, `weekday`, as CEL) and a theme, and the first that holds is used, else the theme
+  chosen with `den-dash theme use`. Displays switch at once when a rule changes, and within a minute when the date
+  moves a rule on, without a reload
+  ([packs](docs/packs.md#seasonal-themes-theme-rules)).
+- **Displays for your own network only (optional).** `--display-networks` (`DEN_DASH_DISPLAY_NETWORKS`), such as
+  `192.0.2.0/24`: a display's page and its pairing code, the display API and the pictures screens show then answer only
+  connections from those networks and this machine. It reads the connection's address, never a forwarded header; the
+  signed-in admin and agents aren't held to it, a paired screen is (on every route). Behind a reverse proxy on the same
+  machine it lets every screen through: limit screens at the proxy. Off by default ([install](docs/install.md)).
 
 ### Fixed
 

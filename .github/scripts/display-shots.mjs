@@ -71,6 +71,15 @@ for (const scene of scenes) {
   glance[scene] = g.result.result.value;
   const shot = await s("Page.captureScreenshot", { format: "png" });
   writeFileSync(outdir + "/" + display + "-" + scene + ".png", Buffer.from(shot.result.data, "base64"));
+  // SHOT_SHEET: also the sheet the scene's first sheet line opens (a person's chores, D64), and fail
+  // when there is no such line or the sheet doesn't open.
+  if (process.env.SHOT_SHEET) {
+    const opened = await s("Runtime.evaluate", { returnByValue: true, awaitPromise: true, expression: "(async () => { const o = document.querySelector('.v-sheet-opener'); if (!o) return 'no sheet line'; o.click(); for (let t = 0; t < 30; t++) { await new Promise((r) => setTimeout(r, 100)); if (document.querySelector('.dd-sheet')) return 'ok'; } return 'the sheet did not open'; })()" });
+    if (opened.result.result.value !== "ok") { console.error(scene + ": " + opened.result.result.value); process.exit(1); }
+    await new Promise((r) => setTimeout(r, 500));
+    const sheet = await s("Page.captureScreenshot", { format: "png" });
+    writeFileSync(outdir + "/" + display + "-" + scene + "-sheet.png", Buffer.from(sheet.result.data, "base64"));
+  }
 }
 console.log(JSON.stringify(report));
 console.log("photos " + JSON.stringify(photos));

@@ -36,6 +36,7 @@ pub mod readable;
 pub mod samples;
 pub mod settings;
 pub mod store;
+pub mod theme_rules;
 pub mod theme_web;
 pub mod this_day;
 pub mod timers;

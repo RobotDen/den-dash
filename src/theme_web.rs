@@ -171,8 +171,27 @@ fn apply_words(
     });
 }
 
+/// The most characters a household's own name for a scene or a ledger unit may have: as many as a
+/// theme's word for it.
+pub const OWN_WORD_MAX: usize = 60;
+
+/// A household's own name for a scene or a ledger unit (D63), as typed in Settings: trimmed, 1 to
+/// OWN_WORD_MAX characters of plain text. Empty is `None`: give it back its default.
+pub fn own_word(typed: &str) -> Result<Option<String>, String> {
+    let w = typed.trim();
+    if w.is_empty() {
+        return Ok(None);
+    }
+    if w.chars().count() > OWN_WORD_MAX || w.contains(char::is_control) {
+        return Err(format!(
+            "a name is 1 to {OWN_WORD_MAX} characters of plain text, on one line"
+        ));
+    }
+    Ok(Some(w.to_string()))
+}
+
 /// The theme's words for a display's scene names: a scene still called what its template calls
-/// it takes the theme's word for it; one an adult renamed keeps its name.
+/// it takes the theme's word for it; one an adult renamed (in Settings, D63) keeps its name.
 pub fn words_for_scenes(
     store: &crate::store::Store,
     reg: &Registry,
@@ -193,6 +212,7 @@ pub fn words_for_scenes(
     for s in &mut d.scenes {
         let default = template.template.scenes.iter().find(|t| t.id == s.id);
         if let (Some(word), Some(default)) = (words.scenes.get(&s.id), default)
+            && !s.named
             && default.name == s.name
         {
             s.name = word.clone();
@@ -269,6 +289,7 @@ mod tests {
         let rename = |settings: serde_json::Value| {
             let mut view = View::Stack {
                 direction: crate::pack::view::Direction::Column,
+                sheet: false,
                 children: vec![
                     text("Timers", TextStyle::Title),
                     text("Kitchen", TextStyle::Title),
