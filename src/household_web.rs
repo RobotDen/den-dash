@@ -126,8 +126,8 @@ fn household_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String,
         body,
         "</ul><form method=\"post\" action=\"/settings/household/people\"><label>New person \
          <input name=\"name\" maxlength=\"80\" required></label> {} {} <button>Add</button></form>\
-         <p class=\"muted\">A birthday is a month and a day, no year: the countdown card counts down to it, and the \
-         calendar cards show it on its day. A service actor has none.</p></section>",
+         <p class=\"muted\">A birthday is a month and a day, no year: on a display that doesn't show to guests, the \
+         countdown card counts down to it and the calendar cards show it on its day. A service actor has none.</p></section>",
         role_select("adult"),
         birthday_fields(None)
     );

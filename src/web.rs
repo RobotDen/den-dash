@@ -985,17 +985,25 @@ fn card_view(
                     // The household's birthdays, each on its next day (D51): the countdown counts
                     // down to them, and the calendar cards show them on their day.
                     if cap == Capability::Calendar {
-                        // Only the people this display's audience may see, as its people API
-                        // lists them (D37); the admin's preview shows everyone's.
-                        let birthdays: Vec<_> = store
-                            .birthdays()?
-                            .into_iter()
-                            .filter(|b| {
-                                display.is_none_or(|d| {
-                                    crate::api_caller::audience_sees_role(d, &b.role)
+                        // Household-facing only, as who's home is (D51): none on a display that
+                        // shows to guests, since a birthday is a common identity-check answer. On
+                        // the others, only the people its audience may see, as its people API
+                        // lists them (D37). The admin's preview shows everyone's.
+                        let household_only = display
+                            .is_none_or(|d| !crate::api_caller::audience_sees_role(d, "guest"));
+                        let birthdays: Vec<_> = if household_only {
+                            store
+                                .birthdays()?
+                                .into_iter()
+                                .filter(|b| {
+                                    display.is_none_or(|d| {
+                                        crate::api_caller::audience_sees_role(d, &b.role)
+                                    })
                                 })
-                            })
-                            .collect();
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
                         add_birthdays(&birthdays, &mut d, tz, now);
                     }
                     crate::today::annotate(cap, &mut d, tz, now, &names);
