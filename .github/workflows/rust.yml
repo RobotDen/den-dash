@@ -394,6 +394,7 @@ jobs:
           SHOT_SCENES: board
       # Each walkthrough writes its screenshot over the committed one: each must be new from this run.
       - name: The integration walkthroughs' screenshots, on a screen
+        timeout-minutes: 10
         run: |
           mkdir -p "$RUNNER_TEMP/doc-shots"
           touch "$RUNNER_TEMP/doc-shots-start"

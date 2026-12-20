@@ -555,16 +555,33 @@ impl Install {
             "--no-sandbox".into(),
             "--hide-scrollbars".into(),
             "--window-size=1280,800".into(),
-            "--virtual-time-budget=4000".into(),
+            // A paired screen keeps its display's event stream open, so the page never goes idle
+            // and a virtual-time budget never runs out: take the picture after a fixed time.
+            "--timeout=6000".into(),
             format!("--screenshot={}", out.display()),
             url,
         ];
+        // And never wait on Chrome for long: a stuck one fails the test in a minute, not CI's
+        // whole timeout.
         let status = tokio::task::spawn_blocking(move || {
-            std::process::Command::new(chrome).args(args).status()
+            let mut child = std::process::Command::new(chrome).args(args).spawn()?;
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    return Ok::<_, std::io::Error>(Some(status));
+                }
+                if std::time::Instant::now() > until {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Ok(None);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
         })
         .await
         .unwrap()
         .unwrap();
+        let status = status.expect("Chrome took over a minute for the screenshot");
         assert!(status.success(), "the screenshot failed");
         server.abort();
     }
