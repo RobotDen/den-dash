@@ -545,7 +545,37 @@ describe("scene rules", () => {
       scene: "board",
       ruled: null,
     });
-    expect(afterTouch(ruled)).toBeNull();
+    // A touch brings it back too; the rule moves it there again once the screen is unused.
+    expect(afterTouch(ruled)).toEqual({ scene: "board", ruled: null });
+  });
+
+  // Field case (a kitchen panel): rule 0 the night clock (hour >= 21 || hour < 6, back clear),
+  // rule 1 the picture show (idle >= 300, back touch). The idle board went to the picture show at
+  // 20:55 and stayed there all night.
+  it("lets an earlier rule win over the scene a later one moved to, and comes back to where it began", () => {
+    const night = { rule: 0, scene: "night", back: "clear" as const };
+    const pictures = { rule: 1, scene: "pictures", back: "touch" as const };
+    // 20:55, idle: the picture show.
+    const m1 = afterAnswer("board", null, { holds: [false, true], show: pictures });
+    expect(m1).toEqual({ scene: "pictures", ruled: { rule: 1, from: "board", back: "touch" } });
+    // 21:00, still untouched: night, remembering the board.
+    const m2 = afterAnswer("pictures", m1!.ruled, { holds: [true, true], show: night });
+    expect(m2).toEqual({ scene: "night", ruled: { rule: 0, from: "board", back: "clear" } });
+    // All night: night stays (a later rule never takes over).
+    expect(afterAnswer("night", m2!.ruled, { holds: [true, true], show: pictures })).toBeNull();
+    // A touch at 21:30: the board; a minute unused (the server's show is night again): night.
+    expect(afterTouch(m2!.ruled)).toEqual({ scene: "board", ruled: null });
+    const held = holding(false, 0, IN_USE_MS - 1);
+    expect(afterAnswer("board", null, { holds: [true, false], show: night }, held)).toBeNull();
+    const m3 = afterAnswer("board", null, { holds: [true, false], show: night }, holding(false, 0, IN_USE_MS));
+    expect(m3).toEqual({ scene: "night", ruled: { rule: 0, from: "board", back: "clear" } });
+    // 06:00: night stops holding, and the screen goes back to the board, not the picture show.
+    expect(afterAnswer("night", m2!.ruled, { holds: [false, true], show: pictures })).toEqual({
+      scene: "board",
+      ruled: null,
+    });
+    // A later rule never displaces an earlier one's scene, nor does the same rule move again.
+    expect(afterAnswer("pictures", m1!.ruled, { holds: [false, true], show: null })).toBeNull();
   });
 
   it("leaves a scene chosen by hand while it holds, and moves once the hold ends", () => {

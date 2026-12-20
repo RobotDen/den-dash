@@ -385,7 +385,12 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 - Every ten seconds the screen reports these values; the server evaluates the rules, within a time limit, and says
   which hold.
 - The first rule that holds and would show another scene moves the screen there.
-- A touch that brings a screen back from a `back = "touch"` scene does nothing else.
+- An earlier rule wins over the scene a later one moved to: an idle board in the picture show (rule 2) goes to the
+  night clock (rule 1) at 21:00, and comes back to the board, where it began, in the morning or on a touch. A later
+  rule never moves a screen away from an earlier rule's scene.
+- A touch brings a screen back from a rule's scene, `back = "touch"` or `"clear"`, and does nothing else. A
+  `"clear"` rule that still holds moves it there again once the screen has been unused for a minute: a touch on the
+  night clock shows the board for a minute.
 - No rule moves a screen in use: whatever the scene, the rules wait until a minute after its last use (a tap, a key,
   or an assistant's reply still arriving). Someone typing to the assistant at 20:59 isn't cut off by the night clock
   at 21:00. So a rule acts at the earliest a minute after the screen was last used, even one whose `when` holds
