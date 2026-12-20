@@ -20,6 +20,12 @@ checks all three.
   ([capabilities](docs/capabilities.md#timers-den-dash-keeps)).
 - **Tick off a grocery on the Groceries card.** Each item has **Got it** (`tasks.complete_item`), and the screen
   offers Undo for 10 seconds after, as a chore's **Done** does ([packs](docs/packs.md)).
+- **A week and a month on the calendar.** The `week` card shows today and the six days after it side by side, each
+  with its events. The `month` card shows this month in weeks from Monday, each day with its number and the first of
+  its events, today marked. The day board has a new **Week** scene with both. A display started earlier gets it with
+  **Add the template's new scenes** on **Settings → Displays**. A calendar connection reads only so far ahead (Home
+  Assistant 14 days), so the month's later days can be empty. Templates' `date` formatter gains `"weekday-short"`,
+  `"day-number"` and `"month"` ([packs](docs/packs.md)).
 - **A kiosk key, for a kiosk that re-attaches to its display by itself** ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md)).
   `sudo den-dash-admin kiosk-key DISPLAY UID` makes a display's kiosk key for one desktop user on the Den Dash machine,
   prints it once, and sets up the kiosk socket for that user's group (`den-dash-kiosk.socket`). Den Dash trades the key
