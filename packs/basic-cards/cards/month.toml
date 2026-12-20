@@ -2,7 +2,9 @@
 # settings.binding names): its weeks from Monday, each day with its number and the first of its
 # events (all-day ones first; one over several days is on each). Today stands out; days before it
 # and outside the month are quieter. The server works out the days in the household's time zone
-# (calendar.month). A calendar connection reads ahead a limited number of days, so days past that
+# (calendar.month), with the calendars skip_calendar(s) names already left out. Each day's number
+# is in one of today_number, plain_number and quiet_number (the others empty, and not drawn), so
+# the days need no conditions: a month is 42 days, and a card's conditions share a small budget. A calendar connection reads ahead a limited number of days, so days past that
 # show no events.
 # settings: binding (optional); max_items = events shown a day (all that fit, by default); skip_calendar /
 # skip_calendars = calendars to leave out, as on the agenda card.
@@ -23,9 +25,9 @@ children = [
     { type = "text", style = "caption", text = "Sun" },
   ] },
   { type = "list", when = "source.connected", each = "calendar.month.days", plain = true, item = { type = "stack", children = [
-    { type = "badge", tone = "accent", when = "item.today", text = "{{ item.day | date \"day-number\" }}" },
-    { type = "text", style = "caption", when = "!item.today && (item.past || !item.in_month)", text = "{{ item.day | date \"day-number\" }}" },
-    { type = "text", when = "!item.today && !item.past && item.in_month", text = "{{ item.day | date \"day-number\" }}" },
-    { type = "list", each = "item.events", plain = true, limit = "settings.max_items", empty = "", item = { type = "text", style = "caption", when = "(!has(settings.skip_calendar) || item.calendar != settings.skip_calendar) && (!has(settings.skip_calendars) || type(settings.skip_calendars) != list || !(item.calendar in settings.skip_calendars))", text = "{{ item.title }}" } },
+    { type = "badge", tone = "accent", text = "{{ item.today_number }}" },
+    { type = "text", text = "{{ item.plain_number }}" },
+    { type = "text", style = "caption", text = "{{ item.quiet_number }}" },
+    { type = "list", each = "item.events", plain = true, limit = "settings.max_items", empty = "", item = { type = "text", style = "caption", text = "{{ item.title }}" } },
   ] } },
 ]

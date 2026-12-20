@@ -56,6 +56,20 @@ fn on_saturday(kind: &str, cap: &str, settings: Value) -> String {
         "2026-12-05T09:30:00Z".parse().unwrap(),
         &names,
     );
+    let view = match kind {
+        "week" => Some(den_dash::today::CalendarView::Week),
+        "month" => Some(den_dash::today::CalendarView::Month),
+        _ => None,
+    };
+    if let Some(view) = view {
+        den_dash::today::calendar_days(
+            &mut data,
+            &jiff::tz::TimeZone::UTC,
+            "2026-12-05T09:30:00Z".parse().unwrap(),
+            &settings,
+            view,
+        );
+    }
     texts(&render(kind, settings, data))
 }
 
@@ -517,22 +531,70 @@ fn agenda_adds_an_event_today_or_tomorrow() {
 }
 
 #[test]
+fn a_busy_month_draws_every_day() {
+    // As many events as a list takes (200), five a day for 40 days, all in this month's grid: every
+    // day still shows its number, within the conditions' time budget (on a debug build too).
+    let mut events = Vec::new();
+    for i in 0..200 {
+        let day = jiff::civil::date(2026, 11, 30)
+            .checked_add(jiff::Span::new().days(i / 5))
+            .unwrap();
+        events.push(json!({
+            "id": format!("e{i}"), "calendar": "family", "title": format!("Event {i}"),
+            "start": format!("{day}T{:02}:00:00Z", 8 + i % 5), "end": format!("{day}T{:02}:30:00Z", 8 + i % 5),
+        }));
+    }
+    let now: jiff::Timestamp = "2026-12-05T09:30:00Z".parse().unwrap();
+    let mut data =
+        json!({ "calendar": { "calendars": [], "events": events }, "source": connected() });
+    den_dash::today::annotate(
+        den_dash::capability::Capability::Calendar,
+        &mut data,
+        &jiff::tz::TimeZone::UTC,
+        now,
+        &Default::default(),
+    );
+    den_dash::today::calendar_days(
+        &mut data,
+        &jiff::tz::TimeZone::UTC,
+        now,
+        &json!({ "max_items": 2 }),
+        den_dash::today::CalendarView::Month,
+    );
+    let t = texts(&render("month", json!({ "max_items": 2 }), data));
+    let numbers: Vec<&str> = t.split(" | ").filter(|s| s.parse::<u8>().is_ok()).collect();
+    assert_eq!(numbers.len(), 35, "{t}");
+    assert_eq!(numbers.last(), Some(&"3"), "{t}");
+}
+
+#[test]
 fn week_and_month() {
+    // A day's labels the screen doesn't draw (the empty ones) left out.
+    let drawn = |t: String| {
+        t.split(" | ")
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
     // The week from today, as the server draws it on the sample's Saturday: each day's events,
     // all-day ones first, then by time; days with none are empty.
-    let week = on_saturday("week", "calendar", json!({}));
+    let week = drawn(on_saturday("week", "calendar", json!({})));
     assert!(
         week.starts_with(
-            "This week | Today | Grandpa Teo visits | Lasagne | Tomorrow | Fish pie | 10:00 | Bike repair | Mon 7 Dec |  |"
+            "This week | Today | Grandpa Teo visits | Lasagne | Tomorrow | Fish pie | 10:00 | Bike repair | Mon 7 Dec | Tue 8 Dec"
         ),
         "{week}"
     );
-    assert!(week.ends_with("Fri 11 Dec | "), "{week}");
+    assert!(week.ends_with("Thu 10 Dec | Fri 11 Dec"), "{week}");
     // A calendar left out, as on the agenda card.
-    let no_dinners = on_saturday("week", "calendar", json!({ "skip_calendar": "dinners" }));
+    let no_dinners = drawn(on_saturday(
+        "week",
+        "calendar",
+        json!({ "skip_calendar": "dinners" }),
+    ));
     assert!(!no_dinners.contains("Lasagne") && no_dinners.contains("Grandpa Teo"));
     // At most so many a day.
-    let one = on_saturday("week", "calendar", json!({ "max_items": 1 }));
+    let one = drawn(on_saturday("week", "calendar", json!({ "max_items": 1 })));
     assert!(
         one.contains("Today | Grandpa Teo visits | Tomorrow |"),
         "{one}"
@@ -540,9 +602,9 @@ fn week_and_month() {
 
     // The month: its name, the weekdays from Monday, then whole weeks (30 November to 3 January),
     // each day with the first of its events.
-    let month = on_saturday("month", "calendar", json!({ "max_items": 2 }));
+    let month = drawn(on_saturday("month", "calendar", json!({ "max_items": 2 })));
     assert!(
-        month.starts_with("December 2026 | Mon | Tue | Wed | Thu | Fri | Sat | Sun | 30 |  | 1 |"),
+        month.starts_with("December 2026 | Mon | Tue | Wed | Thu | Fri | Sat | Sun | 30 | 1 | 2 | 3 | 4 | Swimming lesson | 5 |"),
         "{month}"
     );
     assert!(
@@ -550,7 +612,7 @@ fn week_and_month() {
         "{month}"
     );
     assert!(month.contains("| 19 | the winter holidays |"), "{month}");
-    assert!(month.ends_with("| 3 | "), "{month}");
+    assert!(month.ends_with("| 31 | 1 | 2 | 3"), "{month}");
     assert_eq!(
         unbound("month", "calendar", json!({})),
         "Month | No calendar is connected."

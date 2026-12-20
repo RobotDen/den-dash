@@ -41,7 +41,6 @@ pub fn annotate(
             for e in items(d, "events") {
                 event(e, tz, now, today);
             }
-            calendar_days(d, tz, today);
         }
         Capability::Weather => {
             for f in items(d, "forecast") {
@@ -181,56 +180,132 @@ fn event_days(e: &Value, tz: &TimeZone) -> Option<(Date, Date)> {
     Some((first, last))
 }
 
+/// Which of a calendar's views a card reads: the week's days or the month's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarView {
+    Week,
+    Month,
+}
+
+/// The most events a day of a week or a month carries.
+const MAX_PER_DAY: usize = 12;
+
 /// How many weeks a month grid has at most (a month across six weeks).
 const MONTH_WEEKS: i64 = 6;
 
-/// A calendar's days, for the week and month cards: `week`, the seven days from today, and
-/// `month`, this month as whole weeks from Monday. Each day has its `day` (YYYY-MM-DD), `today`,
-/// `tomorrow` and `past`, and the `events` on it (an event over several days is on each, with
-/// `continues` on the days after its first); a month's days say whether they are `in_month`.
-fn calendar_days(d: &mut Value, tz: &TimeZone, today: Date) {
-    let spans: Vec<(Date, Date, Value)> = d
+/// Whether a calendar card's settings leave out events of `calendar`: `skip_calendar` (one id) or
+/// `skip_calendars` (a list), as the agenda card's template reads them.
+fn skipped(settings: &Value, calendar: Option<&str>) -> bool {
+    let Some(c) = calendar else {
+        return false;
+    };
+    settings.get("skip_calendar").and_then(Value::as_str) == Some(c)
+        || settings
+            .get("skip_calendars")
+            .and_then(Value::as_array)
+            .is_some_and(|l| l.iter().any(|x| x.as_str() == Some(c)))
+}
+
+/// When an event starts, for ordering: a time as it is, a day at its start in the household's zone.
+fn start_key(e: &Value, tz: &TimeZone) -> Option<Timestamp> {
+    match parse(e.get("start"))? {
+        When::At(t) => Some(t),
+        When::On(d) => d.to_zoned(tz.clone()).ok().map(|z| z.timestamp()),
+    }
+}
+
+/// A calendar card's days, for the week and month cards, in `d` (a calendar card's data, already
+/// [`annotate`]d): `week`, the seven days from today, and `month`, this month as whole weeks from
+/// Monday. Each day has its `day` (YYYY-MM-DD), `today`, `tomorrow`, `past`, `style` (`today`,
+/// `quiet` for a day before today or outside the month, else `plain`) and the `events` on it: all-day
+/// ones first, then by start; one over several days on each, with `continues` on the days after its
+/// first; none from a calendar the card's `settings` leave out. A month's days say whether they are
+/// `in_month`. Worked out here, once, so a template's conditions stay simple: a month is 42 days.
+pub fn calendar_days(
+    d: &mut Value,
+    tz: &TimeZone,
+    now: Timestamp,
+    settings: &Value,
+    view: CalendarView,
+) {
+    let today = now.to_zoned(tz.clone()).date();
+    let Some(d) = d.get_mut(Capability::Calendar.id()) else {
+        return;
+    };
+    // At most so many events a day: what the card shows (max_items), else as many as fit a day.
+    let per_day = settings
+        .get("max_items")
+        .and_then(Value::as_u64)
+        .map_or(MAX_PER_DAY, |n| (n as usize).min(MAX_PER_DAY));
+    let mut spans: Vec<(Date, Date, Value)> = d
         .get("events")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
+        .filter(|e| !skipped(settings, e.get("calendar").and_then(Value::as_str)))
         .filter_map(|e| event_days(e, tz).map(|(a, b)| (a, b, e.clone())))
         .collect();
+    // All-day ones first, then by when they start (times compared as times, whatever their offset).
+    spans.sort_by_key(|(_, _, e)| {
+        (
+            e.get("all_day").and_then(Value::as_bool) != Some(true),
+            start_key(e, tz),
+        )
+    });
     let tomorrow = today.tomorrow().ok();
     let day_of = |day: Date| {
-        let mut events: Vec<Value> = spans
+        // Only what a day shows of an event, so the card's data (which every condition reads)
+        // stays small.
+        let events: Vec<Value> = spans
             .iter()
             .filter(|(a, b, _)| *a <= day && day <= *b)
+            .take(per_day)
             .map(|(a, _, e)| {
-                let mut e = e.clone();
-                if *a < day {
-                    set(&mut e, "continues", true);
+                let mut s = serde_json::Map::new();
+                for k in ["id", "title", "start", "all_day", "calendar"] {
+                    if let Some(v) = e.get(k) {
+                        s.insert(k.into(), v.clone());
+                    }
                 }
-                e
+                if *a < day {
+                    s.insert("continues".into(), true.into());
+                } else if e.get("all_day").and_then(Value::as_bool) != Some(true)
+                    && let Some(st) = e.get("start")
+                {
+                    // Its time, on its first day, for a template to show without a condition.
+                    s.insert("start_time".into(), st.clone());
+                }
+                Value::Object(s)
             })
             .collect();
-        // All-day ones first, then by start.
-        events.sort_by_key(|e| {
-            (
-                e.get("all_day").and_then(Value::as_bool) != Some(true),
-                e.get("start")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-            )
-        });
+        let (is_today, is_tomorrow) = (day == today, Some(day) == tomorrow);
         serde_json::json!({
             "day": day.to_string(),
-            "today": day == today,
-            "tomorrow": Some(day) == tomorrow,
+            "today": is_today,
+            "tomorrow": is_tomorrow,
             "past": day < today,
             "events": events,
+            // What a template shows of the day, each set on the days it applies to and empty on
+            // the rest, so a week or a month needs no condition per day (a month is 42 days, and
+            // a card's conditions share a small budget).
+            "today_label": if is_today { "Today" } else { "" },
+            "tomorrow_label": if is_tomorrow { "Tomorrow" } else { "" },
+            "other_day": if is_today || is_tomorrow { String::new() } else { day.to_string() },
         })
     };
-    let week: Vec<Value> = (0..7)
-        .filter_map(|i| today.checked_add(jiff::Span::new().days(i)).ok())
-        .map(day_of)
-        .collect();
+    // The card reads its days, not the events: they go, with the calendars' list.
+    if let Some(o) = d.as_object_mut() {
+        o.remove("events");
+        o.remove("calendars");
+    }
+    if view == CalendarView::Week {
+        let week: Vec<Value> = (0..7)
+            .filter_map(|i| today.checked_add(jiff::Span::new().days(i)).ok())
+            .map(day_of)
+            .collect();
+        set(d, "week", week);
+        return;
+    }
     let first = today.first_of_month();
     let back = i64::from(first.weekday().to_monday_zero_offset());
     let start = first
@@ -246,10 +321,34 @@ fn calendar_days(d: &mut Value, tz: &TimeZone, today: Date) {
             break;
         }
         let mut v = day_of(day);
-        set(&mut v, "in_month", day.month() == today.month());
+        let in_month = day.month() == today.month();
+        set(&mut v, "in_month", in_month);
+        let style = if day == today {
+            "today"
+        } else if day < today || !in_month {
+            "quiet"
+        } else {
+            "plain"
+        };
+        set(&mut v, "style", style);
+        let number = day.day().to_string();
+        for (k, s) in [
+            ("today_number", "today"),
+            ("plain_number", "plain"),
+            ("quiet_number", "quiet"),
+        ] {
+            set(
+                &mut v,
+                k,
+                if style == s {
+                    number.clone()
+                } else {
+                    String::new()
+                },
+            );
+        }
         days.push(v);
     }
-    set(d, "week", week);
     set(
         d,
         "month",
@@ -467,7 +566,21 @@ mod tests {
     #[test]
     fn a_calendar_s_week_and_month_are_its_days_with_their_events() {
         // Saturday 5 December 2026, in UTC.
-        let d = calendar("2026-12-05T09:30:00Z", "UTC");
+        use CalendarView::{Month, Week};
+        let with_days = |now: &str, tz: &str, settings: Value, view: CalendarView| {
+            let mut d = calendar(now, tz);
+            calendar_days(
+                &mut d,
+                &crate::zone::lookup(tz).unwrap(),
+                at(now),
+                &settings,
+                view,
+            );
+            d
+        };
+        let d = with_days("2026-12-05T09:30:00Z", "UTC", json!({}), Week);
+        // The week card reads its days, not the events: they go, and there's no month.
+        assert!(d["calendar"].get("events").is_none() && d["calendar"].get("month").is_none());
         let week = d["calendar"]["week"].as_array().unwrap();
         let days: Vec<&str> = week.iter().map(|w| w["day"].as_str().unwrap()).collect();
         assert_eq!(
@@ -502,6 +615,8 @@ mod tests {
         assert!(ids(&week[3]).is_empty());
 
         // December 2026 from Monday 30 November to Sunday 3 January: five whole weeks.
+        let d = with_days("2026-12-05T09:30:00Z", "UTC", json!({}), Month);
+        assert!(d["calendar"].get("week").is_none());
         let month = &d["calendar"]["month"];
         assert_eq!(month["day"], "2026-12-01");
         let m = month["days"].as_array().unwrap();
@@ -517,8 +632,74 @@ mod tests {
         assert_eq!(ids(&m[4]), ["d", "a"]);
 
         // A day starts and ends in the household's zone: in Tokyo it's already Sunday the 6th.
-        let d = calendar("2026-12-05T23:30:00Z", "Asia/Tokyo");
+        let d = with_days("2026-12-05T23:30:00Z", "Asia/Tokyo", json!({}), Week);
         assert_eq!(d["calendar"]["week"][0]["day"], "2026-12-06");
+        // A month day's style: today, quiet (before today, or outside the month) or plain.
+        let d = with_days("2026-12-05T09:30:00Z", "UTC", json!({}), Month);
+        let style = |i: usize| {
+            d["calendar"]["month"]["days"][i]["style"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            [style(0), style(4), style(5), style(6), style(34)],
+            ["quiet", "quiet", "today", "plain", "quiet"]
+        );
+        // A calendar the card leaves out is out of its days.
+        let skip_data = || {
+            json!({ "calendar": { "events": [
+            { "id": "x1", "calendar": "x", "start": "2026-12-05", "end": "2026-12-06", "all_day": true },
+            { "id": "y1", "calendar": "y", "start": "2026-12-05", "end": "2026-12-06", "all_day": true },
+            { "id": "z1", "calendar": "z", "start": "2026-12-05", "end": "2026-12-06", "all_day": true },
+        ] } })
+        };
+        let skip = json!({ "skip_calendar": "x", "skip_calendars": ["y"] });
+        let mut s = skip_data();
+        calendar_days(
+            &mut s,
+            &TimeZone::UTC,
+            at("2026-12-05T09:30:00Z"),
+            &skip,
+            Week,
+        );
+        assert_eq!(ids(&s["calendar"]["week"][0]), ["z1"]);
+        let mut s = skip_data();
+        calendar_days(
+            &mut s,
+            &TimeZone::UTC,
+            at("2026-12-05T09:30:00Z"),
+            &skip,
+            Month,
+        );
+        assert_eq!(ids(&s["calendar"]["month"]["days"][5]), ["z1"]);
+        // At most max_items a day, and only what a day shows of each.
+        let mut s = skip_data();
+        calendar_days(
+            &mut s,
+            &TimeZone::UTC,
+            at("2026-12-05T09:30:00Z"),
+            &json!({ "max_items": 2 }),
+            Week,
+        );
+        assert_eq!(ids(&s["calendar"]["week"][0]), ["x1", "y1"]);
+        assert_eq!(
+            s["calendar"]["week"][0]["events"][0],
+            json!({ "id": "x1", "calendar": "x", "start": "2026-12-05", "all_day": true })
+        );
+        // Times are compared as times, whatever their offset: 10:00+01:00 is before 09:30Z.
+        let mut m = json!({ "calendar": { "events": [
+            { "id": "late", "start": "2026-12-06T09:30:00Z", "end": "2026-12-06T10:00:00Z" },
+            { "id": "early", "start": "2026-12-06T10:00:00+01:00", "end": "2026-12-06T10:30:00+01:00" },
+        ] } });
+        calendar_days(
+            &mut m,
+            &TimeZone::UTC,
+            at("2026-12-05T09:30:00Z"),
+            &json!({}),
+            Week,
+        );
+        assert_eq!(ids(&m["calendar"]["week"][1]), ["early", "late"]);
     }
 
     #[test]
