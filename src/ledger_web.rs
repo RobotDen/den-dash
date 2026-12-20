@@ -2,9 +2,12 @@
 //! adult's approval, the latest postings, the rules that propose them and any of those that
 //! couldn't be worked out for an event in the last day. `/ledger` is the page,
 //! `/api/v0/ledger` the same as JSON. Approving happens where every sensitive intent is decided
-//! (Settings, Intents), so there is one place to say yes or no.
+//! (Settings, Intents), so there is one place to say yes or no. The page's **Give or take** form
+//! lets the admin give or take coins directly (ADR 0005), posted at once as their approval.
 
 use crate::settings::admin;
+use crate::store::StoreError;
+use crate::store::rewards::Refused;
 use crate::web::{AppError, AppState, esc, page};
 use axum::Router;
 use axum::extract::{Form, State};
@@ -21,6 +24,7 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/ledger", get(ledger_page))
         .route("/ledger/unit-name", post(unit_name_submit))
+        .route("/ledger/give-or-take", post(give_or_take_submit))
         .route("/api/v0/ledger", get(ledger_api))
 }
 
@@ -89,6 +93,73 @@ fn signed(n: i64) -> String {
     }
 }
 
+#[derive(Deserialize)]
+struct GiveOrTakeForm {
+    #[serde(default)]
+    person: String,
+    #[serde(default)]
+    unit: String,
+    /// `give` or `take`.
+    #[serde(default)]
+    way: String,
+    #[serde(default)]
+    amount: String,
+    #[serde(default)]
+    memo: String,
+}
+
+/// POST /ledger/give-or-take: an adult gives or takes coins directly (ADR 0005). It posts at
+/// once, approved by `admin`: the adult's act is the approval. A take never takes held coins, nor
+/// goes below zero; a refusal is a message on the form, and nothing is logged.
+async fn give_or_take_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(f): Form<GiveOrTakeForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let reg = st.registry()?;
+    let r = (|| {
+        let invalid = |m: &str| Err(StoreError::Invalid(m.to_string()));
+        if !reg.ledger_units().iter().any(|(u, _)| *u == f.unit) {
+            return invalid("choose a unit a pack declares");
+        }
+        let person = st.store.person(&f.person)?.filter(|p| p.role != "service");
+        let Some(person) = person else {
+            return invalid("choose a person of the household");
+        };
+        let amount = f
+            .amount
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|a| (1..=crate::pack::ledger::MAX_AMOUNT).contains(a));
+        let Some(amount) = amount else {
+            return Err(StoreError::Invalid(format!(
+                "the amount is a whole number from 1 to {}",
+                crate::pack::ledger::MAX_AMOUNT
+            )));
+        };
+        let amount = match f.way.as_str() {
+            "give" => amount,
+            "take" => -amount,
+            _ => return invalid("choose Give or Take"),
+        };
+        st.store
+            .give_or_take(&person.id, &f.unit, amount, &f.memo, "admin")
+    })();
+    match r {
+        Ok(_) => Ok(Redirect::to("/ledger").into_response()),
+        Err(StoreError::Invalid(m)) | Err(StoreError::Refused(Refused { message: m, .. })) => Ok((
+            StatusCode::BAD_REQUEST,
+            Html(render(&st, Some(("error", &m)))?),
+        )
+            .into_response()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 async fn ledger_page(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -96,11 +167,17 @@ async fn ledger_page(
     if let Err(r) = admin(&st, &headers, false) {
         return Ok(r);
     }
+    Ok(Html(render(&st, None)?).into_response())
+}
+
+/// The ledger page, with a note above the Give or take form when there is one.
+fn render(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, StoreError> {
     let reg = st.registry()?;
     let r = crate::ledger::report(&st.store, &reg, 50)?;
     let mut body = String::from(
         "<h1>Ledger</h1><p><a href=\"/settings\">Settings</a> · \
-         <a href=\"/settings/intents\">Approve or decline what waits</a></p>",
+         <a href=\"/settings/intents\">Approve or decline what waits</a> · \
+         <a href=\"/settings/rewards\">Rewards</a></p>",
     );
     let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
     let n = |v: &Value, k: &str| v[k].as_i64().unwrap_or(0);
@@ -110,11 +187,20 @@ async fn ledger_page(
     if balances.is_empty() {
         body.push_str("<p class=\"muted\">No postings yet.</p>");
     } else {
-        body.push_str("<table><tr><th>Person</th><th>Unit</th><th>Balance</th><th>Waiting for approval</th></tr>");
+        body.push_str(
+            "<table><tr><th>Person</th><th>Unit</th><th>Balance</th><th>Held for requests</th>\
+             <th>Free</th><th>Waiting for approval</th></tr>",
+        );
         for b in &balances {
+            // Held and free only where something is held: otherwise both are the balance.
+            let (held, free) = if n(b, "held") == 0 {
+                (String::new(), String::new())
+            } else {
+                (n(b, "held").to_string(), n(b, "available").to_string())
+            };
             let _ = write!(
                 body,
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{held}</td><td>{free}</td><td>{}</td></tr>",
                 esc(&s(b, "name")),
                 esc(&s(b, "unit_name")),
                 n(b, "balance"),
@@ -127,6 +213,7 @@ async fn ledger_page(
         }
         body.push_str("</table>");
     }
+    give_or_take_form(&mut body, st, &r, notice)?;
 
     body.push_str("<h2>Latest postings</h2>");
     let recent = r["recent"].as_array().cloned().unwrap_or_default();
@@ -234,5 +321,60 @@ async fn ledger_page(
         }
         body.push_str("</ul>");
     }
-    Ok(Html(page(&reg, "Ledger", &body)).into_response())
+    Ok(page(&reg, "Ledger", &body))
+}
+
+/// The Give or take form: a person (not an agent or a robot), a unit, Give or Take, an amount and
+/// a memo.
+fn give_or_take_form(
+    body: &mut String,
+    st: &AppState,
+    r: &Value,
+    notice: Option<(&str, &str)>,
+) -> Result<(), StoreError> {
+    let units = r["units"].as_array().cloned().unwrap_or_default();
+    body.push_str(
+        "<h2>Give or take</h2><p class=\"muted\">Posted at once, as your approval: no rule, \
+         nothing waits. A take never takes coins held for requests, nor goes below zero; a fine \
+         below zero is a rule's, or a posting an adult confirms.</p>",
+    );
+    if let Some((class, msg)) = notice {
+        let _ = write!(body, "<p class=\"{class}\">{}</p>", esc(msg));
+    }
+    if units.is_empty() {
+        body.push_str("<p class=\"muted\">No pack declares a ledger unit.</p>");
+        return Ok(());
+    }
+    body.push_str(
+        "<form method=\"post\" action=\"/ledger/give-or-take\"><p><label>Person \
+         <select name=\"person\">",
+    );
+    for p in st.store.people()?.iter().filter(|p| p.role != "service") {
+        let _ = write!(
+            body,
+            "<option value=\"{}\">{}</option>",
+            esc(&p.id),
+            esc(&p.name)
+        );
+    }
+    body.push_str("</select></label> <label>Unit <select name=\"unit\">");
+    for u in &units {
+        let _ = write!(
+            body,
+            "<option value=\"{}\">{}</option>",
+            esc(u["id"].as_str().unwrap_or("")),
+            esc(u["name"].as_str().unwrap_or(""))
+        );
+    }
+    let _ = write!(
+        body,
+        "</select></label></p><p><label><input type=\"radio\" name=\"way\" value=\"give\" \
+         checked> Give</label> <label><input type=\"radio\" name=\"way\" value=\"take\"> \
+         Take</label> <label>Amount <input type=\"number\" name=\"amount\" min=\"1\" \
+         max=\"{max}\" required></label></p><p><label>Memo <input name=\"memo\" \
+         maxlength=\"{memo}\" required></label> <button type=\"submit\">Post</button></p></form>",
+        max = crate::pack::ledger::MAX_AMOUNT,
+        memo = crate::store::rewards::MAX_MEMO,
+    );
+    Ok(())
 }

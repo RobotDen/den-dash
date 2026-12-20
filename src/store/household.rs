@@ -491,8 +491,10 @@ impl Store {
 
     /// Remove a person: their own grants go, and list items no longer name them. Den Dash's chores
     /// do without them (`chores::unassign_missing`): theirs become anyone's, and they leave every
-    /// chore's turns. The last adult can't be removed.
+    /// chore's turns. Their waiting requests for rewards are released. The last adult can't be
+    /// removed.
     pub fn remove_person(&self, id: &str, actor: &str) -> Result<()> {
+        let now = self.now().as_second();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let role: Option<String> = tx
@@ -513,6 +515,8 @@ impl Store {
         unname_in_lists(&tx, id)?;
         let expired = expire_proposals_by(&tx, id)?;
         let revoked = revoke_tokens_of(&tx, id, Tokens::All, "people.removed", actor)?;
+        // Their requests for rewards release what they held (ADR 0005).
+        let released = super::rewards::release_person_in(&tx, id, actor, now)?;
         // Their screens lock at once (D49); their PIN goes with them (ON DELETE CASCADE).
         super::pins::end_unlocks_as(&tx, id)?;
         tx.execute("DELETE FROM people WHERE id = ?1", [id])?;
@@ -526,6 +530,7 @@ impl Store {
                 "role": role,
                 "proposals_expired": expired,
                 "tokens_revoked": revoked,
+                "requests_released": released,
             }),
         )?;
         tx.commit()?;
@@ -682,6 +687,7 @@ impl Store {
     /// its place or the file has no adult.
     pub fn replace_household(&self, f: &Fixture, actor: &str) -> Result<ReplacePlan> {
         f.validate().map_err(StoreError::Invalid)?;
+        let now = self.now().as_second();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         if !super::setup_done(&tx)? {
@@ -700,6 +706,7 @@ impl Store {
             )?;
             expire_proposals_by(&tx, id)?;
             revoke_tokens_of(&tx, id, Tokens::All, "people.removed", actor)?;
+            super::rewards::release_person_in(&tx, id, actor, now)?;
         }
         // People kept whose role changes to or from service lose the tokens that no longer fit.
         for person in &f.people {

@@ -665,7 +665,7 @@ fn settings_html_with(
     let reg = st.registry()?;
     let bindings = st.store.bindings()?;
     let mut body = String::from(
-        "<h1>Settings</h1><p><a href=\"/settings/displays\">Displays: pair screens, PINs, new displays from templates</a></p><p><a href=\"/settings/household\">Household: people, places and lists</a></p><p><a href=\"/settings/chores\">Chores: repeats, turns, coins, and bringing chores in from a list</a></p><p><a href=\"/settings/intents\">Intents: proposals, grants and sensitivity</a></p><p><a href=\"/settings/photos\">Photos: hidden photos</a></p>\
+        "<h1>Settings</h1><p><a href=\"/settings/displays\">Displays: pair screens, PINs, new displays from templates</a></p><p><a href=\"/settings/household\">Household: people, places and lists</a></p><p><a href=\"/settings/chores\">Chores: repeats, turns, coins, and bringing chores in from a list</a></p><p><a href=\"/settings/rewards\">Rewards: what coins buy, and the requests waiting for a yes or no</a></p><p><a href=\"/settings/intents\">Intents: proposals, grants and sensitivity</a></p><p><a href=\"/settings/photos\">Photos: hidden photos</a></p>\
          <form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>",
     );
     body.push_str(&time_zone_section(st, time_zone_error)?);
