@@ -440,8 +440,13 @@ jobs:
           # No data before: the message must match what is left in the data directory.
           sudo systemctl stop den-dash
           sudo mv /var/lib/private/den-dash /var/lib/private/den-dash.ci-saved
+          # A kiosk socket started by hand, alone: the restore stops it first, so no connection starts the
+          # service during the restore, and it stays stopped.
+          sudo systemctl start den-dash-kiosk.socket
           if sudo den-dash-admin restore "$RUNNER_TEMP/junk.db" 2> err.txt; then echo "restored junk" >&2; exit 1; fi
           cat err.txt
+          if systemctl is-active --quiet den-dash-kiosk.socket; then echo "the restore left the kiosk socket listening" >&2; exit 1; fi
+          if systemctl is-active --quiet den-dash; then echo "the service was started during the restore" >&2; exit 1; fi
           if grep -q 'nothing was changed' err.txt; then
             sudo sh -c '[ ! -e /var/lib/private/den-dash ] || [ -z "$(ls -A /var/lib/private/den-dash)" ]'
           else
