@@ -337,6 +337,77 @@ html.dd-app .card-lights > .v-stack > .v-stack.v-column:last-child {
   flex-wrap: wrap;
 }
 
+/* The floor-plan card (D58): the plan takes the card's room under its title, drawn to scale; the
+   whole house's scenes in a row under it. A room is a large target (the plan fills a wide card), lit
+   in the theme's accent, its motion a dot, the display's own room outlined in the text colour. */
+html.dd-app .card-floor-plan > .v-stack {
+  height: 100%;
+}
+html.dd-app .v-plan {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+html.dd-app .v-plan > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+html.dd-app .v-plan > .v-badge {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+html.dd-app .v-plan-room > rect,
+html.dd-app .v-plan-room > polygon {
+  fill: var(--dd-background);
+  stroke: var(--dd-border);
+  stroke-width: 0.6;
+  stroke-linejoin: round;
+}
+html.dd-app .v-plan-lit > rect,
+html.dd-app .v-plan-lit > polygon {
+  fill: color-mix(in srgb, var(--dd-accent) 45%, var(--dd-surface));
+}
+/* In a dim scene the accent is already dark: a lit room takes it whole, to stand apart from the black. */
+html.dd-dim .v-plan-lit > rect,
+html.dd-dim .v-plan-lit > polygon {
+  fill: var(--dd-accent);
+}
+html.dd-app .v-plan-here > rect,
+html.dd-app .v-plan-here > polygon {
+  stroke: var(--dd-text);
+  stroke-width: 1.2;
+}
+html.dd-app .v-plan-room > text {
+  fill: var(--dd-text);
+  font-family: var(--dd-font-body);
+  pointer-events: none;
+}
+html.dd-app .v-plan-lit > text {
+  font-weight: 600;
+}
+html.dd-app .v-plan-motion {
+  fill: var(--dd-text);
+  pointer-events: none;
+}
+html.dd-app .v-plan-button {
+  cursor: pointer;
+  outline: none;
+}
+html.dd-app .v-plan-button:active > rect,
+html.dd-app .v-plan-button:active > polygon {
+  filter: brightness(0.9);
+}
+html.dd-app .v-plan-button[aria-disabled="true"] {
+  opacity: 0.6;
+}
+html.dd-app .card-floor-plan .v-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dd-gap);
+}
+
 /* A slider (a light's brightness): a wide track and a 40px thumb, easy to hit on a wall panel. */
 html.dd-app .v-slider {
   flex: 1 1 10rem;

@@ -44,7 +44,22 @@ export type View =
   /** Counts down to `until` (RFC 3339) on the screen; at zero "done", and the chime `chime`. */
   | { type: "countdown"; until: string; left_ms?: number; chime?: string }
   /** One item at a time, the next every `every_secs` seconds (0: stays on the first). */
-  | { type: "slides"; every_secs: number; items: View[] };
+  | { type: "slides"; every_secs: number; items: View[] }
+  /** A floor plan (D58): rooms drawn to scale in a `width` x `height` plan. */
+  | { type: "plan"; width: number; height: number; binding?: string; rooms: PlanRoom[] };
+
+/** One room of a floor plan: a rectangle [x, y, w, h] or a polygon, lit or not, with motion or
+ * not (never who), `here` the display's own room. A tap asks for `intent` once per light. */
+export interface PlanRoom {
+  name: string;
+  rect?: [number, number, number, number];
+  points?: [number, number][];
+  lit: boolean;
+  motion: boolean;
+  here: boolean;
+  intent?: string;
+  lights?: string[];
+}
 
 /** What a button asks for: POST /api/v0/displays/{display}/intents. */
 export interface ActRequest {

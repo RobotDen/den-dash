@@ -98,6 +98,25 @@ fn texts(v: &View) -> String {
             View::Button { text, .. } => out.push(format!("[{text}]")),
             View::Slider { label, value, .. } => out.push(format!("[{label}: {value}]")),
             View::Entry { label, button, .. } => out.push(format!("[{label}: {button}]")),
+            View::Plan { rooms, .. } => out.push(format!(
+                "[plan {}]",
+                rooms
+                    .iter()
+                    .map(|r| {
+                        let mut s = r.name.clone();
+                        for (on, word) in [(r.lit, "lit"), (r.motion, "motion"), (r.here, "here")] {
+                            if on {
+                                s.push_str(&format!(" {word}"));
+                            }
+                        }
+                        if let Some(i) = &r.intent {
+                            s.push_str(&format!(" -> {i} {}", r.lights.join(",")));
+                        }
+                        s
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )),
             View::Choose {
                 text,
                 value,
@@ -703,6 +722,52 @@ fn week_and_month() {
     assert_eq!(
         unbound("week", "calendar", json!({})),
         "This week | No calendar is connected."
+    );
+}
+
+#[test]
+fn floor_plan() {
+    let reg = Registry::builtin_only();
+    let lights = sample("lights");
+    let sensors = sample("sensors");
+    let plan = |sensors: Option<&serde_json::Value>, place: Option<&str>| {
+        den_dash::floor_plan::data(&reg, &json!({}), &lights, sensors, place).unwrap()
+    };
+    let t = texts(&render(
+        "floor-plan",
+        json!({}),
+        json!({ "lights": lights, "source": connected(), "plan": plan(Some(&sensors), Some("living-room")) }),
+    ));
+    assert_eq!(
+        t,
+        "The house | [plan Kitchen lit -> lights.turn_off kitchen-ceiling; Hallway -> lights.turn_on hallway-lamp; Living room lit motion here -> lights.turn_off sofa-lamp; Bathroom; Study] | [All off]"
+    );
+    // Motion is only where it is, never who: nothing from presence reaches the plan.
+    let p = plan(Some(&sensors), Some("living-room"));
+    let s = serde_json::to_string(&p).unwrap();
+    for name in ["Ada", "Rowan", "Juniper", "Pip", "person"] {
+        assert!(!s.contains(name), "{s}");
+    }
+    // A display that may not see the sensors: no motion. One with no place: no room is "here".
+    let t = texts(&render(
+        "floor-plan",
+        json!({}),
+        json!({ "lights": lights, "source": connected(), "plan": plan(None, None) }),
+    ));
+    assert!(
+        t.contains("Living room lit -> lights.turn_off sofa-lamp;"),
+        "{t}"
+    );
+    assert!(!t.contains("motion") && !t.contains("here"), "{t}");
+    // No plan from any pack: the card says so, and still offers the scenes.
+    let t = texts(&render(
+        "floor-plan",
+        json!({}),
+        json!({ "lights": lights, "source": connected(), "plan": {} }),
+    ));
+    assert_eq!(
+        t,
+        "Floor plan | No floor plan: a pack provides one. | [All off]"
     );
 }
 
