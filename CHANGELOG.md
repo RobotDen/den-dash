@@ -18,6 +18,11 @@ checks all three.
   ([capabilities](docs/capabilities.md#timers-den-dash-keeps)).
 - **Tick off a grocery on the Groceries card.** Each item has **Got it** (`tasks.complete_item`), and the screen
   offers Undo for 10 seconds after, as a chore's **Done** does ([packs](docs/packs.md)).
+- **"Dinner tonight is soup" on the dinner card.** While the assistant answers on a display, `calendar_add_event` may
+  name the calendar that display's dinner card shows, and the event goes there, through the binding that card reads.
+  It may still name only the calendar picked for new events otherwise, and an agent that isn't answering on a display
+  can't name a dinner calendar. A proposal names its calendar, and is confirmed only while it is still that display's
+  dinner calendar ([the recipe](docs/assistant.md#recipe-whats-for-dinner)).
 
 ## [0.1.0-beta.23] - 2026-12-20
 
