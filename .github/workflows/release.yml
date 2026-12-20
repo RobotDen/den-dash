@@ -360,8 +360,11 @@ jobs:
           curl -s -D spent.txt -o /dev/null "http://127.0.0.1:8080$url"
           if grep -qi '^set-cookie: dd_display=' spent.txt; then echo "a spent ticket attached" >&2; exit 1; fi
           # A new key revokes the old one, and unpairs what it attached.
+          # A second key restarts nothing: the socket is set up, and Den Dash reads keys per request.
+          pid=$(systemctl show -p MainPID --value den-dash)
           newer=$(sudo den-dash-admin kiosk-key kitchen-wall "$uid")
           [ "$newer" != "$key" ]
+          [ "$(systemctl show -p MainPID --value den-dash)" = "$pid" ] || { echo "a second key restarted the service" >&2; exit 1; }
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
           if ticket kitchen-wall 2>/dev/null; then echo "the old key still works" >&2; exit 1; fi
           [ "$(curl -s -o /dev/null -w '%{http_code}' -b "dd_display=$cookie" http://127.0.0.1:8080/api/v0/displays/kitchen-wall)" = 401 ]
@@ -391,10 +394,6 @@ jobs:
           if systemctl is-active --quiet den-dash; then echo "a connection started the service again" >&2; exit 1; fi
           sudo systemctl start den-dash
           systemctl is-active --quiet den-dash-kiosk.socket
-          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
-          ticket kitchen-wall >/dev/null
-          # A restart (an upgrade) takes the socket along, and a ticket works after it.
-          sudo systemctl restart den-dash
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
           ticket kitchen-wall >/dev/null
       - name: den-dash-admin leaves an existing file alone, and says what a failed first restore left

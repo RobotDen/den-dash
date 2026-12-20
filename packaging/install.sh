@@ -298,10 +298,12 @@ case "\${1:-}" in
     was=\$(sed -n 's/^SocketGroup=//p' "\$unit" 2>/dev/null || true)
     [ -z "\$was" ] || [ "\$was" = "\$gid" ] ||
       die "the kiosk socket is for another desktop user's group (gid \$was): one kiosk user per machine; to move it to this user, remove \$unit first"
+    # Only the key on standard output; the rest goes to standard error. Made while the service runs,
+    # as the other admin commands are: Den Dash reads kiosk keys from its database at each request.
+    run admin kiosk-key create --display "\$2" --uid "\$3" || die "couldn't make the kiosk key"
     # The socket the kiosk trades its key on: only root and that user's group may open it, and Den
     # Dash checks the caller's uid as well. systemd hands it to the service (Sockets=).
-    umask 022
-    cat > "\$unit" <<UNIT
+    want_unit=\$(cat <<UNIT
 # Den Dash's kiosk socket (ADR 0003), written by den-dash-admin kiosk-key.
 [Unit]
 Description=Den Dash kiosk socket
@@ -321,20 +323,25 @@ Service=den-dash.service
 [Install]
 WantedBy=sockets.target
 UNIT
-    mkdir -p /etc/systemd/system/den-dash.service.d
-    printf '%s\n' '# Den Dash takes the kiosk socket (den-dash-admin kiosk-key).' '[Unit]' \
-      'Wants=den-dash-kiosk.socket' 'After=den-dash-kiosk.socket' '[Service]' 'Sockets=den-dash-kiosk.socket' \
-      > /etc/systemd/system/den-dash.service.d/kiosk.conf
-    systemctl daemon-reload
-    systemctl enable den-dash-kiosk.socket >/dev/null 2>&1 || die "couldn't enable den-dash-kiosk.socket"
-    # The service takes the socket when it starts: both stopped for the few seconds this takes, and
-    # started together (the socket first), so nothing starts the service while the key is made.
-    systemctl stop den-dash den-dash-kiosk.socket
-    # Only the key on standard output; the rest goes to standard error.
-    status=0
-    run admin kiosk-key create --display "\$2" --uid "\$3" || status=\$?
-    systemctl start den-dash-kiosk.socket den-dash || die "couldn't start den-dash again: systemctl status den-dash den-dash-kiosk.socket"
-    [ "\$status" = 0 ] || die "couldn't make the kiosk key" ;;
+)
+    dropin=/etc/systemd/system/den-dash.service.d/kiosk.conf
+    want_dropin=\$(printf '%s\n' '# Den Dash takes the kiosk socket (den-dash-admin kiosk-key).' '[Unit]' \
+      'Wants=den-dash-kiosk.socket' 'After=den-dash-kiosk.socket' '[Service]' 'Sockets=den-dash-kiosk.socket')
+    # Set up once: the service receives the socket only when it starts, so writing (or changing) the
+    # socket's unit restarts it, once. Later keys change nothing here and restart nothing.
+    if [ "\$(cat "\$unit" 2>/dev/null)" != "\$want_unit" ] || [ "\$(cat "\$dropin" 2>/dev/null)" != "\$want_dropin" ] ||
+       ! systemctl is-active --quiet den-dash-kiosk.socket; then
+      umask 022
+      printf '%s\n' "\$want_unit" > "\$unit"
+      mkdir -p "\${dropin%/*}"
+      printf '%s\n' "\$want_dropin" > "\$dropin"
+      systemctl daemon-reload
+      systemctl enable den-dash-kiosk.socket >/dev/null 2>&1 || die "couldn't enable den-dash-kiosk.socket"
+      printf 'den-dash-admin: set up the kiosk socket; den-dash restarts once to take it\n' >&2
+      # The socket restarts with it (PartOf=), or starts first (Wants=, After=) the first time.
+      # Only if it runs: a stopped service takes the socket at its next start.
+      systemctl try-restart den-dash || die "couldn't restart den-dash: systemctl status den-dash den-dash-kiosk.socket"
+    fi ;;
   *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE | household-replace FILE [--dry-run] | theme use ID | pack list | kiosk-key DISPLAY UID" ;;
 esac
 EOF
