@@ -7,10 +7,18 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 28 to 29** on the first start: whether a display shows rewards (29).
+
 ### Added
 
-- **The Rewards card.** `ledger/rewards`, in the Chore coins pack, household-facing only (never on a display guests
-  see), shows the rewards and their prices, everyone's
+- **A Rewards scene on the day board, and Show rewards here.** The day board's new **Rewards** scene has the Rewards
+  card beside the chores (a row each), everyone's coins and the timers; **Add the template's new scenes** offers it to
+  a board made before, saying when its Rewards card would show nothing there and why. Each display has **Show rewards
+  here** on **Settings → Displays**, as **Show birthdays here** does: *as its audience says* (off where guests see it,
+  as on a day board), *on* or *off*, logged and exported ([displays](docs/displays.md)).
+
+- **The Rewards card.** `ledger/rewards`, in the Chore coins pack, household-facing (not on a display guests
+  see, unless an adult turns on Show rewards here), shows the rewards and their prices, everyone's
   requests waiting for an adult, and the last day's answers; on a screen unlocked as a person, their own coins free and
   held, and what they can ask for. **Ask** and **Withdraw** take the person's own PIN, typed for each tap (the screen's
   unlocked person, or one chosen on the pad), and **Yes** and **No** the display's; the card says in words what came

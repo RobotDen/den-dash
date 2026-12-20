@@ -603,11 +603,17 @@ CREATE TABLE reward_requests (
 CREATE INDEX reward_requests_waiting ON reward_requests (person, unit) WHERE state = 'waiting';
 "#;
 
-const MIGRATIONS: [&str; 28] = [
+/// Version 29 (D50): whether a display shows the rewards card's rewards (`NULL`: as its audience
+/// says, not where guests see it).
+const SCHEMA_V29: &str = r#"
+ALTER TABLE displays ADD COLUMN show_rewards INTEGER CHECK (show_rewards IN (0, 1));
+"#;
+
+const MIGRATIONS: [&str; 29] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
     SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
-    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27, SCHEMA_V28,
+    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27, SCHEMA_V28, SCHEMA_V29,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -742,6 +748,8 @@ pub struct DisplayView {
     pub while_locked: fixture::WhileLocked,
     /// Whether it shows the household's birthdays (D62); `None` follows its audience.
     pub show_birthdays: Option<bool>,
+    /// Whether its rewards card shows the rewards (D50); `None` follows its audience.
+    pub show_rewards: Option<bool>,
     pub profile: fixture::Profile,
     pub audience: fixture::Audience,
     pub scenes: Vec<SceneView>,
@@ -1469,7 +1477,7 @@ impl Store {
         let head = conn
             .query_row(
                 "SELECT id, name, place, purpose, home_scene, safe_mode, profile, audience, \
-                 while_locked, show_birthdays FROM displays WHERE id = ?1",
+                 while_locked, show_birthdays, show_rewards FROM displays WHERE id = ?1",
                 [id],
                 |r| {
                     Ok((
@@ -1485,6 +1493,7 @@ impl Store {
                         r.get::<_, String>(7)?,
                         r.get::<_, String>(8)?,
                         r.get::<_, Option<bool>>(9)?,
+                        r.get::<_, Option<bool>>(10)?,
                     ))
                 },
             )
@@ -1496,6 +1505,7 @@ impl Store {
             audience,
             while_locked,
             show_birthdays,
+            show_rewards,
         )) = head
         else {
             return Ok(None);
@@ -1526,6 +1536,7 @@ impl Store {
             safe_mode,
             while_locked,
             show_birthdays,
+            show_rewards,
             profile: serde_json::from_str(&profile)?,
             audience: serde_json::from_str(&audience)?,
             scenes,
@@ -2498,6 +2509,7 @@ impl Store {
             safe_mode: view.safe_mode,
             while_locked: view.while_locked,
             show_birthdays: view.show_birthdays,
+            show_rewards: view.show_rewards,
             profile: view.profile.clone(),
             audience: view.audience.clone(),
             scenes: all,
@@ -2613,6 +2625,7 @@ impl Store {
             safe_mode: view.safe_mode,
             while_locked: view.while_locked,
             show_birthdays: view.show_birthdays,
+            show_rewards: view.show_rewards,
             profile: view.profile.clone(),
             audience: view.audience.clone(),
             scenes: view
@@ -3173,6 +3186,44 @@ impl Store {
                 &tx,
                 actor,
                 "display.show_birthdays",
+                display,
+                &serde_json::json!({ "from": word(was), "to": word(to) }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Set whether display `display`'s rewards card shows the rewards (D50): `None` follows its
+    /// audience (not where guests see it). Logged with what it was ("on", "off" or "audience").
+    /// False when there is no such display; nothing is logged when it doesn't change.
+    pub fn set_show_rewards(&self, display: &str, to: Option<bool>, actor: &str) -> Result<bool> {
+        let word = |v: Option<bool>| match v {
+            Some(true) => "on",
+            Some(false) => "off",
+            None => "audience",
+        };
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let was: Option<Option<bool>> = tx
+            .query_row(
+                "SELECT show_rewards FROM displays WHERE id = ?1",
+                [display],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(was) = was else {
+            return Ok(false);
+        };
+        if was != to {
+            tx.execute(
+                "UPDATE displays SET show_rewards = ?2 WHERE id = ?1",
+                params![display, to],
+            )?;
+            log_event(
+                &tx,
+                actor,
+                "display.show_rewards",
                 display,
                 &serde_json::json!({ "from": word(was), "to": word(to) }),
             )?;
@@ -3742,7 +3793,8 @@ fn proposal_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Proposal>> {
 fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
     tx.execute(
         "INSERT INTO displays (id, name, place, purpose, home_scene, safe_mode, profile, audience, rules, \
-         while_locked, show_birthdays) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         while_locked, show_birthdays, show_rewards) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             d.id,
             d.name,
@@ -3755,6 +3807,7 @@ fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
             serde_json::to_string(&d.rules)?,
             d.while_locked.as_str(),
             d.show_birthdays,
+            d.show_rewards,
         ],
     )?;
     for (pos, s) in d.scenes.iter().enumerate() {
@@ -4352,6 +4405,54 @@ mod tests {
             s.conn()
                 .execute(
                     "UPDATE displays SET show_birthdays = 2 WHERE id = 'board'",
+                    []
+                )
+                .is_err()
+        );
+    }
+
+    /// Version 29 (D50): every display starts following its audience for rewards (NULL), and only
+    /// 0 or 1 is stored as an adult's choice, logged.
+    #[test]
+    fn version_29_leaves_every_display_following_its_audience_for_rewards() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("den-dash.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            let v28: String = MIGRATIONS[..28].concat();
+            conn.execute_batch(&format!(
+                "{v28} PRAGMA user_version = 28; \
+                 INSERT INTO places (id, name) VALUES ('den', 'Den'); \
+                 INSERT INTO displays (id, name, place, home_scene, safe_mode, profile, audience) \
+                 VALUES ('board', 'Board', 'den', 'b', 1, '{{}}', '{{}}');"
+            ))
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let got: Option<bool> = s
+            .conn()
+            .query_row(
+                "SELECT show_rewards FROM displays WHERE id = 'board'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(got, None);
+        assert!(s.set_show_rewards("board", Some(true), "test").unwrap());
+        assert!(!s.set_show_rewards("nowhere", Some(true), "test").unwrap());
+        let got: Option<bool> = s
+            .conn()
+            .query_row(
+                "SELECT show_rewards FROM displays WHERE id = 'board'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(got, Some(true));
+        assert!(
+            s.conn()
+                .execute(
+                    "UPDATE displays SET show_rewards = 2 WHERE id = 'board'",
                     []
                 )
                 .is_err()

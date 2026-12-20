@@ -126,6 +126,14 @@ On **Settings → Displays**, under a display that has these cards, an adult can
 audience says* (the default: not where guests see the display), *on* (the birthdays of the people its audience sees,
 even with guests in its audience) or *off*. It is logged, and goes with an export ([household](household.md)).
 
+**Show rewards here** (D50) does the same for the Rewards card: *as its audience says* (the default: not where guests
+see the display, so a day board, which guests see, shows the card's reason instead), *on* (the rewards, who asked for
+what, and the coins, even with guests in its audience) or *off*. It is logged as `display.show_rewards`, and goes with
+an export. The day board's **Rewards** scene has the Rewards card beside the chores (a row each, with their ticks),
+everyone's coins and the timers ([ledger](ledger.md#rewards)). **Add the template's new scenes** offers it to a board
+made before, and says when its Rewards card would show nothing there, and why (guests see the display; no rewards
+yet).
+
 These narrow what the cards show, not what the display may do: its audience and grants stay as they are, and a
 calendar the display may not see is never shown, whatever is ticked.
 
