@@ -19,6 +19,15 @@ connection was copied from.
   - It's a copy, so changing or removing one binding leaves the other as it is.
   - Settings says which binding the token came from ([Home Assistant](docs/home-assistant.md#binding-home-assistant)).
 
+### Changed
+
+- **Update a scene from its template asks before it adds.** The comparison lists the template's new cards, each to
+  untick. A card whose data isn't there starts unticked, with a line saying why: nothing bound for its capability, or
+  no coins given yet for the coins card. A new dinner, countdown or groceries card asks for its calendar or list, as
+  New display does. The scene keeps the display's layout: a card moves only where a new one needs the room, so a board
+  updated without the new cards keeps its agenda as tall as it was. **Show the result** draws the scene as chosen
+  before **Update** ([displays](docs/displays.md#starting-a-display)).
+
 ### Fixed
 
 - **Saving a binding keeps who may see it.** Editing a binding, or making it the default, reset who may see it to the
