@@ -7,8 +7,42 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 19 to 20** on the first start. It records which binding a new binding's
-connection was copied from.
+### Added
+
+- **Pause, resume and cancel a timer on the Timers card** (its new `actions = true`). Each running timer has **Pause**
+  and **Cancel**, a paused one **Resume** and **Cancel**, and a done one **Clear**, for Den Dash's own timers and Home
+  Assistant's alike, as the display (safe mode and its grants apply). The day board turns them on for its Timers cards
+  with room (the board, Home and Night scenes; not the strips); on a display started earlier, **Update a scene from its
+  template** brings them. The new `timers.resume` intent runs a paused timer on with what it had left (on Home
+  Assistant, `timer.start` with no duration), so agents can resume one too
+  ([capabilities](docs/capabilities.md#timers-den-dash-keeps)).
+- **Tick off a grocery on the Groceries card.** Each item has **Got it** (`tasks.complete_item`), and the screen
+  offers Undo for 10 seconds after, as a chore's **Done** does ([packs](docs/packs.md)).
+
+## [0.1.0-beta.23] - 2026-12-20
+
+A security update for the components' sandbox (wasmtime), reusing a binding's connection for another capability,
+choosing who may see a binding, and a scene update that asks before it adds cards.
+
+**Upgrading from 0.1.0-beta.22.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.23` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.23` image or chart. **The database schema goes from version 19 to 20**
+on the first start: which binding a new binding's connection was copied from (20). 0.1.0-beta.22 refuses the upgraded
+database, and an export from this version, so going back means restoring the export you took first. Screens reload
+by themselves after the upgrade. Nothing to do on a kiosk, and nothing in Home Assistant.
+
+- **Upgrade soon: it carries a security fix.** wasmtime 36.0.25 fixes RUSTSEC-2026-0693 and RUSTSEC-2026-0691, two
+  ways a component could crash Den Dash's process (see Security below).
+- **Bind Voice satellites or a Home Assistant calendar without the token again.** On **Settings**, bind the
+  capability to Home Assistant, choose your Home Assistant binding under **Use the connection of**, and leave the
+  address and token empty: Den Dash copies them itself
+  ([Home Assistant](docs/home-assistant.md#binding-home-assistant)).
+- **Who may see a binding** is now on its edit form. If Who's home stays empty on a display that shows to guests
+  (its default is the household and service actors), that is where to widen it
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
+- **A scene update leaves the display's layout alone.** A template change that only moves or resizes a card no longer
+  offers **Update a scene from its template**; one that adds cards asks which to add
+  ([displays](docs/displays.md#starting-a-display)).
 
 ### Added
 
@@ -21,15 +55,6 @@ connection was copied from.
 - **Choose who may see a binding on its edit form.** Under **Who may see it**, keep the capability's default or tick
   adults, children, guests, or agents and robots. Settings shows the choice under the binding, and a change is logged
   ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
-- **Pause, resume and cancel a timer on the Timers card** (its new `actions = true`). Each running timer has **Pause**
-  and **Cancel**, a paused one **Resume** and **Cancel**, and a done one **Clear**, for Den Dash's own timers and Home
-  Assistant's alike, as the display (safe mode and its grants apply). The day board turns them on for its Timers cards
-  with room (the board, Home and Night scenes; not the strips); on a display started earlier, **Update a scene from its
-  template** brings them. The new `timers.resume` intent runs a paused timer on with what it had left (on Home
-  Assistant, `timer.start` with no duration), so agents can resume one too
-  ([capabilities](docs/capabilities.md#timers-den-dash-keeps)).
-- **Tick off a grocery on the Groceries card.** Each item has **Got it** (`tasks.complete_item`), and the screen
-  offers Undo for 10 seconds after, as a chore's **Done** does ([packs](docs/packs.md)).
 
 ### Changed
 
