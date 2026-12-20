@@ -109,19 +109,27 @@ fn household_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String,
             body,
             "<li><form method=\"post\" action=\"/settings/household/people/{id}\" style=\"display:inline\">\
              <input name=\"name\" value=\"{name}\" maxlength=\"80\" required aria-label=\"Name\"> {roles} \
-             <button>Save</button></form> \
+             {birthday}<button>Save</button></form> \
              <form method=\"post\" action=\"/settings/household/people/{id}/delete\" style=\"display:inline\">\
              <button>Remove</button></form> <span class=\"muted\">({id})</span></li>",
             id = esc(&p.id),
             name = esc(&p.name),
             roles = role_select(&current),
+            birthday = if p.role == "service" {
+                String::new()
+            } else {
+                format!("{} ", birthday_fields(st.store.birthday(&p.id)?.as_deref()))
+            },
         );
     }
     let _ = write!(
         body,
         "</ul><form method=\"post\" action=\"/settings/household/people\"><label>New person \
-         <input name=\"name\" maxlength=\"80\" required></label> {} <button>Add</button></form></section>",
-        role_select("adult")
+         <input name=\"name\" maxlength=\"80\" required></label> {} {} <button>Add</button></form>\
+         <p class=\"muted\">A birthday is a month and a day, no year: on a display that doesn't show to guests, the \
+         countdown card counts down to it and the calendar cards show it on its day. A service actor has none.</p></section>",
+        role_select("adult"),
+        birthday_fields(None)
     );
 
     body.push_str(
@@ -207,6 +215,72 @@ macro_rules! change {
 struct PersonForm {
     name: String,
     role: String,
+    /// A birthday's month (1 to 12) and day; both empty clears it (D51).
+    #[serde(default)]
+    birthday_month: String,
+    #[serde(default)]
+    birthday_day: String,
+}
+
+impl PersonForm {
+    /// The birthday as stored ("MM-DD"), `None` to clear it, or why not.
+    fn birthday(&self) -> Result<Option<String>, StoreError> {
+        let (m, d) = (self.birthday_month.trim(), self.birthday_day.trim());
+        if m.is_empty() && d.is_empty() {
+            return Ok(None);
+        }
+        let n = |s: &str| s.parse::<u8>().ok();
+        match (n(m), n(d)) {
+            (Some(m), Some(d)) => {
+                let b = format!("{m:02}-{d:02}");
+                crate::fixture::birthday_ok(&b).map_err(StoreError::Invalid)?;
+                Ok(Some(b))
+            }
+            _ => Err(StoreError::Invalid(
+                "a birthday needs both its month and its day".into(),
+            )),
+        }
+    }
+}
+
+/// A birthday's month and day fields, set to `current` ("MM-DD").
+fn birthday_fields(current: Option<&str>) -> String {
+    let (m, d) = current
+        .and_then(|b| b.split_once('-'))
+        .and_then(|(m, d)| Some((m.parse::<u8>().ok()?, d.parse::<u8>().ok()?)))
+        .unwrap_or((0, 0));
+    let mut out = String::from(
+        "<label>Birthday <select name=\"birthday_month\" aria-label=\"Birthday month\"><option value=\"\">none</option>",
+    );
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    for (i, name) in MONTHS.iter().enumerate() {
+        let v = i as u8 + 1;
+        let _ = write!(
+            out,
+            "<option value=\"{v}\"{}>{name}</option>",
+            if v == m { " selected" } else { "" }
+        );
+    }
+    let _ = write!(
+        out,
+        "</select> <input name=\"birthday_day\" type=\"number\" min=\"1\" max=\"31\" inputmode=\"numeric\" \
+         aria-label=\"Birthday day\" style=\"width:4em\" value=\"{}\"></label>",
+        if d > 0 { d.to_string() } else { String::new() }
+    );
+    out
 }
 
 #[derive(Deserialize)]
@@ -231,10 +305,13 @@ async fn person_add(
     Form(form): Form<PersonForm>,
 ) -> Result<Response, AppError> {
     change!(st, headers);
-    let r = role_of(&form).and_then(|(role, kind)| {
-        st.store
-            .add_person(&form.name, role, kind, ACTOR)
-            .map(|_| ())
+    let r = form.birthday().and_then(|b| {
+        let (role, kind) = role_of(&form)?;
+        let id = st.store.add_person(&form.name, role, kind, ACTOR)?;
+        if role != crate::fixture::Role::Service {
+            st.store.set_birthday(&id, b.as_deref(), ACTOR)?;
+        }
+        Ok(())
     });
     done(&st, r)
 }
@@ -246,8 +323,17 @@ async fn person_save(
     Form(form): Form<PersonForm>,
 ) -> Result<Response, AppError> {
     change!(st, headers);
-    let r = role_of(&form)
-        .and_then(|(role, kind)| st.store.update_person(&id, &form.name, role, kind, ACTOR));
+    let r = form.birthday().and_then(|b| {
+        let (role, kind) = role_of(&form)?;
+        st.store.update_person(&id, &form.name, role, kind, ACTOR)?;
+        // A service actor has no birthday: one it had goes.
+        let b = if role == crate::fixture::Role::Service {
+            None
+        } else {
+            b
+        };
+        st.store.set_birthday(&id, b.as_deref(), ACTOR)
+    });
     done(&st, r)
 }
 

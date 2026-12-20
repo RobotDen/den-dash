@@ -51,6 +51,14 @@ monthly (22).
   It may still name only the calendar picked for new events otherwise, and an agent that isn't answering on a display
   can't name a dinner calendar. A proposal names its calendar, and is confirmed only while it is still that display's
   dinner calendar ([the recipe](docs/assistant.md#recipe-whats-for-dinner)).
+- **Birthdays.** A person can have a birthday on **Settings → Household**: a month and a day, no year (not a service
+  actor). The countdown card counts down to the household's birthdays by itself, beside its calendar's events, even
+  with no calendar chosen (`birthdays = false` leaves them out). The agenda shows each birthday on its day as an
+  all-day event on a calendar of its own, `den-dash/birthdays`, which a card's `skip_calendar` can leave out.
+  Birthdays show only on household-facing displays, like who's home: none on a display that shows to guests (the day
+  board's default), and only the people its audience sees. They aren't in what an agent reads of the calendar. A household file takes
+  `birthday = "12-12"` on a person. **The database schema goes from version 22 to 23** (the birthday)
+  ([household](docs/household.md)).
 
 ## [0.1.0-beta.23] - 2026-12-20
 

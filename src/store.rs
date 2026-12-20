@@ -521,10 +521,16 @@ DROP TABLE temp.v22_chore_days;
 DROP TABLE temp.v22_chore_swaps;
 "#;
 
-const MIGRATIONS: [&str; 22] = [
+// Version 23: a person's birthday (D51), month and day, "MM-DD", with no year. Only for a person
+// who isn't a service actor; checked where it is written (store::household).
+const SCHEMA_V23: &str = r#"
+ALTER TABLE people ADD COLUMN birthday TEXT;
+"#;
+
+const MIGRATIONS: [&str; 23] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
-    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22,
+    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -600,6 +606,16 @@ pub struct Screen {
     pub last_seen: Option<i64>,
     /// What it is, in a few fixed words; unknown likewise.
     pub kind: Option<String>,
+}
+
+/// A person's birthday (D51), for the displays' calendar cards: never in the APIs' `PersonRow`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Birthday {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    /// "MM-DD".
+    pub birthday: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -778,8 +794,14 @@ impl Store {
         }
         for p in &f.people {
             tx.execute(
-                "INSERT INTO people (id, name, role, kind) VALUES (?1, ?2, ?3, ?4)",
-                params![p.id, p.name, p.role.as_str(), p.kind.map(|k| k.as_str())],
+                "INSERT INTO people (id, name, role, kind, birthday) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    p.id,
+                    p.name,
+                    p.role.as_str(),
+                    p.kind.map(|k| k.as_str()),
+                    p.birthday
+                ],
             )?;
         }
         for d in &f.displays {
