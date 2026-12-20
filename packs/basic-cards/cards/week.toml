@@ -4,8 +4,8 @@
 # days in the household's time zone (calendar.week), with the calendars skip_calendar(s) names
 # already left out.
 # settings: binding (optional); title (optional); max_items = events shown a day (all that fit, by default);
-# skip_calendar / skip_calendars = calendars to leave out, as on the agenda card; hour_cycle =
-# "12h" for 2:05 PM.
+# skip_calendar / skip_calendars = calendars to leave out, as on the agenda card; calendars = the only
+# calendars to show, as on the agenda card; hour_cycle = "12h" for 2:05 PM.
 [view]
 type = "stack"
 children = [

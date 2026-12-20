@@ -1351,7 +1351,7 @@ fn not_shown_here() -> View {
 
 /// Whether a binding's data comes from the integrations host's cache: a component's (polled or
 /// connected), or a connector's (pushed).
-fn is_live(reg: &Registry, b: &crate::capability::Binding) -> bool {
+pub(crate) fn is_live(reg: &Registry, b: &crate::capability::Binding) -> bool {
     reg.integration(&b.provider).is_some_and(|i| {
         matches!(
             i.entry.source,

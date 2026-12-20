@@ -248,6 +248,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/settings/displays/{id}/assistant", post(assistant_submit))
         .route("/settings/displays/{id}/speakers", post(speakers_submit))
         .route("/settings/displays/{id}/lights", post(lights_submit))
+        .route("/settings/displays/{id}/calendars", post(calendars_submit))
         .route(
             "/settings/displays/{id}/kiosk-keys/{key}/revoke",
             post(kiosk_key_revoke),
@@ -2815,7 +2816,156 @@ fn card_settings_html(
         }
         out.push_str("<button type=\"submit\">Save</button></fieldset></form>");
     }
+    out.push_str(&calendars_form_html(st, reg, d)?);
     Ok(out)
+}
+
+/// The kinds of card the Calendars form sets: the agenda, the week and the month.
+const CALENDAR_CARDS: &[&str] = &["agenda", "week", "month"];
+
+/// The Calendars form: which calendar binding a display's agenda, week and month cards read, and
+/// which of its calendars they show (none ticked: every one). The calendars listed are the ones
+/// the saved binding lists now; a saved one it doesn't list stays, ticked, saying so. When new
+/// events (Settings) go to a calendar these cards don't show, the form says so.
+fn calendars_form_html(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    d: &DisplayView,
+) -> Result<String, StoreError> {
+    use crate::capability::Capability;
+    let mut out = String::new();
+    let Some(first) = cards_of(d, CALENDAR_CARDS).first().copied() else {
+        return Ok(out);
+    };
+    let id = esc(&d.id);
+    let saved_binding = first.settings.get("binding").and_then(|b| b.as_str());
+    let bindings: Vec<_> = st
+        .store
+        .bindings()?
+        .into_iter()
+        .filter(|b| b.capability == Capability::Calendar)
+        .collect();
+    let default = bindings.iter().find(|b| b.is_default);
+    let _ = write!(
+        out,
+        "<form method=\"post\" action=\"/settings/displays/{id}/calendars\"><fieldset>\
+         <legend>Calendars</legend>"
+    );
+    if let Some(warning) = new_events_hidden(st, reg, d)? {
+        let _ = write!(out, "<p class=\"error\">{}</p>", esc(&warning));
+    }
+    let _ = write!(
+        out,
+        "<p><label>The agenda, week and month cards read <select name=\"binding\">\
+         <option value=\"\">The default calendar connection{}</option>",
+        default.map_or(String::new(), |b| format!(" ({})", esc(&b.label)))
+    );
+    let mut listed = false;
+    for b in &bindings {
+        let on = saved_binding == Some(b.id.as_str());
+        listed |= on;
+        let _ = write!(
+            out,
+            "<option value=\"{}\"{}>{}</option>",
+            esc(&b.id),
+            if on { " selected" } else { "" },
+            esc(&b.label)
+        );
+    }
+    if let (Some(b), false) = (saved_binding, listed) {
+        let _ = write!(
+            out,
+            "<option value=\"{v}\" selected>{v} (not there now)</option>",
+            v = esc(b)
+        );
+    }
+    out.push_str("</select></label></p>");
+    let calendars = choices_for(
+        st,
+        reg,
+        Capability::Calendar,
+        &first.settings,
+        "calendar",
+        "calendars",
+    )?;
+    let saved = saved_list(&first.settings, "calendars");
+    if calendars.is_empty() && saved.is_empty() {
+        out.push_str("<p class=\"muted\">No calendars are listed now.</p>");
+    } else {
+        out.push_str(
+            "<p class=\"muted\">Shown on those cards (none ticked: every calendar). This only \
+             narrows what the cards show; what the display may do stays as it is. After picking \
+             another connection, save, then tick its calendars.</p>",
+        );
+        out.push_str(&ticks("calendars", &calendars, &saved));
+    }
+    out.push_str("<button type=\"submit\">Save</button></fieldset></form>");
+    Ok(out)
+}
+
+/// Whether a calendar card with these settings shows `calendar` of `binding` (`default`: the
+/// default calendar binding's id): it reads that binding, its `calendars` (if any) has it, and
+/// neither `skip_calendar` nor `skip_calendars` leaves it out.
+fn card_shows(
+    settings: &serde_json::Value,
+    default: Option<&str>,
+    binding: &str,
+    calendar: &str,
+) -> bool {
+    let reads = settings.get("binding").and_then(|b| b.as_str()).or(default);
+    let allowed = saved_list(settings, "calendars");
+    reads == Some(binding)
+        && (allowed.is_empty() || allowed.iter().any(|c| c == calendar))
+        && !crate::today::skipped(settings, Some(calendar))
+}
+
+/// What to tell the admin when the calendar new events go to (Settings) is shown on none of a
+/// display's agenda, week and month cards: an event added there would vanish from view. `None`
+/// when one of them shows it, when the display has none of those cards, or when no calendar is
+/// picked for new events.
+fn new_events_hidden(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    d: &DisplayView,
+) -> Result<Option<String>, StoreError> {
+    use crate::capability::Capability;
+    let cards = cards_of(d, CALENDAR_CARDS);
+    let Some((binding, calendar)) = st.store.event_calendar()? else {
+        return Ok(None);
+    };
+    if cards.is_empty() {
+        return Ok(None);
+    }
+    let default = st
+        .store
+        .default_binding(Capability::Calendar)?
+        .map(|b| b.id);
+    if cards
+        .iter()
+        .any(|c| card_shows(&c.settings, default.as_deref(), &binding, &calendar))
+    {
+        return Ok(None);
+    }
+    let label = st
+        .store
+        .binding(&binding)?
+        .map_or_else(|| binding.clone(), |b| b.label);
+    let name = choices_for(
+        st,
+        reg,
+        Capability::Calendar,
+        &serde_json::json!({ "binding": binding }),
+        "calendar",
+        "calendars",
+    )?
+    .into_iter()
+    .find(|(id, _)| *id == calendar)
+    .map_or_else(|| calendar.clone(), |(_, n)| n);
+    Ok(Some(format!(
+        "New events go to the {name} calendar of {label}, and this display's calendar cards \
+         don't show it: an event added here won't appear on them. Pick {label} and tick {name} \
+         here, or choose another calendar for new events on Settings."
+    )))
 }
 
 /// The values a card-settings form sent under `name`: trimmed, without duplicates, each at most 200
@@ -2912,6 +3062,78 @@ async fn lights_submit(
     };
     if save_list(&st, &id, &["lights"], "lights", lights)?.is_none() {
         return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
+/// The calendar binding a display's agenda, week and month cards read (none: the default
+/// calendar binding) and which of its calendars they show (none: every one). Picking another
+/// binding keeps only the ticked calendars it lists now. Saved even when the calendar new events
+/// go to isn't among them (the admin may be partway through a change), with a warning saying so.
+async fn calendars_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let bad = |msg: &str| -> Result<Response, AppError> {
+        Ok((
+            StatusCode::BAD_REQUEST,
+            Html(displays_html(&st, Some(("error", msg)))?),
+        )
+            .into_response())
+    };
+    let (binding, mut calendars) = match (picked(&form, "binding"), picked(&form, "calendars")) {
+        (Ok(b), Ok(c)) if b.len() <= 1 => (b.into_iter().next(), c),
+        (Err(e), _) | (_, Err(e)) => return bad(e),
+        _ => return bad("Choose one calendar connection."),
+    };
+    let Some(d) = st.store.display(&id)? else {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    };
+    if let Some(b) = &binding
+        && !st
+            .store
+            .binding(b)?
+            .is_some_and(|b| b.capability == crate::capability::Capability::Calendar)
+    {
+        return bad("There is no such calendar connection.");
+    }
+    let reg = st.registry()?;
+    let before = cards_of(&d, CALENDAR_CARDS)
+        .first()
+        .and_then(|c| c.settings.get("binding"))
+        .and_then(|b| b.as_str())
+        .map(str::to_string);
+    if binding != before {
+        // Ticks from the form were the other binding's calendars: only those this one lists stay.
+        let settings = serde_json::json!({ "binding": binding });
+        let listed = choices_for(
+            &st,
+            &reg,
+            crate::capability::Capability::Calendar,
+            &settings,
+            "calendar",
+            "calendars",
+        )?;
+        calendars.retain(|c| listed.iter().any(|(l, _)| l == c));
+    }
+    let value = binding.map(serde_json::Value::from);
+    st.store
+        .set_card_setting(&id, CALENDAR_CARDS, "binding", value.as_ref(), "admin")?;
+    save_list(&st, &id, CALENDAR_CARDS, "calendars", calendars)?;
+    let Some(d) = st.store.display(&id)? else {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    };
+    if let Some(warning) = new_events_hidden(&st, &reg, &d)? {
+        return Ok(Html(displays_html(
+            &st,
+            Some(("error", &format!("Saved. {warning}"))),
+        )?)
+        .into_response());
     }
     Ok(Redirect::to("/settings/displays").into_response())
 }
@@ -3419,6 +3641,65 @@ fn is_added(r: &RecentAdd, e: &crate::capability::model::Event, tz: &jiff::tz::T
     e.calendar == r.calendar && e.title.trim() == r.title.trim() && same_start
 }
 
+/// How long a display's add waits for the event to show on its calendar.
+const ADDED_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// After a display added an event: wait (at most [`ADDED_WAIT`]) until the calendar it went to
+/// shows it, when that calendar's data comes from the integrations host's cache (a component that
+/// holds a connection, which is what takes new events: Home Assistant reads the calendar again,
+/// or its subscription brings the change). Every card reads a binding's data from that one cache,
+/// so the screen's next read shows the event on whichever card reads that calendar. A provider
+/// read on each render needs no wait. `named`: the calendar the add named (a dinner calendar),
+/// else the one picked for new events.
+async fn wait_for_added(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    display: &str,
+    named: Option<&str>,
+    title: &str,
+    start: &str,
+) -> Result<(), StoreError> {
+    let picked = st.store.event_calendar()?;
+    let target = match named {
+        Some(n) if picked.as_ref().is_none_or(|(_, c)| c != n) => {
+            crate::intent::dinner_calendars(&st.store, display)?
+                .into_iter()
+                .find(|(_, c)| c == n)
+        }
+        _ => picked,
+    };
+    let Some((bid, calendar)) = target else {
+        return Ok(());
+    };
+    let Some(b) = st.store.binding(&bid)? else {
+        return Ok(());
+    };
+    if !crate::web::is_live(reg, &b) {
+        return Ok(());
+    }
+    let tz = crate::zone::household(&st.store)?.tz;
+    let added = RecentAdd {
+        display: display.to_string(),
+        calendar,
+        title: title.to_string(),
+        start: start.to_string(),
+        at: std::time::Instant::now(),
+    };
+    let until = std::time::Instant::now() + ADDED_WAIT;
+    loop {
+        if st
+            .executor
+            .calendar_events(reg, &b)
+            .iter()
+            .any(|e| is_added(&added, e, &tz))
+            || std::time::Instant::now() >= until
+        {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 #[derive(Deserialize)]
 struct IntentBody {
     intent: String,
@@ -3590,6 +3871,7 @@ async fn display_intent(
     let added = (body.intent == crate::intent::ADD_EVENT)
         .then(|| text("title").zip(text("start")))
         .flatten();
+    let named_calendar = text("calendar");
     let o = intent::request(
         &st.store,
         &reg,
@@ -3612,6 +3894,11 @@ async fn display_intent(
         // Undone: the coins the tick proposed are withdrawn while they still wait for an adult.
         if let Some(seq) = undoing {
             answer["withdrawn"] = st.store.undo_completion(seq, &actor.log_name())?.into();
+        }
+        // An event added here: once its calendar shows it, so the screen's next read of its
+        // cards (right after this answer) has it.
+        if let Some((title, start)) = &added {
+            wait_for_added(&st, &reg, &id, named_calendar.as_deref(), title, start).await?;
         }
         // An event added here: the screen offers to take it back for a short while.
         if let Some((title, start)) = added

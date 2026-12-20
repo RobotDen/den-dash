@@ -83,6 +83,11 @@ can be removed, and not a repeating one (removing it would take the whole series
 calendar. If an adult picks another calendar while a removal or an addition waits to be confirmed, confirming it is
 refused.
 
+A display's agenda, week and month cards read the default calendar binding unless its **Calendars** form on
+**Settings → Displays** picks another: when new events go to a Home Assistant calendar but the default is an iCal
+feed, pick the Home Assistant binding there (and tick its calendars), or the form warns that an event added on that
+display won't show on it ([displays](displays.md)).
+
 An intent for an entity Home Assistant hasn't reported is refused. While the connection is down, intents fail rather
 than wait.
 
