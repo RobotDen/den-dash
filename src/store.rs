@@ -1320,6 +1320,15 @@ impl Store {
             .collect()
     }
 
+    /// How many proposals asked for on display `display` still wait for an adult (D59's cap).
+    pub fn waiting_proposals_on(&self, display: &str) -> Result<i64> {
+        Ok(self.conn().query_row(
+            "SELECT count(*) FROM proposals WHERE display = ?1 AND status = 'proposed' AND expires_at > ?2",
+            params![display, now_unix()],
+            |r| r.get(0),
+        )?)
+    }
+
     /// One proposal, whatever its state. A proposal still marked `proposed` past its expiry comes
     /// back as `expired`.
     pub fn proposal(&self, id: &str) -> Result<Option<Proposal>> {

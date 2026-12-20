@@ -284,8 +284,15 @@ audience; see **An assistant on a display** under [Starting a display](#starting
     its audience's grants, and is logged as `display:<id>`: a timer, a light, music, a new event, a chore's **Done**.
     A tap on something that needs an adult (a sensitive intent) becomes a proposal of this display's. The screen then
     shows what it would do, in Den Dash's own words, with **Confirm with the PIN**: the display's PIN runs it there
-    (the same pad and count as unlocking; the screen stays locked), or an adult confirms it in **Settings**. The bar
-    says "Safe mode: the PIN is for changes that need an adult".
+    (the same pad and count as unlocking; the screen stays locked), or an adult confirms it in **Settings**. At most
+    10 wait for an adult per display; an 11th tap is refused until some are confirmed or declined. The bar says "Safe
+    mode: the PIN is for changes that need an adult".
+  - **What that means for who stands there.** A locked board with everyday taps acts as the display: it may do every
+    non-sensitive thing any of its `audience.act` roles may do. On a family board (`act = ["adult", "child"]`) that is
+    every everyday thing an adult may do, such as adding an event, so a child at a locked board can do more than they
+    could unlocked as themselves ([unlocking as a person](#safe-mode) holds them to their own grants as well). Nothing
+    sensitive happens without the PIN, and a chore ticked while locked pays its assignee, not whoever tapped. If that is
+    unwanted on a display, choose **Nothing until the PIN** for it.
   - **Nothing until the PIN** (the default for any other display, and the lab's templates). A tap on a locked screen
     opens the PIN pad, and once the PIN is right the screen is unlocked and the tap runs; **Cancel** leaves it undone.
     The bar says "Safe mode: read-only".

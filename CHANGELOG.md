@@ -89,7 +89,9 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   on **Settings → Displays**, logged when changed.
   - **Everyday taps work** (the day board's and the picture frame's default): a locked screen acts as the display, so
     New event, timers, lights, music and a chore's Done work without the PIN. A tap that needs an adult becomes a
-    proposal of that display's, shown in Den Dash's own words with **Confirm with the PIN**, or confirmed in Settings.
+    proposal of that display's, shown in Den Dash's own words with **Confirm with the PIN**, or confirmed in Settings;
+    at most 10 wait per display. A locked board then does every everyday thing its `act` roles may, so a child there
+    can do more than unlocked as themselves; choose nothing until the PIN where that is unwanted.
   - **Nothing until the PIN** (any other display's default, and the lab's): a tap opens the PIN pad, then runs once the
     screen is unlocked.
   - No button is greyed out for safe mode any more, and the bar says what the PIN is for. A template sets the default

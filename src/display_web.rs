@@ -3698,6 +3698,11 @@ struct IntentBody {
     params: serde_json::Map<String, serde_json::Value>,
 }
 
+/// The most proposals one display may have waiting for an adult (D59): an 11th is refused.
+pub const MAX_WAITING_HERE: i64 = 10;
+/// What a tap is told when its display has that many waiting.
+pub const TOO_MANY_WAITING: &str = "too many changes are waiting for an adult on this display: confirm or decline some in Settings first";
+
 /// An action from a paired screen, as the display (D32). Refused outright while the display is in
 /// safe mode and locked (D37), and for a binding the display's audience may not see.
 async fn display_intent(
@@ -3907,6 +3912,14 @@ async fn display_intent(
     let added = (body.intent == crate::intent::ADD_EVENT)
         .then(|| text("title").zip(text("start")))
         .flatten();
+    // A tap needing an adult makes a proposal with no PIN on an everyday board (D59): at most
+    // MAX_WAITING_HERE wait for an adult per display, so a passer-by can't fill Settings with them.
+    if let Some(i) = intent::find(&body.intent)
+        && intent::is_sensitive(&st.store, &i)?
+        && st.store.waiting_proposals_on(&id)? >= MAX_WAITING_HERE
+    {
+        return deny(TOO_MANY_WAITING);
+    }
     // Asked on this display: a sensitive tap's proposal is this display's, and may be confirmed
     // here with its PIN (the 2026-12-07 path, D59), or by an adult in Settings.
     let o = intent::request_on(

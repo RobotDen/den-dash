@@ -3972,3 +3972,63 @@ fn templates_set_what_works_while_locked() {
         fixture::WhileLocked::Everyday
     );
 }
+
+/// D59: on an everyday board, taps needing an adult make proposals with no PIN; at most ten wait per
+/// display, and the eleventh is refused in plain words. Everyday taps still work.
+#[tokio::test]
+async fn a_display_has_at_most_ten_taps_waiting_for_an_adult() {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/while-locked",
+        "while_locked=everyday",
+    )
+    .await;
+    st.store
+        .set_intent_sensitivity("timers.start", Some(true), "admin")
+        .unwrap();
+    let tap = |name: String| serde_json::json!({ "intent": "timers.start", "params": { "name": name, "seconds": 300 } });
+    for n in 0..10 {
+        let r = screen_json(
+            &app,
+            "/api/v0/displays/kitchen-panel/intents",
+            &device,
+            tap(format!("timer {n}")),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{n}: {}", r.body);
+    }
+    assert_eq!(st.store.waiting_proposals_on("kitchen-panel").unwrap(), 10);
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        tap("timer 10".into()),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(
+        r.body.contains("too many changes are waiting"),
+        "{}",
+        r.body
+    );
+    assert_eq!(st.store.waiting_proposals_on("kitchen-panel").unwrap(), 10);
+    // Another display is not held to this one's count.
+    assert_eq!(
+        st.store.waiting_proposals_on("hallway-frame").unwrap_or(0),
+        0
+    );
+    // An everyday tap still works.
+    st.store
+        .set_intent_sensitivity("timers.start", None, "admin")
+        .unwrap();
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        tap("pasta".into()),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
