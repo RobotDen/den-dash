@@ -85,6 +85,23 @@ enum AdminCmd {
     /// The household: people, places and lists.
     #[command(subcommand)]
     Household(HouseholdCmd),
+    /// A display's kiosk key (docs/adr/0003-kiosk-reattaches-by-itself.md).
+    #[command(subcommand)]
+    KioskKey(KioskKeyCmd),
+}
+
+#[derive(Subcommand, Debug)]
+enum KioskKeyCmd {
+    /// Make the display's kiosk key for one desktop user, and print it once. The display's earlier
+    /// key stops working, and the screens it attached are unpaired.
+    Create {
+        /// The display's id.
+        #[arg(long)]
+        display: String,
+        /// The desktop user's uid: only that user may trade the key for a ticket.
+        #[arg(long)]
+        uid: u32,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -191,6 +208,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             store.add_admin_code(&code, den_dash::settings::CODE_TTL_SECS)?;
             println!("Admin code (works once, for 15 minutes): {code}");
             println!("Enter it at /admin on Den Dash to open the settings.");
+            return Ok(());
+        }
+        Some(Cmd::Admin(AdminCmd::KioskKey(KioskKeyCmd::Create { display, uid }))) => {
+            let key = den_dash::kiosk::make_key(&store, &display, uid)?;
+            // Only the key on standard output, for kiosk-setup.sh to store; what it is goes to the
+            // terminal on standard error.
+            eprintln!(
+                "Kiosk key for display {display} (uid {uid}); the display's earlier key no longer works:"
+            );
+            println!("{key}");
             return Ok(());
         }
         Some(Cmd::Admin(AdminCmd::Household(HouseholdCmd::Replace { file, dry_run }))) => {
@@ -330,6 +357,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|e| format!("listening on {}: {e}", args.listen))?;
     tracing::info!("listening on {}", args.listen);
+    // The kiosk socket (ADR 0003), when systemd hands one over (den-dash-kiosk.socket).
+    if let Some(sock) = den_dash::kiosk::activated_socket() {
+        match tokio::net::UnixListener::from_std(sock) {
+            Ok(l) => {
+                tracing::info!("serving the kiosk socket");
+                tokio::spawn(den_dash::kiosk::serve_socket(l, state.clone()));
+            }
+            Err(e) => tracing::warn!("kiosk socket: {e}"),
+        }
+    }
     web::serve(listener, state, shutdown_signal()).await?;
     tracing::info!("stopped");
     Ok(())

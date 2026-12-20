@@ -259,6 +259,8 @@ takes an optional `binding` setting to pick a binding other than the default one
 | `list` | list | `list`, `max_items` | a list from the install's own lists |
 | `status` | status | `group`, `title`, `max_items` | machines, hardware, agents and jobs, each with its state |
 | `agenda` | calendar | `max_items`, `skip_calendar` (a calendar to leave out, such as dinner's), `skip_calendars` (a list of them, such as the countdowns'), `add` (`true`: an Add field, a title for today or tomorrow, all day, into the calendar picked for new events) | the next events, with their day and time |
+| `week` | calendar | `title`, `max_items` (events a day), `skip_calendar`, `skip_calendars` (as on the agenda), `hour_cycle` | today and the six days after it side by side, each with its events: all-day ones first, then by time, one over several days on each |
+| `month` | calendar | `max_items` (events a day), `skip_calendar`, `skip_calendars` | this month in weeks from Monday: each day's number, today's marked, and the first of its events. A calendar connection reads only so far ahead (Home Assistant 14 days, iCal 30 unless set), so later days show none |
 | `weather` | weather | `days` (3 if unset) | now, and the days ahead |
 | `tasks` | tasks | `list` (every list if unset), `title`, `max_items` | open to-dos; done ones are left out |
 | `groceries` | tasks | `list` (required), `max_items`, `add` (`false` leaves out the Add field) | what's left to buy on one tasks list, with an Add field above it and **Got it** on each item (`tasks.complete_item`; the screen offers Undo for 10 seconds after) |
@@ -295,6 +297,7 @@ A path starts with one of these names:
 | `list` | for `data = "list"`: the list named by `settings.list`, with `name` and `items` |
 | `ledger` | for `data = "ledger"`: the household's ledger ([ledger](ledger.md)). `balances` (each with `person`, `name`, `unit`, `unit_name`, `balance` and `pending`), `pending` (how many postings wait for an adult), `recent` and `units` |
 | a capability's id (`calendar`, `weather`, …) | for `data = "<capability>"`: the data of the card's binding, in that capability's shape, or null when nothing is bound ([capabilities](capabilities.md)) |
+| `calendar.week`, `calendar.month` | for the `week` and `month` cards only, worked out by the server in the household's time zone, with the card's `skip_calendar(s)` left out and in place of `calendar.events`: `week`, today and the six days after it, and `month`, `day` (its first) and `days`, this month as whole weeks from Monday. Each day has `day` (`2026-12-05`), `today`, `tomorrow`, `past`, and `events`: at most `max_items` (12 if unset), all-day ones first, then by start, each with `id`, `title`, `start`, `all_day`, `calendar`, `start_time` (a timed one's start, on its first day) and `continues` (on the days after its first). For a template with no condition per day, a week's day has `today_label` ("Today"), `tomorrow_label` ("Tomorrow") and `other_day` (its date), and a month's `style` (`today`, `quiet` or `plain`), `in_month`, and its number in one of `today_number`, `plain_number` and `quiet_number`; the rest are empty |
 | `source` | for a capability card: `connected`, and the binding's `label`, `binding` id and `provider` |
 | `item` | inside a `list` widget's `item` only: the current entry |
 
