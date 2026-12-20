@@ -59,6 +59,14 @@ monthly (22).
   board's default), and only the people its audience sees. They aren't in what an agent reads of the calendar. A household file takes
   `birthday = "12-12"` on a person. **The database schema goes from version 22 to 23** (the birthday)
   ([household](docs/household.md)).
+- **A house floor plan.** The new `floor-plan` card draws the house's rooms to scale from a plan a pack provides:
+  each room lit while one of its lights is on, a dot where there is motion now (never who: it reads motion and
+  occupancy sensors only, and only where the display may see the sensors), and the display's own room outlined. A tap
+  on a room turns its lights on, or its lit ones off, as the display (safe mode and its grants apply; a display that
+  may not shows the plan without the taps). The whole house's scenes are buttons under it. The day board has a new
+  **House** scene with it and the timers; a display started earlier gets it with **Add the template's new scenes**. A
+  pack lists plans under `[[plans]]`, each room a rectangle or a polygon tied to a place and an area; the sample
+  household has an invented one ([packs](docs/packs.md#floor-plans)).
 
 ## [0.1.0-beta.23] - 2026-12-20
 

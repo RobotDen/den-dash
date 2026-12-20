@@ -28,6 +28,8 @@ sensors = [
   { id = "kitchen-temperature", name = "Kitchen temperature", kind = "temperature", area = "kitchen", value = 20.5, unit = "°C", updated = "2026-12-03T17:55:00Z" },
   { id = "front-door", name = "Front door", kind = "contact", area = "hallway", value = false, updated = "2026-12-03T17:40:00Z" },
   { id = "washing-machine-power", name = "Washing machine", kind = "power", value = 3.1, unit = "W" },
+  { id = "living-room-motion", name = "Living room motion", kind = "motion", area = "living-room", value = true, updated = "2026-12-03T17:58:00Z" },
+  { id = "hallway-motion", name = "Hallway motion", kind = "motion", area = "hallway", value = false, updated = "2026-12-03T17:30:00Z" },
 ]
 
 [presence]

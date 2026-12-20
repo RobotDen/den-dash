@@ -43,9 +43,14 @@ data = "data/household.toml"
 [[ledger.units]]             # optional: ledger units and rules (see docs/ledger.md)
 id = "coins"
 name = "Coins"
+
+[[plans]]                    # optional, repeatable: a floor plan (see "Floor plans" below)
+id = "house"
+name = "The house"
+plan = "plans/house.toml"
 ```
 
-- A pack provides a theme, cards, integrations, display templates, ledger units and rules, or a mix.
+- A pack provides a theme, cards, integrations, display templates, ledger units and rules, floor plans, or a mix.
 - File paths are relative and made of plain names, and they end in `.toml`.
 - Unknown fields are refused. So is a `[permissions]` table, because packs have no permissions to ask for.
 - Format `den-dash/pack@0` is a draft. It will change while the project is in milestone 0.
@@ -216,6 +221,7 @@ Any widget can take a `when` condition, and it is left out when the condition is
 | `slider` | `label` (what it sets, for a screen reader), `value` (a binding: where it stands now, 0 to 100), `intent` and `param` (a capability's intent and its 0-100 parameter, such as `lights.set_brightness` and `brightness`), optional `params` (the intent's other parameters), `binding` and `step` (1 to 50, 5 if unset). Letting go asks for the intent with the value, as a button's tap does: the same safe mode and grants, and it isn't drawn where a button for that intent wouldn't be. A `value` that isn't a number leaves it out |
 | `entry` | `label` (names the field for a screen reader), `intent` and `param` (a capability's intent and its text parameter, such as `tasks.add_item` and `text`), optional `placeholder`, `button` ("Add" if unset), `params` (the intent's other parameters) and `binding`: a text field and a button that asks for the intent with what was typed, as a button's tap does (safe mode, grants; left out where a button for that intent would be). A touch screen types with the page's own keyboard |
 | `choose` | `name` (a-z, 0-9, _), `value`, `text` and `initial` (a binding: the choice before anyone picks, the same for every option of one name): one option of a card's on-screen choice, pressed while it is the choice. A button's or an entry's `choose` (`{ player = "speaker" }`) takes the choice as that parameter once it is made. The choice lasts on that screen until the scene changes; nothing is asked of the server |
+| `plan` | `plan` (a path to a floor plan, `plan` on the `floor-plan` card) and `binding` (the lights binding, usually `{{ source.binding }}`): the plan's rooms drawn to scale, each filled while a light in it is on, a dot where there is motion, the display's own room outlined. A room with lights is a button: a tap asks for `lights.turn_off` for each lit light, or `lights.turn_on` for each light when none is lit, as the display (as a button's tap: safe mode, grants; where the display's roles may not ask for it, the room is drawn without the tap). The server-drawn page lists the rooms |
 | `image` | `src`: a binding that gives a picture on this portal's media route, `/media/<binding>/<id>` with at most `?size=<size>`; optional `alt` (text) and `fit`: `cover` (default) or `contain` |
 
 An image comes only from the portal's own `/media/` route, which checks on every request that the display may see
@@ -272,6 +278,7 @@ takes an optional `binding` setting to pick a binding other than the default one
 | `now-playing` | media_player | `player` (the first playing or paused one if unset) | the track, the artist and the album art |
 | `music` | media_player | `player` (the speaker it plays on to start with; the first one listed if unset), `group` (`true`: Speakers together) | the library (playlists, albums, artists, stations) as tiles; a tap plays that item on the speaker; with more than one speaker, **Play on** picks another on the screen; with `group = true`, **Speakers together**: Join plays a speaker along with the card's, Leave stops it |
 | `photo` | photos | `album`, `caption` (`false` hides it), `every_secs` (30 in a slideshow, else 120; 0 stays on one picture), `show = "slideshow"` (with `hour_cycle`) | the pictures the portal serves, one at a time, the next every `every_secs` seconds, with a **Hide photo** button (`photos.hide`; not in a slideshow); a slideshow with nothing to show shows the time and date |
+| `floor-plan` | lights | `plan` (`pack-id/plan-id`; the first plan any pack provides if unset), `title` (the plan's name if unset) | the house's [floor plan](#floor-plans): each room lit or not, where there is motion now (never who: it reads motion and occupancy sensors only, and only those the display may see), the display's own room outlined; a tap on a room turns its lights on, or its lit ones off. Under it, the whole house's scenes (those with no area) as buttons |
 | `chat` | assistant | none | the assistant's name and greeting, and a conversation with it ([the assistant](assistant.md)) |
 
 The built-in `lab` pack has a lab's cards (Kubernetes, Proxmox, GPUs, jobs, alerts, sensors, cameras, runbooks and an
@@ -298,6 +305,7 @@ A path starts with one of these names:
 | `ledger` | for `data = "ledger"`: the household's ledger ([ledger](ledger.md)). `balances` (each with `person`, `name`, `unit`, `unit_name`, `balance` and `pending`), `pending` (how many postings wait for an adult), `recent` and `units` |
 | a capability's id (`calendar`, `weather`, …) | for `data = "<capability>"`: the data of the card's binding, in that capability's shape, or null when nothing is bound ([capabilities](capabilities.md)) |
 | `calendar.week`, `calendar.month` | for the `week` and `month` cards only, worked out by the server in the household's time zone, with the card's `skip_calendar(s)` left out and in place of `calendar.events`: `week`, today and the six days after it, and `month`, `day` (its first) and `days`, this month as whole weeks from Monday. Each day has `day` (`2026-12-05`), `today`, `tomorrow`, `past`, and `events`: at most `max_items` (12 if unset), all-day ones first, then by start, each with `id`, `title`, `start`, `all_day`, `calendar`, `start_time` (a timed one's start, on its first day) and `continues` (on the days after its first). For a template with no condition per day, a week's day has `today_label` ("Today"), `tomorrow_label` ("Tomorrow") and `other_day` (its date), and a month's `style` (`today`, `quiet` or `plain`), `in_month`, and its number in one of `today_number`, `plain_number` and `quiet_number`; the rest are empty |
+| `plan` | for the `floor-plan` card only, worked out by the server: `name`, `width`, `height` and `rooms`, each with `id`, `name`, `rect` or `points`, `lights` (the ids of the lights in its area), `lit` (those on), `motion` (`true` while a motion or occupancy sensor in its area says so, and the display may see the sensors) and `here` (the display's own place). Empty (`{}`) when no pack provides a plan |
 | `source` | for a capability card: `connected`, and the binding's `label`, `binding` id and `provider` |
 | `item` | inside a `list` widget's `item` only: the current entry |
 
@@ -310,6 +318,29 @@ A `when` condition is a [CEL](https://github.com/google/cel-spec) expression ove
 `settings.show_date` or `settings.hour_cycle == "12h"`. It is held to a cost limit, and a missing value, an error or
 running out of budget counts as false. To test for a missing value, use `!has(settings.x)`. See
 [conditions](templates.md#conditions-when) and [limits](templates.md#limits).
+
+## Floor plans
+
+A floor plan (D58) is a house's rooms as shapes, for the `floor-plan` card. A pack lists it under `[[plans]]` and
+keeps it in its own file:
+
+```toml
+width = 160                   # the plan's size, in any unit (0 to 10000)
+height = 90
+rooms = [                     # 1 to 64
+  { id = "kitchen", name = "Kitchen", place = "kitchen", area = "kitchen", rect = [0, 0, 60, 45] },
+  { id = "living-room", name = "Living room", place = "living-room", area = "living-room",
+    points = [[90, 0], [160, 0], [160, 90], [120, 90], [120, 50], [90, 50]] },
+]
+```
+
+- A room has an `id` (unique in the plan), a `name` (1 to 80 characters) and either `rect` (`[x, y, width,
+  height]`) or `points` (3 to 32 corners of a polygon), inside the plan.
+- `area` is the area its lights and sensors give (Home Assistant's area): the room's lights are those in it, and so
+  is its motion. `place` is the household's place it is, so a display standing there outlines it.
+- A plan says where rooms are, never who is in them: the card reads lights and motion, not presence.
+
+The sample household has one (`sample-data/house`), of an invented house.
 
 ## Display templates
 

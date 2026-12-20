@@ -778,7 +778,9 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
     // scene shows the timers, so a timer that finishes on any of them chimes.
     assert_eq!(
         d.scenes.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
-        ["board", "music", "home", "week", "pictures", "night"]
+        [
+            "board", "music", "home", "week", "house", "pictures", "night"
+        ]
     );
     for s in &d.scenes {
         assert!(
@@ -2813,7 +2815,12 @@ async fn a_display_gains_its_template_s_new_scenes_and_keeps_everything_else() {
     // The Music scene, where the template has it; everything else as it was.
     let d = st.store.display("hall-board").unwrap().unwrap();
     let ids: Vec<&str> = d.scenes.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(ids, ["board", "music", "home", "week", "pictures", "night"]);
+    assert_eq!(
+        ids,
+        [
+            "board", "music", "home", "week", "house", "pictures", "night"
+        ]
+    );
     assert!(d.scenes[0].layout.dim, "the board stays dim");
     assert_eq!(
         st.store.display_template("hall-board").unwrap().as_deref(),
@@ -3668,4 +3675,142 @@ async fn a_display_plays_on_its_place_s_speaker_and_shows_its_place_s_lights_fir
         "{}",
         page.body
     );
+}
+
+/// The plan widget of a scene's card, wherever it sits in the card's view.
+fn plan_of(scene: &serde_json::Value, id: &str) -> serde_json::Value {
+    fn find(v: &serde_json::Value) -> Option<serde_json::Value> {
+        match v {
+            serde_json::Value::Object(m)
+                if m.get("type").and_then(|t| t.as_str()) == Some("plan") =>
+            {
+                Some(v.clone())
+            }
+            serde_json::Value::Object(m) => m.values().find_map(find),
+            serde_json::Value::Array(a) => a.iter().find_map(find),
+            _ => None,
+        }
+    }
+    let card = scene["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap_or_else(|| panic!("no card {id}"));
+    find(&card["view"]).unwrap_or_else(|| panic!("no plan in {card}"))
+}
+
+#[tokio::test]
+async fn the_house_plan_lights_rooms_marks_motion_and_taps_only_as_the_display_may() {
+    let (st, app) = household();
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    let wall = |id: &'static str, act: Vec<Role>| {
+        let mut d = t.template.display(id, id, "living-room");
+        d.audience.see = vec![Role::Adult, Role::Child, Role::Guest];
+        d.audience.act = act;
+        st.store.create_display(&d, "test").unwrap();
+    };
+    wall("lounge-wall", vec![Role::Adult, Role::Child]);
+    wall("lounge-guest-wall", vec![]);
+    let scene = |id: &'static str, device: String| {
+        let app = app.clone();
+        async move {
+            let r = get(
+                &app,
+                &format!("/api/v0/displays/{id}/scenes/house"),
+                Some(&format!("dd_display={device}")),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+            serde_json::from_str::<serde_json::Value>(&r.body).unwrap()
+        }
+    };
+    let lounge = pair(&app, "lounge-wall").await;
+    let guest = pair(&app, "lounge-guest-wall").await;
+
+    // Each room: lit or not, motion or not, the display's own room; a tap for its lights.
+    let s = scene("lounge-wall", lounge.clone()).await;
+    let plan = plan_of(&s, "house-plan");
+    let rooms = plan["rooms"].as_array().unwrap();
+    let room = |name: &str| rooms.iter().find(|r| r["name"] == name).unwrap().clone();
+    let living = room("Living room");
+    assert_eq!(
+        (&living["lit"], &living["motion"], &living["here"]),
+        (&true.into(), &true.into(), &true.into())
+    );
+    assert_eq!(living["intent"], "lights.turn_off");
+    assert_eq!(living["lights"], serde_json::json!(["sofa-lamp"]));
+    let hall = room("Hallway");
+    assert_eq!(
+        (&hall["lit"], &hall["motion"]),
+        (&false.into(), &false.into())
+    );
+    assert_eq!(hall["intent"], "lights.turn_on");
+    assert!(room("Study").get("intent").is_none());
+    assert!(
+        texts_of(&s, "house-plan").contains("All off"),
+        "{}",
+        texts_of(&s, "house-plan")
+    );
+    // Never who: nobody's name is anywhere in the scene's plan card.
+    let card = serde_json::to_string(&s["cards"][0]).unwrap();
+    for name in ["Ada", "Rowan", "Juniper", "Pip"] {
+        assert!(!card.contains(name), "{card}");
+    }
+
+    // The tap is what the screen sends: it runs as the display (unlocked: safe mode).
+    admin_form(&app, "/settings/displays/lounge-wall/pin", "pin=2468").await;
+    screen_json(
+        &app,
+        "/api/v0/displays/lounge-wall/unlock",
+        &lounge,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/lounge-wall/intents",
+        &lounge,
+        serde_json::json!({ "intent": "lights.turn_on", "binding": plan["binding"], "params": { "light": "hallway-lamp" } }),
+    )
+    .await;
+    // Past every check of the display's: the sample provider itself takes no actions.
+    assert!(r.body.contains("takes no actions"), "{}", r.body);
+
+    // A display whose audience may not act: the plan, with no taps and no scene buttons.
+    let s = scene("lounge-guest-wall", guest).await;
+    let plan = plan_of(&s, "house-plan");
+    for r in plan["rooms"].as_array().unwrap() {
+        assert!(
+            r.get("intent").is_none()
+                && r.get("lights")
+                    .is_none_or(|l| l.as_array().unwrap().is_empty()),
+            "{r}"
+        );
+    }
+    assert!(!texts_of(&s, "house-plan").contains("All off"));
+
+    // Sensors limited to adults, and the display shows to guests: no motion anywhere.
+    let sensors = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "sensors" && b.is_default)
+        .expect("the sample binds sensors");
+    st.store
+        .set_binding_audience(&sensors.id, Some(&[Role::Adult]), "test")
+        .unwrap();
+    let s = scene("lounge-wall", lounge).await;
+    let plan = plan_of(&s, "house-plan");
+    assert!(
+        plan["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["motion"] == false),
+        "{plan}"
+    );
+    assert_eq!(plan_of(&s, "house-plan")["rooms"][2]["lit"], true);
 }
