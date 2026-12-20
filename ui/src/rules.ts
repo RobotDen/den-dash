@@ -60,6 +60,15 @@ export function afterAnswer(
 ): Move | null {
   if (held) return null;
   if (ruled) {
+    // An earlier rule that now holds and shows another scene wins over the one that brought us
+    // here: the idle picture show gives way to the night clock at 21:00. Where to come back to
+    // stays the scene the first rule left (the board), not the scene this one leaves.
+    if (a.show && a.show.rule < ruled.rule && a.show.scene !== current) {
+      return {
+        scene: a.show.scene,
+        ruled: { rule: a.show.rule, from: ruled.from, back: a.show.back },
+      };
+    }
     // Back once the rule that brought us here stops holding, for back = "clear".
     if (ruled.back === "clear" && !a.holds[ruled.rule]) {
       return { scene: ruled.from, ruled: null };
@@ -75,9 +84,11 @@ export function afterAnswer(
   return null;
 }
 
-/** On a touch: back to where the rule came from, for back = "touch". */
+/** On a touch: back to where the rule came from, whichever its `back`. A back = "clear" rule that
+ * still holds moves the screen there again once the screen is no longer in use (IN_USE_MS): a
+ * touch on the night clock shows the board for a minute. */
 export function afterTouch(ruled: Ruled | null): Move | null {
-  return ruled && ruled.back === "touch" ? { scene: ruled.from, ruled: null } : null;
+  return ruled ? { scene: ruled.from, ruled: null } : null;
 }
 
 /** The hour, minute and weekday (0 = Sunday) of `now` in `timeZone`, or in the screen's own
