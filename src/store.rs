@@ -16,6 +16,7 @@ use std::sync::{Mutex, MutexGuard};
 pub mod chores;
 pub mod household;
 pub mod ledger;
+pub mod pins;
 pub mod timers;
 pub use household::ReplacePlan;
 
@@ -521,10 +522,28 @@ DROP TABLE temp.v22_chore_days;
 DROP TABLE temp.v22_chore_swaps;
 "#;
 
-const MIGRATIONS: [&str; 22] = [
+// Version 23: a person's birthday (D51), month and day, "MM-DD", with no year. Only for a person
+// who isn't a service actor; checked where it is written (store::household).
+const SCHEMA_V23: &str = r#"
+ALTER TABLE people ADD COLUMN birthday TEXT;
+"#;
+
+/// Version 24: each person's own PIN at the wall (D49, ADR 0004). `person_pins` keeps a person's
+/// PIN as an Argon2id PHC string, as a display's; it goes with the person. A screen unlocked as a
+/// person names them (`display_devices.unlocked_as`); a display-PIN unlock leaves it null.
+const SCHEMA_V24: &str = r#"
+CREATE TABLE person_pins (
+    person   TEXT PRIMARY KEY REFERENCES people (id) ON DELETE CASCADE,
+    pin_hash TEXT NOT NULL,
+    set_at   INTEGER NOT NULL
+);
+ALTER TABLE display_devices ADD COLUMN unlocked_as TEXT;
+"#;
+
+const MIGRATIONS: [&str; 24] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
-    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22,
+    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -588,6 +607,9 @@ pub struct Device {
     pub display: String,
     /// Unlocked by PIN right now (D37).
     pub unlocked: bool,
+    /// Who it is unlocked as right now, when a person's own PIN unlocked it (D49); `None` for the
+    /// display's PIN, or when it isn't unlocked.
+    pub unlocked_as: Option<String>,
 }
 
 /// One paired screen, as Settings → Displays lists it.
@@ -600,6 +622,16 @@ pub struct Screen {
     pub last_seen: Option<i64>,
     /// What it is, in a few fixed words; unknown likewise.
     pub kind: Option<String>,
+}
+
+/// A person's birthday (D51), for the displays' calendar cards: never in the APIs' `PersonRow`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Birthday {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    /// "MM-DD".
+    pub birthday: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -778,8 +810,14 @@ impl Store {
         }
         for p in &f.people {
             tx.execute(
-                "INSERT INTO people (id, name, role, kind) VALUES (?1, ?2, ?3, ?4)",
-                params![p.id, p.name, p.role.as_str(), p.kind.map(|k| k.as_str())],
+                "INSERT INTO people (id, name, role, kind, birthday) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    p.id,
+                    p.name,
+                    p.role.as_str(),
+                    p.kind.map(|k| k.as_str()),
+                    p.birthday
+                ],
             )?;
         }
         for d in &f.displays {
@@ -1151,6 +1189,7 @@ impl Store {
         proposed_by: &str,
         ttl_secs: i64,
         display: Option<&str>,
+        at: Option<(&str, &str)>,
     ) -> Result<(String, i64, bool)> {
         let now = now_unix();
         let params = serde_json::Value::Object(params.clone()).to_string();
@@ -1186,7 +1225,13 @@ impl Store {
             proposed_by,
             "intent.proposed",
             intent,
-            &serde_json::json!({ "proposal": id, "binding": binding }),
+            &match at {
+                // A person at a display (D49): who, and where, as fields.
+                Some((d, p)) => serde_json::json!({
+                    "proposal": id, "binding": binding, "display": d, "person": p,
+                }),
+                None => serde_json::json!({ "proposal": id, "binding": binding }),
+            },
         )?;
         tx.commit()?;
         Ok((id.to_string(), now + ttl_secs, false))
@@ -2631,12 +2676,15 @@ impl Store {
         Ok(self
             .conn()
             .query_row(
-                "SELECT display, unlocked_until FROM display_devices WHERE token_hash = ?1",
+                "SELECT display, unlocked_until, unlocked_as FROM display_devices \
+                 WHERE token_hash = ?1",
                 [sha256_hex(token)],
                 |r| {
+                    let unlocked = r.get::<_, i64>(1)? > now_unix();
                     Ok(Device {
                         display: r.get(0)?,
-                        unlocked: r.get::<_, i64>(1)? > now_unix(),
+                        unlocked,
+                        unlocked_as: r.get::<_, Option<String>>(2)?.filter(|_| unlocked),
                     })
                 },
             )
@@ -2935,18 +2983,44 @@ impl Store {
             .flatten())
     }
 
-    /// Unlock (for `secs` seconds) or lock (`secs = 0`) the screen with this device token.
+    /// Unlock (for `secs` seconds) or lock (`secs = 0`) the screen with this device token, with
+    /// the display's PIN.
     pub fn set_unlocked(&self, token: &str, secs: i64) -> Result<()> {
+        self.set_unlocked_as(token, secs, None)
+    }
+
+    /// [`Store::set_unlocked`], unlocked as `person` with their own PIN (D49): the screen acts as
+    /// them, at the display, until it locks. A lock, or a display-PIN unlock, forgets who.
+    pub fn set_unlocked_as(&self, token: &str, secs: i64, person: Option<&str>) -> Result<()> {
         let until = if secs > 0 { now_unix() + secs } else { 0 };
+        let person = person.filter(|_| secs > 0);
         let conn = self.conn();
+        let before: Option<(String, Option<String>)> = conn
+            .query_row(
+                "SELECT display, unlocked_as FROM display_devices WHERE token_hash = ?1",
+                [sha256_hex(token)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
         let display: Option<String> = conn
             .query_row(
-                "UPDATE display_devices SET unlocked_until = ?1 WHERE token_hash = ?2 RETURNING display",
-                params![until, sha256_hex(token)],
+                "UPDATE display_devices SET unlocked_until = ?1, unlocked_as = ?3 \
+                 WHERE token_hash = ?2 RETURNING display",
+                params![until, sha256_hex(token), person],
                 |r| r.get(0),
             )
             .optional()?;
         if let Some(d) = display {
+            // Who it was unlocked as, on a lock; who it is, on an unlock.
+            let who = if secs > 0 {
+                person.map(str::to_string)
+            } else {
+                before.and_then(|(_, p)| p)
+            };
+            let detail = match who {
+                Some(p) => serde_json::json!({ "as": p }),
+                None => serde_json::json!({}),
+            };
             log_event(
                 &conn,
                 "display",
@@ -2956,7 +3030,7 @@ impl Store {
                     "display.locked"
                 },
                 &d,
-                &serde_json::json!({}),
+                &detail,
             )?;
         }
         Ok(())

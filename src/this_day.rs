@@ -1,0 +1,164 @@
+//! A this-day picture show (D52): a photo card with `show = "this-day"` shows the photos taken on
+//! today's date in earlier years, large, each with how many years ago and its caption, and the
+//! day's first calendar event as one line. With no such photos it is the plain picture show.
+//!
+//! Before the card is rendered, its photos data (`{ "photos": ..., "source": ... }`) gets:
+//!
+//! - `photos.this_day`: the photos of the album "on-this-day" that the portal can serve (`url`),
+//!   each with `years_ago` (1 or more, from `taken_at` in the household's time zone). Left out
+//!   when there are none, so `has(photos.this_day)` says whether to show them.
+//! - `photos.first_event`: the day's first calendar event that hasn't ended, from the default
+//!   calendar binding, as `{ title, start, all_day }`; left out when there is none, or when the
+//!   display's audience may not see that calendar (D37): nothing of it is read then.
+
+use serde_json::{Value, json};
+
+/// The album the photo providers put on-this-day photos in (the Immich component's
+/// `ON_THIS_DAY`).
+pub const ALBUM: &str = "on-this-day";
+
+/// Whether a card's settings ask for the this-day show. A card narrowed to one album (`album`)
+/// shows that album, as the admin chose: no this-day photos are picked out for it.
+pub fn wanted(settings: &Value) -> bool {
+    settings.get("show").and_then(Value::as_str) == Some("this-day")
+        && settings
+            .get("album")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+}
+
+/// Add `this_day` to a photos card's data, as the module says.
+pub fn add_photos(data: &mut Value, tz: &jiff::tz::TimeZone, now: jiff::Timestamp) {
+    let today = now.to_zoned(tz.clone()).date();
+    let Some(p) = data.get_mut("photos").filter(|p| p.is_object()) else {
+        return;
+    };
+    let list: Vec<Value> = p
+        .get("photos")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|ph| ph.get("album").and_then(Value::as_str) == Some(ALBUM))
+        .filter(|ph| ph.get("url").and_then(Value::as_str).is_some())
+        .filter_map(|ph| {
+            let years = years_ago(ph.get("taken_at")?.as_str()?, tz, today)?;
+            let mut ph = ph.clone();
+            ph["years_ago"] = years.into();
+            Some(ph)
+        })
+        .collect();
+    if !list.is_empty() {
+        p["this_day"] = Value::Array(list);
+    }
+}
+
+/// How many whole years before `today` a photo taken at `taken` (RFC 3339, or a date) was taken:
+/// `None` when it doesn't parse or is this year or later.
+pub fn years_ago(taken: &str, tz: &jiff::tz::TimeZone, today: jiff::civil::Date) -> Option<i64> {
+    let date = match taken.parse::<jiff::Timestamp>() {
+        Ok(t) => t.to_zoned(tz.clone()).date(),
+        Err(_) => taken.get(..10)?.parse::<jiff::civil::Date>().ok()?,
+    };
+    let years = i64::from(today.year()) - i64::from(date.year());
+    (years >= 1).then_some(years)
+}
+
+/// The day's first event that hasn't ended, from annotated calendar data (`crate::today`): the
+/// earliest start among events marked `today` and not `ended`. All-day events (a date for a
+/// start) come first, as a calendar lists them.
+pub fn first_event(calendar: &Value) -> Option<Value> {
+    let events = calendar.get("events")?.as_array()?;
+    events
+        .iter()
+        .filter(|e| e.get("today").and_then(Value::as_bool) == Some(true))
+        .filter(|e| e.get("ended").and_then(Value::as_bool) != Some(true))
+        .filter_map(|e| {
+            let start = e.get("start")?.as_str()?;
+            let title = e.get("title").and_then(Value::as_str).unwrap_or("").trim();
+            (!title.is_empty()).then_some((start, title))
+        })
+        .min_by_key(|(start, _)| {
+            let all_day = start.len() == 10;
+            // A date sorts before any time that day; times by their instant.
+            (
+                !all_day,
+                start
+                    .parse::<jiff::Timestamp>()
+                    .map(|t| t.as_second())
+                    // A start that doesn't parse sorts last, never ahead of a real one.
+                    .unwrap_or(i64::MAX),
+            )
+        })
+        .map(|(start, title)| json!({ "title": title, "start": start, "all_day": start.len() == 10 }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utc() -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::UTC
+    }
+
+    #[test]
+    fn years_ago_counts_whole_years_in_the_household_zone() {
+        let today: jiff::civil::Date = "2026-12-20".parse().unwrap();
+        assert_eq!(years_ago("2019-12-20T10:00:00Z", &utc(), today), Some(7));
+        assert_eq!(years_ago("2025-12-20", &utc(), today), Some(1));
+        assert_eq!(years_ago("2026-12-20T08:00:00Z", &utc(), today), None);
+        assert_eq!(years_ago("not a time", &utc(), today), None);
+        // Late on the 19th in UTC is the 20th in Tokyo.
+        let tokyo = jiff::tz::TimeZone::get("Asia/Tokyo").unwrap();
+        assert_eq!(years_ago("2020-12-19T20:00:00Z", &tokyo, today), Some(6));
+    }
+
+    #[test]
+    fn only_served_on_this_day_photos_are_kept() {
+        let now: jiff::Timestamp = "2026-12-20T12:00:00Z".parse().unwrap();
+        let mut d = json!({ "photos": { "photos": [
+            { "id": "a", "album": "on-this-day", "url": "/media/x/a", "taken_at": "2021-12-20T09:00:00Z" },
+            { "id": "b", "album": "on-this-day", "taken_at": "2021-12-20T09:00:00Z" },
+            { "id": "c", "album": "garden", "url": "/media/x/c", "taken_at": "2021-12-20T09:00:00Z" },
+        ] } });
+        add_photos(&mut d, &utc(), now);
+        let kept = d["photos"]["this_day"].as_array().unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0]["id"], "a");
+        assert_eq!(kept[0]["years_ago"], 5);
+
+        let mut none = json!({ "photos": { "photos": [
+            { "id": "c", "album": "garden", "url": "/media/x/c", "taken_at": "2021-12-20T09:00:00Z" },
+        ] } });
+        add_photos(&mut none, &utc(), now);
+        assert!(none["photos"].get("this_day").is_none());
+        // No photo source: nothing to add to, and no panic.
+        let mut null = json!({ "photos": null });
+        add_photos(&mut null, &utc(), now);
+        assert!(null["photos"].is_null());
+    }
+
+    #[test]
+    fn the_first_event_is_the_earliest_not_ended_today() {
+        let cal = json!({ "events": [
+            { "title": "Dentist", "start": "2026-12-20T15:00:00Z", "today": true },
+            { "title": "Breakfast", "start": "2026-12-20T07:00:00Z", "today": true, "ended": true },
+            { "title": "Market", "start": "2026-12-20T10:00:00+01:00", "today": true },
+            { "title": "Tomorrow's", "start": "2026-12-21T08:00:00Z", "tomorrow": true },
+        ] });
+        let e = first_event(&cal).unwrap();
+        assert_eq!(e["title"], "Market");
+        assert_eq!(e["all_day"], false);
+        let all_day = json!({ "events": [
+            { "title": "Dentist", "start": "2026-12-20T15:00:00Z", "today": true },
+            { "title": "Holiday", "start": "2026-12-20", "today": true },
+        ] });
+        assert_eq!(first_event(&all_day).unwrap()["title"], "Holiday");
+        let odd = json!({ "events": [
+            { "title": "Odd", "start": "2026-12-20T25:99", "today": true },
+            { "title": "Dentist", "start": "2026-12-20T15:00:00Z", "today": true },
+        ] });
+        assert_eq!(first_event(&odd).unwrap()["title"], "Dentist");
+        assert!(first_event(&json!({ "events": [] })).is_none());
+        assert!(first_event(&Value::Null).is_none());
+    }
+}

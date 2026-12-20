@@ -150,6 +150,11 @@ pub enum Actor {
         token: String,
         for_person: Option<String>,
     },
+    /// A person at a paired display, unlocked as them with their own PIN (D49, ADR 0004). The
+    /// display first: every check that holds for [`Actor::Display`] holds for it unchanged (safe
+    /// mode, what the display may see, never confirming). The person only narrows what may be done
+    /// (both must allow it) and names who did it.
+    AtDisplay { display: String, person: String },
 }
 
 impl Actor {
@@ -169,7 +174,25 @@ impl Actor {
                 token,
                 for_person: Some(f),
             } => format!("person:{person} (token {token}, for person:{f})"),
+            Actor::AtDisplay { display, person } => {
+                format!("person:{person} (at display:{display})")
+            }
         }
+    }
+
+    /// For a person at a display (D49): the display and the person, as the event log keeps them
+    /// beside the log name (never parsed from it).
+    pub fn at_display(&self) -> Option<(&str, &str)> {
+        match self {
+            Actor::AtDisplay { display, person } => Some((display, person)),
+            Actor::Person(_) | Actor::Admin | Actor::Display(_) | Actor::Service { .. } => None,
+        }
+    }
+
+    /// The structured `{display, person}` a person at a display adds to the events they cause.
+    pub fn at_display_detail(&self) -> Option<serde_json::Value> {
+        self.at_display()
+            .map(|(d, p)| serde_json::json!({ "display": d, "person": p }))
     }
 }
 
@@ -223,6 +246,9 @@ fn role(store: &Store, actor: &Actor) -> Result<Option<String>, StoreError> {
         Actor::Admin => Some("adult".into()),
         Actor::Person(id) => store.person(id)?.map(|p| p.role),
         Actor::Display(_) => None,
+        // A person at a display has no role of their own here: never an adult who confirms
+        // (D49). What they may do is worked out in `allowed`, from both.
+        Actor::AtDisplay { .. } => None,
         // Only while it is still a service actor on this install: a token outlives nothing.
         Actor::Service { person, .. } => store
             .person(person)?
@@ -246,6 +272,12 @@ fn role_patterns(store: &Store, role: &str) -> Result<Vec<String>, StoreError> {
 pub fn allowed(store: &Store, actor: &Actor, intent: &str) -> Result<bool, StoreError> {
     if find(intent).is_none() {
         return Ok(false);
+    }
+    // A person at a display (D49): what the display may do there, and what the person may do,
+    // both.
+    if let Actor::AtDisplay { display, person } = actor {
+        return Ok(allowed(store, &Actor::Display(display.clone()), intent)?
+            && allowed(store, &Actor::Person(person.clone()), intent)?);
     }
     if let Actor::Display(id) = actor {
         // What the roles that may act there may do (D32, D37).
@@ -624,13 +656,14 @@ pub fn request_on(
     display: Option<&str>,
 ) -> Result<Outcome, StoreError> {
     let who = r.actor.log_name();
+    let at = r.actor.at_display();
     let deny = |reason: String| -> Result<Outcome, StoreError> {
-        store.log(
-            &who,
-            "intent.denied",
-            &bounded(r.intent),
-            &serde_json::json!({ "reason": bounded(&reason) }),
-        )?;
+        let mut detail = serde_json::json!({ "reason": bounded(&reason) });
+        if let Some((d, p)) = at {
+            detail["display"] = d.into();
+            detail["person"] = p.into();
+        }
+        store.log(&who, "intent.denied", &bounded(r.intent), &detail)?;
         Ok(Outcome::Denied { reason })
     };
     let Some(i) = find(r.intent) else {
@@ -656,8 +689,10 @@ pub fn request_on(
     // on. A new event may go to a calendar its dinner card shows (D51), as well as to the one
     // picked on Settings.
     let asking = match r.actor {
-        Actor::Display(id) => Some(id.as_str()),
-        _ => display,
+        // A screen acting itself, or unlocked as a person there (D49): that display asks.
+        Actor::Display(id) | Actor::AtDisplay { display: id, .. } => Some(id.as_str()),
+        // Anyone else: the display an assistant is answering on, if any.
+        Actor::Person(_) | Actor::Admin | Actor::Service { .. } => display,
     };
     let dinner = if i.name == ADD_EVENT {
         match dinner_target(store, &params, r.binding, asking)? {
@@ -715,6 +750,7 @@ pub fn request_on(
             &who,
             PROPOSAL_TTL_SECS,
             display,
+            at,
         )?;
         return Ok(Outcome::Proposed {
             id,
@@ -722,7 +758,17 @@ pub fn request_on(
             already,
         });
     }
-    run(store, reg, exec, &who, &i, binding.as_ref(), &params, None)
+    run(
+        store,
+        reg,
+        exec,
+        &who,
+        &i,
+        binding.as_ref(),
+        &params,
+        None,
+        at,
+    )
 }
 
 fn binding_for(
@@ -892,7 +938,17 @@ pub fn undo_added_event(
     if let Err(e) = describe_event(reg, exec, binding.as_ref(), &mut params) {
         return deny(e);
     }
-    run(store, reg, exec, &who, &i, binding.as_ref(), &params, None)
+    run(
+        store,
+        reg,
+        exec,
+        &who,
+        &i,
+        binding.as_ref(),
+        &params,
+        None,
+        None,
+    )
 }
 
 /// For a calendar intent's proposal: whether its binding and calendar are still the ones picked
@@ -1095,6 +1151,7 @@ fn run(
     binding: Option<&Binding>,
     params: &serde_json::Map<String, serde_json::Value>,
     proposal: Option<&str>,
+    at: Option<(&str, &str)>,
 ) -> Result<Outcome, StoreError> {
     // A Den Dash timer is started, paused and cancelled here, not by the bound provider; but a
     // start naming a timer the provider already has goes there, as before.
@@ -1151,13 +1208,19 @@ fn run(
         })
         .collect();
     let detail = |outcome: &str, extra: serde_json::Value| {
-        serde_json::json!({
+        let mut d = serde_json::json!({
             "outcome": outcome,
             "binding": binding.map(|b| b.id.as_str()),
             "proposal": proposal,
             "params": logged,
             "detail": extra,
-        })
+        });
+        // A person at a display (D49): who, and where, as fields (the coins rule reads them).
+        if let Some((display, person)) = at {
+            d["display"] = display.into();
+            d["person"] = person.into();
+        }
+        d
     };
     Ok(match result {
         Ok(v) => {
@@ -1335,6 +1398,7 @@ pub fn confirm_on_display(
         binding.as_ref(),
         &p.params,
         Some(proposal),
+        None,
     )
 }
 
@@ -1417,6 +1481,7 @@ pub fn decide(
         binding.as_ref(),
         &p.params,
         Some(proposal),
+        None,
     )
 }
 

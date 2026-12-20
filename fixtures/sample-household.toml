@@ -39,6 +39,7 @@ role = "adult"
 id = "juniper"
 name = "Juniper"
 role = "child"
+birthday = "12-12"      # a month and a day (D51): counted down to, and shown on the calendar cards
 
 [[people]]
 id = "pip"

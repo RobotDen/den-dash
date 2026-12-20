@@ -7,11 +7,18 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 20 to 22** on the first start: kiosk keys (21), and chores that can repeat
-monthly (22).
+**The database schema goes from version 20 to 24** on the first start: kiosk keys (21), chores that can repeat
+monthly (22), birthdays (23), and each person's own PIN with who a screen is unlocked as (24).
+
+**On a kiosk Pi with Den Dash on it: run `kiosk-setup.sh` again** (from this release) once, then restart the desktop.
+That gives the screen its kiosk key; until then it pairs by hand as before.
 
 ### Added
 
+- **The day board's picture show remembers this day.** When the photos include some taken on today's date in earlier
+  years, the picture show shows those large, with how long ago ("3 years ago") and the caption, and the day's first
+  calendar event as one line; otherwise it is the plain picture show. A board made before is offered it by
+  **Update** on its Picture show scene ([displays](docs/displays.md#starting-a-display)).
 - **A readable export.** `den-dash export --readable DIR` (and `sudo den-dash-admin export --readable DIR` on the
   one-line install) writes the household's people, places and lists, Den Dash's chores, the ledger's postings and the
   proposals as Markdown, and the event log as CSV, into a new private directory, with a README saying what each file
@@ -27,6 +34,12 @@ monthly (22).
   ([capabilities](docs/capabilities.md#timers-den-dash-keeps)).
 - **Tick off a grocery on the Groceries card.** Each item has **Got it** (`tasks.complete_item`), and the screen
   offers Undo for 10 seconds after, as a chore's **Done** does ([packs](docs/packs.md)).
+- **Each person's own PIN at the wall** (D49, [ADR 0004](docs/adr/0004-a-persons-own-pin-at-the-wall.md)). An adult
+  sets a person's PIN on **Settings → Household**; a screen in safe mode can then be unlocked as that person, for
+  the same 5 minutes. It acts as the display, held to that person's grants as well, logged as them, and a chore
+  ticked that way pays them. It never confirms a sensitive intent: the display's PIN stays the adult key. A person's
+  PIN is never a display's, wrong tries count at the display and for the person, and an export leaves the PINs out
+  ([displays](docs/displays.md#safe-mode), [household](docs/household.md#editing-it-on-settings--household)).
 - **A week and a month on the calendar.** The `week` card shows today and the six days after it side by side, each
   with its events. The `month` card shows this month in weeks from Monday, each day with its number and the first of
   its events, today marked. The day board has a new **Week** scene with both. A display started earlier gets it with
@@ -39,8 +52,13 @@ monthly (22).
   for a ticket that lasts 30 seconds and works once, over that socket only, after checking the caller's uid. The ticket
   then attaches a browser on this machine to the display, at `/d/<display>/attach?ticket=…`, with no admin step.
   **Settings → Displays** lists the key with its last use, and **Revoke** unpairs the screens it attached. Making a new
-  key revokes the old one; an export leaves kiosk keys out. `kiosk-setup.sh` uses it in the next release; until then,
-  nothing changes for a kiosk.
+  key revokes the old one; an export leaves kiosk keys out.
+- **`kiosk-setup.sh` makes the kiosk key, and the launcher uses it** ([kiosk](docs/kiosk.md#pairing-again-by-itself)).
+  When Den Dash runs on the same Pi, the script gets a kiosk key for the display (with `sudo`) and keeps it in
+  `~/.local/share/den-dash-kiosk/key`, readable by the desktop user only. Before each browser start the launcher
+  trades it for a one-time ticket and starts Chromium on the ticket's address, so a screen that lost its pairing
+  attaches again by itself. Running the script again keeps a key that works; it makes a new one when the kept one is
+  refused (revoked, say), or with the new `--new-key`.
 - **Speakers together on the Music card** (with `group = true`, more than one speaker). **Join** plays a speaker along
   with the card's speaker (the one picked under **Play on**), and one playing along says with which and has **Leave**.
   Music Assistant groups them itself (`players/cmd/group`, `players/cmd/ungroup`); the new `media_player.join` and
@@ -57,6 +75,14 @@ monthly (22).
   It may still name only the calendar picked for new events otherwise, and an agent that isn't answering on a display
   can't name a dinner calendar. A proposal names its calendar, and is confirmed only while it is still that display's
   dinner calendar ([the recipe](docs/assistant.md#recipe-whats-for-dinner)).
+- **Birthdays.** A person can have a birthday on **Settings → Household**: a month and a day, no year (not a service
+  actor). The countdown card counts down to the household's birthdays by itself, beside its calendar's events, even
+  with no calendar chosen (`birthdays = false` leaves them out). The agenda shows each birthday on its day as an
+  all-day event on a calendar of its own, `den-dash/birthdays`, which a card's `skip_calendar` can leave out.
+  Birthdays show only on household-facing displays, like who's home: none on a display that shows to guests (the day
+  board's default), and only the people its audience sees. They aren't in what an agent reads of the calendar. A household file takes
+  `birthday = "12-12"` on a person. **The database schema goes from version 22 to 23** (the birthday)
+  ([household](docs/household.md)).
 
 ## [0.1.0-beta.23] - 2026-12-20
 

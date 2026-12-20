@@ -1636,6 +1636,132 @@ fn texts_of(scene: &serde_json::Value, id: &str) -> String {
 }
 
 #[tokio::test]
+async fn birthdays_are_household_facing_and_only_for_people_the_audience_sees() {
+    let (st, app) = household();
+    st.fix_clock("2026-12-05T09:30:00Z".parse().unwrap());
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    let board = |id: &'static str, see: Vec<den_dash::fixture::Role>| {
+        let mut d = t.template.display(id, id, "kitchen");
+        d.audience.act = see.clone();
+        d.audience.see = see;
+        st.store.create_display(&d, "test").unwrap();
+    };
+    use den_dash::fixture::Role::{Adult, Child};
+    board("family-board", vec![Adult, Child]);
+    board("study-board", vec![Adult]);
+    let scene = |id: &'static str, device: String| {
+        let app = app.clone();
+        async move {
+            let r = get(
+                &app,
+                &format!("/api/v0/displays/{id}/scenes/board"),
+                Some(&format!("dd_display={device}")),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+            serde_json::from_str::<serde_json::Value>(&r.body).unwrap()
+        }
+    };
+    let family = pair(&app, "family-board").await;
+    let study = pair(&app, "study-board").await;
+
+    // A household-facing board: Juniper's birthday (12-12) counts down by itself, even with no
+    // countdown calendar chosen yet.
+    let s = scene("family-board", family.clone()).await;
+    assert_eq!(
+        texts_of(&s, "countdown"),
+        "Choose a calendar for this card. | 7 | days until Juniper's birthday"
+    );
+
+    // Set on Settings → Household (a month and a day): Pip's, tomorrow.
+    let r = admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=12&birthday_day=6",
+    )
+    .await;
+    assert!(
+        r.status.is_success() || r.status == StatusCode::SEE_OTHER,
+        "{}",
+        r.body
+    );
+    assert_eq!(st.store.birthday("pip").unwrap().as_deref(), Some("12-06"));
+    let s = scene("family-board", family.clone()).await;
+    assert!(
+        texts_of(&s, "countdown").contains("Tomorrow | Pip's birthday"),
+        "{}",
+        texts_of(&s, "countdown")
+    );
+
+    // An adults-only board: only adults' birthdays, as its people list has only adults.
+    let s = serde_json::to_string(&scene("study-board", study.clone()).await).unwrap();
+    assert!(
+        !s.contains("Juniper's birthday") && !s.contains("Pip's birthday"),
+        "{s}"
+    );
+    st.store.set_birthday("ada", Some("12-08"), "test").unwrap();
+    let s = serde_json::to_string(&scene("study-board", study).await).unwrap();
+    assert!(s.contains("Ada's birthday"), "{s}");
+
+    // A board that shows to guests (the sample's kitchen panel): no birthdays at all, as for
+    // who's home; its countdown is its calendar's alone.
+    let kitchen = pair(&app, "kitchen-panel").await;
+    let r = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/scenes/day-board",
+        Some(&format!("dd_display={kitchen}")),
+    )
+    .await;
+    assert!(!r.body.contains("Ada's birthday") && !r.body.contains("Juniper's birthday"));
+    let s: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    assert!(texts_of(&s, "countdown").contains("14 | days until the winter holidays"));
+
+    // A day that doesn't exist, or half a birthday, is refused; both empty clears it.
+    let r = admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=2&birthday_day=30",
+    )
+    .await;
+    assert!(
+        r.body.contains("a birthday is a month and a day"),
+        "{}",
+        r.status
+    );
+    let r = admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=2&birthday_day=",
+    )
+    .await;
+    assert!(
+        r.body.contains("needs both its month and its day"),
+        "{}",
+        r.status
+    );
+    assert_eq!(st.store.birthday("pip").unwrap().as_deref(), Some("12-06"));
+    admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=&birthday_day=",
+    )
+    .await;
+    assert_eq!(st.store.birthday("pip").unwrap(), None);
+    // The household page shows Juniper's.
+    let page = get(
+        &app,
+        "/settings/household",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body
+            .contains(r#"<option value="12" selected>December</option>"#)
+    );
+}
+
+#[tokio::test]
 async fn the_day_board_counts_down_to_the_events_in_its_countdown_calendar() {
     let (st, app) = household();
     // The sample's countdowns are 14 and 35 days ahead of its day.
@@ -3542,4 +3668,95 @@ async fn a_display_plays_on_its_place_s_speaker_and_shows_its_place_s_lights_fir
         "{}",
         page.body
     );
+}
+
+/// The day board's picture show is a this-day show (D52): on a board made from the template, the
+/// sample's on-this-day photo with how long ago, and the day's first event, only while the
+/// display's audience may see the calendar.
+#[tokio::test]
+async fn the_day_boards_picture_show_is_a_this_day_show() {
+    let (st, app) = household();
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Dining+room&place=kitchen&template=day-board%2Fday-board",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let d = st.store.display("dining-room").unwrap().unwrap();
+    let show = d
+        .scenes
+        .iter()
+        .find(|s| s.id == "pictures")
+        .unwrap()
+        .layout
+        .cards
+        .iter()
+        .find(|c| c.kind == "photo")
+        .unwrap()
+        .clone();
+    assert_eq!(show.id, "this-day");
+    assert_eq!(show.settings["show"], "this-day");
+    let device = pair(&app, "dining-room").await;
+    let cookie = format!("dd_display={device}");
+    let scene = "/api/v0/displays/dining-room/scenes/pictures";
+    let r = get(&app, scene, Some(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains("years ago"), "{}", r.body);
+    assert!(r.body.contains("The first snowman"), "{}", r.body);
+    assert!(
+        r.body.contains("/p4\""),
+        "the on-this-day photo: {}",
+        r.body
+    );
+    assert!(
+        !r.body.contains("The sandcastle"),
+        "only on this day: {}",
+        r.body
+    );
+    assert!(
+        r.body.contains("Today: Grandpa Teo visits"),
+        "the day's first event: {}",
+        r.body
+    );
+    // A calendar this display's audience may not see: no line, and nothing of it read.
+    assert!(
+        st.store
+            .set_binding_audience("sample-calendar", Some(&[fixture::Role::Service]), "test")
+            .unwrap()
+    );
+    let r = get(&app, scene, Some(&cookie)).await;
+    assert!(r.body.contains("The first snowman"), "{}", r.body);
+    assert!(!r.body.contains("Grandpa Teo"), "{}", r.body);
+}
+
+/// A board made before the this-day show (its picture show card `show`, a plain slideshow) is
+/// offered it by Update a scene: the new card to tick, in place of the old one.
+#[tokio::test]
+async fn an_older_boards_picture_show_is_offered_the_this_day_show() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    let mut d = t.template.display("hall-board", "Hall board", "kitchen");
+    let pictures = d.scenes.iter_mut().find(|s| s.id == "pictures").unwrap();
+    let photo = pictures
+        .cards
+        .iter_mut()
+        .find(|c| c.kind == "photo")
+        .unwrap();
+    photo.id = "show".into();
+    photo.settings = serde_json::json!({ "show": "slideshow" });
+    st.store.create_display(&d, "test").unwrap();
+    let cmp = get(
+        &app,
+        "/settings/displays/hall-board/scenes/pictures/update",
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(cmp.status, StatusCode::OK);
+    let b = &cmp.body;
+    assert!(b.contains(r#"name="add.this-day""#), "{b}");
+    assert!(b.contains("adds photo (this-day)"), "{b}");
+    assert!(b.contains("takes away photo (show)"), "{b}");
 }
