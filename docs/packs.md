@@ -190,6 +190,28 @@ Keep text readable. Every built-in theme is tested for a contrast of 4.5:1 or be
 text with: `text` on `background`, `surface` and `border`; `muted`, `accent` (links) and `warning` (errors) on
 `background` and `surface`; and `on-accent` on `accent` and `warning`. Check your own theme's pairs the same way.
 
+### Seasonal themes: theme rules
+
+A theme can be used for part of the year only. On **Settings → Theme**, an admin adds **theme rules**, each a condition on
+the household's date and the theme to use while it holds:
+
+| When | Theme |
+|---|---|
+| `month == 12` | a winter theme |
+| `month == 10 && day >= 20` | an autumn one |
+
+- **What a condition reads:** `month` (1 to 12), `day` (1 to 31) and `weekday` (0 is Sunday), on the household's date
+  (**Settings → Time zone**). It's [CEL](templates.md#conditions-when), like a scene rule's `when`.
+- **Which theme is used:** the first rule that holds picks it. When none holds, displays use the theme chosen with
+  `den-dash theme use` (or the default). A rule naming a theme that is no longer installed is passed over, and
+  **Settings** marks it.
+- **When it applies:** at once when a rule is added or removed, and within a minute of midnight when the date changes.
+  A screen that is showing loads the new theme's style sheet without a reload.
+- **Limits:** at most 16 rules, each condition 1 to 200 characters. A condition that reads anything else, or doesn't
+  parse, is refused when it is added. One that can't be evaluated never holds.
+- **Who may change them:** a signed-in adult, on Settings. A change is logged (`theme.rules_changed`), and an export
+  carries the rules.
+
 ## Cards
 
 A card's template describes its face as a **view tree** built from Den Dash's own widgets. Den Dash renders the tree

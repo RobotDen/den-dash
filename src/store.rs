@@ -1578,6 +1578,46 @@ impl Store {
         Ok(())
     }
 
+    /// The theme rules kept on Settings (seasonal looks), in order.
+    pub fn theme_rules(&self) -> Result<Vec<crate::theme_rules::ThemeRule>> {
+        let raw: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'theme_rules'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default())
+    }
+
+    /// Keep the theme rules (already checked), logged with how many there are. Displays pick up the
+    /// theme they lead to at once: the packs' revision changes with them.
+    pub fn set_theme_rules(
+        &self,
+        rules: &[crate::theme_rules::ThemeRule],
+        actor: &str,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('theme_rules', ?1)",
+            [serde_json::to_string(rules)?],
+        )?;
+        bump_packs_rev(&tx)?;
+        log_event(
+            &tx,
+            actor,
+            "theme.rules_changed",
+            "theme",
+            &serde_json::json!({ "rules": rules.len() }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// A number that changes whenever packs or the theme change.
     pub fn packs_rev(&self) -> Result<i64> {
         Ok(self

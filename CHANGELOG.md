@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Seasonal themes.** On **Settings → Theme**, theme rules pick a theme for part of the year: each is a condition on the
+  household's date (`month`, `day`, `weekday`, as CEL) and a theme, and the first that holds is used, else the theme
+  chosen with `den-dash theme use`. Displays switch at once, and on the day, without a reload
+  ([packs](docs/packs.md#seasonal-themes-theme-rules)).
+
 ## [0.1.0-beta.24] - 2026-12-20
 
 A kiosk that re-attaches to its display by itself, each person's own PIN at the wall, safe mode that lets everyday

@@ -1,3 +1,4 @@
+import { themeCssHref } from "./view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
 import { Display, UnlockPad, WaitingNotice, choosePerson, cssIdent, minutesLeft, positive, safeModeLabel, unlockBody } from "./display";
@@ -1341,5 +1342,14 @@ describe("unlocking as a person (D49)", () => {
     expect(minutesLeft(0)).toBe(null);
     expect(minutesLeft(1)).toBe(1);
     expect(minutesLeft(300)).toBe(5);
+  });
+});
+
+describe("the theme's style sheet", () => {
+  it("is named by the theme, so a new theme is loaded again; an odd id gets the plain address", () => {
+    expect(themeCssHref("casita")).toBe("/theme.css?theme=casita");
+    expect(themeCssHref("sample-theme")).toBe("/theme.css?theme=sample-theme");
+    expect(themeCssHref('x" onload="y')).toBe("/theme.css");
+    expect(themeCssHref("")).toBe("/theme.css");
   });
 });
