@@ -246,6 +246,8 @@ pub fn routes() -> Router<Arc<AppState>> {
             post(scene_dim_submit),
         )
         .route("/settings/displays/{id}/assistant", post(assistant_submit))
+        .route("/settings/displays/{id}/speakers", post(speakers_submit))
+        .route("/settings/displays/{id}/lights", post(lights_submit))
         .route("/settings/displays/{id}/voice-keys", post(voice_key_make))
         .route(
             "/settings/displays/{id}/voice-keys/{key}/revoke",
@@ -1015,6 +1017,7 @@ fn displays_html_with(
                 assistant_select(&assistants, &chosen, none_label)
             );
         }
+        body.push_str(&card_settings_html(st, &reg, &d)?);
         // Each scene drawn dark and dim, or as the theme has it: a night scene on a wall in a dark
         // room (a display started from an older template has its scenes as they were then).
         body.push_str("<p class=\"muted\">Dark and dim, for a scene shown at night:</p><ul>");
@@ -1541,6 +1544,18 @@ fn choices(
     key: &str,
     items: &str,
 ) -> Result<Vec<(String, String)>, StoreError> {
+    choices_for(st, reg, cap, &serde_json::json!({}), key, items)
+}
+
+/// [`choices`] for a card with these settings (bound to `settings.binding`, or the default).
+fn choices_for(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    cap: crate::capability::Capability,
+    settings: &serde_json::Value,
+    key: &str,
+    items: &str,
+) -> Result<Vec<(String, String)>, StoreError> {
     let today = st
         .now()
         .to_zoned(crate::zone::household(&st.store)?.tz)
@@ -1550,7 +1565,7 @@ fn choices(
         reg,
         &st.integrations,
         cap,
-        &serde_json::json!({}),
+        settings,
         None,
         today,
         st.now(),
@@ -2283,6 +2298,250 @@ async fn scene_dim_submit(
     };
     if !st.store.set_scene_dim(&id, &scene, dim, "admin")? {
         return Ok((StatusCode::NOT_FOUND, "no such scene\n").into_response());
+    }
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
+/// The cards of a display whose kind is one of `kinds` (with or without `basic-cards/`).
+fn cards_of<'a>(d: &'a DisplayView, kinds: &[&str]) -> Vec<&'a crate::fixture::Card> {
+    d.scenes
+        .iter()
+        .flat_map(|s| s.layout.cards.iter())
+        .filter(|c| kinds.contains(&c.kind.strip_prefix("basic-cards/").unwrap_or(&c.kind)))
+        .collect()
+}
+
+/// A card setting that is a list of text, as saved.
+fn saved_list(settings: &serde_json::Value, key: &str) -> Vec<String> {
+    settings
+        .get(key)
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect()
+}
+
+/// Checkboxes named `name`, one per (id, name) listed now, ticked when `saved` has it; a saved one
+/// that isn't listed now stays, ticked, saying so.
+fn ticks(name: &str, listed: &[(String, String)], saved: &[String]) -> String {
+    let mut out = String::from("<p>");
+    for (id, label) in listed {
+        let on = saved
+            .iter()
+            .any(|s| s == id || s.eq_ignore_ascii_case(label));
+        let _ = write!(
+            out,
+            "<label><input type=\"checkbox\" name=\"{name}\" value=\"{}\"{}> {}</label> ",
+            esc(id),
+            if on { " checked" } else { "" },
+            esc(label)
+        );
+    }
+    for s in saved.iter().filter(|s| {
+        !listed
+            .iter()
+            .any(|(id, l)| id == *s || l.eq_ignore_ascii_case(s))
+    }) {
+        let _ = write!(
+            out,
+            "<label><input type=\"checkbox\" name=\"{name}\" value=\"{v}\" checked> {v} (not there now)</label> ",
+            v = esc(s)
+        );
+    }
+    out.push_str("</p>");
+    out
+}
+
+/// A display's card settings an admin picks from lists: the speaker its Music card plays on and the
+/// speakers its music cards offer, and the lights its Lights cards show. Each list is what the
+/// binding of the display's first such card lists now.
+fn card_settings_html(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    d: &DisplayView,
+) -> Result<String, StoreError> {
+    use crate::capability::Capability;
+    let mut out = String::new();
+    let id = esc(&d.id);
+    let music = cards_of(d, &["music"]);
+    let media = cards_of(d, &["music", "now-playing"]);
+    if let Some(first) = music.first().or(media.first()) {
+        let players = choices_for(
+            st,
+            reg,
+            Capability::MediaPlayer,
+            &first.settings,
+            "media_player",
+            "players",
+        )?;
+        let saved = saved_list(&first.settings, "players");
+        let _ = write!(
+            out,
+            "<form method=\"post\" action=\"/settings/displays/{id}/speakers\"><fieldset>\
+             <legend>Speakers</legend>"
+        );
+        if let Some(m) = music.first() {
+            let player = m.settings.get("player").and_then(|p| p.as_str());
+            out.push_str(
+                "<p><label>The Music card plays on <select name=\"player\"><option value=\"\">\
+                 The speaker named for this display's place, else the first</option>",
+            );
+            let mut listed = false;
+            for (pid, name) in &players {
+                let on = player == Some(pid.as_str());
+                listed |= on;
+                let _ = write!(
+                    out,
+                    "<option value=\"{}\"{}>{}</option>",
+                    esc(pid),
+                    if on { " selected" } else { "" },
+                    esc(name)
+                );
+            }
+            if let (Some(p), false) = (player, listed) {
+                let _ = write!(
+                    out,
+                    "<option value=\"{v}\" selected>{v} (not there now)</option>",
+                    v = esc(p)
+                );
+            }
+            out.push_str("</select></label></p>");
+        }
+        if players.is_empty() && saved.is_empty() {
+            out.push_str("<p class=\"muted\">No speakers are listed now.</p>");
+        } else {
+            out.push_str(
+                "<p class=\"muted\">Offered under Play on, and shown by Now playing (none ticked: \
+                 every speaker):</p>",
+            );
+            out.push_str(&ticks("players", &players, &saved));
+        }
+        out.push_str("<button type=\"submit\">Save</button></fieldset></form>");
+    }
+    if let Some(first) = cards_of(d, &["lights"]).first() {
+        let lights = choices_for(
+            st,
+            reg,
+            Capability::Lights,
+            &first.settings,
+            "lights",
+            "lights",
+        )?;
+        let saved = saved_list(&first.settings, "lights");
+        let _ = write!(
+            out,
+            "<form method=\"post\" action=\"/settings/displays/{id}/lights\"><fieldset>\
+             <legend>Lights</legend>"
+        );
+        if lights.is_empty() && saved.is_empty() {
+            out.push_str("<p class=\"muted\">No lights are listed now.</p>");
+        } else {
+            out.push_str(
+                "<p class=\"muted\">Shown on the Lights card, in this order (none ticked: every \
+                 light, this display's place first):</p>",
+            );
+            out.push_str(&ticks("lights", &lights, &saved));
+        }
+        out.push_str("<button type=\"submit\">Save</button></fieldset></form>");
+    }
+    Ok(out)
+}
+
+/// The values a card-settings form sent under `name`: trimmed, without duplicates, each at most 200
+/// bytes with no control characters, at most 64; `Err` with what to say when one isn't.
+fn picked(form: &[(String, String)], name: &str) -> Result<Vec<String>, &'static str> {
+    let mut out: Vec<String> = Vec::new();
+    for (k, v) in form {
+        if k != name {
+            continue;
+        }
+        let v = v.trim();
+        if v.is_empty() {
+            continue;
+        }
+        if v.len() > 200 || v.contains(char::is_control) {
+            return Err("Choose from the lists shown.");
+        }
+        if !out.iter().any(|o| o == v) {
+            out.push(v.to_string());
+        }
+    }
+    if out.len() > 64 {
+        return Err("Choose at most 64.");
+    }
+    Ok(out)
+}
+
+/// Save a list setting on a display's cards: the list, or with nothing picked, no setting.
+fn save_list(
+    st: &AppState,
+    display: &str,
+    kinds: &[&str],
+    key: &str,
+    list: Vec<String>,
+) -> Result<Option<usize>, StoreError> {
+    let value = (!list.is_empty()).then(|| serde_json::json!(list));
+    st.store
+        .set_card_setting(display, kinds, key, value.as_ref(), "admin")
+}
+
+/// The speaker a display's Music card plays on (none: the place's own, else the first), and the
+/// speakers its Music and Now playing cards offer (none: every one).
+async fn speakers_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let (player, players) = match (picked(&form, "player"), picked(&form, "players")) {
+        (Ok(p), Ok(ps)) if p.len() <= 1 => (p.into_iter().next(), ps),
+        (Err(e), _) | (_, Err(e)) => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Html(displays_html(&st, Some(("error", e)))?),
+            )
+                .into_response());
+        }
+        _ => return Ok((StatusCode::BAD_REQUEST, "one player at most\n").into_response()),
+    };
+    let player = player.map(serde_json::Value::from);
+    if st
+        .store
+        .set_card_setting(&id, &["music"], "player", player.as_ref(), "admin")?
+        .is_none()
+    {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    save_list(&st, &id, &["music", "now-playing"], "players", players)?;
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
+/// The lights a display's Lights cards show (none: every light, the place's own first).
+async fn lights_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let lights = match picked(&form, "lights") {
+        Ok(l) => l,
+        Err(e) => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Html(displays_html(&st, Some(("error", e)))?),
+            )
+                .into_response());
+        }
+    };
+    if save_list(&st, &id, &["lights"], "lights", lights)?.is_none() {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
     }
     Ok(Redirect::to("/settings/displays").into_response())
 }

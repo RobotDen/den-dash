@@ -2787,6 +2787,82 @@ impl Store {
         Ok(true)
     }
 
+    /// Set one setting (or, with `None`, remove it) on every card of a display whose kind is one of
+    /// `kinds` (a basic card's kind, with or without its pack's `basic-cards/`), in all its scenes:
+    /// the speakers a Music card offers, the lights a Lights card shows. How many cards changed;
+    /// `None` when there is no such display. The event says the key and the count, never the value.
+    pub fn set_card_setting(
+        &self,
+        display: &str,
+        kinds: &[&str],
+        key: &str,
+        value: Option<&serde_json::Value>,
+        actor: &str,
+    ) -> Result<Option<usize>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let known: Option<String> = tx
+            .query_row("SELECT id FROM displays WHERE id = ?1", [display], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if known.is_none() {
+            return Ok(None);
+        }
+        let scenes: Vec<(String, String)> = {
+            let mut stmt = tx.prepare("SELECT id, layout FROM scenes WHERE display = ?1")?;
+            stmt.query_map([display], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        let mut changed = 0;
+        for (scene, raw) in scenes {
+            let mut layout: Layout = serde_json::from_str(&raw)?;
+            let mut touched = false;
+            for c in &mut layout.cards {
+                let kind = c.kind.strip_prefix("basic-cards/").unwrap_or(&c.kind);
+                if !kinds.contains(&kind) {
+                    continue;
+                }
+                if !c.settings.is_object() {
+                    c.settings = serde_json::json!({});
+                }
+                let Some(s) = c.settings.as_object_mut() else {
+                    continue;
+                };
+                let before = s.get(key).cloned();
+                match value {
+                    Some(v) => {
+                        s.insert(key.into(), v.clone());
+                    }
+                    None => {
+                        s.remove(key);
+                    }
+                }
+                if s.get(key) != before.as_ref() {
+                    changed += 1;
+                    touched = true;
+                }
+            }
+            if touched {
+                tx.execute(
+                    "UPDATE scenes SET layout = ?1 WHERE display = ?2 AND id = ?3",
+                    params![serde_json::to_string(&layout)?, display, scene],
+                )?;
+            }
+        }
+        if changed > 0 {
+            log_event(
+                &tx,
+                actor,
+                "display.card_setting_set",
+                display,
+                &serde_json::json!({ "key": key, "cards": changed }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(Some(changed))
+    }
+
     /// A display's scene rules, as stored (JSON).
     pub fn display_rules(&self, display: &str) -> Result<Option<serde_json::Value>> {
         let raw: Option<String> = self

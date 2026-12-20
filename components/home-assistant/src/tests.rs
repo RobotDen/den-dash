@@ -931,3 +931,86 @@ fn days_are_added_across_months_and_years() {
     assert_eq!(add_days("2027-02-20", 14).as_deref(), Some("2027-03-06"));
     assert_eq!(add_days("2026-13-01", 1), None);
 }
+
+#[test]
+fn a_camera_s_config_and_diagnostic_lights_are_left_out() {
+    let mut s = Session::new();
+    s.message(json!({ "type": "auth_ok", "ha_version": "2026.12.0" }));
+    s.answer(
+        "get_states",
+        json!([
+            state(
+                "light.porch_cam_floodlight",
+                "on",
+                json!({ "friendly_name": "Porch camera floodlight", "brightness": 255 })
+            ),
+            state(
+                "light.porch_cam_status_led",
+                "on",
+                json!({ "friendly_name": "Porch camera status LED", "brightness": 128 })
+            ),
+            state(
+                "light.porch_cam_ir",
+                "off",
+                json!({ "friendly_name": "Porch camera infrared" })
+            ),
+            state(
+                "light.kitchen",
+                "off",
+                json!({ "friendly_name": "Kitchen" })
+            ),
+            state(
+                "scene.cam_night",
+                "unknown",
+                json!({ "friendly_name": "Camera night mode" })
+            ),
+        ]),
+    );
+    s.answer("config/area_registry/list", json!([]));
+    s.answer(
+        "config/entity_registry/list",
+        json!([
+            { "entity_id": "light.porch_cam_floodlight", "entity_category": null, "device_id": "cam" },
+            { "entity_id": "light.porch_cam_status_led", "entity_category": "config", "device_id": "cam" },
+            { "entity_id": "light.porch_cam_ir", "entity_category": "diagnostic", "device_id": "cam" },
+            { "entity_id": "light.kitchen" },
+            { "entity_id": "scene.cam_night", "entity_category": "config" },
+        ]),
+    );
+    s.answer("config/device_registry/list", json!([]));
+    let ids: Vec<&str> = s.data["lights"]["lights"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].as_str().unwrap())
+        .collect();
+    // The floodlight lights the porch: it stays. The status LED and the infrared are the camera's
+    // settings: they don't.
+    assert_eq!(ids, ["light.kitchen", "light.porch_cam_floodlight"]);
+    assert_eq!(s.data["lights"]["scenes"], json!([]));
+    // Kept across calls (the state round-trips), and a later change doesn't bring them back.
+    s.message(json!({ "id": 5, "type": "event", "event": { "event_type": "state_changed", "data": {
+        "entity_id": "light.porch_cam_status_led",
+        "new_state": state("light.porch_cam_status_led", "off", json!({ "friendly_name": "Porch camera status LED" })),
+    } } }));
+    assert_eq!(s.data["lights"]["lights"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_light_that_is_on_is_never_at_0_percent() {
+    let mut s = loaded();
+    for (raw, pct) in [(1, 1), (2, 1), (3, 1), (128, 50), (254, 100), (255, 100)] {
+        s.message(json!({ "id": 5, "type": "event", "event": { "event_type": "state_changed", "data": {
+            "entity_id": "light.kitchen",
+            "new_state": state("light.kitchen", "on", json!({ "friendly_name": "Kitchen", "brightness": raw })),
+        } } }));
+        let kitchen = s.data["lights"]["lights"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == "light.kitchen")
+            .unwrap()
+            .clone();
+        assert_eq!(kitchen["brightness"], pct, "brightness {raw} of 255");
+    }
+}

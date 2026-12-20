@@ -3149,3 +3149,219 @@ async fn a_display_takes_back_an_event_it_just_added_and_only_that_one() {
     assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
     assert_eq!(host.events.lock().unwrap().len(), 1);
 }
+
+/// The choose options of a card's view, as (text, chosen to start with).
+fn speaker_options(scene: &serde_json::Value, id: &str) -> Vec<(String, bool)> {
+    fn walk(v: &serde_json::Value, out: &mut Vec<(String, bool)>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if m.get("type").and_then(|t| t.as_str()) == Some("choose") {
+                    out.push((
+                        m["text"].as_str().unwrap_or_default().to_string(),
+                        m["value"] == m["initial"],
+                    ));
+                }
+                m.values().for_each(|x| walk(x, out));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let card = scene["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap_or_else(|| panic!("no card {id}"));
+    let mut out = vec![];
+    walk(&card["view"], &mut out);
+    out
+}
+
+#[tokio::test]
+async fn a_display_plays_on_its_place_s_speaker_and_shows_its_place_s_lights_first() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    for (name, place) in [("Lounge wall", "living-room"), ("Kitchen wall", "kitchen")] {
+        let r = admin_form(
+            &app,
+            "/settings/displays/new",
+            &format!(
+                "name={}&place={place}&template=day-board%2Fday-board",
+                name.replace(' ', "+")
+            ),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
+    let scene = |display: &'static str, scene: &'static str| {
+        let app = app.clone();
+        let admin = admin.clone();
+        async move {
+            let r = get(
+                &app,
+                &format!("/api/v0/displays/{display}/scenes/{scene}"),
+                Some(&admin),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+            serde_json::from_str::<serde_json::Value>(&r.body).unwrap()
+        }
+    };
+    // In the living room, "Living room" is the speaker named for the place (the sample lists the
+    // Kitchen speaker first); in the kitchen, the Kitchen speaker.
+    assert_eq!(
+        speaker_options(&scene("lounge-wall", "music").await, "music"),
+        [
+            ("Kitchen speaker".into(), false),
+            ("Living room".into(), true)
+        ]
+    );
+    assert_eq!(
+        speaker_options(&scene("kitchen-wall", "music").await, "music"),
+        [
+            ("Kitchen speaker".into(), true),
+            ("Living room".into(), false)
+        ]
+    );
+    // The place's lights first: the sofa lamp in the living room, the ceiling in the kitchen.
+    let lights = texts_of(&scene("lounge-wall", "home").await, "home-lights");
+    assert!(
+        lights.starts_with("Lights | Sofa lamp | on | Hallway lamp | off | Kitchen ceiling"),
+        "{lights}"
+    );
+    let lights = texts_of(&scene("kitchen-wall", "home").await, "home-lights");
+    assert!(
+        lights.starts_with("Lights | Kitchen ceiling | on | Hallway lamp"),
+        "{lights}"
+    );
+    // The calendar card says "Calendar", not the binding's name.
+    let agenda = texts_of(&scene("kitchen-wall", "board").await, "agenda");
+    assert!(agenda.starts_with("Calendar | "), "{agenda}");
+
+    // Settings → Displays lists the speakers and the lights to choose from.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    for want in [
+        "action=\"/settings/displays/kitchen-wall/speakers\"",
+        "<option value=\"living-room-tv\">Living room</option>",
+        "<input type=\"checkbox\" name=\"players\" value=\"kitchen-speaker\"> Kitchen speaker",
+        "action=\"/settings/displays/kitchen-wall/lights\"",
+        "<input type=\"checkbox\" name=\"lights\" value=\"sofa-lamp\"> Sofa lamp",
+    ] {
+        assert!(page.body.contains(want), "{want}: {}", page.body);
+    }
+    // The admin names the Music card's speaker and the speakers it offers...
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/speakers",
+        "player=living-room-tv&players=living-room-tv",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let music = texts_of(&scene("kitchen-wall", "music").await, "music");
+    assert!(music.starts_with("Music | On Living room | "), "{music}");
+    let d = st.store.display("kitchen-wall").unwrap().unwrap();
+    for c in d.scenes.iter().flat_map(|s| s.layout.cards.iter()) {
+        match c.kind.as_str() {
+            "music" => {
+                assert_eq!(c.settings["player"], "living-room-tv");
+                assert_eq!(c.settings["players"], serde_json::json!(["living-room-tv"]));
+            }
+            "now-playing" => {
+                assert!(c.settings.get("player").is_none());
+                assert_eq!(c.settings["players"], serde_json::json!(["living-room-tv"]));
+            }
+            _ => {}
+        }
+    }
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(page.body.contains(
+        "<input type=\"checkbox\" name=\"players\" value=\"living-room-tv\" checked> Living room"
+    ));
+    // ...and back to the place's own, every speaker.
+    let r = admin_form(&app, "/settings/displays/kitchen-wall/speakers", "player=").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(
+        speaker_options(&scene("kitchen-wall", "music").await, "music"),
+        [
+            ("Kitchen speaker".into(), true),
+            ("Living room".into(), false)
+        ]
+    );
+    // The lights it shows, in the order listed; none ticked: every light again.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/lights",
+        "lights=hallway-lamp&lights=sofa-lamp",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let lights = texts_of(&scene("kitchen-wall", "home").await, "home-lights");
+    assert!(
+        lights.starts_with("Lights | Hallway lamp | off | Sofa lamp | on | Dinner"),
+        "{lights}"
+    );
+    let r = admin_form(&app, "/settings/displays/kitchen-wall/lights", "").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let lights = texts_of(&scene("kitchen-wall", "home").await, "home-lights");
+    assert!(lights.starts_with("Lights | Kitchen ceiling"), "{lights}");
+    // Only the admin; only a display there is; no control characters, nothing over-long.
+    let r = send(
+        &app,
+        Request::post("/settings/displays/kitchen-wall/lights")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("lights=sofa-lamp"))
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        !r.status.is_success() && r.status != StatusCode::SEE_OTHER,
+        "{}",
+        r.status
+    );
+    assert_eq!(
+        admin_form(
+            &app,
+            "/settings/displays/nowhere/lights",
+            "lights=sofa-lamp"
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        admin_form(
+            &app,
+            "/settings/displays/kitchen-wall/lights",
+            "lights=a%0Ab"
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    let long = "x".repeat(201);
+    assert_eq!(
+        admin_form(
+            &app,
+            "/settings/displays/kitchen-wall/speakers",
+            &format!("players={long}")
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    // Not ASCII: kept as it is, never a panic.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/lights",
+        "lights=k%C3%BCche-%E2%98%85",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        page.body.contains("küche-★ (not there now)"),
+        "{}",
+        page.body
+    );
+}
