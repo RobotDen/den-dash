@@ -86,9 +86,53 @@ export function afterAnswer(
 
 /** On a touch: back to where the rule came from, whichever its `back`. A back = "clear" rule that
  * still holds moves the screen there again once the screen is no longer in use (IN_USE_MS): a
- * touch on the night clock shows the board for a minute. */
-export function afterTouch(ruled: Ruled | null): Move | null {
-  return ruled ? { scene: ruled.from, ruled: null } : null;
+ * touch on the night clock shows the board for a minute. But a touch on a control of a back =
+ * "clear" scene (`onControl`: a timer's Pause on the night clock) is for that control: it acts, and
+ * the screen stays. The picture show (back = "touch") has nothing to press: any touch comes back. */
+export function afterTouch(ruled: Ruled | null, onControl = false): Move | null {
+  if (!ruled) return null;
+  if (ruled.back === "clear" && onControl) return null;
+  return { scene: ruled.from, ruled: null };
+}
+
+/** What counts as a control on a scene: something a tap or a key presses. */
+const CONTROLS =
+  'button, a[href], input, select, textarea, [role="button"], [role="slider"], [contenteditable="true"]';
+
+/** Whether an event's target is a control (or inside one). */
+export function isControl(target: EventTarget | null): boolean {
+  const t = target as { closest?: (s: string) => unknown } | null;
+  return typeof t?.closest === "function" && t.closest(CONTROLS) != null;
+}
+
+/** How long after a touch that changed the scene its click may still arrive. */
+export const GHOST_CLICK_MS = 800;
+
+/** After a touch that changed the scene: the click that the same touch sends next must not press
+ * what is now under the finger on the new scene. Swallows the next click on `target` (the
+ * document, capturing) once, within GHOST_CLICK_MS; returns a function that cancels it. */
+export function swallowNextClick(
+  target: EventTarget,
+  ms: number = GHOST_CLICK_MS,
+  timer: (f: () => void, ms: number) => unknown = setTimeout,
+): () => void {
+  let done = false;
+  const onClick = (e: Event) => {
+    // Once only, and not after its time, whether or not the listener has gone yet.
+    if (done) return;
+    e.preventDefault();
+    e.stopPropagation();
+    (e as Event & { stopImmediatePropagation?: () => void }).stopImmediatePropagation?.();
+    stop();
+  };
+  const stop = () => {
+    if (done) return;
+    done = true;
+    target.removeEventListener("click", onClick, true);
+  };
+  target.addEventListener("click", onClick, true);
+  timer(stop, ms);
+  return stop;
 }
 
 /** The hour, minute and weekday (0 = Sunday) of `now` in `timeZone`, or in the screen's own

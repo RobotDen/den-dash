@@ -38,6 +38,8 @@ import {
   afterAnswer,
   afterTouch,
   holding,
+  isControl,
+  swallowNextClick,
   ruleQuery,
   stillPicked,
 } from "./rules";
@@ -552,6 +554,49 @@ describe("scene rules", () => {
   // Field case (a kitchen panel): rule 0 the night clock (hour >= 21 || hour < 6, back clear),
   // rule 1 the picture show (idle >= 300, back touch). The idle board went to the picture show at
   // 20:55 and stayed there all night.
+  it("acts on a night control with one tap, and leaves the scene for a tap anywhere else", () => {
+    const night = { rule: 0, from: "board", back: "clear" as const };
+    // A timer's Pause on the night clock: it acts, and the screen stays on night.
+    expect(afterTouch(night, true)).toBeNull();
+    // Anywhere else on night: back to the board, as ruled.
+    expect(afterTouch(night, false)).toEqual({ scene: "board", ruled: null });
+    // The picture show has nothing to press: any touch comes back, a control's or not.
+    const pictures = { rule: 1, from: "board", back: "touch" as const };
+    expect(afterTouch(pictures, true)).toEqual({ scene: "board", ruled: null });
+    // What counts as a control: the element or one of its ancestors matching a control.
+    const el = (matches: boolean) => ({ closest: () => (matches ? {} : null) });
+    expect(isControl(el(true) as unknown as EventTarget)).toBe(true);
+    expect(isControl(el(false) as unknown as EventTarget)).toBe(false);
+    expect(isControl(null)).toBe(false);
+    expect(isControl({} as EventTarget)).toBe(false);
+  });
+
+  it("swallows the one click that follows a touch that changed the scene", () => {
+    // The document, capturing: in a page it sees the click before the control under the finger.
+    // Here the control's listener sits on the same target, after it.
+    const doc = new EventTarget();
+    let pressed = 0;
+    let expire: (() => void) | null = null;
+    swallowNextClick(doc, 800, (f) => {
+      expire = f;
+    });
+    doc.addEventListener("click", () => pressed++);
+    const click = () => doc.dispatchEvent(new Event("click", { cancelable: true }));
+    // The ghost click from the same touch: swallowed, and its default cancelled.
+    expect(click()).toBe(false);
+    expect(pressed).toBe(0);
+    // The next, a real tap: it presses.
+    expect(click()).toBe(true);
+    expect(pressed).toBe(1);
+    // No click within the time: nothing is swallowed after it.
+    swallowNextClick(doc, 800, (f) => {
+      expire = f;
+    });
+    expire!();
+    expect(click()).toBe(true);
+    expect(pressed).toBe(2);
+  });
+
   it("lets an earlier rule win over the scene a later one moved to, and comes back to where it began", () => {
     const night = { rule: 0, scene: "night", back: "clear" as const };
     const pictures = { rule: 1, scene: "pictures", back: "touch" as const };

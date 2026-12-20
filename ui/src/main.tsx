@@ -16,6 +16,8 @@ import {
 import {
   afterAnswer,
   afterTouch,
+  isControl,
+  swallowNextClick,
   holding,
   stillPicked,
   ruleQuery,
@@ -179,11 +181,13 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   useEffect(() => {
     const onTouch = (e: Event) => {
       lastTouch.current = Date.now();
-      const back = afterTouch(ruled.current);
+      const back = afterTouch(ruled.current, isControl(e.target));
       if (back) {
-        // The touch that brings the board back does nothing else.
+        // The touch that brings the board back does nothing else: not this event, nor the click the
+        // same touch sends next, which would land on the board's control under the finger.
         e.preventDefault();
         e.stopPropagation();
+        if (e.type === "pointerdown") swallowNextClick(document);
         ruled.current = back.ruled;
         go(back.scene);
       }
