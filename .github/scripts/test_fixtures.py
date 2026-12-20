@@ -50,7 +50,7 @@ CARD_KINDS = {
     "lab/runbook",
     "lab/experiment-log",
 }
-REPEATS = {"once", "daily", "weekdays", "weekly"}
+REPEATS = {"once", "daily", "weekdays", "weekly", "monthly"}
 DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 DOC_NETS = [
     ipaddress.ip_network(n)
@@ -69,6 +69,13 @@ def ids(rows, where):
 
 
 @unittest.skipIf(tomllib is None, "tomllib needs Python 3.11+")
+def month_day_ok(v):
+    """A chore's day_of_month: an integer from 1 to 31 (not a bool or float), or "last"."""
+    if v == "last" and isinstance(v, str):
+        return True
+    return type(v) is int and 1 <= v <= 31
+
+
 class Fixtures(unittest.TestCase):
     def test_both_fixtures_exist(self):
         names = {p.name for p in FIXTURES}
@@ -118,6 +125,37 @@ class Fixtures(unittest.TestCase):
             with self.subTest(change=change.__name__):
                 with self.assertRaises(AssertionError):
                     self.check(path, broken(change))
+
+    def test_monthly_chores_are_checked(self):
+        path = next(p for p in FIXTURES if p.name == "sample-household.toml")
+        base = tomllib.loads(path.read_text(encoding="utf-8"))
+
+        def with_chore(**fields):
+            fx = copy.deepcopy(base)
+            chore = {"id": "rent", "name": "Rent", "repeats": "monthly"}
+            chore.update(fields)
+            for k, v in list(chore.items()):
+                if v is None:
+                    del chore[k]
+            fx.setdefault("chores", []).append(chore)
+            return fx
+
+        for good in (1, 15, 31, "last"):
+            with self.subTest(good=good):
+                self.check(path, with_chore(day_of_month=good))
+        for bad in (
+            {"day_of_month": 0},
+            {"day_of_month": 32},
+            {"day_of_month": 15.0},
+            {"day_of_month": True},
+            {"day_of_month": "first"},
+            {"day_of_month": "15"},
+            {"day_of_month": None},
+            {"repeats": "daily", "day_of_month": 3},
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(AssertionError):
+                    self.check(path, with_chore(**bad))
 
     def check(self, path, fx):
         name = path.name
@@ -192,6 +230,14 @@ class Fixtures(unittest.TestCase):
                 bool(c.get("days")), c["repeats"] == "weekly", f"{where}: days"
             )
             self.assertTrue(set(c.get("days", [])) <= DAYS, f"{where}: days")
+            # A monthly chore's day: a whole number from 1 to 31, or "last"; only monthly has one.
+            self.assertEqual(
+                "day_of_month" in c, c["repeats"] == "monthly", f"{where}: day_of_month"
+            )
+            if "day_of_month" in c:
+                self.assertTrue(
+                    month_day_ok(c["day_of_month"]), f"{where}: day_of_month"
+                )
             self.assertFalse("assignee" in c and "turns" in c, f"{where}: not both")
             if "assignee" in c:
                 self.assertIn(c["assignee"], people, where)

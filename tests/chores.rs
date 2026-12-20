@@ -12,7 +12,7 @@ use den_dash::capability::Binding;
 use den_dash::fixture::{self, Role};
 use den_dash::intent::{self, Actor, Executor, Intent, Outcome};
 use den_dash::pack::Registry;
-use den_dash::store::chores::{DayState, NewChore, Repeats};
+use den_dash::store::chores::{DayState, MonthDay, NewChore, Repeats};
 use den_dash::store::{self, Store};
 use den_dash::{samples, settings, web};
 use http_body_util::BodyExt;
@@ -1499,6 +1499,54 @@ async fn an_agent_reads_repeats_time_turns_and_streak() {
         next[1],
         json!({ "day": day(today, 1).to_string(), "person": "ada" })
     );
+}
+
+/// A monthly chore reads as `monthly: <day>`, and its turns' next days are months apart (D57).
+#[tokio::test]
+async fn an_agent_reads_a_monthly_chore_s_repeats_and_its_turns_months_ahead() {
+    let s = store(false);
+    let today = today(&s);
+    // Due today: on today's day of the month (or the month's last, on a last day).
+    let m = if today == today.last_of_month() {
+        MonthDay::Last
+    } else {
+        MonthDay::Day(today.day())
+    };
+    let turns = ["juniper", "ada"];
+    s.add_chore(
+        &NewChore {
+            id: Some("rent"),
+            name: "Pay the rent",
+            repeats: Repeats::Monthly(m),
+            days: &[],
+            by: None,
+            assignee: None,
+            turns: &turns,
+            coins: None,
+            paused: false,
+            since: today,
+        },
+        "test",
+    )
+    .unwrap();
+    let (_, app, _) = app(s);
+    let token = agent(&app).await;
+    let t = read_tasks(&app, &token).await;
+    let items = list(&t, "chores")[0]["items"].as_array().unwrap().clone();
+    let rent = items
+        .iter()
+        .find(|i| i["text"] == "Pay the rent")
+        .unwrap_or_else(|| panic!("{items:?}"));
+    assert_eq!(rent["repeats"], format!("monthly: {}", m.text()));
+    assert_eq!(rent["id"], format!("chore-rent-{today}"));
+    let next = rent["turns"]["next"].as_array().unwrap();
+    assert_eq!(next.len(), 7);
+    let mut d = today;
+    for (i, n) in next.iter().enumerate() {
+        let person = turns[i % 2];
+        assert_eq!(*n, json!({ "day": d.to_string(), "person": person }), "{i}");
+        d = m.next_after(d).unwrap();
+    }
 }
 
 #[tokio::test]
