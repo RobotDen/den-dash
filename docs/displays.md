@@ -36,8 +36,20 @@ says to choose one.
 backdrop shows, by day and at night (no blurred copy, which is heavy for a small board's GPU). The picture fills its
 card's space exactly, and its caption sits over the foot of it on a dark band. A card that would rather
 fill its space and crop takes `fit = "cover"` in its settings. **New display** offers a **Picture album**: every
-album to start with, or one, for the display's photo cards and its picture show. The sample household has three
-invented pictures (a landscape, a portrait and a panorama), so its picture show has something to show.
+album to start with, or one, for the display's photo cards and its picture show. The sample household has four
+invented pictures (a landscape, a portrait, a panorama and, on this day, a snowman), so its picture show has
+something to show.
+
+**On this day.** The day board's picture show is a *this-day* show (a photo card's `show = "this-day"`): when the
+photo source has photos taken on today's date in earlier years (Immich's *on this day*), it shows those, large, each
+with how long ago ("3 years ago") and its caption, and under them the day's first calendar event that hasn't ended,
+as one line ("Today: Grandpa Teo visits", or "10:00 Market"). With no such photos it is the plain picture show.
+- **The event:** it comes from the default calendar binding, and only when the display's audience may see that
+  calendar; otherwise the line isn't there and nothing of the calendar is read for it.
+- **An album picked for the show:** a show narrowed to one album (**Picture album** on **New display**) shows that
+  album as before.
+- **A board made before this:** **Update** on its Picture show scene (**Settings → Displays**) offers the this-day
+  card in place of the old one.
 
 **The pictures move on.** The picture show goes on to the next picture every 30 seconds, and a photo card on a board
 every 2 minutes, in order, starting again after the last. The next picture is loaded before it shows, so the screen is
@@ -289,6 +301,20 @@ audience; see **An assistant on a display** under [Starting a display](#starting
   parallel are held to the same limit. Five wrong PINs in 10 minutes lock out the display's unlocking for 5
   minutes; each further lock-out lasts twice as long, up to an hour. The lock-out is per display: any one of its
   screens, or anyone holding one, can trigger it for all of them.
+- **Unlocking as a person** (D49, [ADR 0004](adr/0004-a-persons-own-pin-at-the-wall.md)). Someone with a PIN of
+  their own (set on **Settings → Household**) whose role the display lets act (`audience.act`) can unlock it as
+  themselves: `POST /api/v0/displays/<id>/unlock` with `{"pin", "person"}`. The display's state lists who may
+  (`unlock_as`, ids and names) and who it is unlocked as (`unlocked_as`).
+  - It lasts the same 5 minutes. The screen then acts as the display, held to that person's grants as well (both
+    must allow an action), and every action is logged as them at the display.
+  - A chore ticked that way pays its coins to whoever ticked it; naming who did it on **Settings → Chores** still
+    has the last word.
+  - It never confirms a sensitive intent, an adult's PIN included: the display's PIN stays the adult key.
+  - Someone who can't unlock here (unknown, no PIN, a role that doesn't act here) is refused in the same words before
+    any PIN is checked; that still counts at the display.
+  - **Two counts.** Each try counts at the display (the same count as its own PIN) and for the person, so a pad that
+    takes people's PINs gives no more guesses than before. A person's right PIN never clears the display's count. So a
+    child's five misses lock the display's own PIN, the adult key, for 5 minutes too (accepted).
 - **Acting while locked.** A locked display refuses every action tapped on it; asking its assistant is not one. The
   refusal is written to the event log.
 - **Acting while unlocked.** A display acts with the grants of the roles its audience lets act there
@@ -375,7 +401,12 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 - Every ten seconds the screen reports these values; the server evaluates the rules, within a time limit, and says
   which hold.
 - The first rule that holds and would show another scene moves the screen there.
-- A touch that brings a screen back from a `back = "touch"` scene does nothing else.
+- An earlier rule wins over the scene a later one moved to: an idle board in the picture show (rule 2) goes to the
+  night clock (rule 1) at 21:00, and comes back to the board, where it began, in the morning or on a touch. A later
+  rule never moves a screen away from an earlier rule's scene.
+- A touch brings a screen back from a rule's scene, `back = "touch"` or `"clear"`, and does nothing else. A
+  `"clear"` rule that still holds moves it there again once the screen has been unused for a minute: a touch on the
+  night clock shows the board for a minute.
 - No rule moves a screen in use: whatever the scene, the rules wait until a minute after its last use (a tap, a key,
   or an assistant's reply still arriving). Someone typing to the assistant at 20:59 isn't cut off by the night clock
   at 21:00. So a rule acts at the earliest a minute after the screen was last used, even one whose `when` holds

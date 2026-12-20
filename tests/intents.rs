@@ -1095,3 +1095,32 @@ fn a_proposed_dinner_says_its_calendar_and_is_confirmed_while_it_is_still_that_d
     );
     assert_eq!(exec.ran().len(), 1);
 }
+
+/// A person unlocked at a display with their own PIN (D49) asks as that display: their dinner goes
+/// to its dinner calendar too, as the screen's own would (never by a catch-all arm).
+#[test]
+fn a_person_at_a_display_adds_the_dinner_to_its_dinner_calendar() {
+    let s = household();
+    s.set_event_calendar(Some(("sample-calendar", "family")), "test")
+        .unwrap();
+    let exec = Recorder::default();
+    let soup = json!({ "title": "Soup", "start": "2026-12-05", "calendar": "dinners" });
+    let ada = Actor::AtDisplay {
+        display: "kitchen-panel".into(),
+        person: "ada".into(),
+    };
+    let o = ask_on(&s, &exec, &ada, soup.clone(), None);
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    let ran = exec.ran();
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert!(ran[0].contains(r#""calendar":"dinners""#), "{}", ran[0]);
+    // At a display where nobody may act (the hall's glance, act = []), refused whoever is there,
+    // and nothing sent.
+    let hall = Actor::AtDisplay {
+        display: "hall-glance".into(),
+        person: "ada".into(),
+    };
+    let o = ask_on(&s, &exec, &hall, soup, None);
+    assert_eq!(denied(&o), "not granted");
+    assert_eq!(exec.ran().len(), 1);
+}
