@@ -383,6 +383,10 @@ jobs:
           suid=$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")
           others=$(sudo find /var/lib/private/den-dash ! -uid "$suid")
           test -z "$others" || { echo "not the service's after kiosk-key: $others" >&2; exit 1; }
+          # Test only: this job has started den-dash many times within seconds (the installs, the restores,
+          # the kiosk socket's setup), which a real install doesn't; clear systemd's start-limit count so
+          # the stop, start and restart below test the kiosk socket, not that count.
+          sudo systemctl reset-failed den-dash.service den-dash-kiosk.socket
           # Stopping the service stops its kiosk socket too, so no connection starts it again while it is
           # stopped (a restore, an upgrade); starting it starts both, and a ticket works again.
           sudo systemctl stop den-dash 2> stop.txt
@@ -394,6 +398,10 @@ jobs:
           if systemctl is-active --quiet den-dash; then echo "a connection started the service again" >&2; exit 1; fi
           sudo systemctl start den-dash
           systemctl is-active --quiet den-dash-kiosk.socket
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          ticket kitchen-wall >/dev/null
+          # A restart (an upgrade) takes the socket along, and a ticket works after it.
+          sudo systemctl restart den-dash
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
           ticket kitchen-wall >/dev/null
       - name: den-dash-admin leaves an existing file alone, and says what a failed first restore left
