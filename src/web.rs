@@ -985,7 +985,18 @@ fn card_view(
                     // The household's birthdays, each on its next day (D51): the countdown counts
                     // down to them, and the calendar cards show them on their day.
                     if cap == Capability::Calendar {
-                        add_birthdays(&store.birthdays()?, &mut d, tz, now);
+                        // Only the people this display's audience may see, as its people API
+                        // lists them (D37); the admin's preview shows everyone's.
+                        let birthdays: Vec<_> = store
+                            .birthdays()?
+                            .into_iter()
+                            .filter(|b| {
+                                display.is_none_or(|d| {
+                                    crate::api_caller::audience_sees_role(d, &b.role)
+                                })
+                            })
+                            .collect();
+                        add_birthdays(&birthdays, &mut d, tz, now);
                     }
                     crate::today::annotate(cap, &mut d, tz, now, &names);
                     // The time too, for a card that shows it when it has nothing else (a picture
@@ -1033,12 +1044,12 @@ fn display_place(store: &Store, d: &DisplayView) -> Result<Option<crate::here::P
 /// The calendar every birthday is on (no provider's calendar id has a slash).
 pub const BIRTHDAYS_CALENDAR: &str = "den-dash/birthdays";
 
-/// Add each birthday ((id, name, "MM-DD")) to a calendar card's events as an all-day event on its
+/// Add each birthday to a calendar card's events as an all-day event on its
 /// next day, today included, in the household's zone: "Ada's birthday" on `BIRTHDAYS_CALENDAR`, with
 /// `birthday = true`. 29 February is 28 February in a year without it. Nothing when the card has no
 /// events (nothing bound).
 fn add_birthdays(
-    birthdays: &[(String, String, String)],
+    birthdays: &[crate::store::Birthday],
     d: &mut serde_json::Value,
     tz: &jiff::tz::TimeZone,
     now: jiff::Timestamp,
@@ -1056,7 +1067,13 @@ fn add_birthdays(
             .or_else(|_| jiff::civil::Date::new(year, m, day - 1))
             .ok()
     };
-    for (id, name, mmdd) in birthdays {
+    for crate::store::Birthday {
+        id,
+        name,
+        birthday: mmdd,
+        ..
+    } in birthdays
+    {
         let Some((m, day)) = mmdd
             .split_once('-')
             .and_then(|(m, d)| Some((m.parse::<i8>().ok()?, d.parse::<i8>().ok()?)))
@@ -2125,7 +2142,12 @@ mod tests {
 
     #[test]
     fn a_birthday_is_on_its_next_day() {
-        let b = |id: &str, mmdd: &str| (id.to_string(), id.to_string(), mmdd.to_string());
+        let b = |id: &str, mmdd: &str| crate::store::Birthday {
+            id: id.into(),
+            name: id.into(),
+            role: "child".into(),
+            birthday: mmdd.into(),
+        };
         let birthdays = [
             b("ada", "12-05"),   // today
             b("rowan", "12-04"), // yesterday: next year

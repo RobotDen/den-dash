@@ -1636,6 +1636,39 @@ fn texts_of(scene: &serde_json::Value, id: &str) -> String {
 }
 
 #[tokio::test]
+async fn a_display_shows_only_the_birthdays_of_people_its_audience_sees() {
+    let (st, app) = household();
+    st.fix_clock("2026-12-05T09:30:00Z".parse().unwrap());
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    // A board for adults only: Juniper is a child, so her birthday isn't on it, as its people
+    // API leaves her out.
+    let mut d = t.template.display("study-board", "Study board", "kitchen");
+    d.audience.see = vec![den_dash::fixture::Role::Adult];
+    d.audience.act = vec![den_dash::fixture::Role::Adult];
+    st.store.create_display(&d, "test").unwrap();
+    let device = pair(&app, "study-board").await;
+    let r = get(
+        &app,
+        "/api/v0/displays/study-board/scenes/board",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(!r.body.contains("Juniper"), "{}", r.body);
+    // Ada's, an adult's, is.
+    st.store.set_birthday("ada", Some("12-08"), "test").unwrap();
+    let r = get(
+        &app,
+        "/api/v0/displays/study-board/scenes/board",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    assert!(r.body.contains("Ada's birthday"), "{}", r.body);
+    assert!(!r.body.contains("Juniper"), "{}", r.body);
+}
+
+#[tokio::test]
 async fn the_day_board_counts_down_to_the_events_in_its_countdown_calendar() {
     let (st, app) = household();
     // The sample's countdowns are 14 and 35 days ahead of its day.

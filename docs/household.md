@@ -10,9 +10,11 @@ Sign in at `/admin`, open **Settings → Household**, and add, rename or remove 
 
 - **People.** A name and a role: adult, child, guest, or a service actor (an agent or a robot).
   - **A birthday** (optional, not for a service actor): a month and a day, no year. On a display, the countdown card
-    counts down to it by itself, and the calendar cards show it on its day, as an all-day "Juniper's birthday" on a
+    counts down to it by itself (with a calendar bound, even with no calendar chosen on the card), and the calendar
+    cards show it on its day, as an all-day "Juniper's birthday" on a
     calendar of its own, `den-dash/birthdays` (a card's `skip_calendar` leaves it out). 29 February is the 28th in a
-    year without it. It is shown only on displays, never in what an agent reads of the calendar, and the event log
+    year without it. It is shown only on displays whose audience sees that person's role (as their people list is), never in what an agent
+    reads of the calendar, and the event log
     says only that it changed. In a household file: `birthday = "12-12"` on the person.
   - The role decides which displays show them and what they may do. Each display's audience lists roles, and roles
     have grants.

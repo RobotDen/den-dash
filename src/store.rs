@@ -530,6 +530,16 @@ pub struct Screen {
     pub kind: Option<String>,
 }
 
+/// A person's birthday (D51), for the displays' calendar cards: never in the APIs' `PersonRow`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Birthday {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    /// "MM-DD".
+    pub birthday: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct PersonRow {
     pub id: String,

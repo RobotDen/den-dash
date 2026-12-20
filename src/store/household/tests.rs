@@ -622,7 +622,7 @@ fn a_birthday_is_a_month_and_a_day_and_not_a_service_actor_s() {
         s.birthdays()
             .unwrap()
             .iter()
-            .any(|(i, n, b)| *i == id && n == "Kit" && b == "02-29")
+            .any(|b| b.id == id && b.name == "Kit" && b.role == "child" && b.birthday == "02-29")
     );
     for bad in ["2-29", "02-30", "13-01", "00-10", "12/27", "soon"] {
         assert!(s.set_birthday(&id, Some(bad), "admin").is_err(), "{bad}");

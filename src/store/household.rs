@@ -412,15 +412,21 @@ impl Store {
         Ok(())
     }
 
-    /// The household's birthdays: (person id, name, "MM-DD"), people only (no service actors), in the
-    /// household's order.
-    pub fn birthdays(&self) -> Result<Vec<(String, String, String)>> {
+    /// The household's birthdays, people only (no service actors), in the household's order.
+    pub fn birthdays(&self) -> Result<Vec<super::Birthday>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, name, birthday FROM people \
+            "SELECT id, name, role, birthday FROM people \
              WHERE birthday IS NOT NULL AND role != 'service' ORDER BY rowid",
         )?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let rows = stmt.query_map([], |r| {
+            Ok(super::Birthday {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                role: r.get(2)?,
+                birthday: r.get(3)?,
+            })
+        })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
