@@ -7,6 +7,26 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 19 to 21** on the first start. It records which binding a new binding's
+connection was copied from (20), and lets a chore repeat monthly (21).
+
+### Added
+
+- **Chores that repeat monthly** (D57): on a day of the month (1 to 31), or on each month's last day. A day past a
+  month's end falls on its last day, so the 31st is the 30th in April and the 28th in February (the 29th in a leap
+  year). Missed days, turns and streaks follow the monthly days as they do the others. Set it on **Settings →
+  Chores**, by an agent's `chores.add` or `chores.change` (`day_of_month`), or in a household file
+  ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
+- **A new binding can use the connection of one you already have.** When you bind another capability to Home
+  Assistant (or another provider with a token), **Use the connection of** copies the address and token from a binding
+  of the same provider.
+  - The copy happens inside Den Dash, and the token is never sent to the browser.
+  - It's a copy, so changing or removing one binding leaves the other as it is.
+  - Settings says which binding the token came from ([Home Assistant](docs/home-assistant.md#binding-home-assistant)).
+- **Choose who may see a binding on its edit form.** Under **Who may see it**, keep the capability's default or tick
+  adults, children, guests, or agents and robots. Settings shows the choice under the binding, and a change is logged
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
+
 ### Changed
 
 - **The Music card plays on the display's own speaker.** "Play on" starts on the card's `player` if it is set, else
@@ -27,6 +47,8 @@ checks all three.
 
 ### Fixed
 
+- **Saving a binding keeps who may see it.** Editing a binding, or making it the default, reset who may see it to the
+  capability's default.
 - **A light that is on at its lowest brightness shows at least 1%** on its slider, not 0%.
 
 ### Security

@@ -435,16 +435,24 @@ ALTER TABLE proposals ADD COLUMN ledger_key TEXT;
 CREATE INDEX proposals_by_ledger_key ON proposals (ledger_key) WHERE ledger_key IS NOT NULL;
 "#;
 
-/// Version 20: chores that repeat monthly (D57). `repeats` may be `monthly`, with `month_day` the
+/// Version 20: where a binding's connection came from. `bindings.connection_from` names the
+/// binding whose connection settings (an address, a token) were copied into it when it was made,
+/// so Settings can say where its token came from; null when they were typed. A copy, not a
+/// reference: the two bindings are independent from then on.
+const SCHEMA_V20: &str = r#"
+ALTER TABLE bindings ADD COLUMN connection_from TEXT;
+"#;
+
+/// Version 21: chores that repeat monthly (D57). `repeats` may be `monthly`, with `month_day` the
 /// day of the month it is due (1 to 31; a day past a month's end falls on its last day) or 0 for
 /// each month's last day; only a monthly chore has one. SQLite can't change a table's checks, so
 /// the three chore tables are rebuilt: their rows are copied aside, the tables dropped (the days
 /// and swaps first, so dropping the chores cascades to nothing), made again with the new checks,
 /// and the rows copied back as they were.
-const SCHEMA_V20: &str = r#"
-CREATE TEMP TABLE v20_chores AS SELECT rowid AS old_rowid, * FROM chores;
-CREATE TEMP TABLE v20_chore_days AS SELECT * FROM chore_days;
-CREATE TEMP TABLE v20_chore_swaps AS SELECT * FROM chore_swaps;
+const SCHEMA_V21: &str = r#"
+CREATE TEMP TABLE v21_chores AS SELECT rowid AS old_rowid, * FROM chores;
+CREATE TEMP TABLE v21_chore_days AS SELECT * FROM chore_days;
+CREATE TEMP TABLE v21_chore_swaps AS SELECT * FROM chore_swaps;
 DROP TABLE chore_swaps;
 DROP TABLE chore_days;
 DROP TABLE chores;
@@ -486,20 +494,20 @@ INSERT INTO chores
      coins, coins_unit)
     SELECT id, name, repeats, days, by_time, assignee, paused, since, created_at, turns,
            turns_from, coins, coins_unit
-    FROM temp.v20_chores ORDER BY old_rowid;
+    FROM temp.v21_chores ORDER BY old_rowid;
 INSERT INTO chore_days (chore, day, state, done_by, done_at, assignee)
-    SELECT chore, day, state, done_by, done_at, assignee FROM temp.v20_chore_days;
+    SELECT chore, day, state, done_by, done_at, assignee FROM temp.v21_chore_days;
 INSERT INTO chore_swaps (chore, day, person)
-    SELECT chore, day, person FROM temp.v20_chore_swaps;
-DROP TABLE temp.v20_chores;
-DROP TABLE temp.v20_chore_days;
-DROP TABLE temp.v20_chore_swaps;
+    SELECT chore, day, person FROM temp.v21_chore_swaps;
+DROP TABLE temp.v21_chores;
+DROP TABLE temp.v21_chore_days;
+DROP TABLE temp.v21_chore_swaps;
 "#;
 
-const MIGRATIONS: [&str; 20] = [
+const MIGRATIONS: [&str; 21] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
-    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20,
+    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -1523,19 +1531,28 @@ impl Store {
 
     /// Create or replace a binding, and log it. Making it the default takes that from any other
     /// binding of the same capability; the first binding of a capability becomes its default.
+    /// What else the binding has (who may see it, where its connection came from) stays as it
+    /// was; where its connection came from is forgotten once a secret of its own replaces it.
     pub fn save_binding(&self, b: &Binding, actor: &str) -> Result<()> {
+        self.save_binding_from(b, None, actor)
+    }
+
+    /// [`Store::save_binding`], for a new binding whose connection settings were copied from
+    /// binding `from` (when given): recorded, so Settings can say where its token came from.
+    pub fn save_binding_from(&self, b: &Binding, from: Option<&str>, actor: &str) -> Result<()> {
         if !crate::capability::provider::is_binding_id(&b.id) {
             return Err(StoreError::Invalid("a binding id is a-z, 0-9 and -".into()));
         }
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        let existing: Option<String> = tx
+        let old: Option<(String, String)> = tx
             .query_row(
-                "SELECT capability FROM bindings WHERE id = ?1",
+                "SELECT capability, settings FROM bindings WHERE id = ?1",
                 [&b.id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
+        let existing = old.as_ref().map(|(c, _)| c.clone());
         if existing.as_deref().is_some_and(|c| c != b.capability.id()) {
             return Err(StoreError::Invalid(format!(
                 "binding {} is for another capability",
@@ -1557,10 +1574,15 @@ impl Store {
                 [b.capability.id()],
             )?;
         }
+        // An update, not a replace: a replace would drop the row's other columns, and with them
+        // who may see the binding (its audience) and where its connection came from.
         tx.execute(
-            "INSERT OR REPLACE INTO bindings \
+            "INSERT INTO bindings \
              (id, capability, provider, label, settings, is_default, secret_keys) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+             ON CONFLICT (id) DO UPDATE SET capability = excluded.capability, \
+             provider = excluded.provider, label = excluded.label, settings = excluded.settings, \
+             is_default = excluded.is_default, secret_keys = excluded.secret_keys",
             params![
                 b.id,
                 b.capability.id(),
@@ -1571,7 +1593,30 @@ impl Store {
                 serde_json::to_string(&b.secret_keys)?,
             ],
         )?;
-        // The log names the provider, never the settings: they may hold a token.
+        // Where its connection came from: named when copied; forgotten once one of its secrets is
+        // its own (changed since), so Settings never says a token came from elsewhere when it
+        // didn't.
+        let secrets_changed = old.as_ref().is_some_and(|(_, s)| {
+            let before: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(s).unwrap_or_default();
+            b.secret_keys
+                .iter()
+                .any(|k| before.get(k) != b.settings.get(k))
+        });
+        if from.is_some() || old.is_none() || secrets_changed {
+            tx.execute(
+                "UPDATE bindings SET connection_from = ?2 WHERE id = ?1",
+                params![b.id, from],
+            )?;
+        }
+        // The log names the provider (and a copied connection's binding), never the settings:
+        // they may hold a token.
+        let mut detail = serde_json::json!({
+            "capability": b.capability.id(), "provider": b.provider, "default": make_default,
+        });
+        if let Some(f) = from {
+            detail["connection_from"] = f.into();
+        }
         log_event(
             &tx,
             actor,
@@ -1581,7 +1626,7 @@ impl Store {
                 "binding.created"
             },
             &b.id,
-            &serde_json::json!({ "capability": b.capability.id(), "provider": b.provider, "default": make_default }),
+            &detail,
         )?;
         tx.commit()?;
         Ok(())
@@ -2743,6 +2788,20 @@ impl Store {
         })
     }
 
+    /// The binding whose connection settings were copied into binding `id` when it was made
+    /// ([`Store::save_binding_from`]), while none of its secrets has been changed since.
+    pub fn binding_connection_from(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT connection_from FROM bindings WHERE id = ?1",
+                [id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     /// Set (or, with `None`, reset to the default) the roles that may see a binding's data.
     pub fn set_binding_audience(
         &self,
@@ -3473,14 +3532,14 @@ mod tests {
     }
 
     #[test]
-    fn a_version_19_database_keeps_its_chores_when_they_can_repeat_monthly() {
+    fn a_version_20_database_keeps_its_chores_when_they_can_repeat_monthly() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("den-dash.db");
         {
             let conn = Connection::open(&path).unwrap();
             conn.pragma_update(None, "foreign_keys", true).unwrap();
             conn.execute_batch(&format!(
-                "{} PRAGMA user_version = 19; \
+                "{} PRAGMA user_version = 20; \
                  INSERT INTO people (id, name, role) VALUES ('kit', 'Kit', 'child'), \
                    ('sam', 'Sam', 'child'); \
                  INSERT INTO chores (id, name, repeats, days, assignee, since, created_at, turns, \
@@ -3493,7 +3552,7 @@ mod tests {
                    ('bins', '2026-12-01', 'done', 'admin', 7, 'kit'), \
                    ('cat', '2026-12-01', 'missed', NULL, NULL, 'kit'); \
                  INSERT INTO chore_swaps (chore, day, person) VALUES ('bins', '2026-12-04', 'kit');",
-                MIGRATIONS[..19].concat()
+                MIGRATIONS[..20].concat()
             ))
             .unwrap();
         }
