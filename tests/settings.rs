@@ -1354,3 +1354,61 @@ async fn an_admin_chooses_who_may_see_a_binding_on_its_edit_form() {
     assert!(st.store.binding("cal-two").unwrap().is_some());
     assert_eq!(st.store.binding_audience("cal-two").unwrap(), None);
 }
+
+/// An edit that moves a binding's address must have its token typed again: a saved secret is
+/// never sent to a new address (only kept for the address it was given for).
+#[tokio::test]
+async fn a_saved_token_is_never_kept_for_a_new_address() {
+    let (app, st) = sample_app();
+    let cookie = sign_in(&app, &st).await;
+    let origin = Some("http://den.example");
+    const TOKEN: &str = "not-a-real-ha-token-321";
+    let bind = |form: String| post("/settings/bind", Some(&cookie), &form, origin);
+    let r = send(
+        &app,
+        bind(format!(
+            "capability=lights&provider=home-assistant%2Fhub&id=house-lights&label=House&s_address=http%3A%2F%2Fhub.example%3A8123&s_token={TOKEN}"
+        )),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+
+    // A new name, the same address, the token left empty: kept, as before.
+    let r = send(
+        &app,
+        bind("capability=lights&provider=home-assistant%2Fhub&id=house-lights&label=Home&editing=1&s_address=http%3A%2F%2Fhub.example%3A8123%2F&s_token=".into()),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let b = st.store.binding("house-lights").unwrap().unwrap();
+    assert_eq!(b.settings["token"], TOKEN);
+    let kept = b.settings["address"].clone();
+
+    // Another address with the token left empty: refused, and the binding stays as it was.
+    let r = send(
+        &app,
+        bind("capability=lights&provider=home-assistant%2Fhub&id=house-lights&label=Home&editing=1&s_address=http%3A%2F%2Fother.example%3A8123&s_token=".into()),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert!(
+        r.body.contains("The address changed: type the token"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains(TOKEN));
+    let b = st.store.binding("house-lights").unwrap().unwrap();
+    assert_eq!(b.settings["address"], kept);
+    assert_eq!(b.settings["token"], TOKEN);
+
+    // Another address with a token typed for it: saved.
+    let r = send(
+        &app,
+        bind("capability=lights&provider=home-assistant%2Fhub&id=house-lights&label=Home&editing=1&s_address=http%3A%2F%2Fother.example%3A8123&s_token=a-new-token".into()),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let b = st.store.binding("house-lights").unwrap().unwrap();
+    assert_eq!(b.settings["address"], "http://other.example:8123");
+    assert_eq!(b.settings["token"], "a-new-token");
+}

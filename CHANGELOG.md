@@ -118,6 +118,9 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   too; the rule shows it again once the screen has been unused for a minute. Screens reload by themselves
   ([displays](docs/displays.md#scene-rules)).
 
+- **A saved token never follows a new address.** Editing a binding's address with its token left empty kept the token
+  and sent it to the new address. Now an edit that changes the address asks for the token again
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
 
 ### Changed
 
