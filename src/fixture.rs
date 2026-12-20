@@ -90,6 +90,23 @@ pub struct Person {
     /// Only for `role = "service"`: what kind of service actor it is.
     #[serde(default)]
     pub kind: Option<ServiceKind>,
+    /// A person's birthday (D51), "MM-DD": a month and a day, no year. Not for a service actor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday: Option<String>,
+}
+
+/// A birthday as Den Dash keeps it, "MM-DD", checked: a real day of some year (29 February too).
+/// The same string back, or why not.
+pub fn birthday_ok(b: &str) -> Result<&str, String> {
+    let bad = || format!("a birthday is a month and a day, MM-DD (\"12-27\"), not {b:?}");
+    let (m, d) = b.split_once('-').ok_or_else(bad)?;
+    if m.len() != 2 || d.len() != 2 {
+        return Err(bad());
+    }
+    let (m, d): (i8, i8) = (m.parse().map_err(|_| bad())?, d.parse().map_err(|_| bad())?);
+    // 2000 was a leap year, so 29 February is a day of it.
+    jiff::civil::Date::new(2000, m, d).map_err(|_| bad())?;
+    Ok(b)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -297,8 +314,9 @@ pub struct Machine {
     pub role: String,
 }
 
-/// A chore Den Dash keeps (ADR 0001): `repeats` is `once`, `daily`, `weekdays` or `weekly` (with
-/// `days`, such as `["tue", "fri"]`); `by` an optional time of day (`HH:MM`); `assignee` one of
+/// A chore Den Dash keeps (ADR 0001): `repeats` is `once`, `daily`, `weekdays`, `weekly` (with
+/// `days`, such as `["tue", "fri"]`) or `monthly` (with `day_of_month`, a whole number from 1 to 31,
+/// or `"last"`; a day past a month's end falls on its last day); `by` an optional time of day (`HH:MM`); `assignee` one of
 /// the people, or `turns` two or more of them in order (not both); `coins` an optional whole amount
 /// it earns when done, in `unit` (`pack-id/unit-id`, `ledger/coins` when not given). Its first day
 /// is the day the install is set up.
@@ -310,6 +328,10 @@ pub struct Chore {
     pub repeats: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub days: Vec<String>,
+    /// For a monthly chore: 1 to 31, or `"last"`. Read as any value, so a wrong one (0, 32, a
+    /// fraction, other words) is refused by [`Fixture::validate`] in its own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_of_month: Option<toml::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -322,6 +344,26 @@ pub struct Chore {
     pub unit: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+}
+
+impl Chore {
+    /// Its day of the month, if it gives one: a whole number from 1 to 31, or `"last"`.
+    pub fn month_day(&self) -> Result<Option<crate::store::chores::MonthDay>, &'static str> {
+        use crate::store::chores::{BAD_MONTH_DAY, MonthDay};
+        match &self.day_of_month {
+            None => Ok(None),
+            Some(toml::Value::Integer(n)) => {
+                MonthDay::from_number(*n).map(Some).ok_or(BAD_MONTH_DAY)
+            }
+            Some(toml::Value::String(t)) if t == "last" => Ok(Some(MonthDay::Last)),
+            Some(_) => Err(BAD_MONTH_DAY),
+        }
+    }
+
+    /// How it repeats, when the file's `repeats` and `day_of_month` check out.
+    pub fn repeats(&self) -> Result<crate::store::chores::Repeats, &'static str> {
+        crate::store::chores::Repeats::from_parts(&self.repeats, self.month_day()?)
+    }
 }
 
 /// Parse a fixture and check it with [`Fixture::validate`].
@@ -346,6 +388,14 @@ impl Fixture {
         unique_ids("display", self.displays.iter().map(|d| &d.id), &mut errs);
 
         for p in &self.people {
+            if let Some(b) = &p.birthday {
+                if let Err(e) = birthday_ok(b) {
+                    errs.push(format!("person {}: {e}", p.id));
+                }
+                if p.role == Role::Service {
+                    errs.push(format!("person {}: a service actor has no birthday", p.id));
+                }
+            }
             match (p.role, p.kind) {
                 (Role::Service, None) => errs.push(format!(
                     "person {}: a service actor needs kind = \"agent\" or \"robot\"",
@@ -402,19 +452,16 @@ impl Fixture {
                     c.id
                 ));
             }
-            match Repeats::parse(&c.repeats) {
-                None => errs.push(format!(
-                    "chore {}: repeats is once, daily, weekdays or weekly",
-                    c.id
-                )),
-                Some(Repeats::Weekly) if c.days.is_empty() => {
+            match c.repeats() {
+                Err(e) => errs.push(format!("chore {}: {e}", c.id)),
+                Ok(Repeats::Weekly) if c.days.is_empty() => {
                     errs.push(format!("chore {}: a weekly chore needs its days", c.id))
                 }
-                Some(Repeats::Weekly) => {}
-                Some(_) if !c.days.is_empty() => {
+                Ok(Repeats::Weekly) => {}
+                Ok(_) if !c.days.is_empty() => {
                     errs.push(format!("chore {}: only a weekly chore has days", c.id))
                 }
-                Some(_) => {}
+                Ok(_) => {}
             }
             for d in &c.days {
                 if weekday(d).is_none() {

@@ -214,6 +214,26 @@ and the stream ends. A display may have at most 16 streams open; one more gets `
 
 In every case the same grants apply, and sensitive actions wait for an adult.
 
+## Recipe: what's for dinner
+
+Dinner stays a calendar: the day board's dinner card shows the calendar chosen for it (**Dinner calendar** on New
+display), and the calendar cards leave that calendar out. So telling the assistant what's for dinner is adding an
+all-day event to that calendar.
+
+1. **Give the assistant's service actor** `calendar.add_event` on **Settings → Intents** (`calendar.*` covers it).
+2. **On the display**, at its chat card or by voice: "dinner tonight is soup". The assistant calls
+   `calendar_add_event` with `title` "Soup", `start` today's date (`2026-12-05`, all day) and `calendar`, the id
+   of the calendar this display's dinner card shows (`read` lists the calendars under `calendar.calendars`;
+   "Dinners", say). Den Dash checks that this display's dinner card shows that calendar, and adds it there through
+   the binding the card reads. The dinner card shows "Soup" for tonight at its next refresh.
+3. **Tomorrow's** is the same with tomorrow's date. A wrong one is taken back in the calendar itself, or with
+   `calendar_remove_event` if the dinner calendar is also the one picked for new events.
+
+Only the asking display's dinner calendar is allowed: an agent asked anywhere else (no display), or a display without
+a dinner card, can name only the calendar picked for new events ([agents](mcp.md)). If the household holds new
+events for an adult, the proposal names the dinner calendar, and is confirmed only while that display's dinner card
+still shows it.
+
 ## One more service actor
 
 An assistant is a service actor (D17) like any agent or robot: it has grants, and it acts through the same intents.

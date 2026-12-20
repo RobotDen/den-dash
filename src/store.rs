@@ -16,6 +16,7 @@ use std::sync::{Mutex, MutexGuard};
 pub mod chores;
 pub mod household;
 pub mod ledger;
+pub mod pins;
 pub mod timers;
 pub use household::ReplacePlan;
 
@@ -443,10 +444,106 @@ const SCHEMA_V20: &str = r#"
 ALTER TABLE bindings ADD COLUMN connection_from TEXT;
 "#;
 
-const MIGRATIONS: [&str; 20] = [
+/// Version 21: kiosk keys (ADR 0003). A display's kiosk key lets the kiosk on the Den Dash machine
+/// attach its browser again by itself: kept by hash with the uid of the desktop user it was made
+/// for, at most one live per display; revoked keys stay listed. A device a kiosk key attached names
+/// it (`display_devices.kiosk_key`), so revoking the key unpairs it.
+const SCHEMA_V21: &str = r#"
+CREATE TABLE kiosk_keys (
+    id         TEXT PRIMARY KEY,
+    display    TEXT NOT NULL,
+    uid        INTEGER NOT NULL,
+    key_hash   TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_used  INTEGER,
+    revoked_at INTEGER
+);
+ALTER TABLE display_devices ADD COLUMN kiosk_key TEXT;
+"#;
+
+/// Version 22: chores that repeat monthly (D57). `repeats` may be `monthly`, with `month_day` the
+/// day of the month it is due (1 to 31; a day past a month's end falls on its last day) or 0 for
+/// each month's last day; only a monthly chore has one. SQLite can't change a table's checks, so
+/// the three chore tables are rebuilt: their rows are copied aside, the tables dropped (the days
+/// and swaps first, so dropping the chores cascades to nothing), made again with the new checks,
+/// and the rows copied back as they were.
+const SCHEMA_V22: &str = r#"
+CREATE TEMP TABLE v22_chores AS SELECT rowid AS old_rowid, * FROM chores;
+CREATE TEMP TABLE v22_chore_days AS SELECT * FROM chore_days;
+CREATE TEMP TABLE v22_chore_swaps AS SELECT * FROM chore_swaps;
+DROP TABLE chore_swaps;
+DROP TABLE chore_days;
+DROP TABLE chores;
+CREATE TABLE chores (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    repeats    TEXT NOT NULL
+        CHECK (repeats IN ('once', 'daily', 'weekdays', 'weekly', 'monthly')),
+    days       TEXT NOT NULL DEFAULT '',
+    by_time    TEXT,
+    assignee   TEXT,
+    paused     INTEGER NOT NULL DEFAULT 0,
+    since      TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    turns      TEXT NOT NULL DEFAULT '',
+    turns_from TEXT,
+    coins      INTEGER,
+    coins_unit TEXT,
+    month_day  INTEGER CHECK (month_day BETWEEN 0 AND 31),
+    CHECK ((repeats = 'monthly') = (month_day IS NOT NULL))
+);
+CREATE TABLE chore_days (
+    chore    TEXT NOT NULL REFERENCES chores (id) ON DELETE CASCADE,
+    day      TEXT NOT NULL,
+    state    TEXT NOT NULL CHECK (state IN ('open', 'done', 'missed')),
+    done_by  TEXT,
+    done_at  INTEGER,
+    assignee TEXT,
+    PRIMARY KEY (chore, day)
+);
+CREATE TABLE chore_swaps (
+    chore  TEXT NOT NULL REFERENCES chores (id) ON DELETE CASCADE,
+    day    TEXT NOT NULL,
+    person TEXT NOT NULL,
+    PRIMARY KEY (chore, day)
+);
+INSERT INTO chores
+    (id, name, repeats, days, by_time, assignee, paused, since, created_at, turns, turns_from,
+     coins, coins_unit)
+    SELECT id, name, repeats, days, by_time, assignee, paused, since, created_at, turns,
+           turns_from, coins, coins_unit
+    FROM temp.v22_chores ORDER BY old_rowid;
+INSERT INTO chore_days (chore, day, state, done_by, done_at, assignee)
+    SELECT chore, day, state, done_by, done_at, assignee FROM temp.v22_chore_days;
+INSERT INTO chore_swaps (chore, day, person)
+    SELECT chore, day, person FROM temp.v22_chore_swaps;
+DROP TABLE temp.v22_chores;
+DROP TABLE temp.v22_chore_days;
+DROP TABLE temp.v22_chore_swaps;
+"#;
+
+// Version 23: a person's birthday (D51), month and day, "MM-DD", with no year. Only for a person
+// who isn't a service actor; checked where it is written (store::household).
+const SCHEMA_V23: &str = r#"
+ALTER TABLE people ADD COLUMN birthday TEXT;
+"#;
+
+/// Version 24: each person's own PIN at the wall (D49, ADR 0004). `person_pins` keeps a person's
+/// PIN as an Argon2id PHC string, as a display's; it goes with the person. A screen unlocked as a
+/// person names them (`display_devices.unlocked_as`); a display-PIN unlock leaves it null.
+const SCHEMA_V24: &str = r#"
+CREATE TABLE person_pins (
+    person   TEXT PRIMARY KEY REFERENCES people (id) ON DELETE CASCADE,
+    pin_hash TEXT NOT NULL,
+    set_at   INTEGER NOT NULL
+);
+ALTER TABLE display_devices ADD COLUMN unlocked_as TEXT;
+"#;
+
+const MIGRATIONS: [&str; 24] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
-    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20,
+    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -510,6 +607,9 @@ pub struct Device {
     pub display: String,
     /// Unlocked by PIN right now (D37).
     pub unlocked: bool,
+    /// Who it is unlocked as right now, when a person's own PIN unlocked it (D49); `None` for the
+    /// display's PIN, or when it isn't unlocked.
+    pub unlocked_as: Option<String>,
 }
 
 /// One paired screen, as Settings → Displays lists it.
@@ -522,6 +622,16 @@ pub struct Screen {
     pub last_seen: Option<i64>,
     /// What it is, in a few fixed words; unknown likewise.
     pub kind: Option<String>,
+}
+
+/// A person's birthday (D51), for the displays' calendar cards: never in the APIs' `PersonRow`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Birthday {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    /// "MM-DD".
+    pub birthday: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -700,8 +810,14 @@ impl Store {
         }
         for p in &f.people {
             tx.execute(
-                "INSERT INTO people (id, name, role, kind) VALUES (?1, ?2, ?3, ?4)",
-                params![p.id, p.name, p.role.as_str(), p.kind.map(|k| k.as_str())],
+                "INSERT INTO people (id, name, role, kind, birthday) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    p.id,
+                    p.name,
+                    p.role.as_str(),
+                    p.kind.map(|k| k.as_str()),
+                    p.birthday
+                ],
             )?;
         }
         for d in &f.displays {
@@ -728,7 +844,8 @@ impl Store {
                 &chores::NewChore {
                     id: Some(&c.id),
                     name: &c.name,
-                    repeats: chores::Repeats::parse(&c.repeats).unwrap_or(chores::Repeats::Once),
+                    // Checked with the file (fixture::Fixture::validate).
+                    repeats: c.repeats().unwrap_or(chores::Repeats::Once),
                     days: &days,
                     by: c.by.as_deref(),
                     assignee: c.assignee.as_deref(),
@@ -1072,6 +1189,7 @@ impl Store {
         proposed_by: &str,
         ttl_secs: i64,
         display: Option<&str>,
+        at: Option<(&str, &str)>,
     ) -> Result<(String, i64, bool)> {
         let now = now_unix();
         let params = serde_json::Value::Object(params.clone()).to_string();
@@ -1107,7 +1225,13 @@ impl Store {
             proposed_by,
             "intent.proposed",
             intent,
-            &serde_json::json!({ "proposal": id, "binding": binding }),
+            &match at {
+                // A person at a display (D49): who, and where, as fields.
+                Some((d, p)) => serde_json::json!({
+                    "proposal": id, "binding": binding, "display": d, "person": p,
+                }),
+                None => serde_json::json!({ "proposal": id, "binding": binding }),
+            },
         )?;
         tx.commit()?;
         Ok((id.to_string(), now + ttl_secs, false))
@@ -1829,6 +1953,177 @@ impl Store {
         Ok(n == 1)
     }
 
+    // --- kiosk keys (ADR 0003) ------------------------------------------------------------------------
+
+    /// Make display `display`'s kiosk key for the desktop user `uid`: `key` is printed once and only
+    /// its hash is kept. The display's earlier live key is revoked, and the devices it attached with
+    /// it, so the new one is the only way in.
+    pub fn make_kiosk_key(
+        &self,
+        id: &str,
+        display: &str,
+        uid: u32,
+        key: &str,
+        actor: &str,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let known: Option<String> = tx
+            .query_row("SELECT id FROM displays WHERE id = ?1", [display], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if known.is_none() {
+            return Err(StoreError::Invalid(format!("no display {display}")));
+        }
+        let now = now_unix();
+        let old: Vec<String> = {
+            let mut stmt =
+                tx.prepare("SELECT id FROM kiosk_keys WHERE display = ?1 AND revoked_at IS NULL")?;
+            let rows = stmt.query_map([display], |r| r.get(0))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        for o in &old {
+            tx.execute(
+                "UPDATE kiosk_keys SET revoked_at = ?2 WHERE id = ?1",
+                params![o, now],
+            )?;
+            tx.execute("DELETE FROM display_devices WHERE kiosk_key = ?1", [o])?;
+            log_event(
+                &tx,
+                actor,
+                "kiosk_key.revoked",
+                display,
+                &serde_json::json!({ "key": o, "replaced": true }),
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO kiosk_keys (id, display, uid, key_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, display, uid, sha256_hex(key), now],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "kiosk_key.created",
+            display,
+            &serde_json::json!({ "key": id, "uid": uid }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The kiosk key `key` stands for, if any (revoked or not; the caller says which is which).
+    pub fn kiosk_key(&self, key: &str) -> Result<Option<KioskKey>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, display, uid, created_at, last_used, revoked_at FROM kiosk_keys                  WHERE key_hash = ?1",
+                [sha256_hex(key)],
+                kiosk_key_row,
+            )
+            .optional()?)
+    }
+
+    /// A kiosk key by its id.
+    pub fn kiosk_key_by_id(&self, id: &str) -> Result<Option<KioskKey>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, display, uid, created_at, last_used, revoked_at FROM kiosk_keys                  WHERE id = ?1",
+                [id],
+                kiosk_key_row,
+            )
+            .optional()?)
+    }
+
+    /// A display's kiosk keys, newest first.
+    pub fn kiosk_keys(&self, display: &str) -> Result<Vec<KioskKey>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, display, uid, created_at, last_used, revoked_at FROM kiosk_keys              WHERE display = ?1 ORDER BY created_at DESC, rowid DESC",
+        )?;
+        let rows = stmt.query_map([display], kiosk_key_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Note a kiosk key's use (a ticket made with it).
+    pub fn used_kiosk_key(&self, id: &str) -> Result<()> {
+        self.conn().execute(
+            "UPDATE kiosk_keys SET last_used = ?2 WHERE id = ?1",
+            params![id, now_unix()],
+        )?;
+        Ok(())
+    }
+
+    /// Revoke display `display`'s kiosk key `id`, and unpair the devices it attached. Whether it was
+    /// live.
+    pub fn revoke_kiosk_key(&self, display: &str, id: &str, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE kiosk_keys SET revoked_at = ?3 WHERE id = ?1 AND display = ?2 AND revoked_at IS NULL",
+            params![id, display, now_unix()],
+        )?;
+        if n == 1 {
+            let devices = tx.execute("DELETE FROM display_devices WHERE kiosk_key = ?1", [id])?;
+            log_event(
+                &tx,
+                actor,
+                "kiosk_key.revoked",
+                display,
+                &serde_json::json!({ "key": id, "devices": devices }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(n == 1)
+    }
+
+    /// A device for display `display`, attached by kiosk key `key_id`, with device token `token`. A
+    /// key keeps at most [`KIOSK_DEVICES`] devices: the new one, and of the others the one seen most
+    /// recently. The kiosk's own screen reads its display all day, so an attach by someone else
+    /// drops their earlier device, never the kiosk's; one never seen goes first.
+    pub fn attach_kiosk_device(&self, display: &str, key_id: &str, token: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let now = now_unix();
+        let hash = sha256_hex(token);
+        // Not seen yet: a device is seen when it reads its display (Store::saw_device).
+        tx.execute(
+            "INSERT INTO display_devices (token_hash, display, paired_at, last_seen, kind, kiosk_key) \
+             VALUES (?1, ?2, ?3, NULL, 'kiosk', ?4)",
+            params![hash, display, now, key_id],
+        )?;
+        // Beside the new one, the key's devices seen most recently stay; one never seen goes first.
+        tx.execute(
+            "DELETE FROM display_devices WHERE kiosk_key = ?1 AND token_hash != ?2 AND rowid NOT IN (\
+               SELECT rowid FROM display_devices WHERE kiosk_key = ?1 AND token_hash != ?2 \
+               ORDER BY coalesce(last_seen, 0) DESC, rowid DESC LIMIT ?3)",
+            params![key_id, hash, KIOSK_DEVICES - 1],
+        )?;
+        log_event(
+            &tx,
+            "display",
+            "kiosk_key.attached",
+            display,
+            &serde_json::json!({ "key": key_id }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The kiosk key a device token was attached with, if it was.
+    pub fn device_kiosk_key(&self, token: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT kiosk_key FROM display_devices WHERE token_hash = ?1",
+                [sha256_hex(token)],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     // --- service-actor tokens (D17, D18) ----------------------------------------------------------
 
     /// Issue a token for service actor `person`, acting for `for_person` when given. Only the hash
@@ -2381,12 +2676,15 @@ impl Store {
         Ok(self
             .conn()
             .query_row(
-                "SELECT display, unlocked_until FROM display_devices WHERE token_hash = ?1",
+                "SELECT display, unlocked_until, unlocked_as FROM display_devices \
+                 WHERE token_hash = ?1",
                 [sha256_hex(token)],
                 |r| {
+                    let unlocked = r.get::<_, i64>(1)? > now_unix();
                     Ok(Device {
                         display: r.get(0)?,
-                        unlocked: r.get::<_, i64>(1)? > now_unix(),
+                        unlocked,
+                        unlocked_as: r.get::<_, Option<String>>(2)?.filter(|_| unlocked),
                     })
                 },
             )
@@ -2685,18 +2983,44 @@ impl Store {
             .flatten())
     }
 
-    /// Unlock (for `secs` seconds) or lock (`secs = 0`) the screen with this device token.
+    /// Unlock (for `secs` seconds) or lock (`secs = 0`) the screen with this device token, with
+    /// the display's PIN.
     pub fn set_unlocked(&self, token: &str, secs: i64) -> Result<()> {
+        self.set_unlocked_as(token, secs, None)
+    }
+
+    /// [`Store::set_unlocked`], unlocked as `person` with their own PIN (D49): the screen acts as
+    /// them, at the display, until it locks. A lock, or a display-PIN unlock, forgets who.
+    pub fn set_unlocked_as(&self, token: &str, secs: i64, person: Option<&str>) -> Result<()> {
         let until = if secs > 0 { now_unix() + secs } else { 0 };
+        let person = person.filter(|_| secs > 0);
         let conn = self.conn();
+        let before: Option<(String, Option<String>)> = conn
+            .query_row(
+                "SELECT display, unlocked_as FROM display_devices WHERE token_hash = ?1",
+                [sha256_hex(token)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
         let display: Option<String> = conn
             .query_row(
-                "UPDATE display_devices SET unlocked_until = ?1 WHERE token_hash = ?2 RETURNING display",
-                params![until, sha256_hex(token)],
+                "UPDATE display_devices SET unlocked_until = ?1, unlocked_as = ?3 \
+                 WHERE token_hash = ?2 RETURNING display",
+                params![until, sha256_hex(token), person],
                 |r| r.get(0),
             )
             .optional()?;
         if let Some(d) = display {
+            // Who it was unlocked as, on a lock; who it is, on an unlock.
+            let who = if secs > 0 {
+                person.map(str::to_string)
+            } else {
+                before.and_then(|(_, p)| p)
+            };
+            let detail = match who {
+                Some(p) => serde_json::json!({ "as": p }),
+                None => serde_json::json!({}),
+            };
             log_event(
                 &conn,
                 "display",
@@ -2706,7 +3030,7 @@ impl Store {
                     "display.locked"
                 },
                 &d,
-                &serde_json::json!({}),
+                &detail,
             )?;
         }
         Ok(())
@@ -3020,6 +3344,33 @@ fn voice_key_row(r: &rusqlite::Row) -> rusqlite::Result<VoiceKey> {
         created_at: r.get(2)?,
         last_used: r.get(3)?,
         revoked_at: r.get(4)?,
+    })
+}
+
+/// How many devices one kiosk key may have attached at once (ADR 0003): the kiosk's own, and one
+/// more, so an attach by someone else never pushes out the kiosk's working one.
+pub const KIOSK_DEVICES: i64 = 2;
+
+/// A display's kiosk key (ADR 0003), as Settings lists it: never the key itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KioskKey {
+    pub id: String,
+    pub display: String,
+    /// The desktop user it was made for: only that uid may trade it for a ticket.
+    pub uid: u32,
+    pub created_at: i64,
+    pub last_used: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+fn kiosk_key_row(r: &rusqlite::Row) -> rusqlite::Result<KioskKey> {
+    Ok(KioskKey {
+        id: r.get(0)?,
+        display: r.get(1)?,
+        uid: r.get(2)?,
+        created_at: r.get(3)?,
+        last_used: r.get(4)?,
+        revoked_at: r.get(5)?,
     })
 }
 
@@ -3467,6 +3818,103 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn a_version_21_database_keeps_its_chores_when_they_can_repeat_monthly() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("den-dash.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "foreign_keys", true).unwrap();
+            conn.execute_batch(&format!(
+                "{} PRAGMA user_version = 21; \
+                 INSERT INTO people (id, name, role) VALUES ('kit', 'Kit', 'child'), \
+                   ('sam', 'Sam', 'child'); \
+                 INSERT INTO chores (id, name, repeats, days, assignee, since, created_at, turns, \
+                   turns_from, coins, coins_unit) VALUES \
+                   ('bins', 'Bins', 'weekly', 'tue,fri', NULL, '2026-12-01', 2, 'kit,sam', \
+                    '2026-12-10', 5, 'ledger/coins'), \
+                   ('cat', 'Feed the cat', 'daily', '', 'kit', '2026-12-01', 1, '', NULL, NULL, \
+                    NULL); \
+                 INSERT INTO chore_days (chore, day, state, done_by, done_at, assignee) VALUES \
+                   ('bins', '2026-12-01', 'done', 'admin', 7, 'kit'), \
+                   ('cat', '2026-12-01', 'missed', NULL, NULL, 'kit'); \
+                 INSERT INTO chore_swaps (chore, day, person) VALUES ('bins', '2026-12-04', 'kit');",
+                MIGRATIONS[..21].concat()
+            ))
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        // Every chore, day and swap as it was, in the order the chores were kept.
+        let kept = s.chores().unwrap();
+        let ids: Vec<&str> = kept.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["cat", "bins"]);
+        let bins = &kept[1];
+        assert_eq!(bins.repeats, chores::Repeats::Weekly);
+        assert_eq!(bins.turns, ["kit", "sam"]);
+        assert_eq!(bins.coins.as_ref().map(|c| c.amount), Some(5));
+        assert_eq!(
+            bins.turns_from.map(|d| d.to_string()).as_deref(),
+            Some("2026-12-10")
+        );
+        let day = jiff::civil::date(2026, 12, 1);
+        let d = s.chore_day("bins", day).unwrap().unwrap();
+        assert_eq!(d.state, chores::DayState::Done);
+        assert_eq!((d.done_by.as_deref(), d.done_at), (Some("admin"), Some(7)));
+        assert_eq!(d.assignee.as_deref(), Some("kit"));
+        assert_eq!(
+            s.chore_day("cat", day).unwrap().unwrap().state,
+            chores::DayState::Missed
+        );
+        assert_eq!(
+            s.chore_person("bins", jiff::civil::date(2026, 12, 4))
+                .unwrap()
+                .as_deref(),
+            Some("kit")
+        );
+        // The foreign keys still hold, and still cascade.
+        let broken: Option<String> = s
+            .conn()
+            .query_row("SELECT \"table\" FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .optional()
+            .unwrap();
+        assert_eq!(broken, None);
+        s.remove_chore("bins", "t").unwrap();
+        let left: i64 = s
+            .conn()
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM chore_days WHERE chore = 'bins') + \
+                 (SELECT COUNT(*) FROM chore_swaps WHERE chore = 'bins')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+        // And a chore can repeat monthly now.
+        let c = s
+            .add_chore(
+                &chores::NewChore {
+                    id: None,
+                    name: "Rent",
+                    repeats: chores::Repeats::Monthly(chores::MonthDay::Last),
+                    days: &[],
+                    by: None,
+                    assignee: None,
+                    turns: &[],
+                    coins: None,
+                    paused: false,
+                    since: day,
+                },
+                "t",
+            )
+            .unwrap();
+        assert_eq!(
+            s.chore(&c.id).unwrap().unwrap().repeats,
+            chores::Repeats::Monthly(chores::MonthDay::Last)
+        );
     }
 
     #[test]

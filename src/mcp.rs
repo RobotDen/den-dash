@@ -218,6 +218,12 @@ fn param_schema(kind: &str) -> Value {
         "item" => json!({ "type": "string", "minLength": 1, "maxLength": 500 }),
         "number" => json!({ "type": "number", "minimum": 0 }),
         "0-100" => json!({ "type": "integer", "minimum": 0, "maximum": 100 }),
+        "monthday" => json!({
+            "oneOf": [
+                { "type": "integer", "minimum": 1, "maximum": 31 },
+                { "type": "string", "enum": ["last"] },
+            ],
+        }),
         "integer" => json!({
             "type": "integer",
             "minimum": -crate::pack::ledger::MAX_AMOUNT,
@@ -303,11 +309,21 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
         // only one (resolve_task_list).
         let task_list = |p: &str| i.capability == Some(Capability::Tasks) && p == "list";
         // A media player is named by id or by its name as `read` shows it (resolve_player).
-        let player = |p: &str| i.capability == Some(Capability::MediaPlayer) && p == "player";
+        let player = |p: &str| {
+            i.capability == Some(Capability::MediaPlayer) && (p == "player" || p == "leader")
+        };
         let mut props = Map::new();
         for (p, kind) in &i.params {
-            // A new event's calendar is the one the household picked: Den Dash fills it.
+            // A new event's calendar: the one the household picked, which Den Dash fills when it
+            // is left out, or, while answering on a display, its dinner card's (D51).
             if i.name == crate::intent::ADD_EVENT && p == "calendar" {
+                props.insert(
+                    p.clone(),
+                    json!({
+                        "type": "string", "minLength": 1, "maxLength": 200,
+                        "description": "Leave it out: the event goes to the calendar the household picked for new events. Name a calendar only to add a dinner (\"dinner tonight is soup\") while answering a question on a display: the calendar that display's dinner card shows (its id, as read shows it under calendar.calendars). Any other calendar is refused.",
+                    }),
+                );
                 continue;
             }
             // An event to remove is named by its id; Den Dash takes the calendar and uid from it.
@@ -371,7 +387,8 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
              settings, or, when you propose it while answering a question on a display, with that \
              display's PIN there; the answer is a proposal id to check with proposal."
         } else if i.name == crate::intent::ADD_EVENT {
-            "Add an event to the family calendar (the one the household picked for new events). \
+            "Add an event to the family calendar (the one the household picked for new events), \
+             or, answering on a display, a dinner to its dinner calendar (name that calendar). \
              start is a day (2026-12-07: all day) or a time (2026-12-07T19:30, the household's time \
              unless it has an offset); end is optional (an all-day event ends the next day, a timed \
              one an hour later). Carried out at once. Den Dash doesn't undo it by itself: to take a \
@@ -1017,7 +1034,7 @@ fn match_item(items: &[(String, String)], given: &str) -> Result<String, String>
     }
 }
 
-/// Make a media intent's `player` the player's id: an id as it is, else a name as `read` shows
+/// Make a media intent's `player` (and `join`'s `leader`) the player's id: an id as it is, else a name as `read` shows
 /// it, matched without regard to case or surrounding spaces. An agent sees players by name, and an
 /// id can look like a placeholder (a player that reports no hardware address has one of zeros).
 /// A name more than one player has, or none, is refused with the players there are, so the agent
@@ -1028,11 +1045,15 @@ fn resolve_player(
     binding: Option<&str>,
     args: &mut Map<String, Value>,
 ) -> Result<Result<(), String>, StoreError> {
-    let Some(Value::String(given)) = args.get("player") else {
+    // The player, and for `join` the player it plays along with (`leader`): each named alike.
+    let keys: Vec<&str> = ["player", "leader"]
+        .into_iter()
+        .filter(|k| matches!(args.get(*k), Some(Value::String(_))))
+        .collect();
+    if keys.is_empty() {
         // Missing, or not a string: check_params says what is wrong.
         return Ok(Ok(()));
-    };
-    let given = given.trim().to_string();
+    }
     let reg = st.registry()?;
     let players: Vec<(String, String)> =
         match read_capability(st, &reg, actor, Capability::MediaPlayer, binding)? {
@@ -1051,13 +1072,20 @@ fn resolve_player(
                 .unwrap_or_default(),
             Err(_) => Vec::new(),
         };
-    if players.is_empty() {
-        args.insert("player".into(), given.into());
-        return Ok(Ok(()));
+    for key in keys {
+        let given = args[key].as_str().unwrap_or_default().trim().to_string();
+        if players.is_empty() {
+            args.insert(key.into(), given.into());
+            continue;
+        }
+        match match_player(&players, &given) {
+            Ok(id) => {
+                args.insert(key.into(), id.into());
+            }
+            Err(e) => return Ok(Err(e)),
+        }
     }
-    Ok(match_player(&players, &given).map(|id| {
-        args.insert("player".into(), id.into());
-    }))
+    Ok(Ok(()))
 }
 
 /// The id of the player `given` names among `players` (id, name): its id as it is, else its name
@@ -1176,7 +1204,8 @@ fn call_tool(
     if i.name == crate::intent::HIDE_PHOTO && !args.contains_key("photo") {
         let shown = match actor {
             Actor::Service { person, .. } => st.asks.showing_for(person),
-            _ => None,
+            // Only an assistant's service actor answers an ask on a display.
+            Actor::Person(_) | Actor::Admin | Actor::Display(_) | Actor::AtDisplay { .. } => None,
         };
         match shown {
             Some((b, photo)) if binding.as_deref().is_none_or(|n| n == b) => {

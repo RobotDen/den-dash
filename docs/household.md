@@ -9,6 +9,15 @@ starts it from the sample household, from an empty one with just you, or from a 
 Sign in at `/admin`, open **Settings → Household**, and add, rename or remove people, places and lists:
 
 - **People.** A name and a role: adult, child, guest, or a service actor (an agent or a robot).
+  - **A birthday** (optional, not for a service actor): a month and a day, no year. On a household-facing display,
+    the countdown card counts down to it by itself (with a calendar bound, even with no calendar chosen on the card),
+    and the calendar cards show it on its day, as an all-day "Juniper's birthday" on a calendar of its own,
+    `den-dash/birthdays` (a card's `skip_calendar` leaves it out). 29 February is the 28th in a year without it.
+  - **Birthdays are household-facing only, like who's home:** a display whose audience includes guests shows none
+    (a month and a day is a common answer to identity checks, unlike a first name), and a display shows only the
+    birthdays of people whose role its audience sees, as its people list does. The admin's preview shows them all.
+    Birthdays are never in what an agent reads of the calendar, and the event log says only that one changed. In a
+    household file: `birthday = "12-12"` on the person.
   - The role decides which displays show them and what they may do. Each display's audience lists roles, and roles
     have grants.
   - A person's own grants are on **Settings → Intents**.
@@ -20,6 +29,16 @@ Sign in at `/admin`, open **Settings → Household**, and add, rename or remove 
     someone later under the same id doesn't bring a token back: issue a new one.
   - Changing a role does the same for the tokens that no longer fit: a service actor that becomes anything else loses
     its tokens, and a person who becomes a service actor loses the tokens that acted for them.
+  - **Their own PIN at the wall** (D49, [ADR 0004](adr/0004-a-persons-own-pin-at-the-wall.md)): **Set PIN** under an
+    adult, a child or a guest, 4 to 12 digits, stored as an Argon2id hash like a display's and never shown again
+    (Settings says only "PIN set."); **Remove PIN** takes it away. An agent or a robot has a token, not a PIN.
+    - A person's PIN is never a display's PIN, and the other way round: either is refused with "That is a display's
+      PIN" or "That is someone's own PIN", never saying whose.
+    - Changing or removing someone's PIN, changing their role, or removing them locks at once every screen unlocked
+      as them.
+    - Wrong tries at a person's PIN count for them across every display where they may act, as well as at the
+      display: so a sibling could lock another child's PIN out for 5 minutes (accepted).
+    - Logged as `person_pin.set` and `person_pin.removed`, with no detail.
 - **Places.** A place a display stands in can't be removed: move or remove the display first.
 - **Lists.** Rename a list and edit its items, one per line. A card that shows a list that has been removed says
   "This list was removed." The rest of the display keeps working.

@@ -369,6 +369,78 @@ impl Store {
         Ok(id)
     }
 
+    /// Set or clear a person's birthday (D51): "MM-DD", a month and a day with no year. A service
+    /// actor has none.
+    pub fn set_birthday(&self, id: &str, birthday: Option<&str>, actor: &str) -> Result<()> {
+        let birthday = match birthday.map(str::trim).filter(|b| !b.is_empty()) {
+            Some(b) => Some(
+                crate::fixture::birthday_ok(b)
+                    .map_err(StoreError::Invalid)?
+                    .to_string(),
+            ),
+            None => None,
+        };
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let role: Option<String> = tx
+            .query_row("SELECT role FROM people WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?;
+        match role.as_deref() {
+            None => return Err(StoreError::Invalid(format!("there is no person {id}"))),
+            Some("service") if birthday.is_some() => {
+                return Err(StoreError::Invalid(
+                    "a service actor has no birthday".into(),
+                ));
+            }
+            _ => {}
+        }
+        let changed = tx.execute(
+            "UPDATE people SET birthday = ?2 WHERE id = ?1 AND birthday IS NOT ?2",
+            params![id, birthday],
+        )?;
+        if changed > 0 {
+            // The event says a birthday changed, not what it is.
+            log_event(
+                &tx,
+                actor,
+                "people.birthday_changed",
+                id,
+                &serde_json::json!({ "set": birthday.is_some() }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The household's birthdays, people only (no service actors), in the household's order.
+    pub fn birthdays(&self) -> Result<Vec<super::Birthday>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, role, birthday FROM people \
+             WHERE birthday IS NOT NULL AND role != 'service' ORDER BY rowid",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(super::Birthday {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                role: r.get(2)?,
+                birthday: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// A person's birthday, "MM-DD", if set.
+    pub fn birthday(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT birthday FROM people WHERE id = ?1", [id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .flatten())
+    }
+
     /// Change a person's name and role. The last adult can't stop being one.
     pub fn update_person(
         &self,
@@ -398,6 +470,14 @@ impl Store {
             params![id, name, role.as_str(), kind.map(|k| k.as_str())],
         )?;
         let revoked = tokens_for_role_change(&tx, id, &old, role, actor)?;
+        // A new role ends their unlocks on every screen (D49); one that may not have a PIN (an
+        // agent or a robot) loses it.
+        if old != role.as_str() {
+            super::pins::end_unlocks_as(&tx, id)?;
+            if role == Role::Service {
+                tx.execute("DELETE FROM person_pins WHERE person = ?1", [id])?;
+            }
+        }
         log_event(
             &tx,
             actor,
@@ -433,6 +513,8 @@ impl Store {
         unname_in_lists(&tx, id)?;
         let expired = expire_proposals_by(&tx, id)?;
         let revoked = revoke_tokens_of(&tx, id, Tokens::All, "people.removed", actor)?;
+        // Their screens lock at once (D49); their PIN goes with them (ON DELETE CASCADE).
+        super::pins::end_unlocks_as(&tx, id)?;
         tx.execute("DELETE FROM people WHERE id = ?1", [id])?;
         super::chores::unassign_missing(&tx)?;
         log_event(
@@ -630,17 +712,59 @@ impl Store {
                 tokens_for_role_change(&tx, &person.id, &old, person.role, actor)?;
             }
         }
+        // People's own PINs (D49) go with the rows deleted here: kept for the people the file
+        // keeps (unless they are now an agent or a robot). A screen unlocked as someone the file
+        // removes, or whose role it changes, locks.
+        let pins: Vec<(String, String, i64, String)> = {
+            let mut q = tx.prepare(
+                "SELECT p.person, p.pin_hash, p.set_at, people.role FROM person_pins p \
+                 JOIN people ON people.id = p.person",
+            )?;
+            let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        let unlocked_as: Vec<String> = {
+            let mut q = tx.prepare(
+                "SELECT DISTINCT unlocked_as FROM display_devices WHERE unlocked_as IS NOT NULL",
+            )?;
+            let rows = q.query_map([], |r| r.get(0))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        for who in &unlocked_as {
+            let same = f.people.iter().any(|p| {
+                &p.id == who
+                    && pins
+                        .iter()
+                        .any(|(id, _, _, role)| id == who && role == p.role.as_str())
+            });
+            if !same {
+                super::pins::end_unlocks_as(&tx, who)?;
+            }
+        }
         tx.execute("DELETE FROM people", [])?;
         for person in &f.people {
             tx.execute(
-                "INSERT INTO people (id, name, role, kind) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO people (id, name, role, kind, birthday) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
                     person.id,
                     person.name,
                     person.role.as_str(),
-                    person.kind.map(|k| k.as_str())
+                    person.kind.map(|k| k.as_str()),
+                    person.birthday
                 ],
             )?;
+        }
+        for (id, hash, at, _) in &pins {
+            let kept = f
+                .people
+                .iter()
+                .any(|p| &p.id == id && p.role != Role::Service);
+            if kept {
+                tx.execute(
+                    "INSERT INTO person_pins (person, pin_hash, set_at) VALUES (?1, ?2, ?3)",
+                    params![id, hash, at],
+                )?;
+            }
         }
         // Den Dash's chores stay as they are (a household file's chores are read on a new install
         // only); one whose person is gone may be done by anyone.

@@ -8,7 +8,10 @@
 # screen pick another (it lasts on that screen until the scene changes); with one, the card says
 # which. The tiles that don't fit say "+N more" rather than scroll.
 # settings: binding (optional); player = a player id (optional; the panel's own speaker, usually);
-# players = the player ids or names "Play on" offers (optional; empty or unset: every player).
+# players = the player ids or names "Play on" offers (optional; empty or unset: every player);
+# group = true (optional): with more than one speaker, "Speakers together" lists them (D57). One playing
+# along with another says so and has Leave (media_player.leave); any other has Join, to play along with
+# the card's speaker (the one picked under "Play on" on that screen; media_player.join).
 [view]
 type = "stack"
 children = [
@@ -28,5 +31,13 @@ children = [
   { type = "list", when = "source.connected && (has(settings.player) ? media_player.players.exists(p, p.id == settings.player) : media_player.players.size() > 0)", each = "media_player.library", empty = "Nothing to play yet: add playlists or stations to the music library.", item = { type = "stack", children = [
     { type = "button", when = "has(settings.player)", text = "{{ item.name }}", intent = "media_player.play_item", binding = "{{ source.binding }}", params = { player = "{{ settings.player }}", item = "{{ item.id }}" }, choose = { player = "speaker" } },
     { type = "button", when = "!has(settings.player)", text = "{{ item.name }}", intent = "media_player.play_item", binding = "{{ source.binding }}", params = { player = "{{ media_player.default_player | default media_player.players.0.id }}", item = "{{ item.id }}" }, choose = { player = "speaker" } },
+  ] } },
+  { type = "text", style = "caption", when = "source.connected && has(settings.group) && settings.group && media_player.players.size() > 1", text = "Speakers together" },
+  { type = "list", when = "source.connected && has(settings.group) && settings.group && media_player.players.size() > 1", each = "media_player.players", plain = true, item = { type = "stack", direction = "row", children = [
+    { type = "text", text = "{{ item.name }}" },
+    { type = "badge", tone = "accent", when = "has(item.joined_to_name)", text = "with {{ item.joined_to_name }}" },
+    { type = "button", when = "has(item.joined_to)", text = "Leave", intent = "media_player.leave", binding = "{{ source.binding }}", params = { player = "{{ item.id }}" } },
+    { type = "button", when = "!has(item.joined_to) && has(settings.player) && item.id != settings.player", text = "Join", intent = "media_player.join", binding = "{{ source.binding }}", params = { player = "{{ item.id }}", leader = "{{ settings.player }}" }, choose = { leader = "speaker" } },
+    { type = "button", when = "!has(item.joined_to) && !has(settings.player) && item.id != (has(media_player.default_player) ? media_player.default_player : media_player.players[0].id)", text = "Join", intent = "media_player.join", binding = "{{ source.binding }}", params = { player = "{{ item.id }}", leader = "{{ media_player.default_player | default media_player.players.0.id }}" }, choose = { leader = "speaker" } },
   ] } },
 ]

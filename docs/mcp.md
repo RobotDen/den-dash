@@ -129,8 +129,13 @@ time.
 **Calendar events.** `calendar_add_event` takes `title`, `start` and an optional `end`. A day (`2026-12-07`) is an
 all-day event that ends the next day unless `end` says otherwise; a time is read as `due` is (the household's when it
 has no offset) and ends an hour later. `start` and `end` are both days or both times, and the end comes after the
-start. The event goes to the calendar an adult picked on **Settings → New calendar events**, and nowhere else: the tool
-has no calendar to name, and naming another binding is `denied`, as is every call while no calendar is picked. The
+start. The event goes to the calendar an adult picked on **Settings → New calendar events**, and naming another binding
+is `denied`, as is a call that leaves the calendar out while none is picked. An optional `calendar` may name that
+picked calendar, or, only while the assistant is answering a question on a display (a chat card or its voice), the
+calendar that display's dinner card shows: "dinner tonight is soup" goes on the dinner card, through the binding that
+card reads. Any other calendar is `denied`, and so is a dinner calendar named by an agent that isn't answering on a
+display. A proposal for it (when a household holds new events for an adult) names the calendar, and is confirmed only
+while it is still that display's dinner calendar ([the dinner recipe](assistant.md#recipe-whats-for-dinner)). The
 result carries a `note`: Den Dash doesn't undo it by itself, and a wrong one is taken back with
 `calendar_remove_event`. That tool takes `event`, an event's id from `read` (`calendar.family/<uid>`), on the same
 calendar only. It is sensitive, so the answer is a proposal an adult confirms. An event with no uid (a repeating one,
@@ -170,13 +175,14 @@ description says so. Grant them with `chores.*`.
 
 | Tool | Parameters |
 |---|---|
-| `chores_add` | `name`, `repeats` (`once`, `daily`, `weekdays`, `weekly`); optional `days` (`"tue, fri"`, for weekly), `by` (`HH:MM`), `person` (an id) or `turns` (ids in order, `"juniper, pip"`), `coins` and `unit` (a declared unit; the usual one if left out), `day` (its first day, today or later; today if left out) |
-| `chores_change` | `chore` (its id: the `<id>` in a task id `chore-<id>-<day>`); any of `add`'s, plus `paused` (`yes` or `no`) and `clear` (`by`, `coins`, `person`) |
+| `chores_add` | `name`, `repeats` (`once`, `daily`, `weekdays`, `weekly`, `monthly`); optional `days` (`"tue, fri"`, for weekly), `day_of_month` (for monthly: a whole number from 1 to 31, or `"last"`; a day past a month's end falls on its last day, so 31 is the 30th in April and the 28th or 29th in February), `by` (`HH:MM`), `person` (an id) or `turns` (ids in order, `"juniper, pip"`), `coins` and `unit` (a declared unit; the usual one if left out), `day` (its first day, today or later; today if left out) |
+| `chores_change` | `chore` (its id: the `<id>` in a task id `chore-<id>-<day>`); any of `add`'s (`day_of_month` alone makes it monthly; `repeats` `monthly` alone keeps the day a monthly chore has), plus `paused` (`yes` or `no`) and `clear` (`by`, `coins`, `person`) |
 | `chores_remove` | `chore` |
 | `chores_swap_turn` | `chore`, `day`, `person`: that day only |
 
-A request that doesn't hold (no such chore or person, a unit the ledger doesn't declare, a weekly chore without days)
-is `denied` at once, in fixed words that never repeat what was sent; the store checks again when an adult confirms.
+A request that doesn't hold (no such chore or person, a unit the ledger doesn't declare, a weekly chore without days, a
+monthly chore without its day or with a day that isn't 1 to 31 or `last`) is `denied` at once, in fixed words that never
+repeat what was sent; the store checks again when an adult confirms.
 
 ## The log
 

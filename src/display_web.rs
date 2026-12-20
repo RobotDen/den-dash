@@ -120,6 +120,8 @@ pub struct Attempt<'a> {
     key: String,
     policy: Policy,
     ok: bool,
+    /// Neither right nor wrong for this key ([`Attempt::uncounted`]).
+    neutral: bool,
 }
 
 impl Limiter {
@@ -164,6 +166,7 @@ impl Limiter {
             key: key.to_string(),
             policy,
             ok: false,
+            neutral: false,
         })
     }
 }
@@ -186,6 +189,13 @@ impl Attempt<'_> {
     pub fn succeeded(mut self) {
         self.ok = true;
     }
+
+    /// The try wasn't this key's to judge: its count is taken back, and nothing is reset. A
+    /// person's right PIN on a display (D49) is this for the display's count, so it never clears
+    /// the wrong tries at the display's own PIN in between.
+    pub fn uncounted(mut self) {
+        self.neutral = true;
+    }
 }
 
 impl Drop for Attempt<'_> {
@@ -195,6 +205,10 @@ impl Drop for Attempt<'_> {
             return;
         };
         w.in_flight = false;
+        if self.neutral {
+            w.failures = w.failures.saturating_sub(1);
+            return;
+        }
         if self.ok {
             w.failures = 0;
             if self.policy.forgets_after.is_some() {
@@ -248,6 +262,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/settings/displays/{id}/assistant", post(assistant_submit))
         .route("/settings/displays/{id}/speakers", post(speakers_submit))
         .route("/settings/displays/{id}/lights", post(lights_submit))
+        .route(
+            "/settings/displays/{id}/kiosk-keys/{key}/revoke",
+            post(kiosk_key_revoke),
+        )
         .route("/settings/displays/{id}/voice-keys", post(voice_key_make))
         .route(
             "/settings/displays/{id}/voice-keys/{key}/revoke",
@@ -271,7 +289,12 @@ pub enum Access {
     /// The signed-in admin, previewing.
     Admin,
     /// One of the display's paired screens.
-    Device { token: String, unlocked: bool },
+    Device {
+        token: String,
+        unlocked: bool,
+        /// Who it is unlocked as, with their own PIN (D49), while it is unlocked.
+        unlocked_as: Option<String>,
+    },
 }
 
 impl Access {
@@ -295,7 +318,7 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, v)| v.to_string())
 }
 
-fn device_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn device_token(headers: &HeaderMap) -> Option<String> {
     cookie_value(headers, DEVICE_COOKIE)
         .filter(|v| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()))
 }
@@ -338,9 +361,26 @@ pub fn access(
             if let Err(e) = st.store.saw_device(&token, screen_kind(headers).as_deref()) {
                 tracing::debug!("display {}: last seen not written: {e}", d.display);
             }
+            // Unlocked as a person (D49) who may no longer act here as themselves (their role
+            // taken out of the display's audience.act, their PIN or role changed by a household
+            // file, the person gone): not unlocked at all. Never left unlocked as the display,
+            // which would hand them the display's own grants. The unlock is ended, and every
+            // locked() check sees it locked.
+            if d.unlocked
+                && let Some(p) = &d.unlocked_as
+                && person_at(st, display, p)?.is_none()
+            {
+                st.store.set_unlocked(&token, 0)?;
+                return Ok(Some(Access::Device {
+                    token,
+                    unlocked: false,
+                    unlocked_as: None,
+                }));
+            }
             Some(Access::Device {
                 token,
                 unlocked: d.unlocked,
+                unlocked_as: d.unlocked_as.filter(|_| d.unlocked),
             })
         }
         _ => None,
@@ -788,6 +828,51 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
     displays_html_with(st, notice, None)
 }
 
+/// A display's kiosk keys (ADR 0003): each by its id, never the key, with its last use and a Revoke
+/// button while it works. Keys are made on the Den Dash machine (`kiosk-setup.sh`), not here.
+fn kiosk_keys_html(display: &str, keys: &[crate::store::KioskKey]) -> String {
+    if keys.is_empty() {
+        return String::new();
+    }
+    let now = crate::store::now_unix();
+    let d = esc(display);
+    let mut out = String::from(
+        "<h3>Kiosk</h3><p class=\"muted\">A kiosk key lets the kiosk on the Den Dash machine attach \
+         its browser to this display again by itself, after a restart or a lost cookie. It is made \
+         there by <code>kiosk-setup.sh</code>; revoking it unpairs the screens it attached.</p>\
+         <ul class=\"kiosk-keys\">",
+    );
+    for k in keys {
+        let used = match k.last_used {
+            Some(t) => format!("last used {}", ago(now - t)),
+            None => "never used".into(),
+        };
+        match k.revoked_at {
+            Some(t) => {
+                let _ = write!(
+                    out,
+                    "<li class=\"muted\">Kiosk key <code>{id}</code> · made {made} · {used} · revoked {rev}</li>",
+                    id = esc(&k.id),
+                    made = ago(now - k.created_at),
+                    rev = ago(now - t),
+                );
+            }
+            None => {
+                let _ = write!(
+                    out,
+                    "<li>Kiosk key <code>{id}</code> · made {made} · {used} \
+                     <form class=\"inline\" method=\"post\" action=\"/settings/displays/{d}/kiosk-keys/{id}/revoke\">\
+                     <button type=\"submit\">Revoke</button></form></li>",
+                    id = esc(&k.id),
+                    made = ago(now - k.created_at),
+                );
+            }
+        }
+    }
+    out.push_str("</ul>");
+    out
+}
+
 /// A display's voice keys (D46): each listed by its id, never the key, with a Revoke button while
 /// it works; `shown` is a key just made, shown this once.
 fn voice_keys_html(display: &str, keys: &[crate::store::VoiceKey], shown: Option<&str>) -> String {
@@ -984,6 +1069,7 @@ fn displays_html_with(
             &st.store.voice_keys(&d.id)?,
             shown.filter(|(sd, _)| *sd == d.id).map(|(_, k)| k),
         ));
+        body.push_str(&kiosk_keys_html(&d.id, &st.store.kiosk_keys(&d.id)?));
         // Its assistant: a chat card to place, change or drop, where the display has one or a
         // template keeps a place for one (the day board's photo), when there's an assistant.
         let chats: Vec<&crate::fixture::Card> = d
@@ -3003,6 +3089,20 @@ pub fn verify_pin(pin: &str, phc: &str) -> bool {
     })
 }
 
+/// Whether `pin` is one of `hashes` (each checked: Argon2id is slow, and there are few). Off the
+/// request's thread.
+pub async fn pin_among(pin: &str, hashes: Vec<String>) -> bool {
+    let pin = pin.to_string();
+    tokio::task::spawn_blocking(move || hashes.iter().any(|h| verify_pin(&pin, h)))
+        .await
+        .unwrap_or(true)
+}
+
+/// The words when a display's new PIN is someone's own (D49): never whose.
+pub const PIN_IS_A_PERSONS: &str = "That is someone's own PIN; choose another.";
+/// The words when a person's new PIN is a display's (D49).
+pub const PIN_IS_A_DISPLAYS: &str = "That is a display's PIN; choose another.";
+
 async fn pin_submit(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3026,6 +3126,21 @@ async fn pin_submit(
                 &st,
                 Some(("error", "A PIN is 4 to 12 digits.")),
             )?),
+        )
+            .into_response());
+    }
+    // A display's PIN is the adult key: never also a person's own (D49), or a child's PIN would
+    // open the display as it.
+    let people: Vec<String> = st
+        .store
+        .person_pins()?
+        .into_iter()
+        .map(|(_, h)| h)
+        .collect();
+    if pin_among(&form.pin, people).await {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            Html(displays_html(&st, Some(("error", PIN_IS_A_PERSONS)))?),
         )
             .into_response());
     }
@@ -3067,6 +3182,26 @@ async fn voice_key_make(
         .into_response())
 }
 
+/// Revoke a display's kiosk key (ADR 0003): it stops working at once, and the screens it attached
+/// are unpaired.
+async fn kiosk_key_revoke(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, key)): Path<(String, String)>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    if !st.store.revoke_kiosk_key(&id, &key, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such working kiosk key\n").into_response());
+    }
+    Ok(Html(displays_html(
+        &st,
+        Some(("muted", "Kiosk key revoked: its screens are unpaired.")),
+    )?)
+    .into_response())
+}
+
 /// Revoke a display's voice key: it stops working at once.
 async fn voice_key_revoke(
     State(st): State<Arc<AppState>>,
@@ -3087,6 +3222,80 @@ async fn voice_key_revoke(
 #[derive(Deserialize)]
 struct UnlockBody {
     pin: String,
+    /// Unlock as this person, with their own PIN (D49); absent: the display's PIN.
+    #[serde(default)]
+    person: Option<String>,
+}
+
+/// A try's answer when its key is busy: locked out, or another PIN being checked.
+fn busy_answer(busy: Busy) -> Response {
+    let secs = busy.retry_after();
+    let error = match busy {
+        Busy::Locked(_) => "too many wrong PINs",
+        Busy::InFlight => "another PIN is being checked",
+    };
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, secs.to_string())],
+        Json(serde_json::json!({ "error": error, "retry_after": secs })),
+    )
+        .into_response()
+}
+
+/// The people who may unlock display `d` as themselves (D49): each with a PIN of their own and a
+/// role its audience lets act there. By id and name, in the household's order.
+pub fn may_unlock_as(
+    st: &AppState,
+    d: &DisplayView,
+) -> Result<Vec<crate::store::PersonRow>, StoreError> {
+    let with_pin: std::collections::HashSet<String> = st
+        .store
+        .person_pins()?
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
+    Ok(st
+        .store
+        .people()?
+        .into_iter()
+        .filter(|p| with_pin.contains(&p.id))
+        .filter(|p| p.role != "service" && d.audience.act.iter().any(|r| r.as_str() == p.role))
+        .collect())
+}
+
+/// The person the requesting screen is unlocked as right now (D49, ADR 0004's hook): a paired
+/// screen of `display`, unlocked with that person's own PIN, the person still known and their role
+/// still one the display lets act. `None` otherwise (the admin's preview included). A later
+/// feature gated on "a person, at this screen" calls this and acts as [`Actor::AtDisplay`].
+pub fn unlocked_as(
+    st: &AppState,
+    headers: &HeaderMap,
+    display: &str,
+) -> Result<Option<crate::store::PersonRow>, StoreError> {
+    let Some(Access::Device {
+        unlocked_as: Some(p),
+        ..
+    }) = access(st, headers, display)?
+    else {
+        return Ok(None);
+    };
+    person_at(st, display, &p)
+}
+
+/// Person `person`, if they may still act as themselves on `display`: known, not a service actor,
+/// with a role its audience lets act.
+fn person_at(
+    st: &AppState,
+    display: &str,
+    person: &str,
+) -> Result<Option<crate::store::PersonRow>, StoreError> {
+    let Some(d) = st.store.display(display)? else {
+        return Ok(None);
+    };
+    Ok(st
+        .store
+        .person(person)?
+        .filter(|p| p.role != "service" && d.audience.act.iter().any(|r| r.as_str() == p.role)))
 }
 
 fn json_error(status: StatusCode, msg: &str) -> Response {
@@ -3108,6 +3317,9 @@ async fn unlock(
     let Some(Access::Device { token, .. }) = access(&st, &headers, &id)? else {
         return Ok(not_paired());
     };
+    if let Some(person) = body.person {
+        return unlock_as(&st, &id, &token, &person, body.pin).await;
+    }
     let Some(phc) = st.store.display_pin(&id)? else {
         return Ok(json_error(
             StatusCode::CONFLICT,
@@ -3151,6 +3363,75 @@ async fn unlock(
     attempt.succeeded();
     st.store.set_unlocked(&token, UNLOCK_SECS)?;
     Ok(Json(serde_json::json!({ "unlocked_for": UNLOCK_SECS })).into_response())
+}
+
+/// Unlock a screen as `person`, with their own PIN (D49, ADR 0004). Counted on the display's
+/// count first, so a pad that takes people's PINs gives no more guesses at a display than its own
+/// PIN does. Someone who can't unlock here (unknown, no PIN, a role the display doesn't let act)
+/// is refused before any PIN is checked, in the same words, and that try counts on the display
+/// only. Then on the person's own count too. A right PIN takes back the display's count without
+/// clearing it: a person's PIN never resets the tries at the display's own.
+async fn unlock_as(
+    st: &AppState,
+    id: &str,
+    token: &str,
+    person: &str,
+    pin: String,
+) -> Result<Response, AppError> {
+    let display_try = match st.limits.begin(&format!("pin:{id}"), PIN_POLICY) {
+        Ok(a) => a,
+        Err(busy) => return Ok(busy_answer(busy)),
+    };
+    let known = crate::pack::is_id(person)
+        .then(|| person_at(st, id, person))
+        .transpose()?
+        .flatten();
+    let phc = match &known {
+        Some(p) => st.store.person_pin(&p.id)?,
+        None => None,
+    };
+    let (Some(p), Some(phc)) = (known, phc) else {
+        drop(display_try);
+        st.store.log(
+            "display",
+            "display.unlock_refused",
+            id,
+            &serde_json::json!({}),
+        )?;
+        return Ok(json_error(
+            StatusCode::FORBIDDEN,
+            "that person can't unlock this display",
+        ));
+    };
+    let person_try = match st.limits.begin(&format!("pin:person:{}", p.id), PIN_POLICY) {
+        Ok(a) => a,
+        // Their own count is locked out: the try still counts at the display.
+        Err(busy) => return Ok(busy_answer(busy)),
+    };
+    let ok = pin_ok(&pin)
+        && tokio::task::spawn_blocking(move || verify_pin(&pin, &phc))
+            .await
+            .unwrap_or(false);
+    if !ok {
+        drop(display_try);
+        drop(person_try);
+        tracing::warn!("display {id}: a wrong person's PIN");
+        st.store.log(
+            "display",
+            "display.unlock_refused",
+            id,
+            &serde_json::json!({ "as": p.id }),
+        )?;
+        return Ok(json_error(StatusCode::FORBIDDEN, "wrong PIN"));
+    }
+    display_try.uncounted();
+    person_try.succeeded();
+    st.store.set_unlocked_as(token, UNLOCK_SECS, Some(&p.id))?;
+    Ok(Json(serde_json::json!({
+        "unlocked_for": UNLOCK_SECS,
+        "as": { "id": p.id, "name": p.name },
+    }))
+    .into_response())
 }
 
 #[derive(Deserialize)]
@@ -3382,13 +3663,44 @@ async fn display_intent(
     let Some(d) = st.store.display(&id)? else {
         return Ok(json_error(StatusCode::NOT_FOUND, "no such display"));
     };
-    let actor = Actor::Display(id.clone());
+    // Unlocked as a person with their own PIN (D49): the display first, held to that person's
+    // grants as well, and logged as them. Every check below is the display's, unchanged.
+    let as_person = match &acc {
+        Access::Device {
+            unlocked_as: Some(p),
+            ..
+        } => match person_at(&st, &id, p)? {
+            Some(p) => Some(p),
+            // access() already ended such an unlock; should one still slip through, refuse
+            // rather than act as the display.
+            None => {
+                return Ok(json_error(
+                    StatusCode::FORBIDDEN,
+                    "this screen is locked: unlock it again",
+                ));
+            }
+        },
+        Access::Device { .. } | Access::Admin => None,
+    };
+    let actor = match as_person {
+        Some(p) => Actor::AtDisplay {
+            display: id.clone(),
+            person: p.id,
+        },
+        None => Actor::Display(id.clone()),
+    };
     let deny = |reason: &str| -> Result<Response, AppError> {
+        let mut detail = serde_json::json!({ "reason": reason });
+        if let Some(at) = actor.at_display_detail()
+            && let (Some(o), Some(a)) = (detail.as_object_mut(), at.as_object())
+        {
+            o.extend(a.clone());
+        }
         st.store.log(
             &actor.log_name(),
             "intent.denied",
             &body.intent.chars().take(100).collect::<String>(),
-            &serde_json::json!({ "reason": reason }),
+            &detail,
         )?;
         Ok((
             StatusCode::FORBIDDEN,
@@ -3541,7 +3853,12 @@ async fn display_intent(
     if let Outcome::Executed { .. } = &o {
         // Undone: the coins the tick proposed are withdrawn while they still wait for an adult.
         if let Some(seq) = undoing {
-            answer["withdrawn"] = st.store.undo_completion(seq, &actor.log_name())?.into();
+            // Withdrawn by the screen's own second thought: the display's, as the report shows
+            // it, whoever it was unlocked as.
+            answer["withdrawn"] = st
+                .store
+                .undo_completion(seq, &format!("display:{id}"))?
+                .into();
         }
         // An event added here: the screen offers to take it back for a short while.
         if let Some((title, start)) = added

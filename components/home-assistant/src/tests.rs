@@ -467,7 +467,7 @@ fn intents_become_service_calls() {
     );
 
     // A paused timer resumes with timer.start and no duration: it runs on with what it had left.
-    let (_, f) = act("timers.resume", json!({ "timer": "timer.pasta" }));
+    let (_, f) = act("timers.resume", json!({ "timer": "timer.laundry" }));
     let f = f.unwrap();
     assert_eq!(
         (
@@ -475,7 +475,7 @@ fn intents_become_service_calls() {
             f["target"]["entity_id"].as_str(),
             f["service_data"].get("duration")
         ),
-        (Some("start"), Some("timer.pasta"), None)
+        (Some("start"), Some("timer.laundry"), None)
     );
 }
 
@@ -503,6 +503,17 @@ fn bad_intents_are_refused_without_sending() {
             "timers.start",
             json!({ "name": "boiled eggs", "seconds": 300 }),
             "no timer named",
+        ),
+        // Only a paused timer resumes: timer.start would start a running or idle one afresh.
+        (
+            "timers.resume",
+            json!({ "timer": "timer.pasta" }),
+            "isn't paused",
+        ),
+        (
+            "timers.resume",
+            json!({ "timer": "timer.tea" }),
+            "isn't paused",
         ),
         (
             "media_player.play",
