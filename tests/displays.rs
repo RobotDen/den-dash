@@ -4538,6 +4538,30 @@ async fn the_day_boards_picture_show_is_a_this_day_show() {
         "the day's first event: {}",
         r.body
     );
+    // The display's own calendar choice (Settings → Displays → Calendars): only the dinners
+    // calendar, so the day's first event is the dinner, not the family's all-day visit.
+    st.store
+        .set_card_setting(
+            "dining-room",
+            &["agenda", "week", "month"],
+            "calendars",
+            Some(&serde_json::json!(["dinners"])),
+            "test",
+        )
+        .unwrap();
+    let r = get(&app, scene, Some(&cookie)).await;
+    assert!(r.body.contains("Today: Lasagne"), "{}", r.body);
+    assert!(!r.body.contains("Grandpa Teo"), "{}", r.body);
+    st.store
+        .set_card_setting(
+            "dining-room",
+            &["agenda", "week", "month"],
+            "calendars",
+            None,
+            "test",
+        )
+        .unwrap();
+
     // A calendar this display's audience may not see: no line, and nothing of it read.
     assert!(
         st.store
@@ -4850,4 +4874,235 @@ async fn a_display_has_at_most_ten_taps_waiting_for_an_adult() {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// "Show birthdays here" (D62): a display guests see shows no birthdays by default (#222), until
+/// an adult switches them on for it (a family board whose guests are family); then, as everywhere,
+/// only the birthdays of people its audience sees. Off hides them on a household-only display too.
+/// Logged; "as its audience says" goes back to the default.
+#[tokio::test]
+async fn an_adult_can_show_birthdays_on_a_display_guests_see() {
+    let (st, app) = household();
+    st.fix_clock("2026-12-05T09:30:00Z".parse().unwrap());
+    let kitchen = pair(&app, "kitchen-panel").await;
+    let scene = || {
+        let app = app.clone();
+        let cookie = format!("dd_display={kitchen}");
+        async move {
+            let r = get(
+                &app,
+                "/api/v0/displays/kitchen-panel/scenes/day-board",
+                Some(&cookie),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+            r.body
+        }
+    };
+    let events = || {
+        st.store
+            .recent_events(50)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.action == "display.show_birthdays")
+            .collect::<Vec<_>>()
+    };
+    // By default: none, as guests see the kitchen panel; the page says why.
+    assert!(!scene().await.contains("Juniper's birthday"));
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body
+            .contains("action=\"/settings/displays/kitchen-panel/birthdays\"")
+            && page
+                .body
+                .contains("as its audience says: off, as guests see it"),
+        "{}",
+        page.body
+    );
+
+    // Only the three choices.
+    let bad = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/birthdays",
+        "show_birthdays=maybe",
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        admin_form(
+            &app,
+            "/settings/displays/nowhere/birthdays",
+            "show_birthdays=on"
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    assert!(events().is_empty());
+
+    // On: Juniper's (12-12, a child, whom the panel's audience sees) counts down there.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/birthdays",
+        "show_birthdays=on",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains("Saved: birthdays show here."), "{}", r.body);
+    assert!(
+        r.body
+            .contains("Guests see this display: they see these birthdays too."),
+        "{}",
+        r.body
+    );
+    let s: serde_json::Value = serde_json::from_str(&scene().await).unwrap();
+    assert!(
+        texts_of(&s, "countdown").contains("days until Juniper's birthday"),
+        "{}",
+        texts_of(&s, "countdown")
+    );
+    let e = events();
+    assert_eq!(e.len(), 1);
+    assert_eq!(
+        (e[0].actor.as_str(), e[0].subject.as_str()),
+        ("admin", "kitchen-panel")
+    );
+    // The same again logs nothing more.
+    admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/birthdays",
+        "show_birthdays=on",
+    )
+    .await;
+    assert_eq!(events().len(), 1);
+    assert_eq!(
+        st.store
+            .display("kitchen-panel")
+            .unwrap()
+            .unwrap()
+            .show_birthdays,
+        Some(true)
+    );
+
+    // Back to "as its audience says": none again.
+    admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/birthdays",
+        "show_birthdays=audience",
+    )
+    .await;
+    assert!(!scene().await.contains("Juniper's birthday"));
+    assert_eq!(
+        st.store
+            .display("kitchen-panel")
+            .unwrap()
+            .unwrap()
+            .show_birthdays,
+        None
+    );
+
+    // Off hides them on a household-only display, which shows them by default.
+    let t = st
+        .registry()
+        .unwrap()
+        .display_template("day-board/day-board")
+        .unwrap()
+        .template
+        .display("study-board", "Study board", "kitchen");
+    let mut study = t;
+    study.audience.see = vec![Role::Adult, Role::Child];
+    study.audience.act = study.audience.see.clone();
+    st.store.create_display(&study, "test").unwrap();
+    let device = pair(&app, "study-board").await;
+    let board = || {
+        let app = app.clone();
+        let cookie = format!("dd_display={device}");
+        async move {
+            get(
+                &app,
+                "/api/v0/displays/study-board/scenes/board",
+                Some(&cookie),
+            )
+            .await
+            .body
+        }
+    };
+    assert!(board().await.contains("Juniper's birthday"));
+    admin_form(
+        &app,
+        "/settings/displays/study-board/birthdays",
+        "show_birthdays=off",
+    )
+    .await;
+    assert!(!board().await.contains("Juniper's birthday"));
+
+    // Switched on, still only the people its audience sees: on a board for children and guests,
+    // Juniper's (a child) but not Ada's (an adult).
+    st.store.set_birthday("ada", Some("12-08"), "test").unwrap();
+    let mut kids = st
+        .registry()
+        .unwrap()
+        .display_template("day-board/day-board")
+        .unwrap()
+        .template
+        .display("kids-board", "Kids board", "kitchen");
+    kids.audience.see = vec![Role::Child, Role::Guest];
+    kids.audience.act = vec![Role::Child];
+    st.store.create_display(&kids, "test").unwrap();
+    assert!(
+        st.store
+            .set_show_birthdays("kids-board", Some(true), "test")
+            .unwrap()
+    );
+    let device = pair(&app, "kids-board").await;
+    let body = get(
+        &app,
+        "/api/v0/displays/kids-board/scenes/board",
+        Some(&format!("dd_display={device}")),
+    )
+    .await
+    .body;
+    assert!(
+        body.contains("Juniper's birthday") && !body.contains("Ada's birthday"),
+        "{body}"
+    );
+}
+
+/// The choice is the display's: an export carries it and a restore keeps it (D62).
+#[test]
+fn an_export_carries_whether_a_display_shows_birthdays() {
+    let from = tempfile::tempdir().unwrap();
+    let db = den_dash::store::prepare_data_dir(from.path()).unwrap();
+    {
+        let store = Store::open(&db).unwrap();
+        store
+            .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+            .unwrap();
+        assert!(
+            store
+                .set_show_birthdays("kitchen-panel", Some(true), "admin")
+                .unwrap()
+        );
+        assert!(
+            !store
+                .set_show_birthdays("nowhere", Some(true), "admin")
+                .unwrap()
+        );
+    }
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("export.db");
+    den_dash::ops::export(from.path(), &file).unwrap();
+    let to = tempfile::tempdir().unwrap();
+    let data = to.path().join("data");
+    den_dash::ops::restore(&file, &data).unwrap();
+    let s = Store::open(&data.join(den_dash::store::DB_FILE)).unwrap();
+    assert_eq!(
+        s.display("kitchen-panel").unwrap().unwrap().show_birthdays,
+        Some(true)
+    );
 }

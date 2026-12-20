@@ -7,16 +7,7 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 20 to 25** on the first start: kiosk keys (21), chores that can repeat
-monthly (22), birthdays (23), each person's own PIN with who a screen is unlocked as (24), and what a display's
-locked screens may do in safe mode (25).
-
-**Safe mode on a day board changes on upgrade** (D59): a display started from the day-board template lets everyday
-taps work while locked, as the template now does; a tap that needs an adult asks for the PIN there. Every other display
-keeps nothing until the PIN. Either can be changed under **While locked** on **Settings → Displays**.
-
-**On a kiosk Pi with Den Dash on it: run `kiosk-setup.sh` again** (from this release) once, then restart the desktop.
-That gives the screen its kiosk key; until then it pairs by hand as before.
+**The database schema goes from version 25 to 26** on the first start: whether a display shows birthdays (26).
 
 ### Added
 
@@ -27,6 +18,53 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   listed the first few and stopped; a tap on a person's line opens a sheet with their chores to tick off, which closes
   after a tick or 30 seconds. One person's list, and a card with an `assignee`, stay a list as before
   ([displays](docs/displays.md)). Templates' stacks gain `sheet = true` ([packs](docs/packs.md)).
+- **Show birthdays here.** Each display has **Show birthdays here** on **Settings → Displays**: *as its audience says*
+  (as before: none where guests see the display), *on* or *off*. On a family kitchen board whose guests are family,
+  *on* brings its countdowns and birthday days back, with only the birthdays of the people its audience sees; *off*
+  hides them on a household-only display. Agents still never read birthdays. The choice is logged and goes with an
+  export ([household](docs/household.md)).
+
+## [0.1.0-beta.24] - 2026-12-20
+
+A kiosk that re-attaches to its display by itself, each person's own PIN at the wall, safe mode that lets everyday
+taps work on a locked day board, calendar views with a choice of calendars and people per display, birthdays, and
+monthly chores.
+
+**Steps for whoever runs Den Dash:**
+
+- **On a kiosk Pi with Den Dash on it: run `kiosk-setup.sh` again** (from this release) once, then restart the
+  desktop. That gives the screen its kiosk key, so it re-attaches to its display by itself
+  ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md), [kiosk](docs/kiosk.md#pairing-again-by-itself)); until
+  then it pairs by hand as before.
+- **Nothing to do in Home Assistant.** The dinner calendar and the **Calendars** form are Den Dash settings.
+
+**Upgrading from 0.1.0-beta.23.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.24` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.24` image or chart. **The database schema goes from version 20 to 25**
+on the first start: kiosk keys (21), chores that can repeat monthly (22), birthdays (23), each person's own PIN with
+who a screen is unlocked as (24), and what a display's locked screens may do in safe mode (25). 0.1.0-beta.23 refuses
+the upgraded database, and an export from this version, so going back means restoring the export you took first.
+Screens reload by themselves after the upgrade.
+
+What behaves differently:
+
+- **Safe mode on a day board changes on upgrade** (D59): a display started from the day-board template lets everyday
+  taps work while locked, as the template now does. A locked everyday board does every non-sensitive thing its roles
+  may; a tap that needs an adult asks for the PIN there. Every other display keeps nothing until the PIN. Either can be
+  changed under **While locked** on **Settings → Displays** ([displays](docs/displays.md#safe-mode)).
+- **Changing a binding's address asks for its token again.** A saved token is never sent to a new address
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
+- **An earlier scene rule wins over the scene a later one moved to:** an idle day board in the picture show goes to
+  the night clock at 21:00, and a touch brings back the board ([displays](docs/displays.md#scene-rules)).
+- **Birthdays never show on a display that guests may see** (the day board's default).
+
+What's new: a kiosk that re-attaches by itself; each person's own PIN, and **Unlock as…** on the screen; a week and a
+month on the calendar, with **Calendars** and **People** forms per display; birthdays; "dinner tonight is soup" on
+the dinner calendar; chores that repeat monthly; speakers together on the Music card; pause, resume and cancel a
+timer; tick off a grocery; the picture show's this-day show; a house floor plan; and a readable export.
+
+### Added
+
 - **The day board's picture show remembers this day.** When the photos include some taken on today's date in earlier
   years, the picture show shows those large, with how long ago ("3 years ago") and the caption, and the day's first
   calendar event as one line; otherwise it is the plain picture show. A board made before is offered it by
@@ -105,8 +143,7 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   all-day event on a calendar of its own, `den-dash/birthdays`, which a card's `skip_calendar` can leave out.
   Birthdays show only on household-facing displays, like who's home: none on a display that shows to guests (the day
   board's default), and only the people its audience sees. They aren't in what an agent reads of the calendar. A household file takes
-  `birthday = "12-12"` on a person. **The database schema goes from version 22 to 23** (the birthday)
-  ([household](docs/household.md)).
+  `birthday = "12-12"` on a person ([household](docs/household.md)).
 - **A house floor plan.** The new `floor-plan` card draws the house's rooms to scale from a plan a pack provides:
   each room lit while one of its lights is on, a dot where there is motion now (never who: it reads motion and
   occupancy sensors only, and only where the display may see the sensors), and the display's own room outlined. A tap
@@ -116,17 +153,11 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   pack lists plans under `[[plans]]`, each room a rectangle or a polygon tied to a place and an area; the sample
   household has an invented one ([packs](docs/packs.md#floor-plans)).
 
-### Fixed
-
-- **An earlier scene rule wins over the scene a later one moved to.** Found on a kitchen panel: the idle day board went
-  to the picture show before 21:00 and stayed there all night, because a scene a rule had moved to kept every other
-  rule out. Now the night clock (rule 1) takes over from the picture show (rule 2) at 21:00, and the morning, or a
-  touch, brings back the board where it began. A touch now brings a screen back from a `back = "clear"` rule's scene
-  too; the rule shows it again once the screen has been unused for a minute. Screens reload by themselves
-  ([displays](docs/displays.md#scene-rules)).
-
-
 ### Changed
+
+- **The picture show's "today" line follows the display's Calendars choice.** The day's first event under an
+  on-this-day photo comes from the calendars the display shows, as its agenda does, not always from the default
+  calendar ([displays](docs/displays.md#starting-a-display)).
 
 - **Safe mode lets everyday taps work while locked** (D59; the ruling of 2026-12-06), per display: **While locked**
   on **Settings → Displays**, logged when changed.
@@ -139,6 +170,24 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
     screen is unlocked.
   - No button is greyed out for safe mode any more, and the bar says what the PIN is for. A template sets the default
     (`while_locked`), and an export carries it ([displays](docs/displays.md#safe-mode)).
+
+### Fixed
+
+- **An earlier scene rule wins over the scene a later one moved to.** Found on a kitchen panel: the idle day board went
+  to the picture show before 21:00 and stayed there all night, because a scene a rule had moved to kept every other
+  rule out. Now the night clock (rule 1) takes over from the picture show (rule 2) at 21:00, and the morning, or a
+  touch, brings back the board where it began. A touch now brings a screen back from a `back = "clear"` rule's scene
+  too; the rule shows it again once the screen has been unused for a minute. A tap on a control there (a timer's
+  **Pause** on the night clock) acts with one tap and stays, and the touch that changes the scene no longer also
+  presses what is under it on the scene it comes back to. Screens reload by themselves
+  ([displays](docs/displays.md#scene-rules)).
+
+- **A saved token never follows a new address.** Editing a binding's address with its token left empty kept the token
+  and sent it to the new address. Now an edit that changes the address asks for the token again
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
+
+- **A household file's chore can say `day_of_month = "Last"`** (or `"LAST"`, with spaces around it): the last day is
+  read in any case, as Settings and agents already did.
 
 ## [0.1.0-beta.23] - 2026-12-20
 

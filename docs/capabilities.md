@@ -426,8 +426,10 @@ The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistan
 
 - Settings are checked against what the provider declares: required ones, kinds, and choices.
 - **A secret is stored, and never shown again**, not on the page, not in the API and not in the event log. Leaving a
-  secret empty when editing keeps the stored one. Den Dash remembers which settings were saved as secrets, so one stays
-  hidden even if a later version of the provider's manifest stops declaring it secret.
+  secret empty when editing keeps the stored one, unless the edit changes the binding's address (a `url` or
+  `local_url` setting): then every secret must be typed again, so a saved token is never sent to a new address. Den
+  Dash remembers which settings were saved as secrets, so one stays hidden even if a later version of the provider's
+  manifest stops declaring it secret.
 - **A `local_url` setting is the one way to reach the house network.** Integrations otherwise reach only public
   addresses over https. A service at home (a music server, a home-automation hub, a photo library) usually has a
   private address, so its integration declares its address as `kind = "local_url"`, and the admin fills it in. Den

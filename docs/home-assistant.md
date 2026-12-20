@@ -53,7 +53,9 @@ and Den Dash reads its calendars with `calendar.get_events`, again after an even
 Each item carries its area when Home Assistant knows it, from the entity or its device. The areas, the entity
 registry (with each entity's category) and the device registry are read once per connection, with the states; a
 change to them shows after the next reconnect. A Lights card on a display shows the lights in the area named like the
-display's place first, and an adult can pick which lights it shows ([displays](displays.md#starting-a-display)).
+display's place first, and an adult can pick which lights it shows (the card setting `lights`,
+[displays](displays.md#starting-a-display)). That narrows what the card shows, not what the display may control: the
+display's grants still decide what it may do ([displays](displays.md#safe-mode)).
 
 ## What it does
 

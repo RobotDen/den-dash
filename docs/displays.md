@@ -44,7 +44,8 @@ something to show.
 photo source has photos taken on today's date in earlier years (Immich's *on this day*), it shows those, large, each
 with how long ago ("3 years ago") and its caption, and under them the day's first calendar event that hasn't ended,
 as one line ("Today: Grandpa Teo visits", or "10:00 Market"). With no such photos it is the plain picture show.
-- **The event:** it comes from the default calendar binding, and only when the display's audience may see that
+- **The event:** it comes from the calendars the display shows (its **Calendars** choice on **Settings → Displays**,
+  or the default calendar binding and all its calendars), and only when the display's audience may see that
   calendar; otherwise the line isn't there and nothing of the calendar is read for it.
 - **An album picked for the show:** a show narrowed to one album (**Picture album** on **New display**) shows that
   album as before.
@@ -119,10 +120,18 @@ On **Settings → Displays**, under a display that has these cards, an adult can
   `binding` and `calendars` (a list of calendar ids), set on all three kinds of card on the display. After picking
   another connection, save, then tick its calendars: ticks for the old one's calendars aren't kept. A card's
   `skip_calendar` / `skip_calendars` (the dinner and countdown calendars a template leaves out) still leave theirs
-  out. The household's birthdays still show.
+  out. The household's birthdays still show, where the display shows them (**Show birthdays here**, below).
+
+**Show birthdays here** (D62) decides whether the display's calendar cards show the household's birthdays: *as its
+audience says* (the default: not where guests see the display), *on* (the birthdays of the people its audience sees,
+even with guests in its audience) or *off*. It is logged, and goes with an export ([household](household.md)).
 
 These narrow what the cards show, not what the display may do: its audience and grants stay as they are, and a
 calendar the display may not see is never shown, whatever is ticked.
+
+These settings narrow what the cards show, not what the display may control: a speaker or light left out isn't
+shown, but what the display may do is still decided by the grants of the roles its audience lets act there
+([safe mode](#safe-mode)).
 
 The lists are what the cards' binding lists now; one that is saved but not listed now stays, marked "not there now".
 
@@ -439,9 +448,11 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 - An earlier rule wins over the scene a later one moved to: an idle board in the picture show (rule 2) goes to the
   night clock (rule 1) at 21:00, and comes back to the board, where it began, in the morning or on a touch. A later
   rule never moves a screen away from an earlier rule's scene.
-- A touch brings a screen back from a rule's scene, `back = "touch"` or `"clear"`, and does nothing else. A
+- A touch brings a screen back from a rule's scene, `back = "touch"` or `"clear"`, and does nothing else: not even
+  the click the same touch sends next, which would press what is under the finger on the scene it comes back to. A
   `"clear"` rule that still holds moves it there again once the screen has been unused for a minute: a touch on the
-  night clock shows the board for a minute.
+  night clock shows the board for a minute. A tap on a control of a `"clear"` scene (a timer's **Pause** on the night
+  clock) is for that control: it acts at once, and the screen stays.
 - No rule moves a screen in use: whatever the scene, the rules wait until a minute after its last use (a tap, a key,
   or an assistant's reply still arriving). Someone typing to the assistant at 20:59 isn't cut off by the night clock
   at 21:00. So a rule acts at the earliest a minute after the screen was last used, even one whose `when` holds
