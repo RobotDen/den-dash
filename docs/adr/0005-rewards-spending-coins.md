@@ -82,7 +82,8 @@ It is refused, before anything is held, when:
 - the person already has three requests waiting, in any unit: "You have three requests waiting; an adult answers them
   first.".
 
-Agents and Settings can't ask on a person's behalf. An agent's grant to `rewards.request` is refused: it's a
+Agents and Settings can't ask on a person's behalf. `rewards.request` is refused by the **kind of actor**, not by
+grants: only `Actor::AtDisplay` may make it, so no grant (an agent's `*` included) opens it to anyone else. It's a
 person's ask, at the wall.
 
 A person can **withdraw** their own waiting request from the card, with their PIN (`rewards.withdraw`). That
@@ -90,7 +91,8 @@ releases the hold.
 
 ### An adult decides
 
-The decision is `rewards.decide` with `request` and `yes` or `no`. It's **sensitive**, as ledger postings are (D44):
+The decision is `rewards.decide` with `request` and `yes` or `no`. It's **sensitive**, as ledger postings are (D44),
+and it isn't agent-callable (`intent::agent_callable` leaves it out), so an agent can't even propose it.
 - **On Settings:** an adult signed in decides under **Settings → Rewards → Waiting**, as on
   **Settings → Intents**.
 - **At the panel:** each waiting request shows **Yes** and **No**, and each needs the **display's** PIN typed for it.
@@ -101,14 +103,19 @@ The decision is `rewards.decide` with `request` and `yes` or `no`. It's **sensit
 
 **Yes** runs in one transaction:
 1. It checks that the request is still `waiting`.
-2. It checks that the person's **balance** (not the available balance: the hold is this request's own) still covers
-   the price. A fine posted meanwhile could have taken it below.
+2. It checks that the person's balance minus their **other** waiting requests in the unit still covers the price.
+   This request's own hold counts as its own. A fine posted meanwhile could have taken the balance below. Checking
+   against the other holds too means a yes never leaves the rest of the person's requests holding more than they
+   have.
 3. It posts `-price` of the unit for the person, with the memo "Reward: " and the request's name, approved by that
    adult (`admin`, or `display:<id>` for a PIN at the panel, as a confirmed proposal records today).
+   - The posting is made **inside this transaction**. `Store::post` opens its own today, so the build splits it into
+     a `post_in(tx, …)` that both use. The checks, the posting and the request's new state then commit together or
+     not at all.
 4. It marks the request `spent` with that posting's number.
 
-If the balance no longer covers the price, the yes is refused: "<name> has 30 coins now, less than 40: say no, or give
-coins first." The request keeps waiting.
+If that no longer holds, the yes is refused. The request keeps waiting, and the screen says why in words: "<name> has
+30 coins free now, less than 40: say no, or give coins first." The log gets only the fixed reason (below).
 
 **No** marks it `declined` and posts nothing.
 
@@ -125,7 +132,8 @@ coins first." The request keeps waiting.
 ### An unanswered request expires
 
 A request still `waiting` **7 days** after it was asked is released (`released`, reason `expired`). That's the same
-week a rule's proposal waits.
+week a rule's proposal waits. This window and the card's "last day" are counted on Den Dash's clock
+(`Store::now()`, so `DEN_DASH_NOW` on a demo install), as the ledger's other windows are.
 - It's checked when anything reads the requests (the card, Settings, an ask, a decision) and on the ledger's regular
   pass, so an expired request never holds coins.
 - The card says so to the person for a day afterwards: "Your request for <name> ran out; ask again."
@@ -159,7 +167,8 @@ It posts at once: the adult's act is the approval, as confirming on Settings is.
 `-amount`, approved by `admin`, with `rule` empty.
 - **A take never takes held coins:** it is refused when it would leave the balance below what is held: "12 of <name>'s
   coins are held for requests; answer those first." Otherwise it may take the balance down to zero but not below.
-  A fine below zero stays a rule's or `ledger.post`'s to make.
+  A fine below zero stays a rule's or `ledger.post`'s to make. A refusal is a message on the form only, and nothing
+  is logged.
 - **It is logged:**
   - the posting as `ledger.posted`, as every posting is (the person, the unit, the amount, the number; never the
     memo);
@@ -177,10 +186,20 @@ All are ids and numbers only, as the log keeps no free text: never a reward's na
   - `reward.spent`, with the posting's number;
   - `reward.released`, with the reason: `expired`, `reward_removed` or `person_removed`.
 - **Postings:** `ledger.posted` for each yes, as for every posting.
-- **Refused asks and decisions:** `intent.denied`, as for any intent, with the reason in words. A wrong PIN is
-  `display.unlock_refused`, as in ADR 0004.
+- **Refused asks and decisions:** `intent.denied`, as for any intent, with a **fixed reason code**, never words or
+  names: `balance`, `three_waiting`, `reward_removed`, `unit_gone`, `role`, `not_waiting` or `actor_kind`.
+  - The worded message ("you have 25 free…", "<name> has 30 coins free now…") goes only to the screen or the
+    Settings page that asked, as the MCP server's refusals do today.
+  - A wrong PIN is `display.unlock_refused`, as in ADR 0004.
 
-The ledger's rules never match `reward.*` or `ledger.*` events, so a spend can't feed a rule.
+**No rule may feed on rewards.** Today `ledger::scan_with` skips only events whose action or subject starts with
+`ledger.`. The build extends the skip:
+- to actions starting with `reward.`;
+- to subjects starting with `rewards.`, which covers the `intent.executed`, `intent.denied` and `intent.proposed`
+  events of `rewards.request`, `rewards.withdraw` and `rewards.decide`.
+
+So no pack's rule can pay for asking, withdrawing or spending, and a test holds that with a rule whose `when` is
+`true`.
 
 ### Export and restore
 
@@ -230,10 +249,12 @@ This decision uses only ADR 0004's hook: a person's PIN checked at a paired scre
    Tests cover:
    - each refusal of an ask (the balance, three waiting, a removed reward, a lost unit, a role not in `act`, a wrong
      PIN, an agent);
-   - two racing asks;
+   - two racing asks, through the server (the `BEGIN IMMEDIATE` transaction, not a lock in the handler);
    - a yes that no longer fits;
    - a price change and a removal with requests waiting;
    - expiry, and expiry after a restore;
    - a take refused for held coins;
-   - the log never holding a name, a memo or a PIN.
+   - an always-true pack rule matching none of the `reward.*` and `rewards.*` events;
+   - `rewards.request` refused for every actor kind but `AtDisplay`;
+   - the log never holding a name, a memo or a PIN, refusals included.
 3. **The card:** `ledger/rewards`, and docs/ledger.md (rewards, Give or take).
