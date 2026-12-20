@@ -7,6 +7,8 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 20 to 21** on the first start: kiosk keys.
+
 ### Added
 
 - **Pause, resume and cancel a timer on the Timers card** (its new `actions = true`). Each running timer has **Pause**
@@ -24,6 +26,14 @@ checks all three.
   **Add the template's new scenes** on **Settings → Displays**. A calendar connection reads only so far ahead (Home
   Assistant 14 days), so the month's later days can be empty. Templates' `date` formatter gains `"weekday-short"`,
   `"day-number"` and `"month"` ([packs](docs/packs.md)).
+- **A kiosk key, for a kiosk that re-attaches to its display by itself** ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md)).
+  `sudo den-dash-admin kiosk-key DISPLAY UID` makes a display's kiosk key for one desktop user on the Den Dash machine,
+  prints it once, and sets up the kiosk socket for that user's group (`den-dash-kiosk.socket`). Den Dash trades the key
+  for a ticket that lasts 30 seconds and works once, over that socket only, after checking the caller's uid. The ticket
+  then attaches a browser on this machine to the display, at `/d/<display>/attach?ticket=…`, with no admin step.
+  **Settings → Displays** lists the key with its last use, and **Revoke** unpairs the screens it attached. Making a new
+  key revokes the old one; an export leaves kiosk keys out. `kiosk-setup.sh` uses it in the next release; until then,
+  nothing changes for a kiosk.
 
 ## [0.1.0-beta.23] - 2026-12-20
 

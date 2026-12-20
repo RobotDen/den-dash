@@ -45,7 +45,13 @@ pub async fn serve(
             state.begin_shutdown();
         }
     };
-    let served = axum::serve(listener, router(state.clone())).with_graceful_shutdown(signalled);
+    // The client's address is read by one route only: a kiosk's attach, which must come from this
+    // machine itself (crate::kiosk::local).
+    let served = axum::serve(
+        listener,
+        router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(signalled);
     let mut stopping = state.shutting_down();
     let bounded = async move {
         let _ = stopping.wait_for(|s| *s).await;
@@ -112,6 +118,8 @@ pub struct AppState {
     pub(crate) voice: crate::voice::Hub,
     /// Events displays added themselves, for their Undo (crate::display_web::RecentAdds).
     pub(crate) recent_adds: crate::display_web::RecentAdds,
+    /// Kiosk tickets waiting to be spent (ADR 0003, crate::kiosk).
+    pub(crate) kiosk: crate::kiosk::Kiosk,
 }
 
 impl AppState {
@@ -206,6 +214,7 @@ impl AppState {
             showing: Mutex::default(),
             voice: Default::default(),
             recent_adds: Default::default(),
+            kiosk: Default::default(),
         })
     }
 
@@ -320,6 +329,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/", get(index))
         .route("/setup", get(setup_page).post(setup_submit))
         .route("/d/{display}", get(display_page))
+        .route("/d/{display}/attach", get(crate::kiosk::attach))
         .route("/ui/app.js", get(ui_js))
         .route("/ui/app.css", get(ui_css))
         .route("/ui/base.css", get(base_css))
