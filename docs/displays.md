@@ -111,8 +111,24 @@ On **Settings → Displays**, under a display that has these cards, an adult can
   `player` and `players` (a list of player ids or names).
 - **Lights:** which lights the Lights card shows, in the order listed (none ticked: every light, the place's first).
   It is the card setting `lights` (a list of light ids).
+- **Calendars:** which calendar connection (binding) the agenda, week and month cards read (none picked: the default
+  calendar binding), and which of its calendars they show (none ticked: every one). They are the card settings
+  `binding` and `calendars` (a list of calendar ids), set on all three kinds of card on the display. After picking
+  another connection, save, then tick its calendars: ticks for the old one's calendars aren't kept. A card's
+  `skip_calendar` / `skip_calendars` (the dinner and countdown calendars a template leaves out) still leave theirs
+  out. The household's birthdays still show.
+
+These narrow what the cards show, not what the display may do: its audience and grants stay as they are, and a
+calendar the display may not see is never shown, whatever is ticked.
 
 The lists are what the cards' binding lists now; one that is saved but not listed now stays, marked "not there now".
+
+**New events must show where they are added.** An event added from a display (its agenda's Add field, or the
+assistant) goes to the calendar picked on **Settings → New calendar events**. If none of the display's agenda, week
+and month cards shows that calendar, the Calendars form says so in plain words, and keeps saying so until it is
+ticked here or another calendar is picked on Settings. It saves anyway, since the admin may be partway through a
+change (moving the household to a new calendar, say). Right after an add, the display's cards show the new event:
+the display waits (2 seconds at most) until the calendar it went to lists it, so the screen's next read has it.
 
 **Countdowns.** The day board's countdown card says "14 days until the winter holidays" for each event in one
 calendar: make a calendar for them in your calendar app ("Countdowns", say), put birthdays, trips and holidays there,
