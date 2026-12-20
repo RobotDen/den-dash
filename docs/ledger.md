@@ -98,8 +98,7 @@ reward, the ask holds its price, and an adult says yes (the coins are spent) or 
   requests in it) and what is **available** (the balance less what is held). An ask is refused when the price is
   more than what is available, or when the person has three requests waiting already, in any unit. The check and
   the hold are one transaction, so two asks from two screens can't both pass. A request keeps the name and price it
-  was asked at, whatever the reward becomes. A person asks at the wall (below); the rewards card that does it on
-  screen comes next.
+  was asked at, whatever the reward becomes. A person asks at the wall (below), from the Rewards card.
 - **Decide on Settings.** **Settings → Rewards → Waiting** lists every waiting request with **Yes** and **No**. A
   yes checks that the person's balance, less their other waiting requests in the unit, still covers the price (a
   fine could have taken it below), then posts the price taken away, with the memo "Reward: " and the reward's name,
@@ -133,9 +132,11 @@ reward, the ask holds its price, and an adult says yes (the coins are spent) or 
   locked, shows no one's coins. Whoever sees the card sees everyone's requests, as on the Balances card. It reads in
   a plain read, never the write lock an ask or a decision takes: a request past its week drops off the card at once,
   and the ledger's regular pass releases it.
-  - **Its buttons come with the wall's intents** (`rewards.request`, `rewards.withdraw`, `rewards.decide`): **Ask**
-    and **Withdraw** behind the person's own PIN, and **Yes** and **No** behind the display's. Until then, the card
-    shows, and decisions are made on **Settings → Rewards → Waiting**.
+  - **Its buttons** go to the wall's endpoints, each through its own PIN pad: **Ask** (on what the unlocked person
+    can afford; with no one unlocked, on every reward, the person chosen on the pad) and **Withdraw** (on their own
+    requests) take the person's own PIN; **Yes** and **No** (on every waiting request) take the display's. The pad
+    says what happened in words and the card refreshes. Decisions can still be made on **Settings → Rewards →
+    Waiting**.
 - **No rule feeds on rewards.** The ledger skips `reward.*` events and the intent events of `rewards.*`, as it skips
   its own, so no pack's rule can pay for asking, withdrawing or spending.
 

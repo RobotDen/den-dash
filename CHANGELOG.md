@@ -9,6 +9,11 @@ checks all three.
 
 ### Added
 
+- **The Rewards card.** `ledger/rewards`, in the Chore coins pack, shows the rewards and their prices, everyone's
+  requests waiting for an adult, and the last day's answers; on a screen unlocked as a person, their own coins free and
+  held, and what they can ask for. **Ask** and **Withdraw** take the person's own PIN, typed for each tap (the screen's
+  unlocked person, or one chosen on the pad), and **Yes** and **No** the display's; the card says in words what came
+  of it ([ledger](docs/ledger.md#rewards)).
 - **Asking for a reward at the wall** (D50, ADR 0005). A person asks on a paired screen with their own PIN every time,
   checked as an unlock is, and may withdraw their own waiting request the same way; an adult says yes or no at the
   panel with the display's PIN (a person's own PIN never decides). Safe mode doesn't stop an ask, and the screen
@@ -50,11 +55,6 @@ AGENTS.md and a "make it yours" page of data-only recipes ([make it yours](docs/
 
 ### Added
 
-- **The Rewards card.** `ledger/rewards`, in the Chore coins pack, shows the rewards and their prices, everyone's
-  requests waiting for an adult, and the last day's answers; on a screen unlocked as a person, their own coins free and
-  held, and what they can ask for. **Ask** and **Withdraw** take the person's own PIN, typed for each tap (the screen's
-  unlocked person, or one chosen on the pad), and **Yes** and **No** the display's; the card says in words what came
-  of it ([ledger](docs/ledger.md#rewards)).
 - **Rewards: coins buy something** (D50, ADR 0005, the server's part). **Settings → Rewards** adds, changes and
   removes rewards, each with a name, a unit and a price. A request holds its price until an adult says yes (the coins
   are spent, as one posting) or no on **Settings → Rewards → Waiting**; a yes that no longer fits is refused with the
