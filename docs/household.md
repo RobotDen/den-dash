@@ -20,8 +20,9 @@ Sign in at `/admin`, open **Settings → Household**, and add, rename or remove 
     says* (the default above), *on* or *off*. On a family kitchen board whose guests are family, *on* shows its
     audience's people's birthdays there although guests see it; *off* hides them on a household-only display. It is
     the same reasoning as who's home, which an adult can let guests see with the presence binding's audience: the
-    default keeps it from visitors, and an adult who knows the room decides otherwise. The choice is logged
-    (`display.show_birthdays`) and goes with the export and a restore.
+    default keeps it from visitors, and an adult who knows the room decides otherwise. *On* is kept as chosen: if guests
+    are added to the display's audience later, it still shows birthdays (Settings → Displays says so beside it). The
+    choice is logged (`display.show_birthdays`) and goes with the export and a restore.
     Birthdays are never in what an agent reads of the calendar, and the event log says only that one changed. In a
     household file: `birthday = "12-12"` on the person.
   - The role decides which displays show them and what they may do. Each display's audience lists roles, and roles
