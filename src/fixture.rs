@@ -500,13 +500,28 @@ const CHOICE_KEYS: &[(&str, &[&str])] = &[
     ("clock", &["hour_cycle"]),
 ];
 
-/// A display's scene brought up to its template's version: the template's name, grid and cards in
-/// the template's places, keeping what the display set (dark and dim is its own choice, kept). A card the display has (the same
-/// id and kind) keeps its settings, with any key only the template has added. A new card takes the
-/// display's choices from a card of the same kind elsewhere on it (`others`). A chat card that took
-/// a template card's place (the Assistant) keeps it, at that card's new place. Other cards of the
-/// display's go, as the template has them no more.
+/// A display's scene brought up to its template's version, with every new card the template has:
+/// [`merge_template_scene_leaving_out`] leaving nothing out.
 pub fn merge_template_scene(current: &Scene, template: &Scene, others: &[Card]) -> Scene {
+    merge_template_scene_leaving_out(current, template, others, &Default::default())
+}
+
+/// A display's scene brought up to its template's version: the template's name, grid and cards,
+/// keeping what the display set (dark and dim is its own choice, kept). A card the display has (the
+/// same id and kind) keeps its settings, with any key only the template has added. A new card takes
+/// the display's choices from a card of the same kind elsewhere on it (`others`); a new card whose
+/// id is in `leave_out` isn't added. A chat card that took a template card's place (the Assistant)
+/// keeps it. Other cards of the display's go, as the template has them no more.
+///
+/// The layout stays the display's where it can ([`keep_layout`]): a card it has stays where it is,
+/// and moves to the template's place only when a new card needs the room, or it no longer fits the
+/// grid.
+pub fn merge_template_scene_leaving_out(
+    current: &Scene,
+    template: &Scene,
+    others: &[Card],
+    leave_out: &std::collections::BTreeSet<String>,
+) -> Scene {
     let replaced = |c: &Card| -> Option<String> {
         (c.kind == "chat")
             .then(|| c.settings["replaces"]["id"].as_str().map(str::to_string))
@@ -525,6 +540,8 @@ pub fn merge_template_scene(current: &Scene, template: &Scene, others: &[Card]) 
         serde_json::Value::Object(out)
     };
     let mut cards = Vec::with_capacity(template.cards.len());
+    // Each card's place as the display has it, when it has the card: (x, y, w, h).
+    let mut own: Vec<Option<(u32, u32, u32, u32)>> = Vec::with_capacity(template.cards.len());
     for t in &template.cards {
         if let Some(chat) = current
             .cards
@@ -543,6 +560,7 @@ pub fn merge_template_scene(current: &Scene, template: &Scene, others: &[Card]) 
                     serde_json::to_value(&gives_back).unwrap_or_default(),
                 );
             }
+            own.push(Some((chat.x, chat.y, chat.w, chat.h)));
             cards.push(c);
             continue;
         }
@@ -552,8 +570,13 @@ pub fn merge_template_scene(current: &Scene, template: &Scene, others: &[Card]) 
             .iter()
             .find(|c| c.id == t.id && c.kind == t.kind)
         {
-            Some(own) => c.settings = overlay(&t.settings, &own.settings),
+            Some(mine) => {
+                c.settings = overlay(&t.settings, &mine.settings);
+                own.push(Some((mine.x, mine.y, mine.w, mine.h)));
+            }
+            None if leave_out.contains(&t.id) => continue,
             None => {
+                own.push(None);
                 let keys = CHOICE_KEYS
                     .iter()
                     .find(|(k, _)| *k == t.kind)
@@ -575,6 +598,20 @@ pub fn merge_template_scene(current: &Scene, template: &Scene, others: &[Card]) 
         }
         cards.push(c);
     }
+    keep_layout(&mut cards, &own, template.grid);
+    // A chat card gives the template's card back where the chat card is.
+    for c in &mut cards {
+        if c.kind == "chat"
+            && let Some(r) = c
+                .settings
+                .get_mut("replaces")
+                .and_then(|r| r.as_object_mut())
+        {
+            for (k, v) in [("x", c.x), ("y", c.y), ("w", c.w), ("h", c.h)] {
+                r.insert(k.into(), v.into());
+            }
+        }
+    }
     Scene {
         id: current.id.clone(),
         name: template.name.clone(),
@@ -582,6 +619,59 @@ pub fn merge_template_scene(current: &Scene, template: &Scene, others: &[Card]) 
         cards,
         // Dark and dim is the display's own choice (Draw dark and dim, on Settings): kept.
         dim: current.dim,
+    }
+}
+
+/// Lay `cards` (in the template's places) out as the display had them where it can: each card with
+/// a place of its own (`own`, by index) goes back there if it fits `grid`; then, while two cards
+/// overlap, one that is in its own place goes to the template's instead (a new card always has the
+/// template's). If two cards in the template's places still overlap, every card takes the
+/// template's place: the template's layout, as before.
+pub fn keep_layout(cards: &mut [Card], own: &[Option<(u32, u32, u32, u32)>], grid: Grid) {
+    let template: Vec<(u32, u32, u32, u32)> = cards.iter().map(|c| (c.x, c.y, c.w, c.h)).collect();
+    let fits = |(x, y, w, h): (u32, u32, u32, u32)| {
+        w > 0 && h > 0 && x + w <= grid.columns && y + h <= grid.rows
+    };
+    let mut at_own: Vec<bool> = vec![false; cards.len()];
+    for (i, c) in cards.iter_mut().enumerate() {
+        if let Some(Some(p)) = own.get(i)
+            && fits(*p)
+        {
+            (c.x, c.y, c.w, c.h) = *p;
+            at_own[i] = true;
+        }
+    }
+    let overlap = |a: &Card, b: &Card| {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    };
+    // Each pass moves one card back to the template's place, so this ends.
+    for _ in 0..=cards.len() {
+        let mut clash = None;
+        'find: for i in 0..cards.len() {
+            for j in i + 1..cards.len() {
+                if overlap(&cards[i], &cards[j]) {
+                    clash = Some((i, j));
+                    break 'find;
+                }
+            }
+        }
+        let Some((i, j)) = clash else {
+            return;
+        };
+        // Move the card in its own place (the later one first: the template's order puts what
+        // the template added after what was there).
+        let mv = if at_own[j] {
+            j
+        } else if at_own[i] {
+            i
+        } else {
+            break;
+        };
+        (cards[mv].x, cards[mv].y, cards[mv].w, cards[mv].h) = template[mv];
+        at_own[mv] = false;
+    }
+    for (c, p) in cards.iter_mut().zip(&template) {
+        (c.x, c.y, c.w, c.h) = *p;
     }
 }
 
@@ -917,7 +1007,7 @@ mod tests {
             serde_json::to_value(&m).unwrap()
         );
 
-        // The Assistant's chat card keeps the photo's place, wherever the template now puts it.
+        // The Assistant's chat card keeps its own place while nothing needs the room.
         let board = Scene {
             id: "board".into(),
             name: "Board".into(),
@@ -940,13 +1030,102 @@ mod tests {
         let m = merge_template_scene(&board, &tpl_board, &[]);
         assert_eq!(m.cards.len(), 1);
         assert_eq!(m.cards[0].kind, "chat");
-        assert_eq!(m.cards[0].x, 1);
+        assert_eq!(m.cards[0].x, 2);
         assert_eq!(m.cards[0].settings["binding"], "hermes");
-        assert_eq!(m.cards[0].settings["replaces"]["x"], 1);
+        assert_eq!(m.cards[0].settings["replaces"]["x"], 2);
         assert_eq!(
             m.cards[0].settings["replaces"]["settings"],
             json!({ "show": "slideshow", "album": "garden" })
         );
+        // A new card that needs its room: then it takes the photo's place in the template.
+        let tpl_board = Scene {
+            cards: vec![
+                card("photo", "photo", 1, json!({ "show": "slideshow" })),
+                card("clock", "clock", 2, json!({})),
+            ],
+            ..board.clone()
+        };
+        let m = merge_template_scene(&board, &tpl_board, &[]);
+        assert_eq!((m.cards[0].kind.as_str(), m.cards[0].x), ("chat", 1));
+        assert_eq!(m.cards[0].settings["replaces"]["x"], 1);
+        assert_eq!((m.cards[1].id.as_str(), m.cards[1].x), ("clock", 2));
+    }
+
+    fn at(id: &str, x: u32, y: u32, w: u32, h: u32) -> Card {
+        Card {
+            id: id.into(),
+            kind: id.into(),
+            x,
+            y,
+            w,
+            h,
+            settings: serde_json::json!({}),
+        }
+    }
+
+    #[test]
+    fn an_update_keeps_the_display_s_layout_unless_a_new_card_needs_the_room() {
+        // A board whose agenda has the whole column (3 wide, 6 high); the template now has the
+        // agenda 3x3 with a countdown and a dinner card under it, and a clock moved elsewhere.
+        let grid = Grid {
+            columns: 6,
+            rows: 6,
+        };
+        let now = Scene {
+            id: "board".into(),
+            name: "Board".into(),
+            grid,
+            cards: vec![at("clock", 0, 0, 3, 2), at("agenda", 3, 0, 3, 6)],
+            dim: false,
+        };
+        let tpl = Scene {
+            cards: vec![
+                at("clock", 0, 4, 3, 2),
+                at("agenda", 3, 0, 3, 3),
+                at("countdown", 3, 3, 3, 1),
+                at("dinner", 3, 4, 3, 2),
+            ],
+            ..now.clone()
+        };
+        let place = |s: &Scene, id: &str| {
+            let c = s.cards.iter().find(|c| c.id == id).unwrap();
+            (c.x, c.y, c.w, c.h)
+        };
+        // Both new cards: the agenda gives up the room they need; the clock stays put.
+        let m = merge_template_scene(&now, &tpl, &[]);
+        assert_eq!(place(&m, "agenda"), (3, 0, 3, 3));
+        assert_eq!(place(&m, "countdown"), (3, 3, 3, 1));
+        assert_eq!(place(&m, "clock"), (0, 0, 3, 2));
+        // Without them, the display's layout stays as it is.
+        let none: std::collections::BTreeSet<String> =
+            ["countdown", "dinner"].map(String::from).into();
+        let m = merge_template_scene_leaving_out(&now, &tpl, &[], &none);
+        assert_eq!(m.cards.len(), 2);
+        assert_eq!(place(&m, "agenda"), (3, 0, 3, 6));
+        assert_eq!(place(&m, "clock"), (0, 0, 3, 2));
+        // Only the dinner card: the agenda still makes room.
+        let some: std::collections::BTreeSet<String> = ["countdown"].map(String::from).into();
+        let m = merge_template_scene_leaving_out(&now, &tpl, &[], &some);
+        assert_eq!(place(&m, "agenda"), (3, 0, 3, 3));
+        assert_eq!(place(&m, "dinner"), (3, 4, 3, 2));
+
+        // A card that no longer fits a smaller grid takes the template's place.
+        let small = Scene {
+            grid: Grid {
+                columns: 6,
+                rows: 4,
+            },
+            cards: vec![at("clock", 0, 0, 3, 2), at("agenda", 3, 0, 3, 3)],
+            ..now.clone()
+        };
+        let m = merge_template_scene(&now, &small, &[]);
+        assert_eq!(place(&m, "agenda"), (3, 0, 3, 3));
+
+        // Template places that clash with each other can't happen in a valid template, but if two
+        // cards still overlap, the template's layout is used throughout.
+        let mut cards = vec![at("a", 0, 0, 2, 2), at("b", 0, 0, 2, 2)];
+        keep_layout(&mut cards, &[None, None], grid);
+        assert_eq!((cards[0].x, cards[1].x), (0, 0));
     }
 
     #[test]

@@ -2795,21 +2795,33 @@ async fn a_scene_drawn_dark_and_dim_stays_so_and_is_not_offered_an_update_for_it
         page.body
     );
 
-    // A dimmed board with a card out of the template's place: the update puts the card back and
-    // keeps the board dark and dim.
+    // A board with a card made smaller than the template's: that is the display's own layout, and
+    // no update is offered for it.
+    let mut d = t.template.display("yard-board", "Yard board", "kitchen");
+    let board = d.scenes.iter_mut().find(|s| s.id == "board").unwrap();
+    board.cards.iter_mut().find(|c| c.w > 1).unwrap().w -= 1;
+    st.store.create_display(&d, "test").unwrap();
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        !page
+            .body
+            .contains("/settings/displays/yard-board/scenes/board/update")
+    );
+
+    // A dimmed board without one of the template's cards: the update adds it and keeps the board
+    // dark and dim.
     let mut d = t.template.display("porch-board", "Porch board", "kitchen");
     let board = d.scenes.iter_mut().find(|s| s.id == "board").unwrap();
     board.dim = true;
-    let moved = board.cards.iter_mut().find(|c| c.w > 1).unwrap();
-    moved.w -= 1;
-    let moved_id = moved.id.clone();
+    board.cards.retain(|c| c.id != "clock");
+    let moved_id = "clock".to_string();
     st.store.create_display(&d, "test").unwrap();
     let link = "/settings/displays/porch-board/scenes/board/update";
     let page = get(&app, "/settings/displays", Some(&admin)).await;
-    assert!(page.body.contains(link), "{}", page.body);
+    assert!(page.body.contains(link));
     let cmp = get(&app, link, Some(&admin)).await;
-    assert_eq!(cmp.status, StatusCode::OK, "{}", cmp.body);
-    assert!(cmp.body.contains(&format!("({moved_id})")), "{}", cmp.body);
+    assert_eq!(cmp.status, StatusCode::OK);
+    assert!(cmp.body.contains("adds clock (clock)"));
     assert!(!cmp.body.contains("no longer dark and dim"), "{}", cmp.body);
     assert!(cmp.body.contains("the update keeps it so"), "{}", cmp.body);
     let shown = cmp
@@ -2839,6 +2851,121 @@ async fn a_scene_drawn_dark_and_dim_stays_so_and_is_not_offered_an_update_for_it
     // Now only its dim differs from the template: nothing more to update.
     let page = get(&app, "/settings/displays", Some(&admin)).await;
     assert!(!page.body.contains(link), "{}", page.body);
+}
+
+#[tokio::test]
+async fn a_board_update_asks_for_its_new_cards_and_keeps_the_layout_without_them() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    // An older board: no countdown, dinner or coins cards, and the agenda down the whole column.
+    let mut d = t.template.display("hall-board", "Hall board", "kitchen");
+    let board = d.scenes.iter_mut().find(|s| s.id == "board").unwrap();
+    board
+        .cards
+        .retain(|c| !["countdown", "dinner", "coins"].contains(&c.id.as_str()));
+    let agenda = board.cards.iter_mut().find(|c| c.id == "agenda").unwrap();
+    (agenda.y, agenda.h) = (0, 6);
+    st.store.create_display(&d, "test").unwrap();
+    let link = "/settings/displays/hall-board/scenes/board/update";
+    let place = |id: &str| {
+        let d = st.store.display("hall-board").unwrap().unwrap();
+        let b = d.scenes.iter().find(|s| s.id == "board").unwrap();
+        b.layout
+            .cards
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| (c.x, c.y, c.w, c.h, c.settings.clone()))
+    };
+
+    // The comparison offers the three, each to untick; the calendars are bound, so dinner and
+    // the countdown start ticked, and it asks which calendars, as New display does.
+    let cmp = get(&app, link, Some(&admin)).await;
+    assert_eq!(cmp.status, StatusCode::OK);
+    let b = &cmp.body;
+    assert!(b.contains(r#"name="add.dinner" checked"#), "{b}");
+    assert!(b.contains(r#"name="add.countdown" checked"#), "{b}");
+    assert!(b.contains(r#"name="add.coins""#), "{b}");
+    let coins = b
+        .split(r#"name="add.coins""#)
+        .nth(1)
+        .unwrap()
+        .split("</p>")
+        .next()
+        .unwrap();
+    // Nobody has coins yet: the coins card starts unticked, and says why.
+    assert!(!coins.starts_with(" checked"), "{coins}");
+    assert!(
+        coins.contains("Left out unless you tick it: nobody has coins yet"),
+        "{coins}"
+    );
+    assert!(b.contains(r#"<select name="dinner_calendar">"#), "{b}");
+    assert!(b.contains(r#"<option value="dinners" selected>"#), "{b}");
+    assert!(b.contains(r#"<select name="countdown_calendar">"#), "{b}");
+    assert!(b.contains("Show the result"), "{b}");
+    // With them, the agenda gives up the room they need, and the result is drawn.
+    assert!(
+        b.contains("agenda <code>agenda</code> at column 3, row 0, 3×3"),
+        "{b}"
+    );
+    assert!(b.contains("class=\"scene-map\""), "{b}");
+
+    // Unticked, the board stays as it is: the result says so.
+    let res = get(&app, &format!("{link}?chosen=1"), Some(&admin)).await;
+    assert!(
+        res.body
+            .contains("agenda <code>agenda</code> at column 3, row 0, 3×6")
+    );
+    assert!(!res.body.contains(r#"name="add.dinner" checked"#));
+    assert!(!res.body.contains("dinner_calendar"));
+
+    // The dinner card alone, on the dinners calendar.
+    let shown = cmp
+        .body
+        .split("name=\"shown\" value=\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .unwrap()
+        .to_string();
+    let r = admin_form(
+        &app,
+        link,
+        &format!("shown={shown}&chosen=1&add.dinner=on&dinner_calendar=dinners"),
+    )
+    .await;
+    assert!(
+        r.body.contains("Day board is updated from its template"),
+        "{}",
+        r.status
+    );
+    let dinner = place("dinner").expect("the dinner card");
+    assert_eq!(dinner.4["calendar"], "dinners");
+    assert!(place("countdown").is_none() && place("coins").is_none());
+    // The agenda made room, and leaves the dinner calendar to the dinner card.
+    let agenda = place("agenda").unwrap();
+    assert_eq!((agenda.0, agenda.1, agenda.2, agenda.3), (3, 0, 3, 3));
+    assert_eq!(agenda.4["skip_calendar"], "dinners");
+    // What was left out stays offered.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(page.body.contains(link));
+    let again = get(&app, link, Some(&admin)).await;
+    assert!(again.body.contains(r#"name="add.countdown""#));
+    assert!(!again.body.contains(r#"name="add.dinner""#));
+
+    // Confirming with nothing ticked changes nothing.
+    let shown = again
+        .body
+        .split("name=\"shown\" value=\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .unwrap()
+        .to_string();
+    let r = admin_form(&app, link, &format!("shown={shown}&chosen=1")).await;
+    assert!(
+        r.body
+            .contains("nothing to change in that scene, as chosen")
+    );
 }
 
 #[tokio::test]
