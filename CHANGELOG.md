@@ -7,11 +7,24 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 25 to 26** on the first start: whether a display shows birthdays (26).
+
 ### Added
 
+- **Show birthdays here.** Each display has **Show birthdays here** on **Settings → Displays**: *as its audience says*
+  (as before: none where guests see the display), *on* or *off*. On a family kitchen board whose guests are family,
+  *on* brings its countdowns and birthday days back, with only the birthdays of the people its audience sees; *off*
+  hides them on a household-only display. Agents still never read birthdays. The choice is logged and goes with an
+  export ([household](docs/household.md)).
 - **Unlock as a person on a display not in safe mode, too.** A small **Unlock as…** button in the bar opens the pad
   for someone's own PIN, so what they tap is theirs (a chore's coins, for one) and held to their grants as well
   ([displays](docs/displays.md#safe-mode)).
+
+### Fixed
+
+- **The night clock, after a long press and on a locked screen.** A touch held for a while on the night clock no longer
+  presses what is under it on the board it brings back, and a tap on a button that can't be pressed now (a timer's,
+  on a locked screen) brings the board back like a tap anywhere else ([displays](docs/displays.md#scene-rules)).
 
 ## [0.1.0-beta.24] - 2026-12-20
 

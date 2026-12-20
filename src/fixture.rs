@@ -159,6 +159,10 @@ pub struct Display {
     /// until the PIN (the default).
     #[serde(default, skip_serializing_if = "WhileLocked::is_pin")]
     pub while_locked: WhileLocked,
+    /// Whether its calendar cards show the household's birthdays (D62): `None` follows its
+    /// audience (not when guests are in `see`, as who's home), `Some` is an adult's choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_birthdays: Option<bool>,
     pub profile: Profile,
     pub audience: Audience,
     pub scenes: Vec<Scene>,

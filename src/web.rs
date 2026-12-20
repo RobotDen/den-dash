@@ -1002,13 +1002,13 @@ fn card_view(
                     // The household's birthdays, each on its next day (D51): the countdown counts
                     // down to them, and the calendar cards show them on their day.
                     if cap == Capability::Calendar {
-                        // Household-facing only, as who's home is (D51): none on a display that
-                        // shows to guests, since a birthday is a common identity-check answer. On
-                        // the others, only the people its audience may see, as its people API
-                        // lists them (D37). The admin's preview shows everyone's.
-                        let household_only = display
-                            .is_none_or(|d| !crate::api_caller::audience_sees_role(d, "guest"));
-                        let birthdays: Vec<_> = if household_only {
+                        // Household-facing by default, as who's home is (D51): none on a display
+                        // that shows to guests, since a birthday is a common identity-check answer,
+                        // unless an adult switched them on there (D62, a family board whose guests
+                        // are family). Then, as everywhere, only the people its audience may see,
+                        // as its people API lists them (D37). The admin's preview shows everyone's.
+                        let shown = display.is_none_or(shows_birthdays);
+                        let birthdays: Vec<_> = if shown {
                             store
                                 .birthdays()?
                                 .into_iter()
@@ -1141,6 +1141,13 @@ fn display_place(store: &Store, d: &DisplayView) -> Result<Option<crate::here::P
             id: p.id,
             name: p.name,
         }))
+}
+
+/// Whether display `d`'s calendar cards show the household's birthdays (D62): an adult's choice
+/// on Settings → Displays, else by its audience: not where guests see it (D51).
+pub fn shows_birthdays(d: &crate::store::DisplayView) -> bool {
+    d.show_birthdays
+        .unwrap_or_else(|| !crate::api_caller::audience_sees_role(d, "guest"))
 }
 
 /// The calendar every birthday is on (no provider's calendar id has a slash).

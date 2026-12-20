@@ -1740,3 +1740,90 @@ async fn a_name_not_in_the_library_is_searched_for_and_the_best_match_played() {
     );
     assert_eq!(got.0.lock().unwrap().len(), before, "nothing asked");
 }
+
+/// docs/home-assistant.md, "Fixed sentences when the assistant is down": a service actor granted only
+/// calendar.add_event, timers.start and tasks.add_item, as Home Assistant's sentence triggers use it.
+/// It may call those three, and is refused anything else, with nothing carried out.
+#[tokio::test]
+async fn a_sentence_trigger_actor_may_add_an_event_set_a_timer_and_add_an_item_and_nothing_else() {
+    let (app, st, rec) = app();
+    let cookie = sign_in(&app, &st).await;
+    st.store
+        .set_grants(
+            "person:house-helper",
+            &[
+                "calendar.add_event".to_string(),
+                "timers.start".to_string(),
+                "tasks.add_item".to_string(),
+            ],
+            "test",
+        )
+        .unwrap();
+    let token = issue(
+        &app,
+        &cookie,
+        "person=house-helper&label=home+assistant+sentences",
+    )
+    .await;
+
+    // Its intent tools are exactly those three, beside the lookups.
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let mut names: Vec<String> = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "calendar_add_event",
+            "discover",
+            "proposal",
+            "read",
+            "tasks_add_item",
+            "timers_start"
+        ]
+    );
+
+    // A timer works with nothing bound (Den Dash keeps it), as the recipe's first sentence does.
+    let ok = call(
+        &app,
+        &token,
+        "timers_start",
+        json!({ "name": "Pasta", "seconds": 600 }),
+    )
+    .await;
+    assert_eq!(ok["isError"], false, "{ok}");
+    assert_eq!(ok["structuredContent"]["status"], "executed", "{ok}");
+
+    // Anything else is refused and carried out nowhere: an everyday intent, and a sensitive one.
+    let before = rec.0.lock().unwrap().len();
+    for (tool, args) in [
+        ("lights_turn_on", json!({ "light": "light.kitchen" })),
+        (
+            "tasks_complete_item",
+            json!({ "list": "groceries", "item": "milk" }),
+        ),
+        (
+            "tasks_remove_item",
+            json!({ "list": "groceries", "item": "milk" }),
+        ),
+        ("timers_cancel", json!({ "timer": "anything" })),
+    ] {
+        let no = call(&app, &token, tool, args).await;
+        assert_eq!(no["isError"], true, "{tool}: {no}");
+        assert_eq!(no["structuredContent"]["status"], "denied", "{tool}: {no}");
+        assert_eq!(
+            no["structuredContent"]["reason"], "not granted",
+            "{tool}: {no}"
+        );
+    }
+    assert_eq!(rec.0.lock().unwrap().len(), before);
+    assert!(
+        st.store.waiting_proposals().unwrap().is_empty(),
+        "nothing was proposed either"
+    );
+}
