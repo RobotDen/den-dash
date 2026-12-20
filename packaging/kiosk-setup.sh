@@ -258,7 +258,11 @@ if [ -n "$KEY_FILE" ]; then
         # Only this user may read it: made new (noclobber is O_EXCL, never through a link left there),
         # then renamed over the old one. It holds the request's header line, for curl -H @file, so the
         # key is never on a command line.
-        tmp="$KEY_FILE.tmp.$$"
+        # A temporary file a crash left behind would make the O_EXCL write fail after the old key was
+        # revoked: it goes first. The directory is this user's own (0700), and rm takes a link
+        # itself, never what it points to.
+        tmp="$KEY_FILE.tmp"
+        rm -f "$tmp"
         ( umask 077; set -C; printf 'Authorization: Bearer %s\n' "$key" > "$tmp" ) ||
           die "couldn't write $tmp"
         mv -f "$tmp" "$KEY_FILE"

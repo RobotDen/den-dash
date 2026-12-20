@@ -799,10 +799,13 @@ jobs:
             run > out.txt
             grep -q 'Den Dash refused the one kept' out.txt
             test "$(cat "$keyf")" = "Authorization: Bearer $k2"
-            # --new-key makes a new one though the kept one works.
+            # --new-key makes a new one though the kept one works, past a temporary file a crash left
+            # behind, even one that is a link to a file elsewhere (left as it was).
             echo "$k3" > "$home/next-key"
+            echo elsewhere > "$home/elsewhere"; ln -s "$home/elsewhere" "$keyf.tmp"
             run --new-key > out.txt
             test "$(cat "$keyf")" = "Authorization: Bearer $k3"
+            test "$(cat "$home/elsewhere")" = elsewhere && test ! -e "$keyf.tmp" && test ! -L "$keyf.tmp"
             test "$(grep -c '^den-dash-admin' "$home/calls")" = 3
             # Den Dash not answering: the launcher asks again for a while, then opens the plain page; a run
             # keeps the key.
