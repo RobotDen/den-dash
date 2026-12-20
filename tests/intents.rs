@@ -683,6 +683,21 @@ fn a_timer_starts_with_nothing_bound_and_never_reaches_a_provider() {
     assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
     assert!(exec.ran().is_empty());
     assert!(s.timer(&id).unwrap().unwrap().remaining_seconds.is_some());
+    // And resumed here: it ends what it had left from now.
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "timers.resume",
+        json!({ "timer": id }),
+    );
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    assert!(exec.ran().is_empty());
+    let t = s.timer(&id).unwrap().unwrap();
+    assert!(
+        t.ends_at.is_some() && t.remaining_seconds.is_none(),
+        "{t:?}"
+    );
 
     // Made sensitive by the admin, a start with nothing bound waits for an adult, and an adult
     // can confirm it: a Den Dash timer needs no binding.

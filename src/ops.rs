@@ -37,6 +37,9 @@ pub struct LeftOut {
     pub screens: i64,
     /// Live tokens of agents and robots (D17), which an admin issues again.
     pub agent_tokens: i64,
+    /// Live kiosk keys (ADR 0003): each is bound to a user id on the machine it was made on, and
+    /// `kiosk-setup.sh` makes a new one.
+    pub kiosk_keys: i64,
 }
 
 impl LeftOut {
@@ -64,6 +67,13 @@ impl LeftOut {
                 "{} agent token{}: issue again on /settings/agents",
                 self.agent_tokens,
                 if self.agent_tokens == 1 { "" } else { "s" }
+            ));
+        }
+        if self.kiosk_keys > 0 {
+            out.push(format!(
+                "{} kiosk key{}: run kiosk-setup.sh again on the kiosk",
+                self.kiosk_keys,
+                if self.kiosk_keys == 1 { "" } else { "s" }
             ));
         }
         out
@@ -165,6 +175,7 @@ fn write_export(data_dir: &Path, db: &Path, partial: &Path) -> Result<Exported, 
                 "pins": left_out.pins,
                 "screens": left_out.screens,
                 "agent_tokens": left_out.agent_tokens,
+                "kiosk_keys": left_out.kiosk_keys,
             })
             .to_string(),
         ),
@@ -226,7 +237,15 @@ fn scrub(tx: &rusqlite::Transaction, packs_dir: &Path) -> rusqlite::Result<LeftO
             |r| r.get(0),
         )?;
     }
+    if has_table("kiosk_keys")? {
+        left.kiosk_keys = tx.query_row(
+            "SELECT count(*) FROM kiosk_keys WHERE revoked_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+    }
     for t in [
+        "kiosk_keys",
         "display_devices",
         "display_pairings",
         "admin_sessions",
@@ -398,6 +417,7 @@ pub fn restore(from: &Path, data_dir: &Path) -> Result<Restored, String> {
             pins: serde_json::from_value(v["pins"].clone()).unwrap_or_default(),
             screens: v["screens"].as_i64().unwrap_or(0),
             agent_tokens: v["agent_tokens"].as_i64().unwrap_or(0),
+            kiosk_keys: v["kiosk_keys"].as_i64().unwrap_or(0),
         })
         .unwrap_or_default();
 
