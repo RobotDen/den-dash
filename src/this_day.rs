@@ -52,6 +52,32 @@ pub fn add_photos(data: &mut Value, tz: &jiff::tz::TimeZone, now: jiff::Timestam
     }
 }
 
+/// The calendar choice a display made for its calendar cards (Settings → Displays → Calendars,
+/// D60): the `binding` and `calendars` settings of its first agenda, week or month card, so the
+/// day's first event comes from what the display shows. None made: `{}` (the default calendar,
+/// every calendar).
+pub fn calendar_choice(d: &crate::store::DisplayView) -> Value {
+    let card = d
+        .scenes
+        .iter()
+        .flat_map(|s| s.layout.cards.iter())
+        .find(|c| {
+            matches!(
+                c.kind.strip_prefix("basic-cards/").unwrap_or(&c.kind),
+                "agenda" | "week" | "month"
+            )
+        });
+    let mut out = serde_json::Map::new();
+    if let Some(c) = card {
+        for key in ["binding", "calendars"] {
+            if let Some(v) = c.settings.get(key) {
+                out.insert(key.into(), v.clone());
+            }
+        }
+    }
+    Value::Object(out)
+}
+
 /// How many whole years before `today` a photo taken at `taken` (RFC 3339, or a date) was taken:
 /// `None` when it doesn't parse or is this year or later.
 pub fn years_ago(taken: &str, tz: &jiff::tz::TimeZone, today: jiff::civil::Date) -> Option<i64> {

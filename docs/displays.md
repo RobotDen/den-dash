@@ -44,7 +44,8 @@ something to show.
 photo source has photos taken on today's date in earlier years (Immich's *on this day*), it shows those, large, each
 with how long ago ("3 years ago") and its caption, and under them the day's first calendar event that hasn't ended,
 as one line ("Today: Grandpa Teo visits", or "10:00 Market"). With no such photos it is the plain picture show.
-- **The event:** it comes from the default calendar binding, and only when the display's audience may see that
+- **The event:** it comes from the calendars the display shows (its **Calendars** choice on **Settings → Displays**,
+  or the default calendar binding and all its calendars), and only when the display's audience may see that
   calendar; otherwise the line isn't there and nothing of the calendar is read for it.
 - **An album picked for the show:** a show narrowed to one album (**Picture album** on **New display**) shows that
   album as before.

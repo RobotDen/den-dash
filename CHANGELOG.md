@@ -100,6 +100,12 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   pack lists plans under `[[plans]]`, each room a rectangle or a polygon tied to a place and an area; the sample
   household has an invented one ([packs](docs/packs.md#floor-plans)).
 
+### Changed
+
+- **The picture show's "today" line follows the display's Calendars choice.** The day's first event under an
+  on-this-day photo comes from the calendars the display shows, as its agenda does, not always from the default
+  calendar ([displays](docs/displays.md#starting-a-display)).
+
 ### Fixed
 
 - **An earlier scene rule wins over the scene a later one moved to.** Found on a kitchen panel: the idle day board went

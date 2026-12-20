@@ -4380,6 +4380,30 @@ async fn the_day_boards_picture_show_is_a_this_day_show() {
         "the day's first event: {}",
         r.body
     );
+    // The display's own calendar choice (Settings → Displays → Calendars): only the dinners
+    // calendar, so the day's first event is the dinner, not the family's all-day visit.
+    st.store
+        .set_card_setting(
+            "dining-room",
+            &["agenda", "week", "month"],
+            "calendars",
+            Some(&serde_json::json!(["dinners"])),
+            "test",
+        )
+        .unwrap();
+    let r = get(&app, scene, Some(&cookie)).await;
+    assert!(r.body.contains("Today: Lasagne"), "{}", r.body);
+    assert!(!r.body.contains("Grandpa Teo"), "{}", r.body);
+    st.store
+        .set_card_setting(
+            "dining-room",
+            &["agenda", "week", "month"],
+            "calendars",
+            None,
+            "test",
+        )
+        .unwrap();
+
     // A calendar this display's audience may not see: no line, and nothing of it read.
     assert!(
         st.store
