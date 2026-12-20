@@ -18,6 +18,9 @@ connection was copied from.
   - The copy happens inside Den Dash, and the token is never sent to the browser.
   - It's a copy, so changing or removing one binding leaves the other as it is.
   - Settings says which binding the token came from ([Home Assistant](docs/home-assistant.md#binding-home-assistant)).
+- **Choose who may see a binding on its edit form.** Under **Who may see it**, keep the capability's default or tick
+  adults, children, guests, or agents and robots. Settings shows the choice under the binding, and a change is logged
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
 - **Pause, resume and cancel a timer on the Timers card.** Each running timer has **Pause** and **Cancel**, a paused
   one **Resume** and **Cancel**, and a done one **Clear**, for Den Dash's own timers and Home Assistant's alike, as the
   display (safe mode and its grants apply); not on a strip that hides when empty. The new `timers.resume` intent runs a

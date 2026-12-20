@@ -9,6 +9,7 @@
 //! written to the event log. Secret settings (tokens) are stored but never shown again.
 
 use crate::capability::{Binding, Capability};
+use crate::fixture::Role;
 use crate::pack::{Integration, Registry, SettingKind};
 use crate::store::StoreError;
 use crate::web::{AppError, AppState, esc, page};
@@ -578,6 +579,13 @@ fn settings_html(st: &AppState, time_zone_error: Option<&str>) -> Result<String,
                         ),
                     };
                 }
+                if let Some(roles) = st.store.binding_audience(&b.id)? {
+                    let _ = write!(
+                        body,
+                        "<br><span class=\"muted\">Who may see it: {}.</span>",
+                        esc(&roles_text(&roles))
+                    );
+                }
                 if b.capability == Capability::Assistant {
                     body.push_str(&assistant_shown_on(st, b)?);
                 }
@@ -668,7 +676,19 @@ async fn bind_form(
     Ok(Html(page(
         &reg,
         "Bind",
-        &bind_form_html(cap, &provider, i, existing.as_ref(), &sources, None, None),
+        &bind_form_html(
+            cap,
+            &provider,
+            i,
+            existing.as_ref(),
+            &match &existing {
+                Some(b) => Some(st.store.binding_audience(&b.id)?),
+                None => None,
+            },
+            &sources,
+            None,
+            None,
+        ),
     ))
     .into_response())
 }
@@ -718,6 +738,88 @@ struct Typed<'a> {
     default: bool,
     /// The binding whose connection was chosen, if one was.
     reuse: &'a str,
+    /// Who may see it, as chosen on the form (`None`: not on the form).
+    audience: Option<Audience>,
+}
+
+/// Who may see a binding's data: `None` is its capability's default (D37).
+type Audience = Option<Vec<Role>>;
+
+/// The roles a binding's audience is chosen from, in the form's order, with their words.
+const AUDIENCE_ROLES: [(Role, &str); 4] = [
+    (Role::Adult, "Adults"),
+    (Role::Child, "Children"),
+    (Role::Guest, "Guests"),
+    (Role::Service, "Agents and robots (service actors)"),
+];
+
+/// A list of roles in words, like "adults and children".
+fn roles_text(roles: &[Role]) -> String {
+    let words: Vec<String> = AUDIENCE_ROLES
+        .iter()
+        .filter(|(r, _)| roles.contains(r))
+        .map(|(_, w)| w.to_lowercase())
+        .collect();
+    match words.as_slice() {
+        [] => "nobody".to_string(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The edit form's "Who may see it": the capability's default, or only the roles ticked.
+fn audience_html(cap: Capability, current: &Audience) -> String {
+    let default = match crate::web::default_audience(cap) {
+        Some(roles) => roles_text(&roles),
+        None => "anyone the display shows to".to_string(),
+    };
+    let mut h = format!(
+        "<fieldset><legend>Who may see it</legend>\
+         <p><label><input type=\"radio\" name=\"aud\" value=\"default\" {}> The default: {}</label><br>\
+         <label><input type=\"radio\" name=\"aud\" value=\"only\" {}> Only:</label>",
+        if current.is_none() { "checked" } else { "" },
+        esc(&default),
+        if current.is_some() { "checked" } else { "" },
+    );
+    for (role, words) in AUDIENCE_ROLES {
+        let on = current.as_ref().is_some_and(|r| r.contains(&role));
+        let _ = write!(
+            h,
+            " <label><input type=\"checkbox\" name=\"aud_{}\" value=\"1\" {}> {}</label>",
+            role.as_str(),
+            if on { "checked" } else { "" },
+            esc(words)
+        );
+    }
+    h.push_str(
+        "<br><span class=\"muted\">A display shows this binding's data only if everyone it shows to \
+         may see it, and an agent only if its roles may.</span></p></fieldset>",
+    );
+    h
+}
+
+/// Who may see the binding, from the form: `None` when the form didn't say (it keeps what it
+/// has), `Some(Err)` when "only" was chosen with nobody ticked.
+fn audience_from_form(form: &BTreeMap<String, String>) -> Option<Result<Audience, String>> {
+    match form.get("aud").map(|s| s.trim()) {
+        Some("default") => Some(Ok(None)),
+        Some("only") => {
+            let roles: Vec<Role> = AUDIENCE_ROLES
+                .iter()
+                .map(|(r, _)| *r)
+                .filter(|r| {
+                    form.get(&format!("aud_{}", r.as_str()))
+                        .is_some_and(|v| v == "1")
+                })
+                .collect();
+            Some(if roles.is_empty() {
+                Err("Tick who may see it, or choose the default.".to_string())
+            } else {
+                Ok(Some(roles))
+            })
+        }
+        _ => None,
+    }
 }
 
 /// Whether the default photos binding can give a picture show something to show: a live source
@@ -876,11 +978,13 @@ fn binding_status(st: &AppState, reg: &Registry, b: &Binding) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bind_form_html(
     cap: Capability,
     provider: &str,
     i: &Integration,
     existing: Option<&Binding>,
+    audience: &Option<Audience>,
     sources: &[(String, String)],
     typed: Option<&Typed<'_>>,
     error: Option<&str>,
@@ -1007,6 +1111,12 @@ fn bind_form_html(
         }
         body.push_str("</p>");
     }
+    // Who may see it: on an existing binding's form only (a new one starts with the default).
+    if existing.is_some()
+        && let Some(current) = typed.and_then(|t| t.audience.clone()).or(audience.clone())
+    {
+        body.push_str(&audience_html(cap, &current));
+    }
     let checked = match typed {
         Some(t) => t.default,
         None => existing.is_none_or(|b| b.is_default),
@@ -1098,8 +1208,16 @@ async fn bind_save(
             _ => Some("That connection is not one of this provider's bindings.".to_string()),
         }
     };
+    // Who may see it: taken on an edit only.
+    let audience = if editing && existing.is_some() {
+        audience_from_form(&form)
+    } else {
+        None
+    };
     let problem = if let Some(p) = reuse_problem {
         Some(p)
+    } else if let Some(Err(e)) = &audience {
+        Some(e.clone())
     } else if !crate::capability::provider::is_binding_id(&id) {
         Some("An id is a-z, 0-9 and -, up to 64 characters.".to_string())
     } else if label.is_empty() || label.chars().count() > 80 {
@@ -1160,6 +1278,10 @@ async fn bind_save(
                         &provider,
                         i,
                         existing.as_ref().filter(|_| editing),
+                        &match existing.as_ref().filter(|_| editing) {
+                            Some(b) => Some(st.store.binding_audience(&b.id)?),
+                            None => None,
+                        },
                         &if editing {
                             Vec::new()
                         } else {
@@ -1171,6 +1293,7 @@ async fn bind_save(
                             settings: &typed_settings,
                             default: get("default") == "1",
                             reuse: &reuse,
+                            audience: audience.clone().and_then(Result::ok),
                         }),
                         Some(&e),
                     ),
@@ -1198,6 +1321,7 @@ async fn bind_save(
     secret_keys.dedup();
     // Said only when a secret was copied: a connection typed in full came from nowhere else.
     let from = copied_from.filter(|_| !copied_secrets.is_empty());
+    let saved_id = id.clone();
     st.store.save_binding_from(
         &Binding {
             id,
@@ -1211,6 +1335,18 @@ async fn bind_save(
         from.as_deref(),
         ACTOR,
     )?;
+    // A changed audience is set (and logged as binding.audience_set); an unchanged one isn't.
+    let same = |a: &Audience, b: &Audience| match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.iter().all(|r| b.contains(r)) && b.iter().all(|r| a.contains(r)),
+        _ => false,
+    };
+    if let Some(Ok(wanted)) = audience
+        && !same(&wanted, &st.store.binding_audience(&saved_id)?)
+    {
+        st.store
+            .set_binding_audience(&saved_id, wanted.as_deref(), ACTOR)?;
+    }
     Ok(Redirect::to("/settings").into_response())
 }
 

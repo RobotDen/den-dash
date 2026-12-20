@@ -441,6 +441,16 @@ The built-in `home-assistant` pack's `hub` integration uses this ([Home Assistan
 
   Den Dash may poll a `local_url` service every 15 seconds, more often than the once a minute allowed for public
   addresses.
+- **Who may see a binding's data** is set on its edit form, under **Who may see it**: the capability's default, or only
+  the roles you tick (adults, children, guests, and agents and robots).
+  - **The defaults:** lab status goes to adults and service actors, and who's home and away to the household and
+    service actors. Everything else goes to anyone a display shows to.
+  - **Where it applies:**
+    - a display shows the binding's data only if everyone it shows to may see it;
+    - an agent reads the data only if its roles may.
+  - **Where it shows:** Settings shows a set audience under the binding.
+  - **Logged:** a change is logged as `binding.audience_set`.
+  - **New bindings:** a new binding starts on the default.
 - Every change is a same-origin form `POST` and is written to the event log with the provider's name, never the
   settings.
 - `GET /api/v0/bindings` lists the bindings, with secrets redacted, to a signed-in admin only (`401` for nobody,

@@ -1215,3 +1215,142 @@ async fn saving_a_binding_again_keeps_who_may_see_it() {
         Some(adults.to_vec())
     );
 }
+
+#[tokio::test]
+async fn an_admin_chooses_who_may_see_a_binding_on_its_edit_form() {
+    let (app, st) = sample_app();
+    den_dash::settings::bind_samples(&st.store, "test").unwrap();
+    let cookie = sign_in(&app, &st).await;
+    let origin = Some("http://den.example");
+    let b = st.store.binding("sample-calendar").unwrap().unwrap();
+    let provider = b.provider.replace('/', "%2F");
+    let edit = |extra: &str| {
+        format!(
+            "capability=calendar&provider={provider}&id=sample-calendar&label={}&editing=1&default=1{extra}",
+            b.label.replace(' ', "+")
+        )
+    };
+    let set_events = |st: &den_dash::web::AppState| {
+        st.store
+            .ledger_events(1000)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.action == "binding.audience_set" && e.subject == "sample-calendar")
+            .collect::<Vec<_>>()
+    };
+
+    // The edit form offers it, on the default; a new binding's form doesn't.
+    let form = send(
+        &app,
+        get("/settings/bind?binding=sample-calendar", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(form.status, StatusCode::OK);
+    assert!(form.body.contains("Who may see it"), "{}", form.body);
+    assert!(
+        form.body.contains("name=\"aud\" value=\"default\" checked"),
+        "{}",
+        form.body
+    );
+    let new = send(
+        &app,
+        get(
+            &format!("/settings/bind?capability=calendar&provider={provider}"),
+            Some(&cookie),
+        ),
+    )
+    .await;
+    assert!(!new.body.contains("Who may see it"), "{}", new.body);
+
+    // Adults and children only: set, logged, and shown on Settings and on the form.
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            &edit("&aud=only&aud_adult=1&aud_child=1"),
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(
+        st.store.binding_audience("sample-calendar").unwrap(),
+        Some(vec![fixture::Role::Adult, fixture::Role::Child])
+    );
+    let logged = set_events(&st);
+    assert_eq!(logged.len(), 1);
+    assert_eq!(
+        logged[0].detail["roles"],
+        serde_json::json!(["adult", "child"])
+    );
+    let page = send(&app, get("/settings", Some(&cookie))).await;
+    assert!(
+        page.body.contains("Who may see it: adults and children."),
+        "{}",
+        page.body
+    );
+    let form = send(
+        &app,
+        get("/settings/bind?binding=sample-calendar", Some(&cookie)),
+    )
+    .await;
+    assert!(form.body.contains("name=\"aud_child\" value=\"1\" checked"));
+    assert!(!form.body.contains("name=\"aud_guest\" value=\"1\" checked"));
+
+    // Saved again unchanged (in another order, or by a form without the choice): no new event.
+    for extra in ["&aud=only&aud_child=1&aud_adult=1", ""] {
+        let r = send(
+            &app,
+            post("/settings/bind", Some(&cookie), &edit(extra), origin),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    }
+    assert_eq!(set_events(&st).len(), 1);
+
+    // "Only" with nobody ticked is refused, and nothing changes.
+    let r = send(
+        &app,
+        post("/settings/bind", Some(&cookie), &edit("&aud=only"), origin),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("Tick who may see it"), "{}", r.body);
+    assert_eq!(
+        st.store.binding_audience("sample-calendar").unwrap(),
+        Some(vec![fixture::Role::Adult, fixture::Role::Child])
+    );
+
+    // Back to the default: reset and logged.
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            &edit("&aud=default"),
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(st.store.binding_audience("sample-calendar").unwrap(), None);
+    assert_eq!(set_events(&st).len(), 2);
+
+    // A new binding's audience isn't taken from the form: it starts on the default.
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            &format!(
+                "capability=calendar&provider={provider}&id=cal-two&label=Two&aud=only&aud_guest=1"
+            ),
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert!(st.store.binding("cal-two").unwrap().is_some());
+    assert_eq!(st.store.binding_audience("cal-two").unwrap(), None);
+}
