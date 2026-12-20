@@ -85,7 +85,8 @@ pub fn first_event(calendar: &Value) -> Option<Value> {
                 start
                     .parse::<jiff::Timestamp>()
                     .map(|t| t.as_second())
-                    .unwrap_or(i64::MIN),
+                    // A start that doesn't parse sorts last, never ahead of a real one.
+                    .unwrap_or(i64::MAX),
             )
         })
         .map(|(start, title)| json!({ "title": title, "start": start, "all_day": start.len() == 10 }))
@@ -152,6 +153,11 @@ mod tests {
             { "title": "Holiday", "start": "2026-12-20", "today": true },
         ] });
         assert_eq!(first_event(&all_day).unwrap()["title"], "Holiday");
+        let odd = json!({ "events": [
+            { "title": "Odd", "start": "2026-12-20T25:99", "today": true },
+            { "title": "Dentist", "start": "2026-12-20T15:00:00Z", "today": true },
+        ] });
+        assert_eq!(first_event(&odd).unwrap()["title"], "Dentist");
         assert!(first_event(&json!({ "events": [] })).is_none());
         assert!(first_event(&Value::Null).is_none());
     }
