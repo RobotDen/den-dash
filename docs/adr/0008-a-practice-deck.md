@@ -32,8 +32,8 @@ This decision settles:
 
 ### A deck and its items
 
-A **deck** has an `id`, a `name` and its `items`. Optionally it also has `people` (who practises it) and
-`intervals` (below). Each **item** has:
+A **deck** has an `id`, a `name` and its `items`. Optionally it also has `people` (who practises it), `intervals`,
+`per_day` and `new_per_day` (below). Each **item** has:
 
 | Field | What it is |
 |---|---|
@@ -61,7 +61,7 @@ A **deck** has an `id`, a `name` and its `items`. Optionally it also has `people
 
 **A household deck: the household's own content, never in the repo.**
 - The household file (`den-dash admin household replace`) gains `[[decks]]`, with `id`, `name`, optional
-  `people` and `intervals`, and the `items` inline.
+  `people`, `intervals`, `per_day` and `new_per_day`, and the `items` inline.
 - **Its id** is `household/<deck-id>`.
 - **Where it lives:** replacing the household stores the file's decks in the database. A household deck lives there
   from then on, so an export carries it.
@@ -96,11 +96,21 @@ Each person has a **box** (1 to 5) and a **due day** for each item they have see
 
 For the person at the screen, on the card's deck, **today's items** come in this order:
 1. **Due items:** due today or before. Lowest box first, then the earliest due day, then the deck's order.
-2. **New items**, in the deck's order: at most `new_per_day` a day (the card setting, 1 if unset, at most 20). A
-   2,000-item deck doesn't flood a child on the first day.
+2. **New items**, in the deck's order: at most `new_per_day` a day (1 if unset, at most 20). A 2,000-item deck
+   doesn't flood a child on the first day.
 
-At most `per_day` reviews a day (the card setting, 5 if unset, at most 50). The card shows one item at a time, and
-after a review the next. When none are left: **"Done for today"**, and the next day something is due.
+At most `per_day` reviews a day (5 if unset, at most 50). The card shows one item at a time, and after a review the
+next. When none are left: **"Done for today"**, and the next day something is due.
+
+**Both caps are the deck's, not a card's.** They cap a person's day on that deck wherever they practise it, so two
+practice cards on the same deck (the kitchen's and the hall's) always agree, and an adult tunes a deck once: in the
+household file for a household deck, and on **Settings → Practice** for a pack deck (stored on the install; the pack's
+own values are the default).
+
+**In steady state** the caps limit themselves. At 5 a day, items in box 5 alone come back every 16 days, so about 80
+of them fill a day. Past that, due items wait and no new item is introduced, since due items come first. "Lowest box
+first" means a long backlog of box-5 items waits behind harder ones. That is the intended trade for a child, and an
+adult who wants more raises `per_day`.
 
 - **Days away don't pile up,** as with chores: due items wait, and `per_day` still caps the day. Coming back after a
   week shows the most urgent five, not fifty.
@@ -115,9 +125,10 @@ The **practice** card (`kind = "practice"`, setting `deck`) shows, for whoever t
 - **Without a prompt:** the text and its source line, with **Knew it** and **Again**.
 - **"3 of 5 today"** in a small line.
 
-**Nobody unlocked as a person** (locked, or unlocked with the display's PIN): the card shows the deck's name and
-"Unlock as yourself to practise". It shows **no item text and no counts**, whose or how many. Items can be personal,
-and a count per person tells a passer-by who is behind.
+**Nobody unlocked as a person** (locked, or unlocked with the display's PIN): the card shows "Practice" (or its
+`title` setting) and "Unlock as yourself to practise". It shows **no deck name, no item text and no counts**, whose
+or how many. A household deck's name is the household's own words, items can be personal, and a count per person
+tells a passer-by who is behind. The deck's name shows once someone in it has unlocked.
 
 **Unlocked as someone not in the deck's `people`:** "This deck isn't yours."
 
@@ -158,13 +169,16 @@ Never the text or the prompt.
 ### What agents may read, and what they may do
 
 **Read:** the `practice` capability gives an agent:
-- the deck names, item counts, and who practises each deck;
+- each deck's id, its item count and who practises it;
+- **a pack deck's name**, which is generic. **A household deck's name is never read by an agent:** it is the
+  household's own words, like its items. An agent sees `household/<deck-id>` and the counts;
 - **only when acting for a person** (`for_person`), that person's progress: due today, reviewed today, and how many
   items are in each box.
 
 **Never read by an agent:**
-- **No item text, prompt or source,** for any deck, even for a person. A household deck is the household's private
-  content and does not leave for a model provider.
+- **No household deck name, and no item text, prompt or source,** for any deck, even for a person. A household
+  deck is the household's private content and does not leave for a model provider. docs/household.md will also advise
+  neutral deck and item ids, since an agent sees those.
 - **No other person's progress.**
 
 **Do:** nothing. `practice.review` and `practice.undo` accept only `AtDisplay`. Practice is a person at the wall,
@@ -175,8 +189,9 @@ A later decision can open a "quiz me" path through the assistant behind the pers
 ### Settings → Practice
 
 For adults:
-- **Decks:** each deck with its source (a pack, or the household file) and its item count, and who practises it.
-  The people are ticked here for a pack deck, and come from the file for a household deck.
+- **Decks:** each deck with its source (a pack, or the household file), its item count, who practises it, and its
+  `per_day` and `new_per_day`. For a pack deck the people and the caps are set here; for a household deck they come
+  from the file.
 - **Each person's progress on each deck:** items in each box, due today, and the last 30 days' reviews as a count
   per day.
 - **Reset** for a person on a deck: drops their state, so every item is new again. Logged as `practice.reset`.
@@ -187,6 +202,9 @@ For adults:
   carries chores and their days. Pack decks come with their packs.
 - **A restore** applies the same checks as a write: an item's fields and lengths, a known deck, item and person, a box
   from 1 to 5, and a due day that is a real date. A row that fails is left out and counted in the restore's report.
+  **A pack deck whose pack isn't installed** fails "a known deck": the report names it ("progress on
+  `<pack>/<deck>` left out: its pack isn't installed"), so a household that installs the pack again knows why that
+  progress starts over.
 - **The readable export:**
   - each household deck as Markdown, with its items;
   - each person's progress as counts per box and due today;
@@ -231,13 +249,14 @@ For adults:
 
    Tests cover:
    - the schedule (each box, the cap at box 5, a deck's own intervals, days in the household's zone);
-   - today's order, and the `per_day` and `new_per_day` caps;
+   - today's order, and the deck's `per_day` and `new_per_day` caps, the same from two cards;
    - days away not piling up;
    - a review refused without a person, for someone not in the deck, twice in a day, and from an agent;
    - Undo within its 10 seconds and not after;
    - a replace keeping progress for surviving ids;
-   - an agent's read with no item text, and only for its person;
+   - an agent's read with no item text and no household deck name, and only for its person;
    - the log never holding a text;
    - the export and restore round trip, with bad rows refused.
-3. **The screen:** the practice card (prompt, Show, Knew it, Again, Undo, done for today, and the not-unlocked line),
+3. **The screen:** the practice card (prompt, Show, Knew it, Again, Undo, done for today, and the not-unlocked line
+   with no deck name),
    with the sample pack's generic deck, UI tests and CI screenshots (light and dim).
