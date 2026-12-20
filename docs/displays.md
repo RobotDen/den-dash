@@ -273,6 +273,20 @@ audience; see **An assistant on a display** under [Starting a display](#starting
   parallel are held to the same limit. Five wrong PINs in 10 minutes lock out the display's unlocking for 5
   minutes; each further lock-out lasts twice as long, up to an hour. The lock-out is per display: any one of its
   screens, or anyone holding one, can trigger it for all of them.
+- **Unlocking as a person** (D49, [ADR 0004](adr/0004-a-persons-own-pin-at-the-wall.md)). Someone with a PIN of
+  their own (set on **Settings → Household**) whose role the display lets act (`audience.act`) can unlock it as
+  themselves: `POST /api/v0/displays/<id>/unlock` with `{"pin", "person"}`. The display's state lists who may
+  (`unlock_as`, ids and names) and who it is unlocked as (`unlocked_as`).
+  - It lasts the same 5 minutes. The screen then acts as the display, held to that person's grants as well (both
+    must allow an action), and every action is logged as them at the display.
+  - A chore ticked that way pays its coins to whoever ticked it; naming who did it on **Settings → Chores** still
+    has the last word.
+  - It never confirms a sensitive intent, an adult's PIN included: the display's PIN stays the adult key.
+  - Someone who can't unlock here (unknown, no PIN, a role that doesn't act here) is refused in the same words before
+    any PIN is checked; that still counts at the display.
+  - **Two counts.** Each try counts at the display (the same count as its own PIN) and for the person, so a pad that
+    takes people's PINs gives no more guesses than before. A person's right PIN never clears the display's count. So a
+    child's five misses lock the display's own PIN, the adult key, for 5 minutes too (accepted).
 - **Acting while locked.** A locked display refuses every action tapped on it; asking its assistant is not one. The
   refusal is written to the event log.
 - **Acting while unlocked.** A display acts with the grants of the roles its audience lets act there

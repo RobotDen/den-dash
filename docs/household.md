@@ -29,6 +29,16 @@ Sign in at `/admin`, open **Settings → Household**, and add, rename or remove 
     someone later under the same id doesn't bring a token back: issue a new one.
   - Changing a role does the same for the tokens that no longer fit: a service actor that becomes anything else loses
     its tokens, and a person who becomes a service actor loses the tokens that acted for them.
+  - **Their own PIN at the wall** (D49, [ADR 0004](adr/0004-a-persons-own-pin-at-the-wall.md)): **Set PIN** under an
+    adult, a child or a guest, 4 to 12 digits, stored as an Argon2id hash like a display's and never shown again
+    (Settings says only "PIN set."); **Remove PIN** takes it away. An agent or a robot has a token, not a PIN.
+    - A person's PIN is never a display's PIN, and the other way round: either is refused with "That is a display's
+      PIN" or "That is someone's own PIN", never saying whose.
+    - Changing or removing someone's PIN, changing their role, or removing them locks at once every screen unlocked
+      as them.
+    - Wrong tries at a person's PIN count for them across every display where they may act, as well as at the
+      display: so a sibling could lock another child's PIN out for 5 minutes (accepted).
+    - Logged as `person_pin.set` and `person_pin.removed`, with no detail.
 - **Places.** A place a display stands in can't be removed: move or remove the display first.
 - **Lists.** Rename a list and edit its items, one per line. A card that shows a list that has been removed says
   "This list was removed." The rest of the display keeps working.

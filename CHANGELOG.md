@@ -7,8 +7,8 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 20 to 22** on the first start: kiosk keys (21), and chores that can repeat
-monthly (22).
+**The database schema goes from version 20 to 24** on the first start: kiosk keys (21), chores that can repeat
+monthly (22), birthdays (23), and each person's own PIN with who a screen is unlocked as (24).
 
 **On a kiosk Pi with Den Dash on it: run `kiosk-setup.sh` again** (from this release) once, then restart the desktop.
 That gives the screen its kiosk key; until then it pairs by hand as before.
@@ -24,6 +24,12 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   ([capabilities](docs/capabilities.md#timers-den-dash-keeps)).
 - **Tick off a grocery on the Groceries card.** Each item has **Got it** (`tasks.complete_item`), and the screen
   offers Undo for 10 seconds after, as a chore's **Done** does ([packs](docs/packs.md)).
+- **Each person's own PIN at the wall** (D49, [ADR 0004](docs/adr/0004-a-persons-own-pin-at-the-wall.md)). An adult
+  sets a person's PIN on **Settings → Household**; a screen in safe mode can then be unlocked as that person, for
+  the same 5 minutes. It acts as the display, held to that person's grants as well, logged as them, and a chore
+  ticked that way pays them. It never confirms a sensitive intent: the display's PIN stays the adult key. A person's
+  PIN is never a display's, wrong tries count at the display and for the person, and an export leaves the PINs out
+  ([displays](docs/displays.md#safe-mode), [household](docs/household.md#editing-it-on-settings--household)).
 - **A week and a month on the calendar.** The `week` card shows today and the six days after it side by side, each
   with its events. The `month` card shows this month in weeks from Monday, each day with its number and the first of
   its events, today marked. The day board has a new **Week** scene with both. A display started earlier gets it with

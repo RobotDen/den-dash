@@ -1204,7 +1204,8 @@ fn call_tool(
     if i.name == crate::intent::HIDE_PHOTO && !args.contains_key("photo") {
         let shown = match actor {
             Actor::Service { person, .. } => st.asks.showing_for(person),
-            _ => None,
+            // Only an assistant's service actor answers an ask on a display.
+            Actor::Person(_) | Actor::Admin | Actor::Display(_) | Actor::AtDisplay { .. } => None,
         };
         match shown {
             Some((b, photo)) if binding.as_deref().is_none_or(|n| n == b) => {
