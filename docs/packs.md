@@ -234,10 +234,12 @@ A button asks for an intent when it is tapped, as the display it is on (D13, D32
 display may do:
 - the template is refused unless `intent` is a capability's intent and `params` are its own;
 - Den Dash leaves the button out on a display whose audience's roles may not ask for the intent;
-- a tap is checked like any request from a screen: refused while the display is locked in safe mode (D37), for a
-  binding its audience may not see, and for what its roles aren't granted. A sensitive intent waits for an adult;
-- the server-drawn page never shows buttons. In the browser, a button shows but can't be pressed until the screen
-  is unlocked, and never in the admin's preview (only a paired screen acts as the display).
+- a tap is checked like any request from a screen: on a display locked in safe mode, as its **While locked** says
+  (everyday taps, or nothing until the PIN; D37, D59), for a binding its audience may not see, and for what its roles
+  aren't granted. A sensitive intent waits for an adult, and may be confirmed on that screen with the display's PIN;
+- the server-drawn page never shows buttons. In the browser, a locked screen's button is never greyed out: it works,
+  or its tap opens the PIN pad and runs once the screen is unlocked. It can't be pressed in the admin's preview (only a
+  paired screen acts as the display).
 
 The to-do card's **Done** is one: `tasks.complete_item` on the item's list. Its own rule: a chore assigned to one
 of the household's people is ticked off only where that person's role may act, so a guests' screen can't tick off a
@@ -360,6 +362,7 @@ The template file is a display without the parts only an install knows (its id, 
 purpose = "The family's day: the time, the calendar and pictures."
 home_scene = "board"
 safe_mode = true
+while_locked = "everyday"       # optional (D59): locked, everyday taps work; "pin" (the default): nothing until the PIN
 profile = { width = 1920, height = 860, orientation = "landscape", input = "touch" }
 audience = { see = ["adult", "child", "guest"], act = ["adult", "child"] }
 

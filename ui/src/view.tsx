@@ -1,6 +1,6 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { ActNote, ActRequest, PlanRoom, UndoOffer, View } from "./types";
+import type { ActNote, ActRequest, ConfirmOffer, PlanRoom, UndoOffer, View } from "./types";
 import { FitList } from "./fit";
 import { Chat } from "./chat";
 import { Slides } from "./slides";
@@ -62,8 +62,8 @@ export function ViewNode({ view }: { view: View }) {
   }
 }
 
-/** How a button asks, and whether it can now: `enabled` is false while the display is locked in
- * safe mode, and in the admin's preview. Null where there is no screen at all. */
+/** How a button asks, and whether it can now: `enabled` is false in the admin's preview. A locked
+ * screen's buttons stay enabled (D59): the tap itself opens the PIN pad when it needs one. Null where there is no screen at all. */
 export const Act = createContext<{
   tap: (req: ActRequest) => Promise<ActNote>;
   enabled: boolean;
@@ -347,6 +347,24 @@ export function actNote(status: number, body: unknown): ActNote {
   const b = (body ?? {}) as { reason?: unknown; error?: unknown };
   const text = typeof b.reason === "string" ? b.reason : typeof b.error === "string" ? b.error : "that didn't work";
   return { text, tone: "warning" };
+}
+
+/** The confirmation a tap's answer offers (D59), if it is well formed. */
+export function confirmOffer(body: unknown): ConfirmOffer | null {
+  const c = (body as { confirm?: unknown } | null)?.confirm as Partial<ConfirmOffer> | undefined;
+  if (!c || typeof c.id !== "string" || typeof c.words !== "string" || typeof c.digest !== "string") return null;
+  return {
+    id: c.id,
+    words: c.words,
+    digest: c.digest,
+    expires_at: typeof c.expires_at === "number" ? c.expires_at : 0,
+    pin: c.pin === true,
+  };
+}
+
+/** Whether a tap's refusal says the screen must be unlocked first (D59: nothing until the PIN). */
+export function needsUnlock(status: number, body: unknown): boolean {
+  return status === 403 && (body as { unlock?: unknown } | null)?.unlock === true;
 }
 
 /** The undo a tick's answer offers, if it is well formed. */

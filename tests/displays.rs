@@ -4421,3 +4421,275 @@ async fn an_older_boards_picture_show_is_offered_the_this_day_show() {
     assert!(b.contains("adds photo (this-day)"), "{b}");
     assert!(b.contains("takes away photo (show)"), "{b}");
 }
+
+/// D59: a display that lets everyday taps work while locked. The setting is the admin's, on
+/// Settings → Displays, and logged; locked, an everyday tap works as the display, and one that needs
+/// an adult becomes a proposal this screen may confirm with the display's PIN.
+#[tokio::test]
+async fn locked_everyday_taps_act_as_the_display_and_one_that_needs_an_adult_waits_for_the_pin_here()
+ {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    let cookie = format!("dd_display={device}");
+    let tap = |name: &str| serde_json::json!({ "intent": "timers.start", "params": { "name": name, "seconds": 300 } });
+
+    // The admin chooses it; a value that is neither is refused, and nothing changes.
+    let bad = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/while-locked",
+        "while_locked=maybe",
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/while-locked",
+        "while_locked=everyday",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains("everyday taps work"), "{}", r.body);
+    let changed: Vec<_> = st
+        .store
+        .recent_events(10)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.action == "display.while_locked")
+        .collect();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].actor, "admin");
+    assert_eq!(changed[0].subject, "kitchen-panel");
+    // The same again changes nothing, and logs nothing more.
+    admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/while-locked",
+        "while_locked=everyday",
+    )
+    .await;
+    assert_eq!(
+        st.store
+            .recent_events(20)
+            .unwrap()
+            .iter()
+            .filter(|e| e.action == "display.while_locked")
+            .count(),
+        1
+    );
+    let v: serde_json::Value = serde_json::from_str(
+        &get(&app, "/api/v0/displays/kitchen-panel", Some(&cookie))
+            .await
+            .body,
+    )
+    .unwrap();
+    assert_eq!(
+        (v["locked"].as_bool(), v["while_locked"].as_str()),
+        (Some(true), Some("everyday"))
+    );
+
+    // Locked: an everyday tap works, as the display.
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        tap("pasta"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(
+        st.store
+            .recent_events(5)
+            .unwrap()
+            .iter()
+            .any(|e| e.actor == "display:kitchen-panel" && e.action == "intent.executed"),
+    );
+
+    // One that needs an adult: a proposal, this display's, which the screen can't confirm until
+    // the display has a PIN.
+    st.store
+        .set_intent_sensitivity("timers.start", Some(true), "admin")
+        .unwrap();
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        tap("eggs"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    let id = v["confirm"]["id"].as_str().unwrap().to_string();
+    assert_eq!(v["confirm"]["pin"], false);
+    assert!(
+        v["confirm"]["words"].as_str().unwrap().contains("eggs"),
+        "{v}"
+    );
+    assert_eq!(
+        st.store.proposal_display(&id).unwrap().as_deref(),
+        Some("kitchen-panel")
+    );
+
+    // With a PIN set, the same tap offers the same proposal, now to confirm here.
+    admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        tap("eggs"),
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["confirm"]["id"], id.as_str());
+    assert_eq!(v["confirm"]["pin"], true);
+    let digest = v["confirm"]["digest"].as_str().unwrap().to_string();
+    let confirm = |pin: &str| serde_json::json!({ "pin": pin, "digest": digest });
+    let uri = format!("/api/v0/displays/kitchen-panel/proposals/{id}/confirm");
+    let wrong = screen_json(&app, &uri, &device, confirm("1357")).await;
+    assert_eq!(wrong.status, StatusCode::FORBIDDEN);
+    let ok = screen_json(&app, &uri, &device, confirm("2468")).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.body);
+    assert!(ok.body.contains("executed"), "{}", ok.body);
+    // Confirming one doesn't unlock the screen.
+    let v: serde_json::Value = serde_json::from_str(
+        &get(&app, "/api/v0/displays/kitchen-panel", Some(&cookie))
+            .await
+            .body,
+    )
+    .unwrap();
+    assert_eq!(v["locked"], true);
+}
+
+/// D59: nothing until the PIN (the default for a display not from the day board): a locked
+/// screen's tap is refused, and the answer asks the screen to unlock first; once unlocked, it works.
+#[tokio::test]
+async fn nothing_until_the_pin_asks_the_screen_to_unlock_first() {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    assert_eq!(
+        st.store
+            .display("kitchen-panel")
+            .unwrap()
+            .unwrap()
+            .while_locked,
+        fixture::WhileLocked::Pin
+    );
+    let tap = serde_json::json!({ "intent": "timers.start", "params": { "name": "pasta", "seconds": 300 } });
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        tap.clone(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["unlock"], true);
+    assert!(v["reason"].as_str().unwrap().contains("safe mode"));
+    admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = screen_json(&app, "/api/v0/displays/kitchen-panel/intents", &device, tap).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// D59: templates say what a display started from them lets its locked screens do: everyday taps
+/// for the day board and the picture frame, nothing until the PIN for the lab's screens.
+#[test]
+fn templates_set_what_works_while_locked() {
+    let (st, _) = household();
+    let reg = st.registry().unwrap();
+    for (t, want) in [
+        ("day-board/day-board", fixture::WhileLocked::Everyday),
+        (
+            "picture-frame/picture-frame",
+            fixture::WhileLocked::Everyday,
+        ),
+        ("lab/command-center", fixture::WhileLocked::Pin),
+        ("lab/workshop", fixture::WhileLocked::Pin),
+    ] {
+        if let Some(e) = reg.display_template(t) {
+            assert_eq!(e.template.while_locked, want, "{t}");
+        }
+    }
+    let t = reg.display_template("day-board/day-board").unwrap();
+    st.store
+        .create_display_from(
+            &t.template.display("hall-board", "Hall board", "hallway"),
+            Some("day-board/day-board"),
+            "admin",
+        )
+        .unwrap();
+    assert_eq!(
+        st.store
+            .display("hall-board")
+            .unwrap()
+            .unwrap()
+            .while_locked,
+        fixture::WhileLocked::Everyday
+    );
+}
+
+/// D59: on an everyday board, taps needing an adult make proposals with no PIN; at most ten wait per
+/// display, and the eleventh is refused in plain words. Everyday taps still work.
+#[tokio::test]
+async fn a_display_has_at_most_ten_taps_waiting_for_an_adult() {
+    let (st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    admin_form(
+        &app,
+        "/settings/displays/kitchen-panel/while-locked",
+        "while_locked=everyday",
+    )
+    .await;
+    st.store
+        .set_intent_sensitivity("timers.start", Some(true), "admin")
+        .unwrap();
+    let tap = |name: String| serde_json::json!({ "intent": "timers.start", "params": { "name": name, "seconds": 300 } });
+    for n in 0..10 {
+        let r = screen_json(
+            &app,
+            "/api/v0/displays/kitchen-panel/intents",
+            &device,
+            tap(format!("timer {n}")),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{n}: {}", r.body);
+    }
+    assert_eq!(st.store.waiting_proposals_on("kitchen-panel").unwrap(), 10);
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        tap("timer 10".into()),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(
+        r.body.contains("too many changes are waiting"),
+        "{}",
+        r.body
+    );
+    assert_eq!(st.store.waiting_proposals_on("kitchen-panel").unwrap(), 10);
+    // Another display is not held to this one's count.
+    assert_eq!(
+        st.store.waiting_proposals_on("hallway-frame").unwrap_or(0),
+        0
+    );
+    // An everyday tap still works.
+    st.store
+        .set_intent_sensitivity("timers.start", None, "admin")
+        .unwrap();
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        tap("pasta".into()),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}

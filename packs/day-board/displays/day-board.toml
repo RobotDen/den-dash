@@ -10,6 +10,8 @@
 purpose = "The family's day: the time, the weather, the calendar, dinner, the groceries, who does which chore and their coins, the timers and pictures."
 home_scene = "board"
 safe_mode = true
+# Locked in safe mode, everyday taps still work (D59): a sensitive one asks for the PIN.
+while_locked = "everyday"
 profile = { width = 1920, height = 860, orientation = "landscape", input = "touch" }
 audience = { see = ["adult", "child", "guest"], act = ["adult", "child"] }
 # With the Assistant chosen on New display (or on the display's row), a chat card takes the board's

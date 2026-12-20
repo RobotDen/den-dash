@@ -1,8 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { Keys } from "./keyboard";
-import type { ActNote, ActRequest, DisplayInfo, Person, Scene, UndoOffer, View } from "./types";
+import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Person, Scene, UndoOffer, View } from "./types";
 import { Act, CardChoices, ViewNode } from "./view";
-import { PreviewNote } from "./chat";
+import { PreviewNote, ProposalPin } from "./chat";
 import { type ShownPhoto, Showing } from "./slides";
 import { type VoiceInfo, VoiceIndicator } from "./voice";
 
@@ -31,6 +31,13 @@ export interface DisplayProps {
   voice?: VoiceInfo | null;
   /** The photo on screen changed (null: none); a paired screen tells the server. */
   onShowing?: (s: ShownPhoto | null) => void;
+  /** A tap asked for the PIN first (D59): the pad opens, and says whether the screen was unlocked. */
+  unlockAsk?: boolean;
+  onUnlockAsked?: (unlocked: boolean) => void;
+  /** A tap's proposal this screen may confirm with the PIN (D59), while it waits. */
+  confirm?: ConfirmOffer | null;
+  onConfirm?: (c: ConfirmOffer, pin: string) => Promise<string | null>;
+  onConfirmClose?: () => void;
 }
 
 export function Display({
@@ -46,10 +53,17 @@ export function Display({
   onUndo,
   voice,
   onShowing,
+  unlockAsk,
+  onUnlockAsked,
+  confirm,
+  onConfirm,
+  onConfirmClose,
 }: DisplayProps) {
-  // A paired screen acts, once unlocked in safe mode (D37); locked, or in the admin's preview, the
-  // buttons show but can't be pressed.
-  const act = onAct ? { tap: onAct, enabled: display.acts === true && !display.locked } : null;
+  // A paired screen acts (D32); in the admin's preview the buttons show but can't be pressed. In
+  // safe mode a locked screen's buttons are never greyed (D59): everyday taps work where the display
+  // lets them, and a tap that needs the PIN opens the pad and runs once it is unlocked.
+  const act = onAct ? { tap: onAct, enabled: display.acts === true } : null;
+  const everyday = display.while_locked === "everyday";
   // A card with nothing to show (a timers strip with no timers) isn't drawn, and the rows only it
   // used go to the cards around it.
   const shown = scene.cards.filter((c) => c.unbound || !c.view || !emptyView(c.view));
@@ -63,8 +77,11 @@ export function Display({
           {display.safe_mode && (
             <SafeMode
               locked={display.locked}
+              everyday={everyday}
               onUnlock={onUnlock}
               onLock={onLock}
+              ask={unlockAsk}
+              onAsked={onUnlockAsked}
               people={display.unlock_as ?? []}
               as={display.unlocked_as ?? null}
             />
@@ -99,7 +116,11 @@ export function Display({
           </span>
         </nav>
         <WaitingNotice waiting={display.waiting ?? []} />
-        {undo && onUndo && act?.enabled && <UndoBar undo={undo} onUndo={onUndo} />}
+        {/* Undo is a tap too: shown where a tap would work now (unlocked, or everyday taps while locked). */}
+        {undo && onUndo && act?.enabled && (!display.locked || everyday) && <UndoBar undo={undo} onUndo={onUndo} />}
+        {confirm && onConfirm && act?.enabled && (
+          <ConfirmBar offer={confirm} onConfirm={(pin) => onConfirm(confirm, pin)} onClose={onConfirmClose} />
+        )}
         <main
           class="grid"
           style={{
@@ -150,6 +171,40 @@ export function WaitingNotice({ waiting }: { waiting: NonNullable<DisplayInfo["w
       {first.for ? ` for ${first.for}` : ""}
       {more > 0 ? ` and ${more} more` : ""}. Confirm or decline in Settings.
     </p>
+  );
+}
+
+/** A tap that needs an adult, waiting (D59): what it would do, in Den Dash's words, and the PIN pad to
+ * confirm it here (when the display has a PIN); otherwise an adult confirms it in Settings. */
+export function ConfirmBar({
+  offer,
+  onConfirm,
+  onClose,
+}: {
+  offer: ConfirmOffer;
+  onConfirm: (pin: string) => Promise<string | null>;
+  onClose?: () => void;
+}) {
+  const p = {
+    id: offer.id,
+    intent: "",
+    message: "",
+    words: offer.words,
+    digest: offer.digest,
+    pin: offer.pin,
+    expiresAt: offer.expires_at,
+  };
+  return (
+    <div class="dd-confirm" role="status">
+      <p>
+        <span class="badge v-accent">needs an adult</span> {offer.words}
+        {!offer.pin && <span class="muted"> An adult confirms it in Settings.</span>}
+      </p>
+      {offer.pin && <ProposalPin p={p} onConfirm={onConfirm} />}
+      <button type="button" class="dd-confirm-close" onClick={() => onClose?.()}>
+        Leave it for Settings
+      </button>
+    </div>
   );
 }
 
@@ -236,6 +291,12 @@ export function cssIdent(kind: string): string {
 /** The longest display PIN (4 to 12 digits). */
 const MAX_PIN = 12;
 
+/** What the bar says the PIN is for (D59): changes that need an adult, where everyday taps work while
+ * locked; everything, where nothing does. */
+export function safeModeLabel(everyday: boolean): string {
+  return everyday ? "Safe mode: the PIN is for changes that need an adult" : "Safe mode: read-only";
+}
+
 /** What an unlock sends: the PIN, and the person whose own PIN it is when one was chosen (D49). */
 export function unlockBody(pin: string, person?: string | null): { pin: string; person?: string } {
   return person ? { pin, person } : { pin };
@@ -253,20 +314,30 @@ export function minutesLeft(seconds: number | undefined): number | null {
   return Math.ceil(seconds / 60);
 }
 
-/** Safe mode (D37): read-only until a person unlocks the screen with the display's PIN, or (D49)
- * with their own, chosen first on the pad. The PIN is entered on the page's own digit pad, with no
- * text field: a wall panel has no keyboard, and with no password field, no browser offers to save
- * the PIN. A real keyboard's digits work too. */
+/** Safe mode (D37): a person unlocks the screen with the display's PIN, or (D49) with their own,
+ * chosen first on the pad. While locked, everyday taps still work where the display lets them (D59);
+ * otherwise nothing does until the PIN, and a tap opens this pad itself (`ask`) and is told whether
+ * it was unlocked; the tap then runs as whoever unlocked it. The PIN is entered on the page's own
+ * digit pad, with no text field: a wall panel has no keyboard, and with no password field, no browser
+ * offers to save the PIN. A real keyboard's digits work too. */
 export function SafeMode({
   locked,
+  everyday = false,
   onUnlock,
   onLock,
+  ask,
+  onAsked,
   people = [],
   as = null,
 }: {
   locked: boolean;
+  everyday?: boolean;
   onUnlock?: (pin: string, person?: string) => Promise<string | null>;
   onLock?: () => void;
+  /** A tap asked for the PIN: open the pad. */
+  ask?: boolean;
+  /** Whether that ask ended unlocked. */
+  onAsked?: (unlocked: boolean) => void;
   /** Who may unlock here as themselves (D49). */
   people?: Person[];
   /** Who this screen is unlocked as (D49). */
@@ -277,12 +348,18 @@ export function SafeMode({
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (ask && locked) setOpen(true);
+    // Asked while already unlocked (another screen's lock ended meanwhile): nothing to enter.
+    else if (ask && !locked) onAsked?.(true);
+  }, [ask]);
   const cancel = () => {
     setOpen(false);
     setPerson(null);
     setPin("");
     setError(null);
     setBusy(false);
+    if (ask) onAsked?.(false);
   };
   const submit = async () => {
     if (busy || !onUnlock || pin.length < 4) return;
@@ -301,6 +378,7 @@ export function SafeMode({
     if (!err) {
       setOpen(false);
       setPerson(null);
+      if (ask) onAsked?.(true);
     }
   };
   const type = (d: string) => setPin((v) => (v.length < MAX_PIN ? v + d : v));
@@ -351,8 +429,8 @@ export function SafeMode({
       <button
         type="button"
         class="dd-lock"
-        aria-label="Safe mode: this screen is read-only. Tap to unlock it with the PIN."
-        title="Safe mode: read-only"
+        aria-label={`${safeModeLabel(everyday)}. Tap to unlock it with the PIN.`}
+        title={safeModeLabel(everyday)}
         onClick={() => setOpen(true)}
       >
         <LockIcon />
@@ -363,6 +441,7 @@ export function SafeMode({
     <UnlockPad
       pin={pin}
       error={error}
+      everyday={everyday}
       onKey={type}
       onBack={back}
       onEnter={submit}
@@ -383,6 +462,7 @@ export function SafeMode({
 export function UnlockPad({
   pin,
   error,
+  everyday = false,
   onKey,
   onBack,
   onEnter,
@@ -393,6 +473,7 @@ export function UnlockPad({
 }: {
   pin: string;
   error: string | null;
+  everyday?: boolean;
   onKey: (d: string) => void;
   onBack: () => void;
   onEnter: () => void;
@@ -425,6 +506,8 @@ export function UnlockPad({
       <p class="dd-unlock-why">
         {who
           ? `Enter ${who.name}'s own PIN.`
+          : everyday
+            ? "Safe mode: everyday buttons work as they are. Enter the display's PIN for changes that need an adult."
           : "Safe mode: this screen is read-only. Enter the display's PIN to use its buttons."}
       </p>
       <p class="dd-unlock-dots" aria-label="PIN entered">

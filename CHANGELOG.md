@@ -7,8 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 20 to 24** on the first start: kiosk keys (21), chores that can repeat
-monthly (22), birthdays (23), and each person's own PIN with who a screen is unlocked as (24).
+**The database schema goes from version 20 to 25** on the first start: kiosk keys (21), chores that can repeat
+monthly (22), birthdays (23), each person's own PIN with who a screen is unlocked as (24), and what a display's
+locked screens may do in safe mode (25).
+
+**Safe mode on a day board changes on upgrade** (D59): a display started from the day-board template lets everyday
+taps work while locked, as the template now does; a tap that needs an adult asks for the PIN there. Every other display
+keeps nothing until the PIN. Either can be changed under **While locked** on **Settings → Displays**.
 
 **On a kiosk Pi with Den Dash on it: run `kiosk-setup.sh` again** (from this release) once, then restart the desktop.
 That gives the screen its kiosk key; until then it pairs by hand as before.
@@ -109,6 +114,20 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   too; the rule shows it again once the screen has been unused for a minute. Screens reload by themselves
   ([displays](docs/displays.md#scene-rules)).
 
+
+### Changed
+
+- **Safe mode lets everyday taps work while locked** (D59; the ruling of 2026-12-06), per display: **While locked**
+  on **Settings → Displays**, logged when changed.
+  - **Everyday taps work** (the day board's and the picture frame's default): a locked screen acts as the display, so
+    New event, timers, lights, music and a chore's Done work without the PIN. A tap that needs an adult becomes a
+    proposal of that display's, shown in Den Dash's own words with **Confirm with the PIN**, or confirmed in Settings;
+    at most 10 wait per display. A locked board then does every everyday thing its `act` roles may, so a child there
+    can do more than unlocked as themselves; choose nothing until the PIN where that is unwanted.
+  - **Nothing until the PIN** (any other display's default, and the lab's): a tap opens the PIN pad, then runs once the
+    screen is unlocked.
+  - No button is greyed out for safe mode any more, and the bar says what the PIN is for. A template sets the default
+    (`while_locked`), and an export carries it ([displays](docs/displays.md#safe-mode)).
 
 ## [0.1.0-beta.23] - 2026-12-20
 

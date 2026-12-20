@@ -785,3 +785,55 @@ async fn a_person_who_stops_qualifying_is_locked_out_not_left_as_the_display() {
     let v = info(&app, &device).await;
     assert!(v["unlocked_as"].is_null(), "{v}");
 }
+
+/// D59 meets D49: on a display with nothing until the PIN, a tap is refused and asks the screen to
+/// unlock; the screen unlocks as a person with their own PIN and replays the tap, which then acts as
+/// that person at the display. On an everyday display, a locked tap acts as the display itself.
+#[tokio::test]
+async fn a_tap_replayed_after_unlock_as_acts_as_that_person() {
+    let (st, app) = household();
+    let device = pair(&app).await;
+    pins(&app).await;
+    let tap =
+        |name: &str| json!({ "intent": "timers.start", "params": { "name": name, "seconds": 60 } });
+    let ran = |st: &AppState, actor: &str| {
+        st.store
+            .recent_events(50)
+            .unwrap()
+            .iter()
+            .any(|e| e.actor == actor && e.action == "intent.executed")
+    };
+    let as_pip = format!("person:pip (at display:{PANEL})");
+
+    // Nothing until the PIN (the panel's default): refused, asking to unlock first.
+    let r = act(&app, &device, tap("first")).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert_eq!(r.json()["unlock"], true);
+    // The pad unlocks as Pip; the screen replays the same tap.
+    let r = unlock_as(&app, &device, "pip", PIP_PIN).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = act(&app, &device, tap("first")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(
+        ran(&st, &as_pip),
+        "the replayed tap acts as Pip at the display"
+    );
+
+    // Everyday taps: locked again, the tap acts as the display.
+    admin_form(
+        &app,
+        &format!("/settings/displays/{PANEL}/while-locked"),
+        "while_locked=everyday",
+    )
+    .await;
+    screen_json(
+        &app,
+        &format!("/api/v0/displays/{PANEL}/lock"),
+        &device,
+        json!({}),
+    )
+    .await;
+    let r = act(&app, &device, tap("second")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(ran(&st, &format!("display:{PANEL}")));
+}

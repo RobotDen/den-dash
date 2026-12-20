@@ -167,8 +167,8 @@ show, it shows the time. Nor is a Timers card: Den Dash keeps timers itself, so 
 chimes with nothing bound ([timers Den Dash keeps](capabilities.md#timers-den-dash-keeps)). Nor is a chores card while
 Den Dash keeps chores, as the sample household does; a card for another list (the groceries) still needs a binding.
 
-**Ticking off a chore.** Each open chore has a **Done** button. On a display in safe mode, unlock it with its PIN
-first. A display ticks off a chore assigned to one of the household's people only if that person's role may act there;
+**Ticking off a chore.** Each open chore has a **Done** button. On a locked display in safe mode it works where
+everyday taps do (the day board), and otherwise asks for the PIN first ([safe mode](#safe-mode)). A display ticks off a chore assigned to one of the household's people only if that person's role may act there;
 a chore with no assignee, or one assigned to a name that isn't one of the household's people, follows the display's
 grants alone. Either way the audience's roles must be granted `tasks.complete_item` (children are by default; guests
 aren't). A chore with coins, done, proposes them for an adult to approve ([the ledger](ledger.md)). The sample
@@ -176,8 +176,8 @@ household's chores are [kept by Den Dash](capabilities.md#chores-den-dash-keeps)
 other. A bound to-do list (Home Assistant's, for one) ticks off the same way, under the same rules.
 
 **Undo.** For 10 seconds after a tick, the screen shows what was done with an **Undo** button. Undo reopens the chore
-(`tasks.reopen_item`), through the same checks as the tick: the same paired screen, unlocked in safe mode, with its
-audience's grants. If the tick proposed coins that still wait for an adult, the undo withdraws them (they show as
+(`tasks.reopen_item`), through the same checks as the tick: the same paired screen, where a tap works now (unlocked, or
+everyday taps while locked), with its audience's grants. If the tick proposed coins that still wait for an adult, the undo withdraws them (they show as
 declined, by the display), and the ledger won't propose them later either. Coins an adult has already approved stay:
 reversing them is an adult's job. After the 10 seconds, or from another screen, reopening a chore is an adult's job,
 where the list lives.
@@ -287,14 +287,35 @@ A display shows only to the screens paired with it, and to the signed-in admin (
 
 ## Safe mode
 
-A display in safe mode (D37) is read-only to a direct tap until someone unlocks it with its PIN. Asking its assistant
-is not a tap that changes something: it never needs the PIN (what the assistant may then do is held to the display's
+A display in safe mode (D37) is locked until someone unlocks it with its PIN, and each display says what its locked
+screens may still do (**While locked**, D59, below). Asking its assistant is not a tap that changes something: it
+never needs the PIN (what the assistant may then do is held to the display's
 audience; see **An assistant on a display** under [Starting a display](#starting-a-display)).
 
 - **Setting the PIN.** The admin sets the PIN on **Settings → Displays**: 4 to 12 digits, stored as an Argon2id
   hash. Changing it ends every unlock.
-- **Unlocking.** On the screen, tap the small closed padlock in the bar (its label says "Safe mode: this screen is
-  read-only"); the digit pad that opens says why, and takes the PIN, then **Unlock**. There is no PIN field, so no
+- **While locked** (D59; the ruling of 2026-12-06: asking, reading and everyday taps need no PIN). Chosen per display
+  on **Settings → Displays**, and logged (`display.while_locked`):
+  - **Everyday taps work** (the day board's and the picture frame's default). A locked screen acts as the display, with
+    its audience's grants, and is logged as `display:<id>`: a timer, a light, music, a new event, a chore's **Done**.
+    A tap on something that needs an adult (a sensitive intent) becomes a proposal of this display's. The screen then
+    shows what it would do, in Den Dash's own words, with **Confirm with the PIN**: the display's PIN runs it there
+    (the same pad and count as unlocking; the screen stays locked), or an adult confirms it in **Settings**. At most
+    10 wait for an adult per display; an 11th tap is refused until some are confirmed or declined. The bar says "Safe
+    mode: the PIN is for changes that need an adult".
+  - **What that means for who stands there.** A locked board with everyday taps acts as the display: it may do every
+    non-sensitive thing any of its `audience.act` roles may do. On a family board (`act = ["adult", "child"]`) that is
+    every everyday thing an adult may do, such as adding an event, so a child at a locked board can do more than they
+    could unlocked as themselves ([unlocking as a person](#safe-mode) holds them to their own grants as well). Nothing
+    sensitive happens without the PIN, and a chore ticked while locked pays its assignee, not whoever tapped. If that is
+    unwanted on a display, choose **Nothing until the PIN** for it.
+  - **Nothing until the PIN** (the default for any other display, and the lab's templates). A tap on a locked screen
+    opens the PIN pad, and once the PIN is right the screen is unlocked and the tap runs; **Cancel** leaves it undone.
+    The bar says "Safe mode: read-only".
+
+  Either way, no button on a paired screen is greyed out for safe mode: it works, or it asks for the PIN.
+- **Unlocking.** On the screen, tap the small closed padlock in the bar (its label says what the PIN is for, as above);
+  the digit pad that opens says why, and takes the PIN, then **Unlock**. There is no PIN field, so no
   browser offers to save the PIN; a real keyboard's digits, Backspace, Enter and Escape work too. The unlock lasts 5
   minutes on that screen, or until the open padlock is tapped.
 - **Wrong PINs.** A display checks one PIN at a time, and counts each try before checking it, so guesses sent in
@@ -318,14 +339,14 @@ audience; see **An assistant on a display** under [Starting a display](#starting
   - **Two counts.** Each try counts at the display (the same count as its own PIN) and for the person, so a pad that
     takes people's PINs gives no more guesses than before. A person's right PIN never clears the display's count. So a
     child's five misses lock the display's own PIN, the adult key, for 5 minutes too (accepted).
-- **Acting while locked.** A locked display refuses every action tapped on it; asking its assistant is not one. The
-  refusal is written to the event log.
+- **Acting while locked.** As **While locked** says: everyday taps, or nothing until the PIN. A refusal is written
+  to the event log. Asking its assistant is not a tap, and never needs the PIN.
 - **Acting while unlocked.** A display acts with the grants of the roles its audience lets act there
   (`audience.act`). A display with `act = []` can't act at all.
-- **Sensitive intents.** A tap on a display never confirms a sensitive intent: those are proposed and wait for an
-  adult (D44). One exception (ruling 2026-12-07): a sensitive action the display's assistant proposed while answering
-  its question may be confirmed right there with the display's PIN, on an on-screen pad, in Den Dash's own words for
-  it ([the assistant](assistant.md)). Wrong PINs there count with unlocking. A display whose audience is adults alone shows, under its bar, what an agent or robot has proposed and is
+- **Sensitive intents.** A tap on a display never carries out a sensitive intent: it is proposed, and waits for an
+  adult (D44). Such a proposal is the display's (ruling 2026-12-07, D59): whether its assistant made it while answering
+  a question there or a tap on the screen did, it may be confirmed right there with the display's PIN, on an
+  on-screen pad, in Den Dash's own words for it ([the assistant](assistant.md)), or by an adult in **Settings**. Wrong PINs there count with unlocking. A display whose audience is adults alone shows, under its bar, what an agent or robot has proposed and is
   waiting (the action, the agent and who it acts for; never the parameters), with "Confirm or decline in Settings".
 
 ## Voice: a display's ear

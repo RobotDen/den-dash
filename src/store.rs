@@ -540,10 +540,20 @@ CREATE TABLE person_pins (
 ALTER TABLE display_devices ADD COLUMN unlocked_as TEXT;
 "#;
 
-const MIGRATIONS: [&str; 24] = [
+/// Version 25: what a display in safe mode lets its locked screens do (D59): `everyday` taps, or
+/// nothing until the `pin`. A display started from the day-board template moves to everyday, as
+/// the template now says; every other display stays as it was, nothing until the PIN.
+const SCHEMA_V25: &str = r#"
+ALTER TABLE displays ADD COLUMN while_locked TEXT NOT NULL DEFAULT 'pin'
+    CHECK (while_locked IN ('everyday', 'pin'));
+UPDATE displays SET while_locked = 'everyday' WHERE template = 'day-board/day-board';
+"#;
+
+const MIGRATIONS: [&str; 25] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
     SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
+    SCHEMA_V25,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -670,6 +680,8 @@ pub struct DisplayView {
     pub purpose: String,
     pub home_scene: String,
     pub safe_mode: bool,
+    /// What its locked screens may do in safe mode (D59).
+    pub while_locked: fixture::WhileLocked,
     pub profile: fixture::Profile,
     pub audience: fixture::Audience,
     pub scenes: Vec<SceneView>,
@@ -1311,6 +1323,15 @@ impl Store {
             .collect()
     }
 
+    /// How many proposals asked for on display `display` still wait for an adult (D59's cap).
+    pub fn waiting_proposals_on(&self, display: &str) -> Result<i64> {
+        Ok(self.conn().query_row(
+            "SELECT count(*) FROM proposals WHERE display = ?1 AND status = 'proposed' AND expires_at > ?2",
+            params![display, now_unix()],
+            |r| r.get(0),
+        )?)
+    }
+
     /// One proposal, whatever its state. A proposal still marked `proposed` past its expiry comes
     /// back as `expired`.
     pub fn proposal(&self, id: &str) -> Result<Option<Proposal>> {
@@ -1380,27 +1401,38 @@ impl Store {
         let conn = self.conn();
         let head = conn
             .query_row(
-                "SELECT id, name, place, purpose, home_scene, safe_mode, profile, audience \
-                 FROM displays WHERE id = ?1",
+                "SELECT id, name, place, purpose, home_scene, safe_mode, profile, audience, \
+                 while_locked FROM displays WHERE id = ?1",
                 [id],
                 |r| {
                     Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
+                        (
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                        ),
                         r.get::<_, bool>(5)?,
                         r.get::<_, String>(6)?,
                         r.get::<_, String>(7)?,
+                        r.get::<_, String>(8)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((id, name, place, purpose, home_scene, safe_mode, profile, audience)) = head
+        let Some((
+            (id, name, place, purpose, home_scene),
+            safe_mode,
+            profile,
+            audience,
+            while_locked,
+        )) = head
         else {
             return Ok(None);
         };
+        // Anything else reads as the careful choice: nothing until the PIN.
+        let while_locked = fixture::WhileLocked::parse(&while_locked).unwrap_or_default();
         let mut stmt = conn
             .prepare("SELECT id, name, layout FROM scenes WHERE display = ?1 ORDER BY position")?;
         let raw: Vec<(String, String, String)> = stmt
@@ -1421,6 +1453,7 @@ impl Store {
             purpose,
             home_scene,
             safe_mode,
+            while_locked,
             profile: serde_json::from_str(&profile)?,
             audience: serde_json::from_str(&audience)?,
             scenes,
@@ -2343,6 +2376,7 @@ impl Store {
             purpose: view.purpose.clone(),
             home_scene: view.home_scene.clone(),
             safe_mode: view.safe_mode,
+            while_locked: view.while_locked,
             profile: view.profile.clone(),
             audience: view.audience.clone(),
             scenes: all,
@@ -2456,6 +2490,7 @@ impl Store {
             purpose: view.purpose.clone(),
             home_scene: view.home_scene.clone(),
             safe_mode: view.safe_mode,
+            while_locked: view.while_locked,
             profile: view.profile.clone(),
             audience: view.audience.clone(),
             scenes: view
@@ -2946,6 +2981,43 @@ impl Store {
     }
 
     // --- safe mode (D37) ----------------------------------------------------------------------
+
+    /// Set what display `display`'s locked screens may do in safe mode (D59), logged with what it
+    /// was. False when there is no such display; nothing is logged when it doesn't change.
+    pub fn set_while_locked(
+        &self,
+        display: &str,
+        to: fixture::WhileLocked,
+        actor: &str,
+    ) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let was: Option<String> = tx
+            .query_row(
+                "SELECT while_locked FROM displays WHERE id = ?1",
+                [display],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(was) = was else {
+            return Ok(false);
+        };
+        if was != to.as_str() {
+            tx.execute(
+                "UPDATE displays SET while_locked = ?2 WHERE id = ?1",
+                params![display, to.as_str()],
+            )?;
+            log_event(
+                &tx,
+                actor,
+                "display.while_locked",
+                display,
+                &serde_json::json!({ "from": was, "to": to.as_str() }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
 
     /// Store a display's PIN, already hashed (an Argon2id PHC string); `None` removes it.
     pub fn set_display_pin(&self, display: &str, phc: Option<&str>, actor: &str) -> Result<bool> {
@@ -3442,8 +3514,8 @@ fn proposal_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Proposal>> {
 /// Write one display and its scenes.
 fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
     tx.execute(
-        "INSERT INTO displays (id, name, place, purpose, home_scene, safe_mode, profile, audience, rules) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO displays (id, name, place, purpose, home_scene, safe_mode, profile, audience, rules, \
+         while_locked) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             d.id,
             d.name,
@@ -3454,6 +3526,7 @@ fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
             serde_json::to_string(&d.profile)?,
             serde_json::to_string(&d.audience)?,
             serde_json::to_string(&d.rules)?,
+            d.while_locked.as_str(),
         ],
     )?;
     for (pos, s) in d.scenes.iter().enumerate() {
@@ -3968,6 +4041,55 @@ mod tests {
         assert!(s.admin_session_valid("feedbeef").unwrap());
         s.end_admin_session("feedbeef").unwrap();
         assert!(!s.admin_session_valid("feedbeef").unwrap());
+    }
+
+    /// Version 25 (D59): a display started from the day-board template lets everyday taps work while
+    /// locked, as the template now says; any other display stays with nothing until the PIN.
+    #[test]
+    fn version_25_moves_day_board_displays_to_everyday_taps_and_no_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("den-dash.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            let v24: String = MIGRATIONS[..24].concat();
+            conn.execute_batch(&format!(
+                "{v24} PRAGMA user_version = 24; \
+                 INSERT INTO places (id, name) VALUES ('den', 'Den'); \
+                 INSERT INTO displays (id, name, place, home_scene, safe_mode, profile, audience, template) \
+                 VALUES ('board', 'Board', 'den', 'b', 1, '{{}}', '{{}}', 'day-board/day-board'), \
+                        ('lab', 'Lab', 'den', 'b', 1, '{{}}', '{{}}', 'lab/command-center'), \
+                        ('old', 'Old', 'den', 'b', 1, '{{}}', '{{}}', NULL);"
+            ))
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let got: Vec<(String, String)> = {
+            let conn = s.conn();
+            let mut q = conn
+                .prepare("SELECT id, while_locked FROM displays ORDER BY id")
+                .unwrap();
+            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(
+            got,
+            [
+                ("board".to_string(), "everyday".to_string()),
+                ("lab".to_string(), "pin".to_string()),
+                ("old".to_string(), "pin".to_string()),
+            ]
+        );
+        // Only these two values are stored.
+        assert!(
+            s.conn()
+                .execute(
+                    "UPDATE displays SET while_locked = 'maybe' WHERE id = 'old'",
+                    []
+                )
+                .is_err()
+        );
     }
 
     #[test]

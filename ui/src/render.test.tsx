@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
-import { Display, UnlockPad, WaitingNotice, choosePerson, cssIdent, minutesLeft, positive, unlockBody } from "./display";
+import { Display, UnlockPad, WaitingNotice, choosePerson, cssIdent, minutesLeft, positive, safeModeLabel, unlockBody } from "./display";
 import { visibleCount } from "./fit";
-import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer, View } from "./types";
+import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Scene, UndoOffer, View } from "./types";
 import {
   MISS_REFRESH_MS,
   MISS_RETRY_MS,
@@ -14,6 +14,8 @@ import {
   missRefreshDue,
   retryDue,
   undoOffer,
+  confirmOffer,
+  needsUnlock,
 } from "./view";
 import {
   Chat,
@@ -177,7 +179,7 @@ describe("display", () => {
   });
 
   it("shows safe mode and a button per scene, the current one pressed", () => {
-    expect(out).toContain('aria-label="Safe mode: this screen is read-only. Tap to unlock it with the PIN."');
+    expect(out).toContain('aria-label="Safe mode: read-only. Tap to unlock it with the PIN."');
     expect(out).not.toContain("safe mode: read-only"); // a padlock, not words on every screen
     expect(out).toContain('class="dd-scene current" aria-pressed="true"');
     expect(out).toContain(">Night</button>");
@@ -228,7 +230,7 @@ describe("display", () => {
     expect(night).toContain('class="dd-display dd-dim"');
   });
 
-  it("draws a button that can be pressed only on an unlocked paired screen", () => {
+  it("draws a button that a paired screen can press, locked or not (D59), and the preview can't", () => {
     const tick: Scene = {
       ...scene,
       cards: [
@@ -256,8 +258,10 @@ describe("display", () => {
     const pressable = draw({ ...display, acts: true, locked: false }, act);
     expect(pressable).toContain(">Done</button>");
     expect(pressable).not.toContain("disabled");
-    // Locked in safe mode, or the admin's preview: shown, not pressable.
-    expect(draw({ ...display, acts: true, locked: true }, act)).toContain("disabled");
+    // Locked in safe mode, the button isn't greyed: the tap works, or opens the PIN pad (D59).
+    expect(draw({ ...display, acts: true, locked: true }, act)).not.toContain("disabled");
+    expect(draw({ ...display, acts: true, locked: true, while_locked: "everyday" }, act)).not.toContain("disabled");
+    // The admin's preview: shown, not pressable.
     expect(draw({ ...display, acts: false, locked: false }, act)).toContain("disabled");
     // Nowhere to send a tap: no button.
     expect(draw({ ...display, acts: true, locked: false })).not.toContain("Done");
@@ -289,7 +293,7 @@ describe("a tick's undo", () => {
     expect(undoOffer("<html>")).toBeNull();
   });
 
-  it("shows under the bar on a screen that can act, and never on a locked one", () => {
+  it("shows under the bar where a tap works now: unlocked, or everyday taps while locked (D59)", () => {
     const draw = (d: DisplayInfo) =>
       renderToString(
         <Display
@@ -306,7 +310,69 @@ describe("a tick's undo", () => {
     expect(shown).toContain("Done: Feed the cat");
     expect(shown).toContain(">Undo</button>");
     expect(draw({ ...display, acts: true, locked: true })).not.toContain("Undo");
+    expect(draw({ ...display, acts: true, locked: true, while_locked: "everyday" })).toContain(">Undo</button>");
     expect(draw({ ...display, acts: false, locked: false })).not.toContain("Undo");
+  });
+});
+
+describe("a tap that needs an adult (D59)", () => {
+  const offer: ConfirmOffer = {
+    id: "p1",
+    words: "Remove event (calendar): Dentist",
+    digest: "abc",
+    expires_at: 4_000_000_000,
+    pin: true,
+  };
+
+  it("takes only a well-formed confirmation from the answer", () => {
+    expect(confirmOffer({ status: "proposed", confirm: offer })).toEqual(offer);
+    expect(confirmOffer({ status: "proposed" })).toBeNull();
+    expect(confirmOffer({ confirm: { ...offer, digest: 1 } })).toBeNull();
+    expect(confirmOffer({ confirm: { ...offer, pin: "yes" } })?.pin).toBe(false);
+    expect(confirmOffer("<html>")).toBeNull();
+  });
+
+  it("knows a refusal that asks for the PIN first", () => {
+    expect(needsUnlock(403, { status: "denied", unlock: true })).toBe(true);
+    expect(needsUnlock(403, { status: "denied", reason: "not granted" })).toBe(false);
+    expect(needsUnlock(200, { unlock: true })).toBe(false);
+  });
+
+  it("shows what it would do, with a PIN pad where the display has a PIN, else Settings", () => {
+    const draw = (c: ConfirmOffer) =>
+      renderToString(
+        <Display
+          display={{ ...display, acts: true, locked: true, while_locked: "everyday" }}
+          scene={scene}
+          stale={false}
+          onScene={() => {}}
+          onAct={async () => null}
+          confirm={c}
+          onConfirm={async () => null}
+        />,
+      );
+    const withPin = draw(offer);
+    expect(withPin).toContain("needs an adult");
+    expect(withPin).toContain("Remove event (calendar): Dentist");
+    expect(withPin).toContain("Confirm with the PIN");
+    const noPin = draw({ ...offer, pin: false });
+    expect(noPin).not.toContain("Confirm with the PIN");
+    expect(noPin).toContain("An adult confirms it in Settings.");
+  });
+
+  it("is never offered in the admin's preview", () => {
+    const out = renderToString(
+      <Display
+        display={{ ...display, acts: false }}
+        scene={scene}
+        stale={false}
+        onScene={() => {}}
+        onAct={async () => null}
+        confirm={offer}
+        onConfirm={async () => null}
+      />,
+    );
+    expect(out).not.toContain("needs an adult");
   });
 });
 
@@ -666,7 +732,7 @@ describe("scene rules", () => {
 });
 
 describe("safe mode", () => {
-  it("shows a locked display as read-only, and an unlocked one with a way to lock", () => {
+  it("says what the PIN is for: everything, or changes that need an adult (D59)", () => {
     const base = {
       id: "panel",
       name: "Panel",
@@ -696,7 +762,19 @@ describe("safe mode", () => {
         onScene={() => {}}
       />,
     );
-    expect(locked).toContain("Safe mode: this screen is read-only");
+    expect(locked).toContain("Safe mode: read-only");
+    const everyday = renderToString(
+      <Display
+        display={{ ...base, locked: true, while_locked: "everyday" }}
+        scene={scene}
+        stale={false}
+        onScene={() => {}}
+      />,
+    );
+    expect(everyday).toContain("Safe mode: the PIN is for changes that need an adult");
+    expect(everyday).not.toContain("read-only");
+    expect(safeModeLabel(true)).toBe("Safe mode: the PIN is for changes that need an adult");
+    expect(safeModeLabel(false)).toBe("Safe mode: read-only");
     const open = renderToString(
       <Display
         display={{ ...base, locked: false }}
