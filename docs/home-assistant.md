@@ -67,7 +67,7 @@ display's place first, and an adult can pick which lights it shows ([displays](d
 | `calendar.add_event`, on the calendar picked on **Settings → New calendar events** | `calendar.create_event` with `summary`, and `start_date` and `end_date` (all day) or `start_date_time` and `end_date_time` |
 | `calendar.remove_event` (sensitive), on that same calendar | `calendar/event/delete` with the event's uid (Home Assistant 2026.5 and later) |
 | `timers.start` naming a Home Assistant timer (by name, in any case, or id) | `timer.start` with a duration |
-| `timers.pause`, `timers.resume`, `timers.cancel` (on a Home Assistant timer) | `timer.pause`, `timer.start` (no duration: it runs on with what it had left), `timer.cancel` |
+| `timers.pause`, `timers.resume`, `timers.cancel` (on a Home Assistant timer) | `timer.pause`, `timer.start` (no duration: it runs on with what it had left; refused for a timer that isn't paused, which `timer.start` would start afresh), `timer.cancel` |
 
 `timers.start` with any other name starts a timer Den Dash keeps itself: Home Assistant can only start a timer helper
 made there beforehand, and "ten minutes" needs none ([timers Den Dash keeps](capabilities.md#timers-den-dash-keeps)).

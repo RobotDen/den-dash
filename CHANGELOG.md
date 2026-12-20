@@ -14,7 +14,7 @@ checks all three.
   Assistant's alike, as the display (safe mode and its grants apply). The day board turns them on for its Timers cards
   with room (the board, Home and Night scenes; not the strips); on a display started earlier, **Update a scene from its
   template** brings them. The new `timers.resume` intent runs a paused timer on with what it had left (on Home
-  Assistant, `timer.start` with no duration), so agents can resume one too
+  Assistant, `timer.start` with no duration, on a paused timer only), so agents can resume one too
   ([capabilities](docs/capabilities.md#timers-den-dash-keeps)).
 - **Tick off a grocery on the Groceries card.** Each item has **Got it** (`tasks.complete_item`), and the screen
   offers Undo for 10 seconds after, as a chore's **Done** does ([packs](docs/packs.md)).
