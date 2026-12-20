@@ -9,6 +9,9 @@ checks all three.
 
 **The database schema goes from version 20 to 21** on the first start: kiosk keys.
 
+**On a kiosk Pi with Den Dash on it: run `kiosk-setup.sh` again** (from this release) once, then restart the desktop.
+That gives the screen its kiosk key; until then it pairs by hand as before.
+
 ### Added
 
 - **A kiosk key, for a kiosk that re-attaches to its display by itself** ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md)).
@@ -17,8 +20,13 @@ checks all three.
   for a ticket that lasts 30 seconds and works once, over that socket only, after checking the caller's uid. The ticket
   then attaches a browser on this machine to the display, at `/d/<display>/attach?ticket=…`, with no admin step.
   **Settings → Displays** lists the key with its last use, and **Revoke** unpairs the screens it attached. Making a new
-  key revokes the old one; an export leaves kiosk keys out. `kiosk-setup.sh` uses it in the next release; until then,
-  nothing changes for a kiosk.
+  key revokes the old one; an export leaves kiosk keys out.
+- **`kiosk-setup.sh` makes the kiosk key, and the launcher uses it** ([kiosk](docs/kiosk.md#pairing-again-by-itself)).
+  When Den Dash runs on the same Pi, the script gets a kiosk key for the display (with `sudo`) and keeps it in
+  `~/.local/share/den-dash-kiosk/key`, readable by the desktop user only. Before each browser start the launcher
+  trades it for a one-time ticket and starts Chromium on the ticket's address, so a screen that lost its pairing
+  attaches again by itself. Running the script again keeps a key that works; it makes a new one when the kept one is
+  refused (revoked, say), or with the new `--new-key`.
 
 ## [0.1.0-beta.23] - 2026-12-20
 

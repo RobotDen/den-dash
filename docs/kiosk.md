@@ -32,7 +32,7 @@ Releases from the next one on carry `kiosk-setup.sh`, with its checksum in `SHA2
 the installer ([install.md](install.md)): pre-releases never count as "latest". Until then, use
 `packaging/kiosk-setup.sh` from this repository. Read the script first, as with anything you download and run.
 
-It writes three files, and starts nothing until the desktop next starts:
+It writes three files (four with [a kiosk key](#pairing-again-by-itself)), and starts nothing until the desktop next starts:
 - **`~/.config/autostart/den-dash-kiosk.desktop`**, an XDG autostart entry: when the desktop starts, it runs the
   launcher once.
 - **`~/.local/share/den-dash-kiosk/kiosk`**, the launcher. It runs [the pre-start step](#before-the-browser-starts) if
@@ -121,12 +121,51 @@ Restart the desktop (or reboot). With a new profile the screen shows a pairing c
 **Settings → Displays** (see step 5 for reaching it) and enter the code. The screen shows the display within a few
 seconds and stays paired across restarts.
 
+### Pairing again by itself
+
+When Den Dash runs on the same Pi (the one-line install, and `--url` left at its default), a screen that loses its
+pairing attaches again by itself, with no one at **Settings**. This uses a **kiosk key**
+([ADR 0003](adr/0003-kiosk-reattaches-by-itself.md)):
+
+- **Made once, by the script.** It runs `sudo den-dash-admin kiosk-key <display> <your uid>` (sudo may ask for your
+  password). That makes the display's key for you, and sets up the kiosk socket (`/run/den-dash-kiosk/kiosk.sock`),
+  which only root and your group can open. Den Dash restarts for a few seconds while it does.
+- **Kept outside the browser.** The key is in `~/.local/share/den-dash-kiosk/key`, readable by you only (the file is
+  0600, its directory 0700), as the one line `curl` sends: `Authorization: Bearer ddk_…`. A browser profile reset
+  doesn't touch it. It is never printed, and never on a command line.
+- **Before each browser start** (including restarts after a crash), the launcher trades the key over the kiosk
+  socket for a ticket that lasts 30 seconds and works once. Chromium starts on the ticket's address
+  (`http://127.0.0.1:8080/d/<display>/attach?ticket=…`). A browser that lost its cookie gets a new one there, and
+  one that still has it gets nothing new. Either way it goes on to the display's page. The key itself never reaches
+  the browser.
+- **If Den Dash isn't up yet** (at boot), the launcher asks again for up to a minute. Without a ticket, Chromium starts
+  on the plain page, as before.
+
+**Running the script again** keeps the key while it works, and says so. It makes a new one when:
+- the kept one is refused: revoked, or for another display (a new `--display`) or user;
+- there is none;
+- you ask with **`--new-key`**.
+
+A new key stops the old one, and unpairs the screens it attached.
+
+**Seeing and revoking it.** **Settings → Displays** lists the display's kiosk key with when it was made and its last
+use. **Revoke** stops it and unpairs the screens it attached: the screen shows a pairing code at its next read. Run
+`kiosk-setup.sh` again on the Pi to make a new key, or pair the screen by hand.
+
+**Not covered:**
+- **Den Dash on another machine** (`--url` naming it): there's no key, and a screen that loses its pairing pairs
+  again by hand.
+- **The container image:** the same, since the kiosk socket is inside the container.
+- **One desktop user per machine:** the kiosk socket opens to one user's group. `den-dash-admin kiosk-key` refuses
+  another user's key, rather than quietly cutting off the kiosk already set up.
+
 **To get out of it for now**, from a terminal (over SSH, say): `systemctl --user stop den-dash-kiosk`, or without
 systemd, `pkill -f den-dash-kiosk/kiosk` and then Alt+F4. Alt+F4 alone closes Chromium only until it starts again, 3
 seconds later. The next desktop start brings the kiosk back.
 
 **To stop the kiosk for good**, remove `~/.config/autostart/den-dash-kiosk.desktop`, stop it as above, and restart the
-desktop. `~/.local/share/den-dash-kiosk` and `~/.config/systemd/user/den-dash-kiosk.service` can go too.
+desktop. `~/.local/share/den-dash-kiosk` (with the kiosk key) and `~/.config/systemd/user/den-dash-kiosk.service` can go
+too; **Revoke** the kiosk key on **Settings → Displays**.
 
 ### Before the browser starts
 
@@ -219,7 +258,10 @@ touch. Check whether labwc is emulating a mouse for the touchscreen:
 To undo it, put the copy back:
 `mv ~/.config/labwc/rc.xml.before-den-dash ~/.config/labwc/rc.xml`, then run `labwc --reconfigure`.
 
-**Asked to pair again after a reboot.** If the screen shows a pairing code after a restart, though it was paired,
+**Asked to pair again after a reboot.** With a [kiosk key](#pairing-again-by-itself), the screen attaches again by
+itself at the next browser start. If it doesn't, the launcher says why on its error output
+(with the systemd user unit: `journalctl --user -u den-dash-kiosk`). "The kiosk key was refused" means the key was revoked, or replaced on
+another run: run `kiosk-setup.sh` again. Without a kiosk key: if the screen shows a pairing code after a restart, though it was paired,
 Chromium dropped its cookies because it couldn't get its encryption key from a keyring at that start. In the
 profile's `Local State` file, `os_crypt` then says the portal key provider didn't start (`"prev_init_success":
 false`). Run `kiosk-setup.sh` from 0.1.0-beta.22 or later again (`--profile` keeps the profile you have), restart
