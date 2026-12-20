@@ -7,8 +7,43 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 19 to 21** on the first start. It records which binding a new binding's
-connection was copied from, and kiosk keys.
+**The database schema goes from version 20 to 21** on the first start: kiosk keys.
+
+### Added
+
+- **A kiosk key, for a kiosk that re-attaches to its display by itself** ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md)).
+  `sudo den-dash-admin kiosk-key DISPLAY UID` makes a display's kiosk key for one desktop user on the Den Dash machine,
+  prints it once, and sets up the kiosk socket for that user's group (`den-dash-kiosk.socket`). Den Dash trades the key
+  for a ticket that lasts 30 seconds and works once, over that socket only, after checking the caller's uid. The ticket
+  then attaches a browser on this machine to the display, at `/d/<display>/attach?ticket=…`, with no admin step.
+  **Settings → Displays** lists the key with its last use, and **Revoke** unpairs the screens it attached. Making a new
+  key revokes the old one; an export leaves kiosk keys out. `kiosk-setup.sh` uses it in the next release; until then,
+  nothing changes for a kiosk.
+
+## [0.1.0-beta.23] - 2026-12-20
+
+A security update for the components' sandbox (wasmtime), reusing a binding's connection for another capability,
+choosing who may see a binding, and a scene update that asks before it adds cards.
+
+**Upgrading from 0.1.0-beta.22.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.23` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.23` image or chart. **The database schema goes from version 19 to 20**
+on the first start: which binding a new binding's connection was copied from (20). 0.1.0-beta.22 refuses the upgraded
+database, and an export from this version, so going back means restoring the export you took first. Screens reload
+by themselves after the upgrade. Nothing to do on a kiosk, and nothing in Home Assistant.
+
+- **Upgrade soon: it carries a security fix.** wasmtime 36.0.25 fixes RUSTSEC-2026-0693 and RUSTSEC-2026-0691, two
+  ways a component could crash Den Dash's process (see Security below).
+- **Bind Voice satellites or a Home Assistant calendar without the token again.** On **Settings**, bind the
+  capability to Home Assistant, choose your Home Assistant binding under **Use the connection of**, and leave the
+  address and token empty: Den Dash copies them itself
+  ([Home Assistant](docs/home-assistant.md#binding-home-assistant)).
+- **Who may see a binding** is now on its edit form. If Who's home stays empty on a display that shows to guests
+  (its default is the household and service actors), that is where to widen it
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
+- **A scene update leaves the display's layout alone.** A template change that only moves or resizes a card no longer
+  offers **Update a scene from its template**; one that adds cards asks which to add
+  ([displays](docs/displays.md#starting-a-display)).
 
 ### Added
 
@@ -21,13 +56,6 @@ connection was copied from, and kiosk keys.
 - **Choose who may see a binding on its edit form.** Under **Who may see it**, keep the capability's default or tick
   adults, children, guests, or agents and robots. Settings shows the choice under the binding, and a change is logged
   ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
-- **A kiosk key, for a kiosk that re-attaches to its display by itself** ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md)).
-  `sudo den-dash-admin kiosk-key DISPLAY UID` makes a display's kiosk key for one desktop user on the Den Dash machine,
-  prints it once, and sets up the kiosk socket for that user's group (`den-dash-kiosk.socket`). Den Dash trades the key
-  for a ticket that lasts 30 seconds and works once, over that socket only, after checking the caller's uid. The ticket
-  then attaches a browser on this machine to the display, at `/d/<display>/attach?ticket=…`, with no admin step.
-  **Settings → Displays** lists the key with its last use, and **Revoke** unpairs the screens it attached. Making a new
-  key revokes the old one. `kiosk-setup.sh` uses it in the next release; until then, nothing changes for a kiosk.
 
 ### Changed
 
