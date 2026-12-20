@@ -12,10 +12,10 @@
 //!   intent checks as any other list's. The event log records them as for any list (list
 //!   `chores`, the item's id, no binding), so [`task`] finds the task for the ledger's rules and a
 //!   display's assignee rule.
-//! - **What only Den Dash's chores have.** Each also says how it `repeats` (`weekly: tue, fri`),
-//!   its time (`by`), for a chore with turns its `turns` (the order and whose the next few due
-//!   days are), the assignee's `streak` (see [`Store::chore_streak`]), and its `coins` when it
-//!   has some. A bound provider's items never have them.
+//! - **What only Den Dash's chores have.** Each also says how it `repeats` (`weekly: tue, fri`,
+//!   `monthly: 15`), its time (`by`), for a chore with turns its `turns` (the order and whose the
+//!   next few due days are), the assignee's `streak` (see [`Store::chore_streak`]), and its
+//!   `coins` when it has some. A bound provider's items never have them.
 //! - **Coins.** A chore with coins, ticked off, proposes `ledger.post` for the day's person, in
 //!   the chore's unit and amount ([`Coins`], a ledger rule source in the core). It waits for an
 //!   adult like any posting, and an undo on the wall withdraws it. An unassigned chore earns
@@ -27,8 +27,8 @@ use crate::capability::model::{Task, TaskCoins, TaskTurn, TaskTurns};
 use crate::ledger::{MAX_MEMO, Proposed, RuleFailure, RuleSource};
 use crate::pack::Registry;
 use crate::store::chores::{
-    Chore, ChoreChange, ChoreDay, Coins as StoreCoins, DEFAULT_UNIT, DONE_BY, DayState, NewChore,
-    Repeats, Who, parse_task_id, task_id,
+    BAD_MONTH_DAY, Chore, ChoreChange, ChoreDay, Coins as StoreCoins, DEFAULT_UNIT, DONE_BY,
+    DayState, MonthDay, NewChore, REPEATS_WORDS, Repeats, Who, parse_task_id, task_id,
 };
 use crate::store::{Store, StoreError};
 use jiff::civil::Date;
@@ -355,6 +355,7 @@ pub const INTENTS: &[(&str, &[(&str, &str)])] = &[
             ("name", "text"),
             ("repeats", "id"),
             ("days", "text?"),
+            ("day_of_month", "monthday?"),
             ("by", "text?"),
             ("person", "id?"),
             ("turns", "text?"),
@@ -370,6 +371,7 @@ pub const INTENTS: &[(&str, &[(&str, &str)])] = &[
             ("name", "text?"),
             ("repeats", "id?"),
             ("days", "text?"),
+            ("day_of_month", "monthday?"),
             ("by", "text?"),
             ("person", "id?"),
             ("turns", "text?"),
@@ -392,8 +394,9 @@ pub fn is_intent(name: &str) -> bool {
 pub fn intent_about(name: &str) -> Option<&'static str> {
     Some(match name {
         ADD => {
-            "Add a chore Den Dash keeps: a name, how it repeats (once, daily, weekdays, or weekly \
-             with days), optionally a time it's due by, one person or turns among two or more, \
+            "Add a chore Den Dash keeps: a name, how it repeats (once, daily, weekdays, weekly \
+             with days, or monthly with a day of the month), optionally a time it's due by, one \
+             person or turns among two or more, \
              coins, and for a once chore its day."
         }
         CHANGE => {
@@ -420,7 +423,14 @@ pub fn param_about(intent: &str, p: &str) -> Option<&'static str> {
             "The chore's id: in a task id chore-<id>-<YYYY-MM-DD> as read shows it, the <id>."
         }
         "name" => "What the chore is called, 1 to 200 characters (\"Feed the cat\").",
-        "repeats" => "once, daily, weekdays (Monday to Friday) or weekly (give days).",
+        "repeats" => {
+            "once, daily, weekdays (Monday to Friday), weekly (give days) or monthly (give day_of_month)."
+        }
+        "day_of_month" => {
+            "For a monthly chore, the day of the month it's due: a whole number from 1 to 31, or \
+             \"last\" for each month's last day. A day past a month's end (31 in April, 29 to 31 \
+             in February) falls on that month's last day."
+        }
         "days" => {
             "For a weekly chore, its days, comma-separated: mon, tue, wed, thu, fri, sat, sun."
         }
@@ -492,6 +502,16 @@ enum OwnedWho {
     Turns(Vec<String>),
 }
 
+/// A monthly chore's day from a request: a whole number from 1 to 31, or the text `last` (or a
+/// day in digits). Anything else (a fraction, 0, 32, other words) is none.
+pub fn month_day_param(v: &Value) -> Option<MonthDay> {
+    match v {
+        Value::Number(n) => n.as_i64().and_then(MonthDay::from_number),
+        Value::String(s) => MonthDay::parse(s),
+        _ => None,
+    }
+}
+
 /// The days of a weekly chore from text (`tue, fri`), or why not.
 pub fn parse_days(s: &str) -> Result<Vec<jiff::civil::Weekday>, String> {
     let days: Option<Vec<_>> = s
@@ -560,11 +580,16 @@ fn plan(
         None => None,
     };
     let repeats = match text("repeats") {
-        Some(r) => match Repeats::parse(r) {
-            Some(r) => Some(r),
-            None => return Ok(Err("repeats is once, daily, weekdays or weekly".into())),
-        },
+        Some(r) if Repeats::is_name(r) => Some(r),
+        Some(_) => return Ok(Err(REPEATS_WORDS.into())),
         None => None,
+    };
+    let month_day = match params.get("day_of_month") {
+        None | Some(Value::Null) => None,
+        Some(v) => match month_day_param(v) {
+            Some(m) => Some(m),
+            None => return Ok(Err(BAD_MONTH_DAY.into())),
+        },
     };
     let days = match text("days") {
         Some(d) => match parse_days(d) {
@@ -641,7 +666,11 @@ fn plan(
                 return Ok(Err("a chore needs a name".into()));
             };
             let Some(repeats) = repeats else {
-                return Ok(Err("repeats is once, daily, weekdays or weekly".into()));
+                return Ok(Err(REPEATS_WORDS.into()));
+            };
+            let repeats = match Repeats::from_parts(repeats, month_day) {
+                Ok(r) => r,
+                Err(e) => return Ok(Err(e.into())),
             };
             if let Err(e) = crate::store::chores::check_schedule(repeats, &days) {
                 return bad(e);
@@ -696,6 +725,19 @@ fn plan(
             {
                 return Ok(Err("don't give and clear the same thing".into()));
             }
+            // A day of the month without repeats makes the chore monthly; monthly without a day
+            // keeps the day it has, when it is monthly already.
+            let had = current.as_ref().and_then(|c| c.repeats.month_day());
+            let repeats = match (repeats, month_day) {
+                (None, None) => None,
+                (None, Some(m)) => Some(Repeats::Monthly(m)),
+                (Some(r), m) => {
+                    match Repeats::from_parts(r, m.or(had.filter(|_| r == "monthly"))) {
+                        Ok(r) => Some(r),
+                        Err(e) => return Ok(Err(e.into())),
+                    }
+                }
+            };
             // Days without repeats keep the chore weekly; repeats without days keep its days
             // only for a weekly chore.
             let schedule = match (repeats, days.is_empty()) {

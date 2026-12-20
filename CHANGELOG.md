@@ -7,6 +7,9 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 20 to 22** on the first start: kiosk keys (21), and chores that can repeat
+monthly (22).
+
 ### Added
 
 - **Pause, resume and cancel a timer on the Timers card** (its new `actions = true`). Each running timer has **Pause**
@@ -24,6 +27,25 @@ checks all three.
   **Add the template's new scenes** on **Settings → Displays**. A calendar connection reads only so far ahead (Home
   Assistant 14 days), so the month's later days can be empty. Templates' `date` formatter gains `"weekday-short"`,
   `"day-number"` and `"month"` ([packs](docs/packs.md)).
+- **A kiosk key, for a kiosk that re-attaches to its display by itself** ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md)).
+  `sudo den-dash-admin kiosk-key DISPLAY UID` makes a display's kiosk key for one desktop user on the Den Dash machine,
+  prints it once, and sets up the kiosk socket for that user's group (`den-dash-kiosk.socket`). Den Dash trades the key
+  for a ticket that lasts 30 seconds and works once, over that socket only, after checking the caller's uid. The ticket
+  then attaches a browser on this machine to the display, at `/d/<display>/attach?ticket=…`, with no admin step.
+  **Settings → Displays** lists the key with its last use, and **Revoke** unpairs the screens it attached. Making a new
+  key revokes the old one; an export leaves kiosk keys out. `kiosk-setup.sh` uses it in the next release; until then,
+  nothing changes for a kiosk.
+- **Speakers together on the Music card** (with `group = true`, more than one speaker). **Join** plays a speaker along
+  with the card's speaker (the one picked under **Play on**), and one playing along says with which and has **Leave**.
+  Music Assistant groups them itself (`players/cmd/group`, `players/cmd/ungroup`); the new `media_player.join` and
+  `media_player.leave` intents are everyday, as playing is, and a player says which it plays along with
+  (`joined_to`, `joined_to_name`). A speaker Music Assistant can't group with another is left out by Music Assistant
+  ([music assistant](docs/music-assistant.md)).
+- **Chores that repeat monthly** (D57): on a day of the month (1 to 31), or on each month's last day. A day past a
+  month's end falls on its last day, so the 31st is the 30th in April and the 28th in February (the 29th in a leap
+  year). Missed days, turns and streaks follow the monthly days as they do the others. Set it on **Settings →
+  Chores**, by an agent's `chores.add` or `chores.change` (`day_of_month`), or in a household file
+  ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
 - **"Dinner tonight is soup" on the dinner card.** While the assistant answers on a display, `calendar_add_event` may
   name the calendar that display's dinner card shows, and the event goes there, through the binding that card reads.
   It may still name only the calendar picked for new events otherwise, and an agent that isn't answering on a display

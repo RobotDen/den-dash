@@ -527,8 +527,13 @@ fn check_params(
             "when" => v.as_str().is_some_and(|s| when(s).is_some()),
             // An item a media provider plays from its catalog, never an address (D47).
             "item" => v.as_str().is_some_and(crate::capability::model::is_item_id),
+            // A monthly chore's day: 1 to 31, or "last".
+            "monthday" => crate::chores::month_day_param(v).is_some(),
             _ => false,
         };
+        if !ok && kind == "monthday" {
+            return Err(format!("{}: {p} must be 1 to 31, or last", i.name));
+        }
         if !ok {
             return Err(format!("{}: {p} must be {kind}", i.name));
         }

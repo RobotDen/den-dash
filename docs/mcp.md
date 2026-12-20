@@ -175,13 +175,14 @@ description says so. Grant them with `chores.*`.
 
 | Tool | Parameters |
 |---|---|
-| `chores_add` | `name`, `repeats` (`once`, `daily`, `weekdays`, `weekly`); optional `days` (`"tue, fri"`, for weekly), `by` (`HH:MM`), `person` (an id) or `turns` (ids in order, `"juniper, pip"`), `coins` and `unit` (a declared unit; the usual one if left out), `day` (its first day, today or later; today if left out) |
-| `chores_change` | `chore` (its id: the `<id>` in a task id `chore-<id>-<day>`); any of `add`'s, plus `paused` (`yes` or `no`) and `clear` (`by`, `coins`, `person`) |
+| `chores_add` | `name`, `repeats` (`once`, `daily`, `weekdays`, `weekly`, `monthly`); optional `days` (`"tue, fri"`, for weekly), `day_of_month` (for monthly: a whole number from 1 to 31, or `"last"`; a day past a month's end falls on its last day, so 31 is the 30th in April and the 28th or 29th in February), `by` (`HH:MM`), `person` (an id) or `turns` (ids in order, `"juniper, pip"`), `coins` and `unit` (a declared unit; the usual one if left out), `day` (its first day, today or later; today if left out) |
+| `chores_change` | `chore` (its id: the `<id>` in a task id `chore-<id>-<day>`); any of `add`'s (`day_of_month` alone makes it monthly; `repeats` `monthly` alone keeps the day a monthly chore has), plus `paused` (`yes` or `no`) and `clear` (`by`, `coins`, `person`) |
 | `chores_remove` | `chore` |
 | `chores_swap_turn` | `chore`, `day`, `person`: that day only |
 
-A request that doesn't hold (no such chore or person, a unit the ledger doesn't declare, a weekly chore without days)
-is `denied` at once, in fixed words that never repeat what was sent; the store checks again when an adult confirms.
+A request that doesn't hold (no such chore or person, a unit the ledger doesn't declare, a weekly chore without days, a
+monthly chore without its day or with a day that isn't 1 to 31 or `last`) is `denied` at once, in fixed words that never
+repeat what was sent; the store checks again when an adult confirms.
 
 ## The log
 
