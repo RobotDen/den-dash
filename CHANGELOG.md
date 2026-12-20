@@ -12,6 +12,13 @@ household's own names for scenes and ledger units (27), and rewards and their re
 
 ### Added
 
+- **Asking for a reward at the wall** (D50, ADR 0005). A person asks on a paired screen with their own PIN every time,
+  checked as an unlock is, and may withdraw their own waiting request the same way; an adult says yes or no at the
+  panel with the display's PIN (a person's own PIN never decides). Safe mode doesn't stop an ask, and the screen
+  stays locked. `rewards.request` and `rewards.withdraw` are refused to anyone but a person at a display, whatever
+  their grants, so agents can't ask; `rewards.decide` isn't offered to agents at all. Children hold the ask by
+  default. Refusals are logged by a fixed code, and the words go to the screen only
+  ([ledger](docs/ledger.md#asking-at-the-wall)).
 - **Rewards: coins buy something** (D50, ADR 0005, the server's part). **Settings → Rewards** adds, changes and
   removes rewards, each with a name, a unit and a price. A request holds its price until an adult says yes (the coins
   are spent, as one posting) or no on **Settings → Rewards → Waiting**; a yes that no longer fits is refused with the

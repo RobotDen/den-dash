@@ -27,7 +27,7 @@ use std::sync::Arc;
 const ACTOR: &str = "admin";
 const PAGE: &str = "/settings/rewards";
 /// The intent a decision is, as the log names it when one is refused.
-pub const DECIDE: &str = "rewards.decide";
+pub const DECIDE: &str = crate::intent::REWARDS_DECIDE;
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -270,11 +270,13 @@ async fn request_decide(
     };
     let r = st.store.decide_request(id, yes, ACTOR);
     if let Err(StoreError::Refused(x)) = &r {
-        st.store.log(
+        crate::intent::log_refusal(
+            &st.store,
             ACTOR,
-            "intent.denied",
             DECIDE,
-            &serde_json::json!({ "reason": x.reason.code(), "request": id }),
+            None,
+            x,
+            serde_json::json!({ "request": id }),
         )?;
     }
     done(&st, r)

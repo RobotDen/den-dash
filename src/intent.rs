@@ -16,6 +16,7 @@
 
 use crate::capability::{Action, Binding, Capability};
 use crate::pack::Registry;
+use crate::store::rewards::{Refusal, Refused};
 use crate::store::{Store, StoreError};
 use serde::Serialize;
 
@@ -73,6 +74,25 @@ const CORE_RUN: &[(&str, &[(&str, &str)])] = &[(
     ],
 )];
 
+/// Ask for a reward (D50, ADR 0005): a person's own ask, at the wall, behind their PIN.
+pub const REWARDS_REQUEST: &str = "rewards.request";
+/// Withdraw one's own waiting request for a reward.
+pub const REWARDS_WITHDRAW: &str = "rewards.withdraw";
+/// An adult's yes or no to a request: on Settings, or at the panel with the display's PIN.
+pub const REWARDS_DECIDE: &str = "rewards.decide";
+
+/// An intent's parameters: each name, and its kind.
+type Params = &'static [(&'static str, &'static str)];
+
+/// The rewards' intents, with whether each is sensitive. An ask or a withdrawal only holds or
+/// releases coins, so they are everyday; a decision spends them, so it is sensitive (D44, as
+/// ledger postings are). None is ever a proposal: see [`at_the_wall`] and [`agent_callable`].
+const REWARDS: &[(&str, Params, bool)] = &[
+    (REWARDS_REQUEST, &[("reward", "id")], false),
+    (REWARDS_WITHDRAW, &[("request", "id")], false),
+    (REWARDS_DECIDE, &[("request", "id"), ("answer", "id")], true),
+];
+
 /// Every intent: the capabilities' actions, then the core's.
 pub fn all() -> Vec<Intent> {
     let mut out: Vec<Intent> = Capability::ALL
@@ -93,6 +113,17 @@ pub fn all() -> Vec<Intent> {
                 default_sensitive: true,
             }),
     );
+    out.extend(REWARDS.iter().map(|(name, params, sensitive)| {
+        Intent {
+            name: name.to_string(),
+            capability: None,
+            params: params
+                .iter()
+                .map(|(p, k)| (p.to_string(), k.to_string()))
+                .collect(),
+            default_sensitive: *sensitive,
+        }
+    }));
     out
 }
 
@@ -109,24 +140,39 @@ fn from_action(c: Capability, a: &Action) -> Intent {
     }
 }
 
-/// Whether the core carries out this intent itself (the ledger's, and the chores' it keeps).
+/// Whether the core carries out this intent itself (the ledger's, the chores' it keeps, and a
+/// person's ask for a reward or its withdrawal).
 fn core_runs(name: &str) -> bool {
-    CORE_RUN.iter().any(|(n, _)| *n == name) || crate::chores::is_intent(name)
+    CORE_RUN.iter().any(|(n, _)| *n == name) || crate::chores::is_intent(name) || at_the_wall(name)
 }
 
 /// Whether anyone but an admin on the settings pages may request this intent: a capability's
-/// action, or one the core carries out itself (the ledger's, `chores.*`). The settings-page core
-/// changes are not. The agent surface lists these.
+/// action, or one the core carries out itself (the ledger's, `chores.*`, a reward's ask). The
+/// settings-page core changes are not, and nor is `rewards.decide`: an adult decides on Settings
+/// or with the display's PIN, so an agent can't even propose it. The agent surface lists these,
+/// less those only a person at the wall may make.
 pub fn agent_callable(i: &Intent) -> bool {
     i.capability.is_some() || core_runs(&i.name)
+}
+
+/// Whether only a person at a paired screen, with their PIN typed for it, may make this intent
+/// (ADR 0005): `rewards.request` and `rewards.withdraw`. Refused by the kind of actor, before
+/// grants, for anyone else: no grant opens it, an agent's `*` included.
+pub fn at_the_wall(name: &str) -> bool {
+    name == REWARDS_REQUEST || name == REWARDS_WITHDRAW
 }
 
 pub fn find(name: &str) -> Option<Intent> {
     all().into_iter().find(|i| i.name == name)
 }
 
-/// Whether an intent is sensitive now: the admin's setting, else the D44 default.
+/// Whether an intent is sensitive now: the admin's setting, else the D44 default. The rewards'
+/// keep their default: an ask is never a proposal (an adult confirming it would ask in someone
+/// else's name), and a decision is always an adult's.
 pub fn is_sensitive(store: &Store, i: &Intent) -> Result<bool, StoreError> {
+    if i.name.starts_with("rewards.") {
+        return Ok(i.default_sensitive);
+    }
     Ok(store
         .intent_sensitivity(&i.name)?
         .unwrap_or(i.default_sensitive))
@@ -209,6 +255,8 @@ pub fn default_grants(role: &str) -> &'static [&'static str] {
             "tasks.add_item",
             "tasks.complete_item",
             "tasks.reopen_item",
+            REWARDS_REQUEST,
+            REWARDS_WITHDRAW,
         ],
         "guest" => &["lights.*", "media_player.*", "timers.*"],
         _ => &[],
@@ -655,6 +703,113 @@ pub fn request_on(
     r: Request<'_>,
     display: Option<&str>,
 ) -> Result<Outcome, StoreError> {
+    request_as(store, reg, exec, r, display, false)
+}
+
+/// A person's ask for a reward, or its withdrawal, at `display` (ADR 0005), once the screen has
+/// checked the PIN they typed for it: the one way [`at_the_wall`] intents run. As
+/// [`Actor::AtDisplay`], through the same path as any intent (grants, logging, `intent.executed`).
+pub fn request_at_wall(
+    store: &Store,
+    reg: &Registry,
+    exec: &dyn Executor,
+    display: &str,
+    person: &str,
+    intent: &str,
+    params: serde_json::Map<String, serde_json::Value>,
+) -> Result<Outcome, StoreError> {
+    let actor = Actor::AtDisplay {
+        display: display.to_string(),
+        person: person.to_string(),
+    };
+    let r = Request {
+        actor: &actor,
+        intent,
+        binding: None,
+        params,
+    };
+    request_as(store, reg, exec, r, Some(display), true)
+}
+
+/// A refusal with a fixed code (ADR 0005): `intent.denied` of `intent` with only the code, the
+/// ids in `extra` and, for a person at a display, theirs. The words go back to whoever asked and
+/// never to the log, since they may name a person and their coins.
+pub fn log_refusal(
+    store: &Store,
+    who: &str,
+    intent: &str,
+    at: Option<(&str, &str)>,
+    x: &Refused,
+    extra: serde_json::Value,
+) -> Result<(), StoreError> {
+    let mut detail = serde_json::json!({ "reason": x.reason.code() });
+    if let Some((d, p)) = at {
+        detail["display"] = d.into();
+        detail["person"] = p.into();
+    }
+    if let (Some(o), serde_json::Value::Object(e)) = (detail.as_object_mut(), extra) {
+        o.extend(e);
+    }
+    store.log(who, "intent.denied", intent, &detail)
+}
+
+/// [`log_refusal`], and the words back to whoever asked.
+fn refusal(
+    store: &Store,
+    who: &str,
+    intent: &str,
+    at: Option<(&str, &str)>,
+    x: &Refused,
+) -> Result<Outcome, StoreError> {
+    log_refusal(store, who, intent, at, x, serde_json::json!({}))?;
+    Ok(Outcome::Denied {
+        reason: x.message.clone(),
+    })
+}
+
+/// Why a `rewards.*` intent can't be made by this actor, before grants (ADR 0005): an ask or a
+/// withdrawal is only a person's at the wall with their PIN typed for it (`pin_typed`), and their
+/// role must act on that display; a decision never comes this way at all.
+fn wall_refusal(
+    store: &Store,
+    actor: &Actor,
+    intent: &str,
+    pin_typed: bool,
+) -> Result<Option<Refused>, StoreError> {
+    let kind = |m: &str| {
+        Ok(Some(Refused {
+            reason: Refusal::ActorKind,
+            message: m.into(),
+        }))
+    };
+    if intent == REWARDS_DECIDE {
+        return kind("An adult decides on Settings, or at the panel with the display's PIN.");
+    }
+    if !at_the_wall(intent) {
+        return Ok(None);
+    }
+    let (Actor::AtDisplay { display, person }, true) = (actor, pin_typed) else {
+        return kind("Only a person at the wall asks, with their own PIN typed for it.");
+    };
+    let role = store.person(person)?.map(|p| p.role);
+    let acts = match (store.display(display)?, role) {
+        (Some(d), Some(role)) => d.audience.act.iter().any(|r| r.as_str() == role),
+        _ => false,
+    };
+    Ok((!acts).then(|| Refused {
+        reason: Refusal::Role,
+        message: "You can't ask for rewards at this display.".into(),
+    }))
+}
+
+fn request_as(
+    store: &Store,
+    reg: &Registry,
+    exec: &dyn Executor,
+    r: Request<'_>,
+    display: Option<&str>,
+    pin_typed: bool,
+) -> Result<Outcome, StoreError> {
     let who = r.actor.log_name();
     let at = r.actor.at_display();
     let deny = |reason: String| -> Result<Outcome, StoreError> {
@@ -669,6 +824,10 @@ pub fn request_on(
     let Some(i) = find(r.intent) else {
         return deny("no such intent".into());
     };
+    // The rewards' are refused by the kind of actor first, whatever the grants.
+    if let Some(x) = wall_refusal(store, r.actor, &i.name, pin_typed)? {
+        return refusal(store, &who, &i.name, at, &x);
+    }
     // The core's own changes are made on the settings pages, by an adult on their own device;
     // nothing carries them out through this path yet, so they are refused here rather than
     // proposed and then failing. The ledger's intents are carried out by the core itself.
@@ -1141,6 +1300,66 @@ fn hide_photo(
     Ok(serde_json::json!({ "hidden": photo, "binding": b.id, "already": !newly }))
 }
 
+/// A person's ask for a reward, or their withdrawal of one (ADR 0005), as `who`, the person at
+/// display `at`. A reward or request that isn't there (or isn't theirs) is refused as one removed
+/// or no longer waiting, in the same fixed codes.
+fn reward_intent(
+    store: &Store,
+    reg: &Registry,
+    intent: &str,
+    params: &serde_json::Map<String, serde_json::Value>,
+    who: &str,
+    at: Option<(&str, &str)>,
+) -> Result<serde_json::Value, StoreError> {
+    let Some((display, person)) = at else {
+        return Err(StoreError::Refused(Refused {
+            reason: Refusal::ActorKind,
+            message: "Only a person at the wall asks.".into(),
+        }));
+    };
+    let id = |k: &str| {
+        params
+            .get(k)
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse::<i64>().ok())
+    };
+    let r = if intent == REWARDS_REQUEST {
+        let reward = match id("reward") {
+            Some(r) if store.reward(r)?.is_some() => Some(r),
+            _ => None,
+        };
+        let Some(reward) = reward else {
+            return Err(StoreError::Refused(Refused {
+                reason: Refusal::RewardRemoved,
+                message: "That reward isn't offered.".into(),
+            }));
+        };
+        let units: Vec<String> = reg.ledger_units().into_iter().map(|(u, _)| u).collect();
+        store.ask_reward(
+            &crate::store::rewards::Ask {
+                reward,
+                person,
+                display: Some(display),
+                units: &units,
+            },
+            who,
+        )?
+    } else {
+        let theirs = match id("request") {
+            Some(q) => store.reward_request(q)?.filter(|q| q.person == person),
+            None => None,
+        };
+        let Some(q) = theirs else {
+            return Err(StoreError::Refused(Refused {
+                reason: Refusal::NotWaiting,
+                message: "That isn't a request of yours that is waiting.".into(),
+            }));
+        };
+        store.withdraw_request(q.id, person, who)?
+    };
+    Ok(serde_json::json!({ "request": r.id, "state": r.state }))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run(
     store: &Store,
@@ -1167,7 +1386,17 @@ fn run(
     } else {
         binding
     };
-    let result = if crate::chores::is_intent(&i.name) {
+    let result = if at_the_wall(&i.name) {
+        // A store refusal is logged by its code only, and its words go back (ADR 0005).
+        match reward_intent(store, reg, &i.name, params, who, at) {
+            Ok(v) => Ok(v),
+            Err(StoreError::Refused(x)) => {
+                return refusal(store, who, &i.name, at, &x);
+            }
+            Err(StoreError::Invalid(e)) => Err(e),
+            Err(e) => return Err(e),
+        }
+    } else if crate::chores::is_intent(&i.name) {
         crate::chores::run_intent(store, reg, &i.name, params, who)
     } else if core_runs(&i.name) {
         crate::ledger::execute(store, reg, &i.name, params, proposal, who)
@@ -1589,8 +1818,9 @@ mod tests {
         assert!(names.contains(&"tasks.remove_item".to_string()));
         assert!(find("tasks.remove_item").unwrap().default_sensitive);
         assert!(!find("lights.turn_on").unwrap().default_sensitive);
+        // An ask for a reward, or its withdrawal, only holds or releases coins (ADR 0005).
         for i in all().into_iter().filter(|i| i.capability.is_none()) {
-            assert!(i.default_sensitive, "{} is a core change", i.name);
+            assert_eq!(i.default_sensitive, !at_the_wall(&i.name), "{}", i.name);
         }
         let mut sorted = names.clone();
         sorted.sort();
@@ -1605,6 +1835,8 @@ mod tests {
         assert!(find("ledger.post").unwrap().default_sensitive);
         assert!(!agent_callable(&find("settings.bind").unwrap()));
         assert!(!agent_callable(&find("grants.change").unwrap()));
+        assert!(!agent_callable(&find(REWARDS_DECIDE).unwrap()));
+        assert!(find(REWARDS_DECIDE).unwrap().default_sensitive);
     }
 
     #[test]

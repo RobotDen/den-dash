@@ -98,8 +98,8 @@ reward, the ask holds its price, and an adult says yes (the coins are spent) or 
   requests in it) and what is **available** (the balance less what is held). An ask is refused when the price is
   more than what is available, or when the person has three requests waiting already, in any unit. The check and
   the hold are one transaction, so two asks from two screens can't both pass. A request keeps the name and price it
-  was asked at, whatever the reward becomes. Asking at the wall, behind the person's own PIN, comes with the
-  rewards card.
+  was asked at, whatever the reward becomes. A person asks at the wall (below); the rewards card that does it on
+  screen comes next.
 - **Decide on Settings.** **Settings → Rewards → Waiting** lists every waiting request with **Yes** and **No**. A
   yes checks that the person's balance, less their other waiting requests in the unit, still covers the price (a
   fine could have taken it below), then posts the price taken away, with the memo "Reward: " and the reward's name,
@@ -121,11 +121,41 @@ reward, the ask holds its price, and an adult says yes (the coins are spent) or 
 - **The log keeps ids and numbers only:** `reward.created`, `reward.changed` (old and new price) and
   `reward.removed`; `reward.requested`, `reward.withdrawn`, `reward.declined`, `reward.spent` (with the posting's
   number) and `reward.released` (with the reason: `expired`, `reward_removed` or `person_removed`); `ledger.given`
-  and `ledger.taken` (with the posting's number), and `ledger.posted` as for every posting. A refused decision is
-  `intent.denied` of `rewards.decide` with a fixed reason code (`balance`, `not_waiting`), never the words on the
-  page. Never a reward's name or a memo.
+  and `ledger.taken` (with the posting's number), and `ledger.posted` as for every posting. A refused ask,
+  withdrawal or decision is `intent.denied` of `rewards.request`, `rewards.withdraw` or `rewards.decide` with a fixed
+  reason code (`balance`, `three_waiting`, `reward_removed`, `unit_gone`, `role`, `not_waiting` or `actor_kind`)
+  and ids, never the words on the screen or the page. Never a reward's name or a memo.
 - **No rule feeds on rewards.** The ledger skips `reward.*` events and the intent events of `rewards.*`, as it skips
   its own, so no pack's rule can pay for asking, withdrawing or spending.
+
+### Asking at the wall
+
+A person asks for a reward on a paired screen, with their own PIN **every time**: an unlock left open for its 5
+minutes mustn't let a sibling ask in someone else's name. The display's JSON API has three calls, each from a paired
+screen of that display and the same site:
+
+- **`POST /api/v0/displays/{id}/rewards/ask`** with `{"person", "reward", "pin"}`. The PIN is checked as an unlock as a
+  person is ([displays](displays.md)): on the display's count and then the person's, a wrong one logged as
+  `display.unlock_refused` with ids only. Someone who can't ask (nobody by that id, no PIN of their own, an agent or a
+  robot) is refused before any PIN is checked (403). The ask is then `rewards.request`, made as that person at the
+  display. It is refused (409, with the words for the screen) when the reward is removed or its unit no longer
+  declared, the person's role isn't in the display's `audience.act`, the price is more than they have free, or they
+  have three requests waiting. Safe mode is no bar: the PIN typed for the ask lifts it for that ask, and the screen
+  stays locked. A right ask answers `{"status": "executed", "request", "state": "waiting"}`.
+- **`POST /api/v0/displays/{id}/rewards/withdraw`** with `{"person", "request", "pin"}`: the same PIN check, then
+  `rewards.withdraw`. Only the person's own waiting request; anyone else's is refused as not waiting (409).
+- **`POST /api/v0/displays/{id}/rewards/requests/{request}/decide`** with `{"answer": "yes" | "no", "pin"}`: the
+  **display's** PIN, checked as confirming a proposal there is, on the same count. A person's own PIN never decides,
+  an adult's included, and a screen merely unlocked doesn't either. A wrong PIN is 403 (`display.confirm_refused`); a
+  display with no PIN is 409 ("decide it in Settings"); a request that isn't waiting is 409 and one there isn't 404,
+  both before a PIN counts. A yes spends the price as on Settings, approved by `display:<id>`; one that no longer
+  fits is refused (409) and keeps waiting.
+
+Nobody else can ask: `rewards.request` and `rewards.withdraw` are refused by the kind of actor (`actor_kind`) to
+anyone but a person at a display with their PIN typed for it, whatever their grants. That covers agents and robots
+(the MCP server doesn't offer them), Settings, a display acting as itself, and a tap on a screen unlocked as the
+person. `rewards.decide` never comes through the intents at all. Children hold `rewards.request` and
+`rewards.withdraw` by default; adults hold everything.
 
 ## A rule that fails
 

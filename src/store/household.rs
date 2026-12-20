@@ -452,6 +452,7 @@ impl Store {
     ) -> Result<()> {
         let name = clean_name("person", name)?;
         let (role, kind) = role_and_kind(role, kind)?;
+        let now = self.now().as_second();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let old: Option<String> = tx
@@ -476,6 +477,9 @@ impl Store {
             super::pins::end_unlocks_as(&tx, id)?;
             if role == Role::Service {
                 tx.execute("DELETE FROM person_pins WHERE person = ?1", [id])?;
+                // An agent or a robot asks for nothing: what they held is released, as for a
+                // person removed (ADR 0005).
+                super::rewards::release_person_in(&tx, id, actor, now)?;
             }
         }
         log_event(
@@ -717,6 +721,10 @@ impl Store {
                 .optional()?;
             if let Some(old) = old {
                 tokens_for_role_change(&tx, &person.id, &old, person.role, actor)?;
+                // Now an agent or a robot: what they held for rewards is released (ADR 0005).
+                if person.role == Role::Service && old != Role::Service.as_str() {
+                    super::rewards::release_person_in(&tx, &person.id, actor, now)?;
+                }
             }
         }
         // People's own PINs (D49) go with the rows deleted here: kept for the people the file
