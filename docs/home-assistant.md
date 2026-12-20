@@ -21,6 +21,12 @@ of its own for Den Dash, so you can see and revoke what it does.
 
 Bind each capability you want with the same address and token: they share one connection.
 
+You don't need to type the address and token again. When you bind another capability, choose **Use the connection of**
+and pick a Home Assistant binding you already have; the settings you leave empty are copied from it.
+- **The copy happens inside Den Dash:** the token is never sent to your browser.
+- **It's a copy:** changing or removing either binding later leaves the other as it is.
+- **Settings shows where a copied token came from,** until you give the binding a token of its own.
+
 With an `https` address, Home Assistant's certificate must be trusted by the machine running Den Dash. A self-signed
 certificate needs the `http` address for now.
 
