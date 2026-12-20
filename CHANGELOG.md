@@ -11,7 +11,8 @@ checks all three.
 
 - **Seasonal themes.** On **Settings → Theme**, theme rules pick a theme for part of the year: each is a condition on the
   household's date (`month`, `day`, `weekday`, as CEL) and a theme, and the first that holds is used, else the theme
-  chosen with `den-dash theme use`. Displays switch at once, and on the day, without a reload
+  chosen with `den-dash theme use`. Displays switch at once when a rule changes, and within a minute when the date
+  moves a rule on, without a reload
   ([packs](docs/packs.md#seasonal-themes-theme-rules)).
 
 ## [0.1.0-beta.24] - 2026-12-20

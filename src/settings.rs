@@ -418,8 +418,9 @@ fn theme_section(
         for (i, r) in rules.iter().enumerate() {
             let _ = write!(
                 out,
-                "<li><code>{when}</code>: {theme}{now} <form method=\"post\" action=\"/settings/theme-rules/{i}/remove\" class=\"inline\"><button type=\"submit\">Remove</button></form></li>",
+                "<li><code>{when}</code>: {theme}{now} <form method=\"post\" action=\"/settings/theme-rules/{i}/remove\" class=\"inline\"><input type=\"hidden\" name=\"when\" value=\"{when}\"><input type=\"hidden\" name=\"theme\" value=\"{theme_id}\"><button type=\"submit\">Remove</button></form></li>",
                 when = esc(&r.when),
+                theme_id = esc(&r.theme),
                 theme = esc(&name(&r.theme)),
                 now = match &holding {
                     Some((h, _)) if *h == i => " <span class=\"badge\">in use today</span>",
@@ -489,16 +490,29 @@ async fn theme_rule_add(
     Ok(Redirect::to("/settings").into_response())
 }
 
-/// Remove theme rule `index` (from 0).
+/// Remove theme rule `index` (from 0), if it is still the rule the page showed there: a page left
+/// open while the rules changed elsewhere removes nothing else.
 async fn theme_rule_remove(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(index): Path<usize>,
+    Form(form): Form<ThemeRuleForm>,
 ) -> Result<Response, AppError> {
     guard!(st, headers, true);
     let mut rules = st.store.theme_rules()?;
-    if index >= rules.len() {
+    let Some(r) = rules.get(index) else {
         return Ok((StatusCode::NOT_FOUND, "no such theme rule\n").into_response());
+    };
+    if r.when != form.when.trim() || r.theme != form.theme.trim() {
+        return Ok((
+            StatusCode::CONFLICT,
+            Html(settings_html_with(
+                &st,
+                None,
+                Some("The theme rules changed since this page was shown: nothing was removed. Look again."),
+            )?),
+        )
+            .into_response());
     }
     rules.remove(index);
     st.store.set_theme_rules(&rules, ACTOR)?;

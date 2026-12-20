@@ -1618,6 +1618,13 @@ impl Store {
         Ok(())
     }
 
+    /// Bump the packs' revision: a theme rule switched the theme with the date (no change was
+    /// saved), and the theme's file addresses must change with it. The new revision.
+    pub fn bump_packs_rev(&self) -> Result<i64> {
+        bump_packs_rev(&self.conn())?;
+        self.packs_rev()
+    }
+
     /// A number that changes whenever packs or the theme change.
     pub fn packs_rev(&self) -> Result<i64> {
         Ok(self

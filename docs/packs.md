@@ -205,8 +205,8 @@ the household's date and the theme to use while it holds:
 - **Which theme is used:** the first rule that holds picks it. When none holds, displays use the theme chosen with
   `den-dash theme use` (or the default). A rule naming a theme that is no longer installed is passed over, and
   **Settings** marks it.
-- **When it applies:** at once when a rule is added or removed, and within a minute of midnight when the date changes.
-  A screen that is showing loads the new theme's style sheet without a reload.
+- **When it applies:** at once when a rule is added or removed, and within a minute when the date moves a rule on.
+  A screen that is showing loads the new theme's style sheet, fonts and art without a reload.
 - **Limits:** at most 16 rules, each condition 1 to 200 characters. A condition that reads anything else, or doesn't
   parse, is refused when it is added. One that can't be evaluated never holds.
 - **Who may change them:** a signed-in adult, on Settings. A change is logged (`theme.rules_changed`), and an export

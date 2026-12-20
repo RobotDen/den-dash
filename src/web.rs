@@ -226,6 +226,15 @@ impl AppState {
         if let Err(e) = self.store.fix_clock(at) {
             tracing::warn!("fixing the clock: {e}");
         }
+        // The date may have moved a theme rule on: look at the rules again at the next request.
+        if let Some((_, _, checked)) = self
+            .registry
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_mut()
+        {
+            *checked = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        }
     }
 
     /// Now, as Den Dash takes it: the store's clock ([`Store::now`]).
@@ -271,10 +280,17 @@ impl AppState {
         let wanted_id = wanted.as_deref().unwrap_or(crate::pack::DEFAULT_THEME);
         // Only for a theme that is there: a chosen one since removed stays on what the registry
         // fell back to, rather than reloading every minute.
+        let mut rev = rev;
         if current.theme_id() != wanted_id
             && current.pack(wanted_id).is_some_and(|p| p.theme.is_some())
         {
+            let switched_by_date = guard.as_ref().is_some_and(|(at, _, _)| *at == rev);
             current = Arc::new(self.load_registry(wanted.as_deref())?);
+            // The date moved a rule on, with nothing saved: a new revision, so the theme's file
+            // addresses (/theme/<rev>/...) change and screens load the new theme's art and fonts.
+            if switched_by_date {
+                rev = self.store.bump_packs_rev()?;
+            }
         }
         *guard = Some((rev, current.clone(), std::time::Instant::now()));
         Ok((rev, current))

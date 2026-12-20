@@ -119,7 +119,12 @@ async fn a_theme_rule_picks_the_theme_while_it_holds_and_settings_shows_it() {
     );
 
     // An earlier rule that doesn't hold today is passed over; the first that holds wins.
-    form(&app, "/settings/theme-rules/0/remove", "").await;
+    form(
+        &app,
+        "/settings/theme-rules/0/remove",
+        "when=month+%3D%3D+12&theme=casita",
+    )
+    .await;
     form(
         &app,
         "/settings/theme-rules",
@@ -136,13 +141,40 @@ async fn a_theme_rule_picks_the_theme_while_it_holds_and_settings_shows_it() {
     assert_eq!(scene_theme(&app).await, "casita");
     assert_eq!(st.store.theme_rules().unwrap().len(), 2);
 
+    // A page left open while the rules changed: its Remove names a rule that isn't there now, and
+    // removes nothing.
+    let (status, _) = form(
+        &app,
+        "/settings/theme-rules/0/remove",
+        "when=month+%3D%3D+12&theme=casita",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(st.store.theme_rules().unwrap().len(), 2);
+
     // Removed: back to the chosen theme. An index that isn't there is 404.
     assert_eq!(
-        form(&app, "/settings/theme-rules/5/remove", "").await.0,
+        form(
+            &app,
+            "/settings/theme-rules/5/remove",
+            "when=x&theme=casita"
+        )
+        .await
+        .0,
         StatusCode::NOT_FOUND
     );
-    form(&app, "/settings/theme-rules/1/remove", "").await;
-    form(&app, "/settings/theme-rules/0/remove", "").await;
+    form(
+        &app,
+        "/settings/theme-rules/1/remove",
+        "when=month+%3D%3D+12+%26%26+day+%3E%3D+20&theme=casita",
+    )
+    .await;
+    form(
+        &app,
+        "/settings/theme-rules/0/remove",
+        "when=month+%3D%3D+7&theme=casita",
+    )
+    .await;
     assert!(st.store.theme_rules().unwrap().is_empty());
     assert_eq!(scene_theme(&app).await, "sample-theme");
 }
@@ -176,4 +208,33 @@ async fn only_a_signed_in_admin_changes_theme_rules() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(st.store.theme_rules().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_date_moving_a_rule_on_changes_the_theme_and_its_file_addresses() {
+    let (st, app) = household();
+    st.fix_clock("2026-12-31T12:00:00Z".parse().unwrap());
+    form(
+        &app,
+        "/settings/theme-rules",
+        "when=month+%3D%3D+1&theme=casita",
+    )
+    .await;
+    assert_eq!(scene_theme(&app).await, "sample-theme");
+    let rev = st.store.packs_rev().unwrap();
+
+    // The next day is January: the rule holds, with nothing saved. The theme switches, and the
+    // revision with it, so the theme's files are at new addresses.
+    st.fix_clock("2027-01-01T18:00:00Z".parse().unwrap());
+    assert_eq!(scene_theme(&app).await, "casita");
+    let after = st.store.packs_rev().unwrap();
+    assert!(after > rev, "{after} > {rev}");
+    let css = get(&app, "/theme.css").await.1;
+    assert!(
+        !css.contains(&format!("/theme/{rev}/")),
+        "old addresses: {css}"
+    );
+    // Steady: asked again, nothing moves.
+    assert_eq!(scene_theme(&app).await, "casita");
+    assert_eq!(st.store.packs_rev().unwrap(), after);
 }
