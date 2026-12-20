@@ -925,3 +925,432 @@ async fn only_a_calendar_that_takes_new_events_can_be_picked_for_them() {
         .count();
     assert_eq!(logged, 2);
 }
+
+#[tokio::test]
+async fn a_new_binding_can_copy_another_binding_s_connection_without_seeing_its_token() {
+    let (app, st) = sample_app();
+    let cookie = sign_in(&app, &st).await;
+    let origin = Some("http://den.example");
+    const TOKEN: &str = "not-a-real-ha-token-456";
+    let address = "http%3A%2F%2Fhub.example%3A8123";
+    let bind = |form: String| post("/settings/bind", Some(&cookie), &form, origin);
+
+    // Home Assistant bound for the lights, with its address and token.
+    let r = send(
+        &app,
+        bind(format!(
+            "capability=lights&provider=home-assistant%2Fhub&id=house-lights&label=House&default=1&s_address={address}&s_token={TOKEN}"
+        )),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+
+    // Binding Voice satellites to it offers that connection, by name only.
+    let form = send(
+        &app,
+        get(
+            "/settings/bind?capability=voice&provider=home-assistant%2Fhub",
+            Some(&cookie),
+        ),
+    )
+    .await;
+    assert_eq!(form.status, StatusCode::OK);
+    assert!(form.body.contains("name=\"reuse\""), "{}", form.body);
+    assert!(form.body.contains("House (house-lights)"), "{}", form.body);
+    assert!(!form.body.contains(TOKEN), "the form shows the token");
+    // Another provider's bind form offers nothing of Home Assistant's.
+    let other = send(
+        &app,
+        get(
+            "/settings/bind?capability=calendar&provider=sample-data%2Fhousehold",
+            Some(&cookie),
+        ),
+    )
+    .await;
+    assert!(!other.body.contains("name=\"reuse\""), "{}", other.body);
+
+    // Saved with the address and token left empty: both copied on Den Dash's side.
+    let r = send(
+        &app,
+        bind(
+            "capability=voice&provider=home-assistant%2Fhub&id=house-voice&label=Ears&reuse=house-lights&s_address=&s_token=".into(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let voice = st.store.binding("house-voice").unwrap().unwrap();
+    assert_eq!(voice.settings["token"], TOKEN);
+    assert_eq!(voice.settings["address"], "http://hub.example:8123");
+    assert!(voice.secret_keys.contains(&"token".to_string()));
+    assert_eq!(
+        st.store
+            .binding_connection_from("house-voice")
+            .unwrap()
+            .as_deref(),
+        Some("house-lights")
+    );
+    // Settings says where it came from, and never shows the token; the log names the binding
+    // it came from, never the token.
+    let page = send(&app, get("/settings", Some(&cookie))).await;
+    assert!(
+        page.body.contains("were copied from House (house-lights)"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains(TOKEN));
+    // Every event with its detail (the ledger hasn't read any: its cursor is at the start).
+    let events = st.store.ledger_events(1000).unwrap();
+    let created = events
+        .iter()
+        .find(|e| e.action == "binding.created" && e.subject == "house-voice")
+        .unwrap();
+    assert_eq!(created.detail["connection_from"], "house-lights");
+    assert!(events.iter().all(|e| !e.detail.to_string().contains(TOKEN)));
+
+    // A copy, not a reference: removing the lights binding leaves the voice binding working.
+    let r = send(
+        &app,
+        post(
+            "/settings/bindings/house-lights/delete",
+            Some(&cookie),
+            "",
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    let voice = st.store.binding("house-voice").unwrap().unwrap();
+    assert_eq!(voice.settings["token"], TOKEN);
+    let page = send(&app, get("/settings", Some(&cookie))).await;
+    assert!(
+        page.body
+            .contains("copied from house-lights, removed since"),
+        "{}",
+        page.body
+    );
+
+    // Renamed with the token left empty: still the copied one, still said. A token of its own:
+    // no longer said to come from elsewhere.
+    let r = send(
+        &app,
+        bind(
+            "capability=voice&provider=home-assistant%2Fhub&id=house-voice&label=Ears+renamed&editing=1&s_address=http%3A%2F%2Fhub.example%3A8123&s_token=".into(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert!(
+        st.store
+            .binding_connection_from("house-voice")
+            .unwrap()
+            .is_some()
+    );
+    let r = send(
+        &app,
+        bind(
+            "capability=voice&provider=home-assistant%2Fhub&id=house-voice&label=Ears&editing=1&s_address=http%3A%2F%2Fhub.example%3A8123&s_token=another-token-789".into(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(
+        st.store.binding_connection_from("house-voice").unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_refused_save_never_shows_what_was_copied_from_another_binding() {
+    let (app, st) = sample_app();
+    let cookie = sign_in(&app, &st).await;
+    let origin = Some("http://den.example");
+    const TOKEN: &str = "not-a-real-ha-token-789";
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            &format!(
+                "capability=lights&provider=home-assistant%2Fhub&id=house-lights&label=House&s_address=http%3A%2F%2Fhidden-hub.example%3A8123&s_token={TOKEN}"
+            ),
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    // The address saved as a secret too, as a key the manifest has since declared plain would be.
+    let mut src = st.store.binding("house-lights").unwrap().unwrap();
+    src.secret_keys.push("address".to_string());
+    st.store.save_binding(&src, "test").unwrap();
+
+    // Refused after the connection was chosen: a bad id, then a missing name.
+    for form in [
+        "capability=voice&provider=home-assistant%2Fhub&id=Not+An+Id&label=V&reuse=house-lights&s_address=&s_token=",
+        "capability=voice&provider=home-assistant%2Fhub&id=voice-hub&label=&reuse=house-lights&s_address=&s_token=",
+    ] {
+        let r = send(&app, post("/settings/bind", Some(&cookie), form, origin)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{form}: {}", r.body);
+        assert!(!r.body.contains(TOKEN), "{form}: the token is on the page");
+        assert!(
+            !r.body.contains("hidden-hub"),
+            "{form}: the copied address is on the page"
+        );
+        // The choice itself is kept, so the next try copies again.
+        assert!(
+            r.body.contains("value=\"house-lights\" selected"),
+            "{form}: {}",
+            r.body
+        );
+    }
+    assert!(st.store.binding("voice-hub").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_connection_is_copied_only_into_a_new_binding_of_the_same_provider() {
+    let (app, st) = sample_app();
+    // The sample's bindings: sample-calendar is another provider's (with no token).
+    den_dash::settings::bind_samples(&st.store, "test").unwrap();
+    let cookie = sign_in(&app, &st).await;
+    let origin = Some("http://den.example");
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            "capability=lights&provider=home-assistant%2Fhub&id=house-lights&label=House&s_address=http%3A%2F%2Fhub.example%3A8123&s_token=tok-111",
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    for (form, why) in [
+        // Another provider's binding named as the source.
+        (
+            "capability=voice&provider=home-assistant%2Fhub&id=v1&label=V&reuse=sample-calendar&s_address=&s_token=",
+            "not one of this provider",
+        ),
+        // A source that doesn't exist.
+        (
+            "capability=voice&provider=home-assistant%2Fhub&id=v2&label=V&reuse=nope&s_address=&s_token=",
+            "not one of this provider",
+        ),
+        // On an edit (another binding's secret never replaces this one's that way).
+        (
+            "capability=lights&provider=home-assistant%2Fhub&id=house-lights&label=House&editing=1&reuse=house-lights&s_address=&s_token=",
+            "Only a new binding",
+        ),
+    ] {
+        let r = send(&app, post("/settings/bind", Some(&cookie), form, origin)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{form}: {}", r.body);
+        assert!(r.body.contains(why), "{form}: {}", r.body);
+        assert!(!r.body.contains("tok-111"), "{form}");
+    }
+    assert!(st.store.binding("v1").unwrap().is_none());
+    assert!(st.store.binding("v2").unwrap().is_none());
+    // Cross-site: refused before anything is read.
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            "capability=voice&provider=home-assistant%2Fhub&id=v3&label=V&reuse=house-lights",
+            Some("http://elsewhere.example"),
+        ),
+    )
+    .await;
+    assert!(!r.status.is_success() && !r.status.is_redirection());
+    assert!(st.store.binding("v3").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn saving_a_binding_again_keeps_who_may_see_it() {
+    // A binding saved again (renamed, made the default) keeps its audience: saving used to
+    // replace the whole row, which put it back to the capability's default.
+    let (app, st) = sample_app();
+    den_dash::settings::bind_samples(&st.store, "test").unwrap();
+    let cookie = sign_in(&app, &st).await;
+    let origin = Some("http://den.example");
+    let adults = [fixture::Role::Adult];
+    assert!(
+        st.store
+            .set_binding_audience("sample-calendar", Some(&adults), "test")
+            .unwrap()
+    );
+    let b = st.store.binding("sample-calendar").unwrap().unwrap();
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            &format!(
+                "capability=calendar&provider={}&id=sample-calendar&label=Renamed&editing=1&default=1",
+                b.provider.replace('/', "%2F")
+            ),
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(
+        st.store.binding("sample-calendar").unwrap().unwrap().label,
+        "Renamed"
+    );
+    assert_eq!(
+        st.store.binding_audience("sample-calendar").unwrap(),
+        Some(adults.to_vec())
+    );
+    let r = send(
+        &app,
+        post(
+            "/settings/bindings/sample-calendar/default",
+            Some(&cookie),
+            "",
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        st.store.binding_audience("sample-calendar").unwrap(),
+        Some(adults.to_vec())
+    );
+}
+
+#[tokio::test]
+async fn an_admin_chooses_who_may_see_a_binding_on_its_edit_form() {
+    let (app, st) = sample_app();
+    den_dash::settings::bind_samples(&st.store, "test").unwrap();
+    let cookie = sign_in(&app, &st).await;
+    let origin = Some("http://den.example");
+    let b = st.store.binding("sample-calendar").unwrap().unwrap();
+    let provider = b.provider.replace('/', "%2F");
+    let edit = |extra: &str| {
+        format!(
+            "capability=calendar&provider={provider}&id=sample-calendar&label={}&editing=1&default=1{extra}",
+            b.label.replace(' ', "+")
+        )
+    };
+    let set_events = |st: &den_dash::web::AppState| {
+        st.store
+            .ledger_events(1000)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.action == "binding.audience_set" && e.subject == "sample-calendar")
+            .collect::<Vec<_>>()
+    };
+
+    // The edit form offers it, on the default; a new binding's form doesn't.
+    let form = send(
+        &app,
+        get("/settings/bind?binding=sample-calendar", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(form.status, StatusCode::OK);
+    assert!(form.body.contains("Who may see it"), "{}", form.body);
+    assert!(
+        form.body.contains("name=\"aud\" value=\"default\" checked"),
+        "{}",
+        form.body
+    );
+    let new = send(
+        &app,
+        get(
+            &format!("/settings/bind?capability=calendar&provider={provider}"),
+            Some(&cookie),
+        ),
+    )
+    .await;
+    assert!(!new.body.contains("Who may see it"), "{}", new.body);
+
+    // Adults and children only: set, logged, and shown on Settings and on the form.
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            &edit("&aud=only&aud_adult=1&aud_child=1"),
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(
+        st.store.binding_audience("sample-calendar").unwrap(),
+        Some(vec![fixture::Role::Adult, fixture::Role::Child])
+    );
+    let logged = set_events(&st);
+    assert_eq!(logged.len(), 1);
+    assert_eq!(
+        logged[0].detail["roles"],
+        serde_json::json!(["adult", "child"])
+    );
+    let page = send(&app, get("/settings", Some(&cookie))).await;
+    assert!(
+        page.body.contains("Who may see it: adults and children."),
+        "{}",
+        page.body
+    );
+    let form = send(
+        &app,
+        get("/settings/bind?binding=sample-calendar", Some(&cookie)),
+    )
+    .await;
+    assert!(form.body.contains("name=\"aud_child\" value=\"1\" checked"));
+    assert!(!form.body.contains("name=\"aud_guest\" value=\"1\" checked"));
+
+    // Saved again unchanged (in another order, or by a form without the choice): no new event.
+    for extra in ["&aud=only&aud_child=1&aud_adult=1", ""] {
+        let r = send(
+            &app,
+            post("/settings/bind", Some(&cookie), &edit(extra), origin),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    }
+    assert_eq!(set_events(&st).len(), 1);
+
+    // "Only" with nobody ticked is refused, and nothing changes.
+    let r = send(
+        &app,
+        post("/settings/bind", Some(&cookie), &edit("&aud=only"), origin),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("Tick who may see it"), "{}", r.body);
+    assert_eq!(
+        st.store.binding_audience("sample-calendar").unwrap(),
+        Some(vec![fixture::Role::Adult, fixture::Role::Child])
+    );
+
+    // Back to the default: reset and logged.
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            &edit("&aud=default"),
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(st.store.binding_audience("sample-calendar").unwrap(), None);
+    assert_eq!(set_events(&st).len(), 2);
+
+    // A new binding's audience isn't taken from the form: it starts on the default.
+    let r = send(
+        &app,
+        post(
+            "/settings/bind",
+            Some(&cookie),
+            &format!(
+                "capability=calendar&provider={provider}&id=cal-two&label=Two&aud=only&aud_guest=1"
+            ),
+            origin,
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert!(st.store.binding("cal-two").unwrap().is_some());
+    assert_eq!(st.store.binding_audience("cal-two").unwrap(), None);
+}

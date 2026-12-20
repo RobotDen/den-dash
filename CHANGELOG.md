@@ -14,8 +14,45 @@ checks all three.
   with no calendar chosen (`birthdays = false` leaves them out). The agenda shows each birthday on its day as an
   all-day event on a calendar of its own, `den-dash/birthdays`, which a card's `skip_calendar` can leave out.
   Birthdays show only on displays, not in what an agent reads of the calendar. A household file takes
-  `birthday = "12-12"` on a person. **The database schema goes from version 19 to 20** (the birthday)
+  `birthday = "12-12"` on a person. **The database schema goes from version 20 to 21** (the birthday)
   ([household](docs/household.md)).
+
+## [0.1.0-beta.23] - 2026-12-20
+
+A security update for the components' sandbox (wasmtime), reusing a binding's connection for another capability,
+choosing who may see a binding, and a scene update that asks before it adds cards.
+
+**Upgrading from 0.1.0-beta.22.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.23` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.23` image or chart. **The database schema goes from version 19 to 20**
+on the first start: which binding a new binding's connection was copied from (20). 0.1.0-beta.22 refuses the upgraded
+database, and an export from this version, so going back means restoring the export you took first. Screens reload
+by themselves after the upgrade. Nothing to do on a kiosk, and nothing in Home Assistant.
+
+- **Upgrade soon: it carries a security fix.** wasmtime 36.0.25 fixes RUSTSEC-2026-0693 and RUSTSEC-2026-0691, two
+  ways a component could crash Den Dash's process (see Security below).
+- **Bind Voice satellites or a Home Assistant calendar without the token again.** On **Settings**, bind the
+  capability to Home Assistant, choose your Home Assistant binding under **Use the connection of**, and leave the
+  address and token empty: Den Dash copies them itself
+  ([Home Assistant](docs/home-assistant.md#binding-home-assistant)).
+- **Who may see a binding** is now on its edit form. If Who's home stays empty on a display that shows to guests
+  (its default is the household and service actors), that is where to widen it
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
+- **A scene update leaves the display's layout alone.** A template change that only moves or resizes a card no longer
+  offers **Update a scene from its template**; one that adds cards asks which to add
+  ([displays](docs/displays.md#starting-a-display)).
+
+### Added
+
+- **A new binding can use the connection of one you already have.** When you bind another capability to Home
+  Assistant (or another provider with a token), **Use the connection of** copies the address and token from a binding
+  of the same provider.
+  - The copy happens inside Den Dash, and the token is never sent to the browser.
+  - It's a copy, so changing or removing one binding leaves the other as it is.
+  - Settings says which binding the token came from ([Home Assistant](docs/home-assistant.md#binding-home-assistant)).
+- **Choose who may see a binding on its edit form.** Under **Who may see it**, keep the capability's default or tick
+  adults, children, guests, or agents and robots. Settings shows the choice under the binding, and a change is logged
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
 
 ### Changed
 
@@ -37,6 +74,8 @@ checks all three.
 
 ### Fixed
 
+- **Saving a binding keeps who may see it.** Editing a binding, or making it the default, reset who may see it to the
+  capability's default.
 - **A light that is on at its lowest brightness shows at least 1%** on its slider, not 0%.
 
 ### Security
