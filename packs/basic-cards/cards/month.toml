@@ -7,7 +7,8 @@
 # the days need no conditions: a month is 42 days, and a card's conditions share a small budget. A calendar connection reads ahead a limited number of days, so days past that
 # show no events.
 # settings: binding (optional); max_items = events shown a day (all that fit, by default); skip_calendar /
-# skip_calendars = calendars to leave out, as on the agenda card.
+# skip_calendars = calendars to leave out, as on the agenda card; calendars = the only calendars to show, as on
+# the agenda card.
 [view]
 type = "stack"
 children = [

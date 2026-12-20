@@ -46,6 +46,11 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   **Add the template's new scenes** on **Settings → Displays**. A calendar connection reads only so far ahead (Home
   Assistant 14 days), so the month's later days can be empty. Templates' `date` formatter gains `"weekday-short"`,
   `"day-number"` and `"month"` ([packs](docs/packs.md)).
+- **Choose which calendars a display shows.** **Settings → Displays** has a **Calendars** form: pick the calendar
+  connection the display's agenda, week and month cards read, and tick which of its calendars they show (none ticked:
+  every one). When new events go to a calendar none of those cards shows, the form says so, and saves anyway. After
+  an event is added on a display, its cards show it at once: the display waits (2 seconds at most) until the calendar
+  lists it. A card's `skip_calendar` / `skip_calendars` still apply ([displays](docs/displays.md)).
 - **A kiosk key, for a kiosk that re-attaches to its display by itself** ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md)).
   `sudo den-dash-admin kiosk-key DISPLAY UID` makes a display's kiosk key for one desktop user on the Den Dash machine,
   prints it once, and sets up the kiosk socket for that user's group (`den-dash-kiosk.socket`). Den Dash trades the key

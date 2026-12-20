@@ -3677,6 +3677,522 @@ async fn a_display_plays_on_its_place_s_speaker_and_shows_its_place_s_lights_fir
     );
 }
 
+/// The sample household in a database file (so a test can read the event log's every column),
+/// with the Kitchen wall started from the day board, its dinner calendar the sample's "dinners".
+async fn calendar_household(dir: &std::path::Path) -> (Arc<AppState>, Router) {
+    let store = Store::open(&dir.join("den.db")).unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let st = AppState::new(store, None);
+    st.fix_clock("2026-12-04T09:30:00Z".parse().unwrap());
+    let app = web::router(st.clone());
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Kitchen+wall&place=kitchen&template=day-board%2Fday-board&dinner_calendar=dinners",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    (st, app)
+}
+
+/// A scene of a display as the admin's preview gets it.
+async fn admin_scene(app: &Router, display: &str, scene: &str) -> serde_json::Value {
+    let r = get(
+        app,
+        &format!("/api/v0/displays/{display}/scenes/{scene}"),
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    serde_json::from_str(&r.body).unwrap()
+}
+
+/// What the Kitchen wall's agenda, week and month cards say, as one text each.
+async fn calendar_texts(app: &Router) -> [String; 3] {
+    let board = admin_scene(app, "kitchen-wall", "board").await;
+    let week = admin_scene(app, "kitchen-wall", "week").await;
+    [
+        texts_of(&board, "agenda"),
+        texts_of(&week, "week-days"),
+        texts_of(&week, "week-month"),
+    ]
+}
+
+#[tokio::test]
+async fn a_display_s_calendar_cards_show_only_the_calendars_ticked_for_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (st, app) = calendar_household(tmp.path()).await;
+    let admin = format!("dd_admin={ADMIN}");
+
+    // Before: every calendar, the agenda leaving out the dinners (skip_calendar, from the dinner
+    // calendar chosen when the display was started).
+    let [agenda, week, month] = calendar_texts(&app).await;
+    assert!(agenda.contains("Grandpa Teo visits"), "{agenda}");
+    assert!(agenda.contains("the winter holidays"), "{agenda}");
+    assert!(!agenda.contains("Lasagne"), "{agenda}");
+    assert!(week.contains("Grandpa Teo visits"), "{week}");
+    assert!(week.contains("Lasagne"), "{week}");
+    assert!(month.contains("Grandpa Teo visits"), "{month}");
+    assert!(month.contains("Swimming lesson"), "{month}");
+
+    // The form lists the calendar connections and the calendars of the one the cards read.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    for want in [
+        "action=\"/settings/displays/kitchen-wall/calendars\"",
+        "<option value=\"\">The default calendar connection (Sample calendar)</option>",
+        "<option value=\"sample-calendar\">Sample calendar</option>",
+        "<input type=\"checkbox\" name=\"calendars\" value=\"family\"> Family",
+        "<input type=\"checkbox\" name=\"calendars\" value=\"school\"> School",
+        "<input type=\"checkbox\" name=\"calendars\" value=\"dinners\"> Dinners",
+    ] {
+        assert!(page.body.contains(want), "{want}: {}", page.body);
+    }
+
+    // The dinners and the countdowns only: the family's and the school's go from all three
+    // cards, and the agenda still leaves the dinners out.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/calendars",
+        "binding=&calendars=dinners&calendars=countdowns",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let [agenda, week, month] = calendar_texts(&app).await;
+    assert!(!agenda.contains("Grandpa Teo visits"), "{agenda}");
+    assert!(agenda.contains("the winter holidays"), "{agenda}");
+    assert!(!agenda.contains("Lasagne"), "{agenda}");
+    assert!(!week.contains("Grandpa Teo visits"), "{week}");
+    assert!(week.contains("Lasagne"), "{week}");
+    assert!(!month.contains("Grandpa Teo visits"), "{month}");
+    assert!(!month.contains("Swimming lesson"), "{month}");
+    assert!(month.contains("Lasagne"), "{month}");
+    let d = st.store.display("kitchen-wall").unwrap().unwrap();
+    let mut set = 0;
+    for c in d.scenes.iter().flat_map(|s| s.layout.cards.iter()) {
+        match c.kind.as_str() {
+            "agenda" | "week" | "month" => {
+                set += 1;
+                assert_eq!(
+                    c.settings["calendars"],
+                    serde_json::json!(["dinners", "countdowns"])
+                );
+                assert!(c.settings.get("binding").is_none());
+            }
+            _ => assert!(c.settings.get("calendars").is_none(), "{}", c.kind),
+        }
+    }
+    assert_eq!(set, 4, "two agendas, the week and the month");
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        page.body.contains(
+            "<input type=\"checkbox\" name=\"calendars\" value=\"dinners\" checked> Dinners"
+        ),
+        "{}",
+        page.body
+    );
+
+    // skip_calendars on the week leaves the dinners out there too, after the allow-list.
+    st.store
+        .set_card_setting(
+            "kitchen-wall",
+            &["week"],
+            "skip_calendars",
+            Some(&serde_json::json!(["dinners"])),
+            "test",
+        )
+        .unwrap();
+    let [_, week, month] = calendar_texts(&app).await;
+    assert!(!week.contains("Lasagne"), "{week}");
+    assert!(month.contains("Lasagne"), "{month}");
+    st.store
+        .set_card_setting("kitchen-wall", &["week"], "skip_calendars", None, "test")
+        .unwrap();
+
+    // None ticked: every calendar again.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/calendars",
+        "binding=",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let [agenda, week, month] = calendar_texts(&app).await;
+    assert!(agenda.contains("Grandpa Teo visits"), "{agenda}");
+    assert!(week.contains("Grandpa Teo visits"), "{week}");
+    assert!(month.contains("Swimming lesson"), "{month}");
+    let d = st.store.display("kitchen-wall").unwrap().unwrap();
+    assert!(
+        d.scenes
+            .iter()
+            .flat_map(|s| s.layout.cards.iter())
+            .all(|c| c.settings.get("calendars").is_none())
+    );
+
+    // Another calendar connection: the cards read it (one not connected: no sample events), and
+    // a tick the form sent for the old one's calendars isn't kept, since the new one lists none.
+    st.store
+        .save_binding(
+            &den_dash::capability::Binding {
+                id: "house-calendar".into(),
+                capability: den_dash::capability::Capability::Calendar,
+                provider: "home-assistant/hub".into(),
+                label: "House".into(),
+                settings: Default::default(),
+                is_default: false,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/calendars",
+        "binding=house-calendar&calendars=family",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let [agenda, week, _] = calendar_texts(&app).await;
+    assert!(!agenda.contains("Grandpa Teo visits"), "{agenda}");
+    assert!(!week.contains("Grandpa Teo visits"), "{week}");
+    let d = st.store.display("kitchen-wall").unwrap().unwrap();
+    for c in d.scenes.iter().flat_map(|s| s.layout.cards.iter()) {
+        if matches!(c.kind.as_str(), "agenda" | "week" | "month") {
+            assert_eq!(c.settings["binding"], "house-calendar");
+            assert!(c.settings.get("calendars").is_none());
+        }
+    }
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        page.body
+            .contains("<option value=\"house-calendar\" selected>House</option>"),
+        "{}",
+        page.body
+    );
+
+    // The event log says which setting changed on how many cards: ids only, never a calendar.
+    let conn = rusqlite::Connection::open(tmp.path().join("den.db")).unwrap();
+    let rows: Vec<String> = conn
+        .prepare("SELECT subject, detail FROM events WHERE action = 'display.card_setting_set'")
+        .unwrap()
+        .query_map([], |r| {
+            Ok(format!(
+                "{}|{}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?
+            ))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("\"key\":\"calendars\"") && r.contains("\"cards\":4")),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter().any(|r| r.contains("\"key\":\"binding\"")),
+        "{rows:?}"
+    );
+    for r in &rows {
+        assert!(r.starts_with("kitchen-wall|"), "{r}");
+        for word in ["family", "dinners", "house-calendar", "School"] {
+            assert!(!r.contains(word), "{r}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_calendars_form_is_the_admin_s_and_refuses_what_it_can_t_save() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (st, app) = calendar_household(tmp.path()).await;
+    let post = |form: &'static str, cookie: bool, origin: Option<&'static str>| {
+        let app = app.clone();
+        async move {
+            let mut r = Request::post("/settings/displays/kitchen-wall/calendars")
+                .header(header::HOST, "den.example")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            if cookie {
+                r = r.header(header::COOKIE, format!("dd_admin={ADMIN}"));
+            }
+            if let Some(o) = origin {
+                r = r.header(header::ORIGIN, o);
+            }
+            send(&app, r.body(Body::from(form)).unwrap()).await
+        }
+    };
+    let untouched = || {
+        let d = st.store.display("kitchen-wall").unwrap().unwrap();
+        d.scenes
+            .iter()
+            .flat_map(|s| s.layout.cards.iter())
+            .all(|c| c.settings.get("calendars").is_none() && c.settings.get("binding").is_none())
+    };
+    // Signed out, or from another site: refused.
+    let r = post("calendars=school", false, None).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    let r = post("calendars=school", true, Some("https://elsewhere.example")).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(untouched());
+    // From this site: saved.
+    let r = post("calendars=school", true, Some("http://den.example")).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert!(!untouched());
+    let r = post("", true, None).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert!(untouched());
+
+    // A binding there isn't, or one that isn't a calendar; two bindings; control characters;
+    // anything over-long; too many calendars: refused, and nothing saved.
+    for (form, says) in [
+        ("binding=nowhere", "There is no such calendar connection."),
+        (
+            "binding=sample-lights",
+            "There is no such calendar connection.",
+        ),
+        (
+            "binding=sample-calendar&binding=house",
+            "Choose one calendar connection.",
+        ),
+        ("calendars=fam%0Aily", "Choose from the lists shown."),
+        ("binding=sample%09calendar", "Choose from the lists shown."),
+    ] {
+        let r = admin_form(&app, "/settings/displays/kitchen-wall/calendars", form).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{form}: {}", r.body);
+        assert!(r.body.contains(says), "{form}: {}", r.body);
+        assert!(untouched(), "{form}");
+    }
+    let long = format!("calendars={}", "x".repeat(201));
+    let r = admin_form(&app, "/settings/displays/kitchen-wall/calendars", &long).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let many: Vec<String> = (0..65).map(|i| format!("calendars=c{i}")).collect();
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/calendars",
+        &many.join("&"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("Choose at most 64."), "{}", r.body);
+    assert!(untouched());
+    assert_eq!(
+        admin_form(
+            &app,
+            "/settings/displays/nowhere/calendars",
+            "calendars=family"
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // A saved calendar the binding doesn't list now stays, ticked, saying so; not ASCII is kept
+    // as it is, never a panic.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/calendars",
+        "calendars=family&calendars=k%C3%BCche-%E2%98%85",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body.contains(
+            "<input type=\"checkbox\" name=\"calendars\" value=\"küche-★\" checked> küche-★ (not there now)"
+        ),
+        "{}",
+        page.body
+    );
+    // So does a saved binding that has gone.
+    st.store
+        .set_card_setting(
+            "kitchen-wall",
+            &["agenda", "week", "month"],
+            "binding",
+            Some(&serde_json::json!("old-calendar")),
+            "test",
+        )
+        .unwrap();
+    let page = get(
+        &app,
+        "/settings/displays",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body.contains(
+            "<option value=\"old-calendar\" selected>old-calendar (not there now)</option>"
+        ),
+        "{}",
+        page.body
+    );
+}
+
+#[tokio::test]
+async fn the_calendars_form_warns_when_new_events_go_to_a_calendar_the_display_doesn_t_show() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (st, app) = calendar_household(tmp.path()).await;
+    let admin = format!("dd_admin={ADMIN}");
+    const WARNING: &str = "New events go to the Family calendar of Sample calendar, and this \
+                           display&#39;s calendar cards don&#39;t show it";
+    // No calendar picked for new events: nothing to warn about.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/calendars",
+        "calendars=school",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+
+    st.store
+        .set_event_calendar(Some(("sample-calendar", "family")), "test")
+        .unwrap();
+    // The family calendar isn't ticked: saved, with the warning, and the form keeps saying so.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(page.body.contains(WARNING), "{}", page.body);
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/calendars",
+        "calendars=school&calendars=dinners",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains(&format!("Saved. {WARNING}")), "{}", r.body);
+    let d = st.store.display("kitchen-wall").unwrap().unwrap();
+    let agenda = d
+        .scenes
+        .iter()
+        .flat_map(|s| s.layout.cards.iter())
+        .find(|c| c.id == "agenda")
+        .unwrap();
+    assert_eq!(
+        agenda.settings["calendars"],
+        serde_json::json!(["school", "dinners"])
+    );
+
+    // Ticked: no warning.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/calendars",
+        "calendars=school&calendars=family",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(!page.body.contains("New events go to"), "{}", page.body);
+    // Every calendar: none either.
+    let r = admin_form(&app, "/settings/displays/kitchen-wall/calendars", "").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+
+    // The cards reading another connection don't show it, whatever is ticked.
+    st.store
+        .save_binding(
+            &den_dash::capability::Binding {
+                id: "house-calendar".into(),
+                capability: den_dash::capability::Capability::Calendar,
+                provider: "home-assistant/hub".into(),
+                label: "House".into(),
+                settings: Default::default(),
+                is_default: false,
+                secret_keys: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/calendars",
+        "binding=house-calendar",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains(WARNING), "{}", r.body);
+
+    // Shown by the allow-list but left out by every card's skip_calendar: still hidden.
+    let r = admin_form(
+        &app,
+        "/settings/displays/kitchen-wall/calendars",
+        "binding=&calendars=family",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    st.store
+        .set_card_setting(
+            "kitchen-wall",
+            &["agenda", "week", "month"],
+            "skip_calendar",
+            Some(&serde_json::json!("family")),
+            "test",
+        )
+        .unwrap();
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(page.body.contains(WARNING), "{}", page.body);
+}
+
+#[tokio::test]
+async fn an_add_waits_only_for_a_calendar_read_from_a_cache() {
+    // New events to the sample's calendar, which is read each time a card is drawn: nothing to
+    // wait for, so the answer comes at once even though the fake host never lists the event.
+    let store = Store::open_in_memory().unwrap();
+    store
+        .install_fixture(&fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap(), "test")
+        .unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    store
+        .set_event_calendar(Some(("sample-calendar", "family")), "test")
+        .unwrap();
+    #[derive(Clone)]
+    struct Quiet;
+    impl den_dash::intent::Executor for Quiet {
+        fn execute(
+            &self,
+            _: &den_dash::pack::Registry,
+            _: Option<&den_dash::capability::Binding>,
+            _: &den_dash::intent::Intent,
+            _: &serde_json::Map<String, serde_json::Value>,
+        ) -> Result<serde_json::Value, String> {
+            Ok(serde_json::json!({ "ok": true }))
+        }
+    }
+    let st = AppState::with_executor(store, None, None, Box::new(Quiet));
+    let app = web::router(st.clone());
+    let device = pair(&app, "kitchen-panel").await;
+    let r = admin_form(&app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+    assert!(r.status.is_redirection() || r.status.is_success());
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/unlock",
+        &device,
+        serde_json::json!({ "pin": "2468" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let began = std::time::Instant::now();
+    let r = screen_json(
+        &app,
+        "/api/v0/displays/kitchen-panel/intents",
+        &device,
+        serde_json::json!({ "intent": "calendar.add_event",
+            "params": { "title": "Swim", "start": "2026-12-08" } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
 /// The plan widget of a scene's card, wherever it sits in the card's view.
 fn plan_of(scene: &serde_json::Value, id: &str) -> serde_json::Value {
     fn find(v: &serde_json::Value) -> Option<serde_json::Value> {
