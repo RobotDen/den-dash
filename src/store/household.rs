@@ -369,6 +369,78 @@ impl Store {
         Ok(id)
     }
 
+    /// Set or clear a person's birthday (D51): "MM-DD", a month and a day with no year. A service
+    /// actor has none.
+    pub fn set_birthday(&self, id: &str, birthday: Option<&str>, actor: &str) -> Result<()> {
+        let birthday = match birthday.map(str::trim).filter(|b| !b.is_empty()) {
+            Some(b) => Some(
+                crate::fixture::birthday_ok(b)
+                    .map_err(StoreError::Invalid)?
+                    .to_string(),
+            ),
+            None => None,
+        };
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let role: Option<String> = tx
+            .query_row("SELECT role FROM people WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?;
+        match role.as_deref() {
+            None => return Err(StoreError::Invalid(format!("there is no person {id}"))),
+            Some("service") if birthday.is_some() => {
+                return Err(StoreError::Invalid(
+                    "a service actor has no birthday".into(),
+                ));
+            }
+            _ => {}
+        }
+        let changed = tx.execute(
+            "UPDATE people SET birthday = ?2 WHERE id = ?1 AND birthday IS NOT ?2",
+            params![id, birthday],
+        )?;
+        if changed > 0 {
+            // The event says a birthday changed, not what it is.
+            log_event(
+                &tx,
+                actor,
+                "people.birthday_changed",
+                id,
+                &serde_json::json!({ "set": birthday.is_some() }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The household's birthdays, people only (no service actors), in the household's order.
+    pub fn birthdays(&self) -> Result<Vec<super::Birthday>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, role, birthday FROM people \
+             WHERE birthday IS NOT NULL AND role != 'service' ORDER BY rowid",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(super::Birthday {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                role: r.get(2)?,
+                birthday: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// A person's birthday, "MM-DD", if set.
+    pub fn birthday(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT birthday FROM people WHERE id = ?1", [id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .flatten())
+    }
+
     /// Change a person's name and role. The last adult can't stop being one.
     pub fn update_person(
         &self,
@@ -633,12 +705,13 @@ impl Store {
         tx.execute("DELETE FROM people", [])?;
         for person in &f.people {
             tx.execute(
-                "INSERT INTO people (id, name, role, kind) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO people (id, name, role, kind, birthday) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
                     person.id,
                     person.name,
                     person.role.as_str(),
-                    person.kind.map(|k| k.as_str())
+                    person.kind.map(|k| k.as_str()),
+                    person.birthday
                 ],
             )?;
         }

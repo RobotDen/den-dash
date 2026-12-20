@@ -1636,6 +1636,132 @@ fn texts_of(scene: &serde_json::Value, id: &str) -> String {
 }
 
 #[tokio::test]
+async fn birthdays_are_household_facing_and_only_for_people_the_audience_sees() {
+    let (st, app) = household();
+    st.fix_clock("2026-12-05T09:30:00Z".parse().unwrap());
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    let board = |id: &'static str, see: Vec<den_dash::fixture::Role>| {
+        let mut d = t.template.display(id, id, "kitchen");
+        d.audience.act = see.clone();
+        d.audience.see = see;
+        st.store.create_display(&d, "test").unwrap();
+    };
+    use den_dash::fixture::Role::{Adult, Child};
+    board("family-board", vec![Adult, Child]);
+    board("study-board", vec![Adult]);
+    let scene = |id: &'static str, device: String| {
+        let app = app.clone();
+        async move {
+            let r = get(
+                &app,
+                &format!("/api/v0/displays/{id}/scenes/board"),
+                Some(&format!("dd_display={device}")),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+            serde_json::from_str::<serde_json::Value>(&r.body).unwrap()
+        }
+    };
+    let family = pair(&app, "family-board").await;
+    let study = pair(&app, "study-board").await;
+
+    // A household-facing board: Juniper's birthday (12-12) counts down by itself, even with no
+    // countdown calendar chosen yet.
+    let s = scene("family-board", family.clone()).await;
+    assert_eq!(
+        texts_of(&s, "countdown"),
+        "Choose a calendar for this card. | 7 | days until Juniper's birthday"
+    );
+
+    // Set on Settings → Household (a month and a day): Pip's, tomorrow.
+    let r = admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=12&birthday_day=6",
+    )
+    .await;
+    assert!(
+        r.status.is_success() || r.status == StatusCode::SEE_OTHER,
+        "{}",
+        r.body
+    );
+    assert_eq!(st.store.birthday("pip").unwrap().as_deref(), Some("12-06"));
+    let s = scene("family-board", family.clone()).await;
+    assert!(
+        texts_of(&s, "countdown").contains("Tomorrow | Pip's birthday"),
+        "{}",
+        texts_of(&s, "countdown")
+    );
+
+    // An adults-only board: only adults' birthdays, as its people list has only adults.
+    let s = serde_json::to_string(&scene("study-board", study.clone()).await).unwrap();
+    assert!(
+        !s.contains("Juniper's birthday") && !s.contains("Pip's birthday"),
+        "{s}"
+    );
+    st.store.set_birthday("ada", Some("12-08"), "test").unwrap();
+    let s = serde_json::to_string(&scene("study-board", study).await).unwrap();
+    assert!(s.contains("Ada's birthday"), "{s}");
+
+    // A board that shows to guests (the sample's kitchen panel): no birthdays at all, as for
+    // who's home; its countdown is its calendar's alone.
+    let kitchen = pair(&app, "kitchen-panel").await;
+    let r = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/scenes/day-board",
+        Some(&format!("dd_display={kitchen}")),
+    )
+    .await;
+    assert!(!r.body.contains("Ada's birthday") && !r.body.contains("Juniper's birthday"));
+    let s: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    assert!(texts_of(&s, "countdown").contains("14 | days until the winter holidays"));
+
+    // A day that doesn't exist, or half a birthday, is refused; both empty clears it.
+    let r = admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=2&birthday_day=30",
+    )
+    .await;
+    assert!(
+        r.body.contains("a birthday is a month and a day"),
+        "{}",
+        r.status
+    );
+    let r = admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=2&birthday_day=",
+    )
+    .await;
+    assert!(
+        r.body.contains("needs both its month and its day"),
+        "{}",
+        r.status
+    );
+    assert_eq!(st.store.birthday("pip").unwrap().as_deref(), Some("12-06"));
+    admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=&birthday_day=",
+    )
+    .await;
+    assert_eq!(st.store.birthday("pip").unwrap(), None);
+    // The household page shows Juniper's.
+    let page = get(
+        &app,
+        "/settings/household",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body
+            .contains(r#"<option value="12" selected>December</option>"#)
+    );
+}
+
+#[tokio::test]
 async fn the_day_board_counts_down_to_the_events_in_its_countdown_calendar() {
     let (st, app) = household();
     // The sample's countdowns are 14 and 35 days ahead of its day.

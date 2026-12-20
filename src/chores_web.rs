@@ -16,7 +16,10 @@ use crate::capability::Capability;
 use crate::capability::model::TaskList;
 use crate::chores::{self, BringIn};
 use crate::settings::admin;
-use crate::store::chores::{Chore, ChoreChange, Coins, DayState, NewChore, Repeats, Who};
+use crate::store::chores::{
+    BAD_MONTH_DAY, Chore, ChoreChange, Coins, DayState, MonthDay, NEEDS_MONTH_DAY, NewChore,
+    Repeats, Who,
+};
 use crate::store::{PersonRow, StoreError};
 use crate::web::{AppError, AppState, esc, page};
 use axum::Router;
@@ -62,12 +65,22 @@ const DAYS: [(&str, &str, Weekday); 7] = [
     ("sun", "Sun", Weekday::Sunday),
 ];
 
-const REPEATS: [(&str, &str); 4] = [
+const REPEATS: [(&str, &str); 5] = [
     ("once", "Once"),
     ("daily", "Every day"),
     ("weekdays", "Weekdays (Monday to Friday)"),
     ("weekly", "Weekly, on the days ticked"),
+    ("monthly", "Monthly, on the day of the month chosen"),
 ];
+
+/// How a chore repeats, for the page: as a read says it, but a monthly chore's day in words
+/// (`monthly: 15th`, `monthly: last day`).
+fn repeats_words(c: &Chore) -> String {
+    match c.repeats {
+        Repeats::Monthly(m) => format!("monthly: {}", m.words()),
+        _ => c.repeats_text(),
+    }
+}
 
 /// The household's people who do chores (not agents or robots): (id, name).
 fn doers(people: &[PersonRow]) -> Vec<(String, String)> {
@@ -143,6 +156,29 @@ fn chore_fields(
             }
         );
     }
+    // The day of the month, read only for a monthly chore.
+    let month_day = c.and_then(|c| c.repeats.month_day());
+    out.push_str("<label>Day of the month <select name=\"day_of_month\">");
+    let choices = (1..=31)
+        .filter_map(MonthDay::from_number)
+        .chain([MonthDay::Last]);
+    for m in choices {
+        let _ = write!(
+            out,
+            "<option value=\"{}\"{}>{}</option>",
+            m.text(),
+            if month_day == Some(m) {
+                " selected"
+            } else {
+                ""
+            },
+            m.words()
+        );
+    }
+    out.push_str(
+        "</select></label> <span class=\"muted\">(for monthly: a day past a month's end, like \
+         the 31st in April, falls on that month's last day)</span>",
+    );
     let _ = write!(
         out,
         "</p><p><label>By <input type=\"time\" name=\"by\" value=\"{}\"></label> \
@@ -289,7 +325,7 @@ fn render(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, StoreEr
     for c in &chores_kept {
         let day = shown.iter().find(|(s, _)| s.id == c.id).map(|(_, d)| d);
         let id = esc(&c.id);
-        let mut facts = vec![c.repeats_text()];
+        let mut facts = vec![repeats_words(c)];
         if let Some(by) = &c.by {
             facts.push(format!("by {by}"));
         }
@@ -510,6 +546,8 @@ struct ChoreForm {
     #[serde(default)]
     sun: Option<String>,
     #[serde(default)]
+    day_of_month: String,
+    #[serde(default)]
     by: String,
     #[serde(default)]
     who: String,
@@ -547,8 +585,17 @@ fn invalid(m: impl Into<String>) -> StoreError {
 
 fn parse_form(st: &AppState, f: &ChoreForm, current: Option<&Chore>) -> Result<Parsed, StoreError> {
     let reg = st.registry()?;
-    let repeats =
-        Repeats::parse(f.repeats.trim()).ok_or_else(|| invalid("choose how it repeats"))?;
+    let kind = f.repeats.trim();
+    if !Repeats::is_name(kind) {
+        return Err(invalid("choose how it repeats"));
+    }
+    // The form always sends a day of the month; only a monthly chore reads it.
+    let month_day = match (kind, f.day_of_month.trim()) {
+        ("monthly", "") => return Err(invalid(NEEDS_MONTH_DAY)),
+        ("monthly", d) => Some(MonthDay::parse(d).ok_or_else(|| invalid(BAD_MONTH_DAY))?),
+        _ => None,
+    };
+    let repeats = Repeats::from_parts(kind, month_day).map_err(invalid)?;
     let ticked = [&f.mon, &f.tue, &f.wed, &f.thu, &f.fri, &f.sat, &f.sun];
     let days: Vec<Weekday> = DAYS
         .iter()

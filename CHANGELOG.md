@@ -7,7 +7,8 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 20 to 21** on the first start: kiosk keys.
+**The database schema goes from version 20 to 22** on the first start: kiosk keys (21), and chores that can repeat
+monthly (22).
 
 **On a kiosk Pi with Den Dash on it: run `kiosk-setup.sh` again** (from this release) once, then restart the desktop.
 That gives the screen its kiosk key; until then it pairs by hand as before.
@@ -19,7 +20,7 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   Assistant's alike, as the display (safe mode and its grants apply). The day board turns them on for its Timers cards
   with room (the board, Home and Night scenes; not the strips); on a display started earlier, **Update a scene from its
   template** brings them. The new `timers.resume` intent runs a paused timer on with what it had left (on Home
-  Assistant, `timer.start` with no duration), so agents can resume one too
+  Assistant, `timer.start` with no duration, on a paused timer only), so agents can resume one too
   ([capabilities](docs/capabilities.md#timers-den-dash-keeps)).
 - **Tick off a grocery on the Groceries card.** Each item has **Got it** (`tasks.complete_item`), and the screen
   offers Undo for 10 seconds after, as a chore's **Done** does ([packs](docs/packs.md)).
@@ -42,6 +43,30 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   trades it for a one-time ticket and starts Chromium on the ticket's address, so a screen that lost its pairing
   attaches again by itself. Running the script again keeps a key that works; it makes a new one when the kept one is
   refused (revoked, say), or with the new `--new-key`.
+- **Speakers together on the Music card** (with `group = true`, more than one speaker). **Join** plays a speaker along
+  with the card's speaker (the one picked under **Play on**), and one playing along says with which and has **Leave**.
+  Music Assistant groups them itself (`players/cmd/group`, `players/cmd/ungroup`); the new `media_player.join` and
+  `media_player.leave` intents are everyday, as playing is, and a player says which it plays along with
+  (`joined_to`, `joined_to_name`). A speaker Music Assistant can't group with another is left out by Music Assistant
+  ([music assistant](docs/music-assistant.md)).
+- **Chores that repeat monthly** (D57): on a day of the month (1 to 31), or on each month's last day. A day past a
+  month's end falls on its last day, so the 31st is the 30th in April and the 28th in February (the 29th in a leap
+  year). Missed days, turns and streaks follow the monthly days as they do the others. Set it on **Settings →
+  Chores**, by an agent's `chores.add` or `chores.change` (`day_of_month`), or in a household file
+  ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
+- **"Dinner tonight is soup" on the dinner card.** While the assistant answers on a display, `calendar_add_event` may
+  name the calendar that display's dinner card shows, and the event goes there, through the binding that card reads.
+  It may still name only the calendar picked for new events otherwise, and an agent that isn't answering on a display
+  can't name a dinner calendar. A proposal names its calendar, and is confirmed only while it is still that display's
+  dinner calendar ([the recipe](docs/assistant.md#recipe-whats-for-dinner)).
+- **Birthdays.** A person can have a birthday on **Settings → Household**: a month and a day, no year (not a service
+  actor). The countdown card counts down to the household's birthdays by itself, beside its calendar's events, even
+  with no calendar chosen (`birthdays = false` leaves them out). The agenda shows each birthday on its day as an
+  all-day event on a calendar of its own, `den-dash/birthdays`, which a card's `skip_calendar` can leave out.
+  Birthdays show only on household-facing displays, like who's home: none on a display that shows to guests (the day
+  board's default), and only the people its audience sees. They aren't in what an agent reads of the calendar. A household file takes
+  `birthday = "12-12"` on a person. **The database schema goes from version 22 to 23** (the birthday)
+  ([household](docs/household.md)).
 
 ## [0.1.0-beta.23] - 2026-12-20
 
