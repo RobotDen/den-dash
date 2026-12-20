@@ -83,6 +83,25 @@ grants allow. Sensitive actions are only proposed, for an adult to confirm.
 A template's own chat card (the Workshop's) can be given another assistant but not taken away; a chat card that took
 another card's place can, and that card comes back.
 
+**The display's own speaker and lights.** A display knows its place (the Kitchen, say), and its music and lights
+cards use it, so a kitchen panel plays in the kitchen and shows the kitchen's lights first without anyone naming them:
+- **Music** plays on the speaker its `player` setting names. With none named, on the first speaker whose name has the
+  place's name in it as a whole word, in any case ("Kitchen speaker", "kitchen", "The Kitchen panel"; not
+  "Kitchenette"), else the first one in the place's area (when the provider gives speakers an area; Music Assistant
+  doesn't), else the first listed. "Play on" still lets someone at the screen pick another.
+- **Lights** shows the lights in the place's area first (the area's name matching the place's name, in any case, or
+  the place's id), then the others by area, and lights without an area last. The place's scenes come first too.
+- **Templates** can read the place too: `display.place` is the place's name ([packs](packs.md#bindings)).
+
+On **Settings → Displays**, under a display that has these cards, an adult can narrow them:
+- **Speakers:** which speaker the Music card plays on (or "the speaker named for this display's place"), and which
+  speakers it offers under "Play on" and Now playing shows (none ticked: every speaker). They are the card settings
+  `player` and `players` (a list of player ids or names).
+- **Lights:** which lights the Lights card shows, in the order listed (none ticked: every light, the place's first).
+  It is the card setting `lights` (a list of light ids).
+
+The lists are what the cards' binding lists now; one that is saved but not listed now stays, marked "not there now".
+
 **Countdowns.** The day board's countdown card says "14 days until the winter holidays" for each event in one
 calendar: make a calendar for them in your calendar app ("Countdowns", say), put birthdays, trips and holidays there,
 and choose it as **Countdown calendar** on **New display** (one whose name says "countdown" is chosen to start with).

@@ -61,6 +61,16 @@ intents may search.
 Everything the server sends is treated as untrusted: names and titles are cut to 200 characters and cleaned of
 control characters, at most 64 players are kept, and anything the component doesn't recognise is ignored.
 
+## Which speaker a panel plays on
+
+Music Assistant lists every player it has: speakers, TVs, laptops, groups. A display's **Music** card plays on the
+one its `player` setting names; with none named, on the speaker named for the display's place (a player whose name
+has the place's name in it as a whole word, in any case: "Kitchen speaker" for a display in the Kitchen), else the
+first listed. Music Assistant's players carry no area, so the name is what matches; name the panel's speaker after
+its room in Music Assistant, or pick it on **Settings → Displays** under the display (**Speakers**). There, an adult
+can also limit which players the display offers under "Play on" (the card setting `players`, a list of player ids
+or names; none: every player). See [displays](displays.md#starting-a-display).
+
 ## Album art
 
 A playing player's art is the picture the server names for its current track (`current_media.image_url`). Den Dash

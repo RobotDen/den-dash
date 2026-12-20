@@ -943,6 +943,10 @@ fn card_view(
     let Some(c) = reg.card(&card.kind) else {
         return Ok(None);
     };
+    let place = match display {
+        Some(d) => display_place(store, d)?,
+        None => None,
+    };
     let extra = match c.entry.data {
         DataSource::Time => serde_json::json!({
             "now": now.to_string(),
@@ -968,6 +972,8 @@ fn card_view(
             match capability_data(store, reg, ints, cap, &card.settings, display, today, now)? {
                 // What day it is, worked out here once: ended events, today, overdue (crate::today).
                 Some(mut d) => {
+                    // The display's place: its speaker and its lights first (crate::here).
+                    crate::here::arrange(cap, &mut d, &card.settings, place.as_ref());
                     let names = match cap {
                         Capability::Tasks => store
                             .people()?
@@ -989,7 +995,14 @@ fn card_view(
             }
         }
     };
-    let data = pack::card_data(&card.id, &card.settings, extra);
+    let mut data = pack::card_data(&card.id, &card.settings, extra);
+    // Where the display stands, for any card: `display.place`, the place's name.
+    if let Some(d) = display
+        && let Some(o) = data.as_object_mut()
+    {
+        let name = place.map_or_else(|| d.place.clone(), |p| p.name);
+        o.insert("display".into(), serde_json::json!({ "place": name }));
+    }
     let mut view = c.template.render_in(&data, tz);
     crate::theme_web::words_for_card(reg, &card.kind, &card.settings, &mut view);
     if let Some(d) = display {
@@ -998,6 +1011,18 @@ fn card_view(
         drop_unused_choices(&mut view);
     }
     Ok(Some(view))
+}
+
+/// A display's place, with the name the household gave it; `None` when the place is gone.
+fn display_place(store: &Store, d: &DisplayView) -> Result<Option<crate::here::Place>, StoreError> {
+    Ok(store
+        .places()?
+        .into_iter()
+        .find(|p| p.id == d.place)
+        .map(|p| crate::here::Place {
+            id: p.id,
+            name: p.name,
+        }))
 }
 
 /// Leave out a card's on-screen choice options that no button or entry left on it uses (they were
@@ -1931,10 +1956,13 @@ mod tests {
         .unwrap()
         .unwrap();
         let t = texts(&v);
+        // Titled "Calendar", not with the binding's name.
         assert!(
-            t.contains("Sample calendar") && t.contains("Grandpa Teo visits"),
+            t.contains(r#"{"type":"text","text":"Calendar","style":"title"}"#)
+                && t.contains("Grandpa Teo visits"),
             "{t}"
         );
+        assert!(!t.contains("Sample calendar"), "{t}");
         assert!(t.find("Grandpa Teo visits") < t.find("Lasagne"), "{t}");
         assert!(!t.contains("Bike repair"), "max_items holds: {t}");
 
@@ -1964,7 +1992,21 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert!(texts(&v).contains("School calendar"));
+        assert!(texts(&v).contains("Grandpa Teo visits"));
+        let school = capability_data(
+            &store,
+            &reg,
+            &crate::integration_host::Integrations::inert(),
+            Capability::Calendar,
+            &serde_json::json!({ "binding": "school" }),
+            None,
+            test_now().to_zoned(jiff::tz::TimeZone::UTC).date(),
+            test_now(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(school["source"]["binding"], "school");
+        assert_eq!(school["source"]["label"], "School calendar");
         // ...but not one of another capability: that is no binding at all.
         let v = card_view(
             &store,
