@@ -121,7 +121,9 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   to the picture show before 21:00 and stayed there all night, because a scene a rule had moved to kept every other
   rule out. Now the night clock (rule 1) takes over from the picture show (rule 2) at 21:00, and the morning, or a
   touch, brings back the board where it began. A touch now brings a screen back from a `back = "clear"` rule's scene
-  too; the rule shows it again once the screen has been unused for a minute. Screens reload by themselves
+  too; the rule shows it again once the screen has been unused for a minute. A tap on a control there (a timer's
+  **Pause** on the night clock) acts with one tap and stays, and the touch that changes the scene no longer also
+  presses what is under it on the scene it comes back to. Screens reload by themselves
   ([displays](docs/displays.md#scene-rules)).
 
 - **A saved token never follows a new address.** Editing a binding's address with its token left empty kept the token

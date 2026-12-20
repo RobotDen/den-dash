@@ -436,9 +436,11 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 - An earlier rule wins over the scene a later one moved to: an idle board in the picture show (rule 2) goes to the
   night clock (rule 1) at 21:00, and comes back to the board, where it began, in the morning or on a touch. A later
   rule never moves a screen away from an earlier rule's scene.
-- A touch brings a screen back from a rule's scene, `back = "touch"` or `"clear"`, and does nothing else. A
+- A touch brings a screen back from a rule's scene, `back = "touch"` or `"clear"`, and does nothing else: not even
+  the click the same touch sends next, which would press what is under the finger on the scene it comes back to. A
   `"clear"` rule that still holds moves it there again once the screen has been unused for a minute: a touch on the
-  night clock shows the board for a minute.
+  night clock shows the board for a minute. A tap on a control of a `"clear"` scene (a timer's **Pause** on the night
+  clock) is for that control: it acts at once, and the screen stays.
 - No rule moves a screen in use: whatever the scene, the rules wait until a minute after its last use (a tap, a key,
   or an assistant's reply still arriving). Someone typing to the assistant at 20:59 isn't cut off by the night clock
   at 21:00. So a rule acts at the earliest a minute after the screen was last used, even one whose `when` holds
