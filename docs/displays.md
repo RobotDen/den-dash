@@ -440,7 +440,8 @@ back = "touch"                 # or "clear": back once `when` no longer holds
   the click the same touch sends next, which would press what is under the finger on the scene it comes back to. A
   `"clear"` rule that still holds moves it there again once the screen has been unused for a minute: a touch on the
   night clock shows the board for a minute. A tap on a control of a `"clear"` scene (a timer's **Pause** on the night
-  clock) is for that control: it acts at once, and the screen stays.
+  clock) is for that control: it acts at once, and the screen stays. A control that can't be pressed now (a timer's
+  button on a locked screen) counts as anywhere else: the tap brings the board back.
 - No rule moves a screen in use: whatever the scene, the rules wait until a minute after its last use (a tap, a key,
   or an assistant's reply still arriving). Someone typing to the assistant at 20:59 isn't cut off by the night clock
   at 21:00. So a rule acts at the earliest a minute after the screen was last used, even one whose `when` holds

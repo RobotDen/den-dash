@@ -95,9 +95,20 @@ export function afterTouch(ruled: Ruled | null, onControl = false): Move | null 
   return { scene: ruled.from, ruled: null };
 }
 
-/** What counts as a control on a scene: something a tap or a key presses. */
-const CONTROLS =
-  'button, a[href], input, select, textarea, [role="button"], [role="slider"], [contenteditable="true"]';
+/** What counts as a control on a scene: something a tap or a key presses. A disabled one (a
+ * locked screen's timer button) presses nothing, so a tap on it is like a tap anywhere else. */
+const CONTROLS = [
+  "button:not(:disabled)",
+  "a[href]",
+  "input:not(:disabled)",
+  "select:not(:disabled)",
+  "textarea:not(:disabled)",
+  '[role="button"]',
+  '[role="slider"]',
+  '[contenteditable="true"]',
+]
+  .map((c) => `${c}:not([aria-disabled="true"])`)
+  .join(", ");
 
 /** Whether an event's target is a control (or inside one). */
 export function isControl(target: EventTarget | null): boolean {
@@ -105,18 +116,29 @@ export function isControl(target: EventTarget | null): boolean {
   return typeof t?.closest === "function" && t.closest(CONTROLS) != null;
 }
 
-/** How long after a touch that changed the scene its click may still arrive. */
+/** How long after the finger lifts (pointerup) the click of a touch that changed the scene may
+ * still arrive. */
 export const GHOST_CLICK_MS = 800;
+
+/** The longest a touch that changed the scene is waited on to lift, should its pointerup never
+ * come: after that, nothing is swallowed. */
+export const GHOST_HOLD_MAX_MS = 10_000;
 
 /** After a touch that changed the scene: the click that the same touch sends next must not press
  * what is now under the finger on the new scene. Swallows the next click on `target` (the
- * document, capturing) once, within GHOST_CLICK_MS; returns a function that cancels it. */
+ * document, capturing) once: the click comes when the finger lifts, however long it was held, so
+ * the window is GHOST_CLICK_MS from the pointerup. A pointercancel sends no click: nothing to
+ * swallow then. Returns a function that cancels it. */
 export function swallowNextClick(
   target: EventTarget,
   ms: number = GHOST_CLICK_MS,
   timer: (f: () => void, ms: number) => unknown = setTimeout,
 ): () => void {
   let done = false;
+  const onUp = () => {
+    target.removeEventListener("pointerup", onUp, true);
+    if (!done) timer(stop, ms);
+  };
   const onClick = (e: Event) => {
     // Once only, and not after its time, whether or not the listener has gone yet.
     if (done) return;
@@ -129,9 +151,13 @@ export function swallowNextClick(
     if (done) return;
     done = true;
     target.removeEventListener("click", onClick, true);
+    target.removeEventListener("pointerup", onUp, true);
+    target.removeEventListener("pointercancel", stop, true);
   };
   target.addEventListener("click", onClick, true);
-  timer(stop, ms);
+  target.addEventListener("pointerup", onUp, true);
+  target.addEventListener("pointercancel", stop, true);
+  timer(stop, GHOST_HOLD_MAX_MS);
   return stop;
 }
 
