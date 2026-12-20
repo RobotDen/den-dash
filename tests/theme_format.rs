@@ -374,6 +374,29 @@ async fn a_format_1_theme_is_installed_checked_and_served_from_den_dash() {
         names.contains(&("board".into(), "Day board".into())),
         "{names:?}"
     );
+    // A scene the household named on Settings (D63) keeps its name, even the template's own word.
+    let night = tpl
+        .scenes
+        .iter()
+        .find(|s| s.id == "night")
+        .unwrap()
+        .name
+        .clone();
+    assert!(
+        state
+            .store
+            .rename_scene("kitchen-panel", "night", Some(&night), &night, "test")
+            .unwrap()
+    );
+    let (_, _, json) = get(&app, "/api/v0/displays/kitchen-panel").await;
+    let v: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    let named = v["scenes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "night")
+        .unwrap();
+    assert_eq!(named["name"], night.as_str(), "{v}");
     let (_, _, json) = get(&app, "/api/v0/displays/kitchen-panel/scenes/board").await;
     let board = String::from_utf8(json).unwrap();
     assert!(

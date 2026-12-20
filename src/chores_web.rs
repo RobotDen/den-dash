@@ -303,7 +303,7 @@ fn render(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, StoreEr
     let reg = st.registry()?;
     let today = chores::today_here(&st.store)?;
     let people = st.store.people()?;
-    let units = reg.ledger_units();
+    let units = crate::ledger::unit_names(&st.store, &reg)?;
     let mut body = String::from(
         "<h1>Chores</h1><p><a href=\"/settings\">Settings</a></p>\
          <p class=\"muted\">The chores Den Dash keeps: they come back on their own, take turns, keep \

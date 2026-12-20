@@ -7,7 +7,8 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 25 to 26** on the first start: whether a display shows birthdays (26).
+**The database schema goes from version 25 to 27** on the first start: whether a display shows birthdays (26), and
+the household's own names for scenes and ledger units (27).
 
 ### Added
 
@@ -16,6 +17,11 @@ checks all three.
   *on* brings its countdowns and birthday days back, with only the birthdays of the people its audience sees; *off*
   hides them on a household-only display. Agents still never read birthdays. The choice is logged and goes with an
   export ([household](docs/household.md)).
+- **The household's own words: rename a scene and a ledger unit** (D63). **Settings → Displays** renames each of a
+  display's scenes, and the Ledger page's **Unit names** gives a unit the household's word (Coins can be Acorns). The
+  names are kept in the database, so an export carries them; the household's scene name wins over the theme's word and
+  stays through **Update**, and empty gives back the default. Each rename is logged with ids only
+  ([displays](docs/displays.md#naming-a-scene), [ledger](docs/ledger.md#seeing-it)).
 
 ## [0.1.0-beta.24] - 2026-12-20
 
