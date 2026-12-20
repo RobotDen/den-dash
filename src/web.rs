@@ -1046,6 +1046,15 @@ fn card_view(
         // everyone's requests; the panel of their own coins only for the person this screen is
         // unlocked as (D49). The last day's answers.
         DataSource::Rewards => {
+            // Household-facing only (D50, as approved): who asked for what, and their coins, are
+            // the household's. A display that guests see shows nothing of it, and nothing is read.
+            if display.is_some_and(|d| d.audience.see.contains(&fixture::Role::Guest)) {
+                use crate::pack::view::TextStyle;
+                return Ok(Some(View::Text {
+                    text: "Not shown on a display guests see: rewards are the household's.".into(),
+                    style: TextStyle::Caption,
+                }));
+            }
             let viewer = display.and_then(|d| d.viewer.as_deref());
             let since = now.as_second() - 24 * 60 * 60;
             serde_json::json!({ "rewards": store.rewards_board(viewer, since)? })

@@ -124,7 +124,9 @@ reward, the ask holds its price, and an adult says yes (the coins are spent) or 
   withdrawal or decision is `intent.denied` of `rewards.request`, `rewards.withdraw` or `rewards.decide` with a fixed
   reason code (`balance`, `three_waiting`, `reward_removed`, `unit_gone`, `role`, `not_waiting` or `actor_kind`)
   and ids, never the words on the screen or the page. Never a reward's name or a memo.
-- **The Rewards card** (`ledger/rewards` in the Chore coins pack, data `rewards`) shows the rewards with their prices,
+- **The Rewards card** (`ledger/rewards` in the Chore coins pack, data `rewards`) is household-facing only: on a
+  display whose audience sees guests it shows "Not shown on a display guests see", and nothing of the rewards, the
+  requests or anyone's coins is read for it. Elsewhere it shows the rewards with their prices,
   everyone's requests waiting for an adult, and the last day's answers (yes, no, withdrawn or expired). On a screen
   unlocked as a person with their own PIN ([D49](displays.md#safe-mode)), it also shows that person's coins free and
   held, marks what they can ask for ("you can ask"), and says why not otherwise ("too few free", "three are

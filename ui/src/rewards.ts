@@ -86,7 +86,8 @@ export function rewardsAnswer(req: ActRequest, status: number, out: unknown): { 
           : { ok: true, text: "No: the coins are free again." };
     }
   }
-  if (status === 429) return { ok: false, text: "too many wrong PINs: try again later" };
+  // Too many wrong PINs, or another PIN being checked right now: the server's words say which.
+  if (status === 429) return { ok: false, text: said("error") ?? "too many wrong PINs: try again later" };
   if (status === 404) return { ok: false, text: "that request isn't there any more" };
   if (status === 403) return { ok: false, text: said("error") ?? "wrong PIN" };
   if (status === 409) return { ok: false, text: said("reason") ?? said("error") ?? "that can't be done now" };

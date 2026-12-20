@@ -9,7 +9,8 @@ checks all three.
 
 ### Added
 
-- **The Rewards card.** `ledger/rewards`, in the Chore coins pack, shows the rewards and their prices, everyone's
+- **The Rewards card.** `ledger/rewards`, in the Chore coins pack, household-facing only (never on a display guests
+  see), shows the rewards and their prices, everyone's
   requests waiting for an adult, and the last day's answers; on a screen unlocked as a person, their own coins free and
   held, and what they can ask for. **Ask** and **Withdraw** take the person's own PIN, typed for each tap (the screen's
   unlocked person, or one chosen on the pad), and **Yes** and **No** the display's; the card says in words what came

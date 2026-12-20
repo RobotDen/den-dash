@@ -249,8 +249,21 @@ async fn pair(app: &Router) -> String {
 /// The sample household with a rewards card on the kitchen panel's first scene, two rewards and
 /// Pip's 50 coins; the panel's PIN and Pip's own.
 async fn household() -> (Arc<AppState>, Router, String) {
+    household_seen_by(&[]).await
+}
+
+/// [`household`], with the kitchen panel also shown to these roles.
+async fn household_seen_by(more: &[fixture::Role]) -> (Arc<AppState>, Router, String) {
     let mut f = fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap();
     let panel = f.displays.iter_mut().find(|d| d.id == PANEL).unwrap();
+    // The rewards card is household-facing only: the panel shows to its household here, unless a
+    // test adds guests.
+    panel.audience.see.retain(|r| *r != fixture::Role::Guest);
+    for r in more {
+        if !panel.audience.see.contains(r) {
+            panel.audience.see.push(*r);
+        }
+    }
     let scene = panel.scenes[0].id.clone();
     panel.scenes[0].cards = vec![fixture::Card {
         id: "rewards".into(),
@@ -382,4 +395,15 @@ fn the_card_is_on_the_chore_coins_pack() {
     let c = reg.card("ledger/rewards").expect("the rewards card");
     assert_eq!(String::from(c.entry.data), "rewards");
     let _ = Role::Child;
+}
+
+/// Household-facing only (D50, as approved): on a display guests see, the card shows nothing of the
+/// rewards, the requests or anyone's coins.
+#[tokio::test]
+async fn a_display_guests_see_shows_no_rewards() {
+    let (_st, app, scene) = household_seen_by(&[fixture::Role::Guest]).await;
+    let device = pair(&app).await;
+    let t = card_text(&app, &scene, &device).await;
+    assert!(t.contains("Not shown on a display guests see"), "{t}");
+    assert!(!t.contains("Cinema night") && !t.contains("coins"), "{t}");
 }

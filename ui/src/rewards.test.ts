@@ -74,5 +74,8 @@ describe("the rewards card's taps (D50)", () => {
     );
     expect(rewardsAnswer(decide, 404, {}).text).toBe("that request isn't there any more");
     expect(rewardsAnswer(ask, 429, {}).text).toBe("too many wrong PINs: try again later");
+    expect(rewardsAnswer(ask, 429, { error: "another PIN is being checked" }).text).toBe(
+      "another PIN is being checked",
+    );
   });
 });
