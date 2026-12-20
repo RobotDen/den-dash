@@ -7,7 +7,33 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 28 to 29** on the first start: whether a display shows rewards (29).
+## [0.1.0-beta.26] - 2026-12-20
+
+Rewards are complete: a person asks for one at the wall with their own PIN, an adult says yes or no there with the
+display's PIN, and the day board has a new **Rewards** scene with the Rewards card.
+
+**Steps for whoever runs Den Dash:** none required. Nothing to do on a kiosk, and nothing in Home Assistant. To put
+rewards on a day board made before, see the first point below.
+
+**Upgrading from 0.1.0-beta.25.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.26` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.26` image or chart. **The database schema goes from version 28 to 29**
+on the first start: whether a display shows rewards (29). 0.1.0-beta.25 refuses the upgraded database, and an export
+from this version, so going back means restoring the export you took first. Screens reload by themselves after the
+upgrade.
+
+What to know:
+
+- **Rewards on a day board made before:** **Settings → Displays**, **Add the template's new scenes**, which offers the
+  new **Rewards** scene (the Rewards card beside the chores, everyone's coins and the timers). The form says under
+  its button when the Rewards card would show nothing there, and why ([displays](docs/displays.md)).
+- **A day board shows the reason until an adult turns rewards on.** Rewards are household-facing, and a day board's
+  audience includes guests, so its Rewards card says it isn't shown on a display guests see. **Show rewards here** on
+  **Settings → Displays** (*as its audience says*, *on* or *off*, as **Show birthdays here** is) turns it on for that
+  display; it is logged, and an export carries it.
+- **Asking takes a person's own PIN every time,** even on a screen already unlocked as them, and deciding takes the
+  display's PIN; agents can't ask. Adults can still decide on **Settings → Rewards → Waiting**
+  ([ledger](docs/ledger.md#asking-at-the-wall)).
 
 ### Added
 
@@ -16,7 +42,6 @@ checks all three.
   a board made before, saying when its Rewards card would show nothing there and why. Each display has **Show rewards
   here** on **Settings → Displays**, as **Show birthdays here** does: *as its audience says* (off where guests see it,
   as on a day board), *on* or *off*, logged and exported ([displays](docs/displays.md)).
-
 - **The Rewards card.** `ledger/rewards`, in the Chore coins pack, household-facing (not on a display guests
   see, unless an adult turns on Show rewards here), shows the rewards and their prices, everyone's
   requests waiting for an adult, and the last day's answers; on a screen unlocked as a person, their own coins free and
