@@ -390,6 +390,20 @@ pub fn execute(
 /// How long the report shows a posting an undo withdrew, and a rule that failed: a day.
 pub const WITHDRAWN_SHOWN_SECS: i64 = 24 * 60 * 60;
 
+/// Every unit the packs bring, (`pack-id/unit-id`, its name): the household's name for it where
+/// an adult gave one in Settings (D63), else the pack's.
+pub fn unit_names(store: &Store, reg: &Registry) -> Result<Vec<(String, String)>, StoreError> {
+    let own = store.unit_names()?;
+    Ok(reg
+        .ledger_units()
+        .into_iter()
+        .map(|(id, name)| {
+            let name = own.get(&id).cloned().unwrap_or(name);
+            (id, name)
+        })
+        .collect())
+}
+
 /// The ledger as a card or a report sees it: units, each person's balances, what waits for
 /// approval, the latest postings, what an undo withdrew in the last day, with people's names, and
 /// the rules that couldn't be worked out for an event in the last day (`failed`).
@@ -400,7 +414,7 @@ pub fn report(store: &Store, reg: &Registry, recent: u32) -> Result<Value, Store
         .map(|p| (p.id, p.name))
         .collect();
     let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_string());
-    let units: Vec<(String, String)> = reg.ledger_units();
+    let units: Vec<(String, String)> = unit_names(store, reg)?;
     let unit_name = |u: &str| {
         units
             .iter()

@@ -75,6 +75,12 @@ ledger, with every posting and every proposal.
   rules that failed in the last day (below), and the rules in use. `/api/v0/ledger` is the same as JSON
   (`withdrawn`, and `withdrawn` on each balance; `failed`, each with `rule`, `name`, `event` and `at`). A proposal an
   adult declines isn't shown as withdrawn: that is a decision, not an undo.
+- **The household's word for a unit.** The report's **Unit names** gives each unit the household's own name (1 to 60
+  characters, one line): Coins can be Acorns, on the Balances card, the report, the chores page and `/api/v0/ledger`
+  (`unit_name`). The unit's id (`ledger/coins`) stays as it is, so rules, postings and agents are unchanged. Empty, or
+  the pack's own name, gives back the pack's. The name is in the database (an export carries it, and the readable
+  export lists it in `ledger.md`); a rename is written to the event log (`ledger.unit_renamed`) with the unit's id,
+  not the name.
 - **"The last day"** is counted on Den Dash's clock: on an install with a fixed moment (`DEN_DASH_NOW`), from that
   moment, which is also when its undos and events are recorded.
 

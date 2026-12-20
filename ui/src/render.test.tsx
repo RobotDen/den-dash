@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
-import { Display, UnlockPad, WaitingNotice, choosePerson, cssIdent, minutesLeft, positive, safeModeLabel, unlockBody } from "./display";
+import { Display, UnlockPad, WaitingNotice, canSubmit, choosePerson, cssIdent, minutesLeft, positive, safeModeLabel, unlockBody } from "./display";
 import { visibleCount } from "./fit";
 import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Scene, UndoOffer, View } from "./types";
 import {
@@ -42,6 +42,7 @@ import {
   holding,
   isControl,
   swallowNextClick,
+  GHOST_HOLD_MAX_MS,
   ruleQuery,
   stillPicked,
 } from "./rules";
@@ -635,32 +636,70 @@ describe("scene rules", () => {
     expect(isControl(el(false) as unknown as EventTarget)).toBe(false);
     expect(isControl(null)).toBe(false);
     expect(isControl({} as EventTarget)).toBe(false);
+    // A disabled control (a locked screen's timer button) presses nothing: it isn't one.
+    let asked = "";
+    isControl({ closest: (s: string) => ((asked = s), null) } as unknown as EventTarget);
+    const parts = asked.split(", ");
+    expect(parts.every((p) => p.endsWith(':not([aria-disabled="true"])'))).toBe(true);
+    for (const tag of ["button", "input", "select", "textarea"]) {
+      expect(parts).toContain(`${tag}:not(:disabled):not([aria-disabled="true"])`);
+    }
   });
 
   it("swallows the one click that follows a touch that changed the scene", () => {
     // The document, capturing: in a page it sees the click before the control under the finger.
     // Here the control's listener sits on the same target, after it.
-    const doc = new EventTarget();
-    let pressed = 0;
-    let expire: (() => void) | null = null;
-    swallowNextClick(doc, 800, (f) => {
-      expire = f;
-    });
-    doc.addEventListener("click", () => pressed++);
-    const click = () => doc.dispatchEvent(new Event("click", { cancelable: true }));
-    // The ghost click from the same touch: swallowed, and its default cancelled.
-    expect(click()).toBe(false);
-    expect(pressed).toBe(0);
+    // A screen: the swallow on it first (capturing on the document), then the control's listener.
+    let timers: [number, () => void][] = [];
+    const timer = (f: () => void, ms: number) => {
+      timers.push([ms, f]);
+    };
+    const expire = (ms: number) => timers.find(([m]) => m === ms)![1]();
+    const screen = () => {
+      timers = [];
+      const doc = new EventTarget();
+      const s = { pressed: 0 };
+      swallowNextClick(doc, 800, timer);
+      doc.addEventListener("click", () => s.pressed++);
+      return {
+        s,
+        click: () => doc.dispatchEvent(new Event("click", { cancelable: true })),
+        up: () => doc.dispatchEvent(new Event("pointerup")),
+        cancel: () => doc.dispatchEvent(new Event("pointercancel")),
+      };
+    };
+    // The ghost click from the same touch, as the finger lifts: swallowed, its default cancelled.
+    let t = screen();
+    t.up();
+    expect(t.click()).toBe(false);
+    expect(t.s.pressed).toBe(0);
     // The next, a real tap: it presses.
-    expect(click()).toBe(true);
-    expect(pressed).toBe(1);
-    // No click within the time: nothing is swallowed after it.
-    swallowNextClick(doc, 800, (f) => {
-      expire = f;
-    });
-    expire!();
-    expect(click()).toBe(true);
-    expect(pressed).toBe(2);
+    expect(t.click()).toBe(true);
+    expect(t.s.pressed).toBe(1);
+    // No click within the time after the finger lifts: nothing is swallowed after it.
+    t = screen();
+    t.up();
+    expire(800);
+    expect(t.click()).toBe(true);
+    expect(t.s.pressed).toBe(1);
+    // A press held longer than the window: the window starts only when it lifts, so its click is
+    // still swallowed.
+    t = screen();
+    expect(timers.map(([m]) => m)).toEqual([GHOST_HOLD_MAX_MS]);
+    t.up();
+    expect(timers.map(([m]) => m)).toEqual([GHOST_HOLD_MAX_MS, 800]);
+    expect(t.click()).toBe(false);
+    expect(t.s.pressed).toBe(0);
+    // A cancelled touch sends no click: the next tap presses.
+    t = screen();
+    t.cancel();
+    expect(t.click()).toBe(true);
+    expect(t.s.pressed).toBe(1);
+    // A finger that never lifts, as far as the screen knows: after the cap, nothing is swallowed.
+    t = screen();
+    expire(GHOST_HOLD_MAX_MS);
+    expect(t.click()).toBe(true);
+    expect(t.s.pressed).toBe(1);
   });
 
   it("lets an earlier rule win over the scene a later one moved to, and comes back to where it began", () => {
@@ -1341,5 +1380,55 @@ describe("unlocking as a person (D49)", () => {
     expect(minutesLeft(0)).toBe(null);
     expect(minutesLeft(1)).toBe(1);
     expect(minutesLeft(300)).toBe(5);
+  });
+
+  // ADR 0004: a display not in safe mode offers Unlock as… too, with a person's own PIN only.
+  it("offers Unlock as… on a display not in safe mode, only when someone may", () => {
+    const people = [{ id: "pip", name: "Pip" }];
+    const open = renderToString(
+      <Display
+        display={{ ...display, safe_mode: false, locked: false, acts: true, unlock_as: people }}
+        scene={scene}
+        stale={false}
+        onScene={noop}
+      />,
+    );
+    expect(open).toContain('aria-label="Unlock as… a person, with their own PIN"');
+    const nobody = renderToString(
+      <Display
+        display={{ ...display, safe_mode: false, locked: false, acts: true, unlock_as: [] }}
+        scene={scene}
+        stale={false}
+        onScene={noop}
+      />,
+    );
+    expect(nobody).not.toContain("Unlock as");
+    // In safe mode the padlock's pad has the row instead: no second control.
+    const safe = renderToString(
+      <Display display={{ ...display, unlock_as: people }} scene={scene} stale={false} onScene={noop} />,
+    );
+    expect(safe).not.toContain("a person, with their own PIN");
+    const as = renderToString(
+      <Display
+        display={{ ...display, safe_mode: false, locked: false, acts: true, unlock_as: people, unlocked_as: { id: "pip", name: "Pip", seconds_left: 60 } }}
+        scene={scene}
+        stale={false}
+        onScene={noop}
+      />,
+    );
+    expect(as).toContain("Unlocked as Pip");
+    expect(as).toContain("tap to end it");
+  });
+
+  it("needs a person chosen where only a person's own PIN unlocks", () => {
+    expect(canSubmit("1234", null, true)).toBe(false);
+    expect(canSubmit("1234", "pip", true)).toBe(true);
+    expect(canSubmit("123", "pip", true)).toBe(false);
+    expect(canSubmit("1234", null, false)).toBe(true);
+    const out = renderToString(
+      <UnlockPad pin="" error={null} onKey={noop} onBack={noop} onEnter={noop} onCancel={noop} people={[{ id: "pip", name: "Pip" }]} requirePerson />,
+    );
+    expect(out).toContain("Choose who you are, then enter your own PIN.");
+    expect(out).not.toContain("display's PIN");
   });
 });

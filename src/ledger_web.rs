@@ -7,10 +7,12 @@
 use crate::settings::admin;
 use crate::web::{AppError, AppState, esc, page};
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Form, State};
 use axum::http::HeaderMap;
-use axum::response::{Html, IntoResponse, Json, Response};
-use axum::routing::get;
+use axum::http::StatusCode;
+use axum::response::{Html, IntoResponse, Json, Redirect, Response};
+use axum::routing::{get, post};
+use serde::Deserialize;
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -18,6 +20,7 @@ use std::sync::Arc;
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/ledger", get(ledger_page))
+        .route("/ledger/unit-name", post(unit_name_submit))
         .route("/api/v0/ledger", get(ledger_api))
 }
 
@@ -46,6 +49,35 @@ fn rules(reg: &crate::pack::Registry) -> Value {
             })
             .collect(),
     )
+}
+
+#[derive(Deserialize)]
+struct UnitNameForm {
+    unit: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// POST /ledger/unit-name: a ledger unit's name, as the household calls it (D63). Empty, or the
+/// pack's own name, gives back the pack's name.
+async fn unit_name_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(f): Form<UnitNameForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let reg = st.registry()?;
+    let Some((_, pack_name)) = reg.ledger_units().into_iter().find(|(u, _)| *u == f.unit) else {
+        return Ok((StatusCode::NOT_FOUND, "no such unit\n").into_response());
+    };
+    let name = match crate::theme_web::own_word(&f.name) {
+        Ok(n) => n.filter(|n| *n != pack_name),
+        Err(e) => return Ok((StatusCode::BAD_REQUEST, format!("{e}\n")).into_response()),
+    };
+    st.store.set_unit_name(&f.unit, name.as_deref(), "admin")?;
+    Ok(Redirect::to("/ledger").into_response())
 }
 
 /// A signed amount, as the report shows it: "+5", "-3".
@@ -153,6 +185,31 @@ async fn ledger_page(
                 esc(&s(f, "name")),
                 esc(&s(f, "rule")),
                 esc(&s(f, "at")),
+            );
+        }
+        body.push_str("</ul>");
+    }
+
+    // Each unit's name, as the household calls it (D63): Coins can be the household's own word.
+    let own = st.store.unit_names()?;
+    let units = reg.ledger_units();
+    if !units.is_empty() {
+        body.push_str(
+            "<h2>Unit names</h2><p class=\"muted\">What the household calls each unit, on the \
+             wall and here. Empty gives back the pack's name.</p><ul>",
+        );
+        for (id, pack_name) in &units {
+            let mine = own.get(id);
+            let _ = write!(
+                body,
+                "<li><form method=\"post\" action=\"/ledger/unit-name\">\
+                 <input type=\"hidden\" name=\"unit\" value=\"{id}\"><label>{pack} \
+                 <span class=\"muted\">({id})</span> <input name=\"name\" value=\"{name}\" \
+                 maxlength=\"{max}\"></label> <button type=\"submit\">Rename</button></form></li>",
+                id = esc(id),
+                pack = esc(pack_name),
+                name = esc(mine.map(String::as_str).unwrap_or(pack_name)),
+                max = crate::theme_web::OWN_WORD_MAX,
             );
         }
         body.push_str("</ul>");
