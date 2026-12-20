@@ -34,6 +34,12 @@ checks all three.
   **Settings → Displays** lists the key with its last use, and **Revoke** unpairs the screens it attached. Making a new
   key revokes the old one; an export leaves kiosk keys out. `kiosk-setup.sh` uses it in the next release; until then,
   nothing changes for a kiosk.
+- **Speakers together on the Music card** (with `group = true`, more than one speaker). **Join** plays a speaker along
+  with the card's speaker (the one picked under **Play on**), and one playing along says with which and has **Leave**.
+  Music Assistant groups them itself (`players/cmd/group`, `players/cmd/ungroup`); the new `media_player.join` and
+  `media_player.leave` intents are everyday, as playing is, and a player says which it plays along with
+  (`joined_to`, `joined_to_name`). A speaker Music Assistant can't group with another is left out by Music Assistant
+  ([music assistant](docs/music-assistant.md)).
 
 ## [0.1.0-beta.23] - 2026-12-20
 
