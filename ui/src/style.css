@@ -369,6 +369,11 @@ html.dd-app .v-plan-lit > rect,
 html.dd-app .v-plan-lit > polygon {
   fill: color-mix(in srgb, var(--dd-accent) 45%, var(--dd-surface));
 }
+/* In a dim scene the accent is already dark: a lit room takes it whole, to stand apart from the black. */
+html.dd-dim .v-plan-lit > rect,
+html.dd-dim .v-plan-lit > polygon {
+  fill: var(--dd-accent);
+}
 html.dd-app .v-plan-here > rect,
 html.dd-app .v-plan-here > polygon {
   stroke: var(--dd-text);
