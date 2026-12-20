@@ -454,3 +454,215 @@ fn an_export_carries_the_household_time_zone() {
         "Pacific/Auckland"
     );
 }
+
+/// D56: a readable export holds what the export holds, as Markdown and CSV, row for row and id
+/// for id, and none of what an export leaves out.
+#[test]
+fn a_readable_export_matches_the_export_and_leaves_out_what_it_does() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    install(&dir);
+    {
+        let c = rusqlite::Connection::open(dir.join(store::DB_FILE)).unwrap();
+        // A posting and a proposal, with a bar and a line break that must not break a table.
+        c.execute(
+            "INSERT INTO ledger_entries (person, unit, amount, memo, approved_by) \
+             VALUES ('juniper', 'ledger/coins', 4, 'Tidy | room\nand desk', 'admin')",
+            [],
+        )
+        .unwrap();
+        drop(c);
+        let s = Store::open(&dir.join(store::DB_FILE)).unwrap();
+        let mut p = serde_json::Map::new();
+        p.insert("list".into(), "shopping".into());
+        s.add_proposal(
+            "invented-proposal",
+            "tasks.remove_item",
+            None,
+            &p,
+            "person:pip",
+            3600,
+        )
+        .unwrap();
+    }
+    let d = dir.to_str().unwrap();
+    let file = tmp.path().join("export.db");
+    let (ok, out) = den_dash(&["--data-dir", d, "export", "--to", file.to_str().unwrap()]);
+    assert!(ok, "{out}");
+
+    // From the export file, and straight from the install: the same files.
+    let from_file = tmp.path().join("readable");
+    let (ok, out) = den_dash(&[
+        "export",
+        "--readable",
+        from_file.to_str().unwrap(),
+        "--from",
+        file.to_str().unwrap(),
+    ]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("people.md") && out.contains("events.csv"),
+        "{out}"
+    );
+    assert!(out.contains("set its safe-mode PIN again"), "{out}");
+    let from_install = tmp.path().join("readable-2");
+    let (ok, out) = den_dash(&[
+        "--data-dir",
+        d,
+        "export",
+        "--readable",
+        from_install.to_str().unwrap(),
+    ]);
+    assert!(ok, "{out}");
+    let names = |p: &Path| {
+        let mut n: Vec<String> = std::fs::read_dir(p)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        n.sort();
+        n
+    };
+    assert_eq!(
+        names(&from_file),
+        [
+            "README.md",
+            "chores.md",
+            "events.csv",
+            "ledger.md",
+            "lists.md",
+            "people.md",
+            "places.md",
+            "proposals.md"
+        ]
+    );
+    assert_eq!(names(&from_file), names(&from_install));
+    // Not over an existing directory.
+    let (ok, out) = den_dash(&[
+        "export",
+        "--readable",
+        from_file.to_str().unwrap(),
+        "--from",
+        file.to_str().unwrap(),
+    ]);
+    assert!(!ok && out.contains("already exists"), "{out}");
+
+    // Each file against the export: its rows, and every id.
+    let db = rusqlite::Connection::open(&file).unwrap();
+    let ids = |sql: &str| -> Vec<String> {
+        let mut q = db.prepare(sql).unwrap();
+        q.query_map([], |r| r.get::<_, rusqlite::types::Value>(0))
+            .unwrap()
+            .map(|v| match v.unwrap() {
+                rusqlite::types::Value::Integer(i) => i.to_string(),
+                rusqlite::types::Value::Text(t) => t,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    let read = |name: &str| std::fs::read_to_string(from_file.join(name)).unwrap();
+    // A Markdown table's rows: lines of cells, less its header.
+    let first_cells = |text: &str| -> Vec<String> {
+        text.lines()
+            .skip_while(|l| !l.starts_with("| "))
+            .take_while(|l| l.starts_with('|'))
+            .filter(|l| !l.starts_with("|---"))
+            .skip(1)
+            .map(|l| {
+                l.trim_start_matches("| ")
+                    .split(" | ")
+                    .next()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect()
+    };
+    for (file_name, sql) in [
+        ("people.md", "SELECT id FROM people ORDER BY rowid"),
+        ("places.md", "SELECT id FROM places ORDER BY rowid"),
+        ("chores.md", "SELECT id FROM chores ORDER BY rowid"),
+        ("ledger.md", "SELECT seq FROM ledger_entries ORDER BY seq"),
+        (
+            "proposals.md",
+            "SELECT id FROM proposals ORDER BY created_at, id",
+        ),
+    ] {
+        let want = ids(sql);
+        assert!(!want.is_empty(), "{file_name}: the sample has some");
+        assert_eq!(first_cells(&read(file_name)), want, "{file_name}");
+    }
+    let lists = read("lists.md");
+    let list_ids = ids("SELECT id FROM lists ORDER BY rowid");
+    assert_eq!(lists.matches("\n## ").count(), list_ids.len(), "{lists}");
+    for id in &list_ids {
+        assert!(lists.contains(&format!("(`{id}`)")), "{id}: {lists}");
+    }
+    let events = read("events.csv");
+    let seqs: Vec<String> = events
+        .split("\r\n")
+        .skip(1)
+        .filter(|l| !l.is_empty() && l.chars().next().unwrap().is_ascii_digit())
+        .map(|l| l.split(',').next().unwrap().to_string())
+        .collect();
+    assert_eq!(seqs, ids("SELECT seq FROM events ORDER BY seq"));
+    assert!(
+        events.starts_with("seq,at,actor,action,subject,detail\r\n"),
+        "{events}"
+    );
+    // The memo's bar and line break stay inside its cell.
+    assert!(
+        read("ledger.md").contains("Tidy \\| room and desk"),
+        "{}",
+        read("ledger.md")
+    );
+    // The README counts what each file holds.
+    let readme = read("README.md");
+    assert!(
+        readme.contains(&format!("| people.md | the household's people: adults, children, guests, agents and robots | {} |", ids("SELECT id FROM people").len())),
+        "{readme}"
+    );
+
+    // None of what an export leaves out, and no bindings or displays at all.
+    for p in [&from_file, &from_install] {
+        for name in names(p) {
+            let text = std::fs::read_to_string(p.join(&name)).unwrap();
+            for needle in [
+                SECRET,
+                PIN_PHC,
+                "$argon2",
+                "invented-device-hash",
+                "invented-session-token",
+                "photos.example",
+            ] {
+                assert!(!text.contains(needle), "{needle} is in {name}");
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(p.join(&name))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777;
+                assert_eq!(mode, 0o600, "{name}");
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+    }
+    // Not from a file that isn't an export.
+    let junk = tmp.path().join("junk.db");
+    std::fs::write(&junk, "not an export").unwrap();
+    let (ok, out) = den_dash(&[
+        "export",
+        "--readable",
+        tmp.path().join("r3").to_str().unwrap(),
+        "--from",
+        junk.to_str().unwrap(),
+    ]);
+    assert!(!ok, "{out}");
+    assert!(!tmp.path().join("r3").exists(), "nothing is left behind");
+}

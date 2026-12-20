@@ -64,6 +64,32 @@ An export from an older Den Dash is restored and brought up to date by the same 
 **Restore drill.** CI exports, wipes and restores on every pull request, and checks that everything comes back but
 what is left out on purpose (`tests/operations.rs`, and the `operations` job in `.github/workflows/rust.yml`).
 
+### A readable export
+
+```sh
+den-dash export --readable den-dash-readable          # a new directory, from this install's data
+den-dash export --readable out --from /backups/den.db # or from an export file
+sudo den-dash-admin export --readable /root/den-dash-readable   # on the one-line install
+```
+
+The household's data as files to read anywhere, not to restore from (restore from the export file). The directory is
+new, private to whoever runs it (0700, each file 0600), and holds:
+
+| File | What |
+|---|---|
+| `README.md` | what each file is, how many rows it has, and which Den Dash and data version wrote it |
+| `people.md`, `places.md` | the household's people and places, one table each |
+| `lists.md` | each of the household's own lists, its items ticked when done |
+| `chores.md` | the chores Den Dash keeps, each day of them (open, done or missed, and by whom), and swapped turns |
+| `ledger.md` | the ledger's postings |
+| `proposals.md` | the proposals, waiting and decided |
+| `events.csv` | the event log, as CSV: `seq`, `at`, `actor`, `action`, `subject`, `detail` (JSON) |
+
+It is made from an export, so it leaves out what an export leaves out: secrets, PINs and their hashes, paired
+screens, agents' tokens and kiosk keys. Bindings and displays aren't in it at all. Times kept in seconds show as UTC
+times. A test checks every file against the export it came from, row for row and id for id, and CI makes one through
+`den-dash-admin` on the systemd install.
+
 ## Upgrading in place
 
 Replace the binary (or the image) and start it on the same data directory. On start, Den Dash applies the numbered

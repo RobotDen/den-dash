@@ -30,6 +30,7 @@ pub mod pack;
 pub mod photos_web;
 pub mod plain;
 pub mod push;
+pub mod readable;
 pub mod samples;
 pub mod settings;
 pub mod store;

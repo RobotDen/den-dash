@@ -192,6 +192,8 @@ as_root tee "$ADMIN" >/dev/null <<EOF
 #   den-dash-admin code            a one-time code for the settings pages (/admin)
 #   den-dash-admin setup-code      the first-run setup code, until the install is set up
 #   den-dash-admin export FILE     write an export to FILE (it must not exist)
+#   den-dash-admin export --readable DIR
+#                                  a readable export into DIR (new): Markdown and CSV to read, not to restore
 #   den-dash-admin restore FILE    restore FILE, with the service stopped
 #   den-dash-admin household-replace FILE [--dry-run]
 #                                  replace the household with a household file's (docs/household.md)
@@ -217,7 +219,19 @@ case "\${1:-}" in
     [ -s "\$STATE/setup-code" ] || die "no setup code is waiting: the install is set up (use: den-dash-admin code)"
     cat "\$STATE/setup-code" ;;
   export)
-    [ \$# -eq 2 ] || die "usage: den-dash-admin export FILE"
+    if [ "\${2:-}" = --readable ]; then
+      [ \$# -eq 3 ] || die "usage: den-dash-admin export --readable DIR"
+      umask 077
+      if [ -e "\$3" ] || [ -L "\$3" ]; then die "\$3 already exists"; fi
+      # The export goes to a private temporary file, then becomes the readable files as root, so
+      # DIR is made where root can write it and the service user needs no access to it.
+      tmp=\$(mktemp) || die "can't make a temporary file"
+      trap 'rm -f "\$tmp"' EXIT
+      run export --to - > "\$tmp" || die "export failed"
+      "\$BIN" export --readable "\$3" --from "\$tmp" || die "the readable export failed"
+      exit 0
+    fi
+    [ \$# -eq 2 ] || die "usage: den-dash-admin export FILE | export --readable DIR"
     umask 077
     # Created new, never through a link someone left there: noclobber opens it with O_EXCL, and the
     # export is written to that same open file, so nothing can be swapped in between.
@@ -342,7 +356,7 @@ UNIT
       # Only if it runs: a stopped service takes the socket at its next start.
       systemctl try-restart den-dash || die "couldn't restart den-dash: systemctl status den-dash den-dash-kiosk.socket"
     fi ;;
-  *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE | household-replace FILE [--dry-run] | theme use ID | pack list | kiosk-key DISPLAY UID" ;;
+  *) die "usage: den-dash-admin code | setup-code | export FILE | export --readable DIR | restore FILE | household-replace FILE [--dry-run] | theme use ID | pack list | kiosk-key DISPLAY UID" ;;
 esac
 EOF
 as_root chmod 0755 "$ADMIN"
