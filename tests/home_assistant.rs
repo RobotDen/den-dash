@@ -537,6 +537,7 @@ fn every_light_scene_list_and_timer_action_is_pinned_to_what_it_names() {
         ("tasks.complete_item", "list"),
         ("tasks.remove_item", "list"),
         ("timers.pause", "timer"),
+        ("timers.resume", "timer"),
         ("timers.cancel", "timer"),
     ] {
         let line = MANIFEST
