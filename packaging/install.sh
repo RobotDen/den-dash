@@ -233,14 +233,18 @@ case "\${1:-}" in
   restore)
     [ \$# -eq 2 ] || die "usage: den-dash-admin restore FILE"
     [ -r "\$2" ] || die "can't read \$2"
+    # Its kiosk socket first, if it has one (it stops with the service; this covers one started
+    # alone), so no connection can start the service between the check below and the restore.
+    sock_was=\$(systemctl is-active den-dash-kiosk.socket 2>/dev/null || true)
+    systemctl stop den-dash-kiosk.socket 2>/dev/null || true
     # Not while it runs, starts, or restarts after a crash: only when stopped.
     case "\$(systemctl is-active den-dash || true)" in
       inactive|failed|unknown) ;;
-      *) die "stop the service first: systemctl stop den-dash" ;;
+      *)
+        # Running: leave the socket as it was.
+        [ "\$sock_was" != active ] || systemctl start den-dash-kiosk.socket 2>/dev/null || true
+        die "stop the service first: systemctl stop den-dash" ;;
     esac
-    # Its kiosk socket too, if it has one (it stops with the service; this covers one started alone),
-    # so no connection starts the service during the restore.
-    systemctl stop den-dash-kiosk.socket 2>/dev/null || true
     aside=""
     if [ -d "\$STATE" ] && [ -n "\$(ls -A "\$STATE")" ]; then
       aside="\$STATE.before-restore-\$(date +%Y%m%d-%H%M%S)"

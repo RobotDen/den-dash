@@ -10,6 +10,9 @@ checks all three.
 **The database schema goes from version 20 to 22** on the first start: kiosk keys (21), and chores that can repeat
 monthly (22).
 
+**On a kiosk Pi with Den Dash on it: run `kiosk-setup.sh` again** (from this release) once, then restart the desktop.
+That gives the screen its kiosk key; until then it pairs by hand as before.
+
 ### Added
 
 - **Pause, resume and cancel a timer on the Timers card** (its new `actions = true`). Each running timer has **Pause**
@@ -33,8 +36,13 @@ monthly (22).
   for a ticket that lasts 30 seconds and works once, over that socket only, after checking the caller's uid. The ticket
   then attaches a browser on this machine to the display, at `/d/<display>/attach?ticket=…`, with no admin step.
   **Settings → Displays** lists the key with its last use, and **Revoke** unpairs the screens it attached. Making a new
-  key revokes the old one; an export leaves kiosk keys out. `kiosk-setup.sh` uses it in the next release; until then,
-  nothing changes for a kiosk.
+  key revokes the old one; an export leaves kiosk keys out.
+- **`kiosk-setup.sh` makes the kiosk key, and the launcher uses it** ([kiosk](docs/kiosk.md#pairing-again-by-itself)).
+  When Den Dash runs on the same Pi, the script gets a kiosk key for the display (with `sudo`) and keeps it in
+  `~/.local/share/den-dash-kiosk/key`, readable by the desktop user only. Before each browser start the launcher
+  trades it for a one-time ticket and starts Chromium on the ticket's address, so a screen that lost its pairing
+  attaches again by itself. Running the script again keeps a key that works; it makes a new one when the kept one is
+  refused (revoked, say), or with the new `--new-key`.
 - **Speakers together on the Music card** (with `group = true`, more than one speaker). **Join** plays a speaker along
   with the card's speaker (the one picked under **Play on**), and one playing along says with which and has **Leave**.
   Music Assistant groups them itself (`players/cmd/group`, `players/cmd/ungroup`); the new `media_player.join` and
