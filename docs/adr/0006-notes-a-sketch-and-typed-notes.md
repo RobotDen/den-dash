@@ -44,12 +44,19 @@ and `cleared` (the strokes kept for the Undo).
   3 widths. There's no free colour, so no stray value ever reaches a style.
 
 **The caps.**
-- **Per sketch:** at most 300 strokes, and at most 48 KB of stored JSON. A stroke that would pass either is refused,
+- **Per sketch:** at most 300 strokes, and at most 128 KB of stored JSON. A stroke that would pass either is refused,
   and the screen says "This sketch is full: clear it to draw again."
 - **In total:** at most 64 sketches on the install, one per sketch card. A sketch card placed past that says why and
   draws nothing.
-- **Why these numbers:** a page of handwriting is about 100 strokes of 50 to 150 points, so 300 strokes and 48 KB hold
-  a full board. 64 sketches at that size are 3 MB at most.
+- **Why these numbers:** a page of handwriting is about 100 strokes of 50 to 150 points, about 90 KB at 100 points a
+  stroke. 300 strokes and 128 KB hold a full board, and the thinning keeps most well under it. 64 sketches at the cap
+  are 8 MB at most.
+- **A sketch goes with its card:**
+  - removing a display removes its sketches (`ON DELETE CASCADE`);
+  - a scene change (an edit, an update from the template, Settings) that drops a sketch card removes that card's
+    sketch in the same transaction.
+
+  So no orphan holds a place in the 64.
 
 **Drawing.** `notes.sketch_stroke` with `sketch` and the stroke is checked as above and appended.
 - **Who:** a paired screen of that display (as the display, or `AtDisplay`). An agent can't, and neither can an admin
@@ -122,6 +129,12 @@ text.
 
 - **The export** carries `sketches`, without the `cleared` strokes, and every open note, as household content.
   Dismissed notes waiting to be deleted are left out.
+- **A restore applies the same checks as a live write:**
+  - the stroke format and every cap;
+  - a note's text (length, no control characters) and its recipient (a known person, not a service actor);
+  - a sketch for a display or card that isn't there.
+
+  A row that fails is left out and counted in the restore's report, never written as it came.
 - **The readable export, when it lands:** each sketch as an SVG drawn from its strokes, and each note as its text with
   who it's for and from.
 
@@ -160,6 +173,9 @@ text.
    - a private note before and after an unlock;
    - an agent's note proposed, not written;
    - retention;
+   - a removed card or display taking its sketch along;
    - the log never holding a note's text or a stroke.
+
+   The export drill gains one sketch and one note, and checks a restore that carries a bad stroke and a bad note.
 3. **The screen:** the sketch card (drawing, thinning, the palette, Clear and Undo) and the notes card, with UI tests
    and CI screenshots (light and dim).
