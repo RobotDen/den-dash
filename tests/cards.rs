@@ -290,6 +290,13 @@ fn the_cards_know_what_day_it_is() {
         c,
         "Chores | Feed the cat | Juniper | late: Thu 3 Dec | [Done] | Water the plants | Pip | [Done]"
     );
+    // Each grocery has its tick: tasks.complete_item on that list and item (the screen then offers
+    // Undo for a few seconds, as for a chore's Done).
+    let g = on_saturday("groceries", "tasks", json!({ "list": "groceries" }));
+    assert_eq!(
+        g,
+        "Groceries | [Add to Groceries: Add] | Oats | [Got it] | Lemons | [Got it]"
+    );
 }
 
 #[test]
@@ -348,10 +355,35 @@ fn timers() {
     let rows = format!(
         "Pasta | [countdown {ends} chime timer:pasta] | ends 09:38 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
     );
+    // With actions, each timer can be paused or resumed, and cancelled, on the screen (not by
+    // default: a one-row strip has no room for them).
+    let rows_acting = format!(
+        "Pasta | [countdown {ends} chime timer:pasta] | ends 09:38 | 10:00 | [Pause] | [Cancel] | Bread proving | paused, 20:00 left | 1:00:00 | [Resume] | [Cancel]"
+    );
     assert_eq!(
         texts(&on("timers", "timers", json!({}))),
         format!("Timers | {rows}")
     );
+    assert_eq!(
+        texts(&on("timers", "timers", json!({ "actions": true }))),
+        format!("Timers | {rows_acting}")
+    );
+    let s = serde_json::to_value(on("timers", "timers", json!({ "actions": true })))
+        .unwrap()
+        .to_string();
+    for (intent, timer) in [
+        ("timers.pause", "pasta"),
+        ("timers.resume", "bread"),
+        ("timers.cancel", "pasta"),
+        ("timers.cancel", "bread"),
+    ] {
+        assert!(
+            s.contains(&format!(
+                "\"binding\":\"sample\",\"intent\":\"{intent}\",\"params\":{{\"timer\":\"{timer}\"}}"
+            )),
+            "{intent} {timer}: {s}"
+        );
+    }
     // The server's time comes at the top of the card's data (now), as web.rs puts it: the
     // countdown then carries how long was left by it, whatever the screen's clock says.
     let at = ends - jiff::SignedDuration::from_secs(41);
