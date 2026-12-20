@@ -37,6 +37,9 @@ pub struct LeftOut {
     pub screens: i64,
     /// Live tokens of agents and robots (D17), which an admin issues again.
     pub agent_tokens: i64,
+    /// People's own PINs for the wall (D49), which an adult sets again: a short PIN's hash could
+    /// be guessed offline from the file.
+    pub person_pins: i64,
     /// Live kiosk keys (ADR 0003): each is bound to a user id on the machine it was made on, and
     /// `kiosk-setup.sh` makes a new one.
     pub kiosk_keys: i64,
@@ -67,6 +70,17 @@ impl LeftOut {
                 "{} agent token{}: issue again on /settings/agents",
                 self.agent_tokens,
                 if self.agent_tokens == 1 { "" } else { "s" }
+            ));
+        }
+        if self.person_pins > 0 {
+            out.push(format!(
+                "{} {} PINs: set them again on Settings → Household",
+                self.person_pins,
+                if self.person_pins == 1 {
+                    "person's"
+                } else {
+                    "people's"
+                }
             ));
         }
         if self.kiosk_keys > 0 {
@@ -175,6 +189,7 @@ fn write_export(data_dir: &Path, db: &Path, partial: &Path) -> Result<Exported, 
                 "pins": left_out.pins,
                 "screens": left_out.screens,
                 "agent_tokens": left_out.agent_tokens,
+                "person_pins": left_out.person_pins,
                 "kiosk_keys": left_out.kiosk_keys,
             })
             .to_string(),
@@ -263,6 +278,11 @@ fn scrub(tx: &rusqlite::Transaction, packs_dir: &Path) -> rusqlite::Result<LeftO
             .collect::<rusqlite::Result<_>>()?;
         drop(q);
         tx.execute("UPDATE displays SET pin = NULL", [])?;
+    }
+    // People's own PINs (D49): left out, as a display's are.
+    if has_table("person_pins")? {
+        left.person_pins = tx.query_row("SELECT count(*) FROM person_pins", [], |r| r.get(0))?;
+        tx.execute("DELETE FROM person_pins", [])?;
     }
     if !has_table("bindings")? {
         return Ok(left);
@@ -417,6 +437,7 @@ pub fn restore(from: &Path, data_dir: &Path) -> Result<Restored, String> {
             pins: serde_json::from_value(v["pins"].clone()).unwrap_or_default(),
             screens: v["screens"].as_i64().unwrap_or(0),
             agent_tokens: v["agent_tokens"].as_i64().unwrap_or(0),
+            person_pins: v["person_pins"].as_i64().unwrap_or(0),
             kiosk_keys: v["kiosk_keys"].as_i64().unwrap_or(0),
         })
         .unwrap_or_default();

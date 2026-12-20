@@ -3814,3 +3814,94 @@ async fn the_house_plan_lights_rooms_marks_motion_and_taps_only_as_the_display_m
     );
     assert_eq!(plan_of(&s, "house-plan")["rooms"][2]["lit"], true);
 }
+
+/// The day board's picture show is a this-day show (D52): on a board made from the template, the
+/// sample's on-this-day photo with how long ago, and the day's first event, only while the
+/// display's audience may see the calendar.
+#[tokio::test]
+async fn the_day_boards_picture_show_is_a_this_day_show() {
+    let (st, app) = household();
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Dining+room&place=kitchen&template=day-board%2Fday-board",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let d = st.store.display("dining-room").unwrap().unwrap();
+    let show = d
+        .scenes
+        .iter()
+        .find(|s| s.id == "pictures")
+        .unwrap()
+        .layout
+        .cards
+        .iter()
+        .find(|c| c.kind == "photo")
+        .unwrap()
+        .clone();
+    assert_eq!(show.id, "this-day");
+    assert_eq!(show.settings["show"], "this-day");
+    let device = pair(&app, "dining-room").await;
+    let cookie = format!("dd_display={device}");
+    let scene = "/api/v0/displays/dining-room/scenes/pictures";
+    let r = get(&app, scene, Some(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains("years ago"), "{}", r.body);
+    assert!(r.body.contains("The first snowman"), "{}", r.body);
+    assert!(
+        r.body.contains("/p4\""),
+        "the on-this-day photo: {}",
+        r.body
+    );
+    assert!(
+        !r.body.contains("The sandcastle"),
+        "only on this day: {}",
+        r.body
+    );
+    assert!(
+        r.body.contains("Today: Grandpa Teo visits"),
+        "the day's first event: {}",
+        r.body
+    );
+    // A calendar this display's audience may not see: no line, and nothing of it read.
+    assert!(
+        st.store
+            .set_binding_audience("sample-calendar", Some(&[fixture::Role::Service]), "test")
+            .unwrap()
+    );
+    let r = get(&app, scene, Some(&cookie)).await;
+    assert!(r.body.contains("The first snowman"), "{}", r.body);
+    assert!(!r.body.contains("Grandpa Teo"), "{}", r.body);
+}
+
+/// A board made before the this-day show (its picture show card `show`, a plain slideshow) is
+/// offered it by Update a scene: the new card to tick, in place of the old one.
+#[tokio::test]
+async fn an_older_boards_picture_show_is_offered_the_this_day_show() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    let mut d = t.template.display("hall-board", "Hall board", "kitchen");
+    let pictures = d.scenes.iter_mut().find(|s| s.id == "pictures").unwrap();
+    let photo = pictures
+        .cards
+        .iter_mut()
+        .find(|c| c.kind == "photo")
+        .unwrap();
+    photo.id = "show".into();
+    photo.settings = serde_json::json!({ "show": "slideshow" });
+    st.store.create_display(&d, "test").unwrap();
+    let cmp = get(
+        &app,
+        "/settings/displays/hall-board/scenes/pictures/update",
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(cmp.status, StatusCode::OK);
+    let b = &cmp.body;
+    assert!(b.contains(r#"name="add.this-day""#), "{b}");
+    assert!(b.contains("adds photo (this-day)"), "{b}");
+    assert!(b.contains("takes away photo (show)"), "{b}");
+}

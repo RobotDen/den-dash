@@ -805,7 +805,10 @@ fn unbound(store: &Store, reg: &Registry, card: &fixture::Card) -> Result<bool, 
     let DataSource::Capability(cap) = c.entry.data else {
         return Ok(false);
     };
-    if card.settings.get("show").and_then(|v| v.as_str()) == Some("slideshow") {
+    if matches!(
+        card.settings.get("show").and_then(|v| v.as_str()),
+        Some("slideshow" | "this-day")
+    ) {
         return Ok(false);
     }
     // Den Dash keeps timers itself (crate::timers): a timers card always has something to show.
@@ -1017,6 +1020,36 @@ fn card_view(
                         add_birthdays(&birthdays, &mut d, tz, now);
                     }
                     crate::today::annotate(cap, &mut d, tz, now, &names);
+                    // A this-day picture show (crate::this_day): the on-this-day photos, and the
+                    // day's first event from the default calendar, if this display may see it.
+                    if cap == Capability::Photos && crate::this_day::wanted(&card.settings) {
+                        crate::this_day::add_photos(&mut d, tz, now);
+                        let cal = capability_data(
+                            store,
+                            reg,
+                            ints,
+                            Capability::Calendar,
+                            &serde_json::json!({}),
+                            display,
+                            today,
+                            now,
+                        )?;
+                        if let Some(mut cal) = cal {
+                            crate::today::annotate(
+                                Capability::Calendar,
+                                &mut cal,
+                                tz,
+                                now,
+                                &Default::default(),
+                            );
+                            if let (Some(e), Some(p)) = (
+                                crate::this_day::first_event(&cal["calendar"]),
+                                d.get_mut("photos").and_then(|p| p.as_object_mut()),
+                            ) {
+                                p.insert("first_event".into(), e);
+                            }
+                        }
+                    }
                     // The week and month cards' days, worked out once here with the card's own
                     // calendars left out, so their templates' conditions stay simple.
                     if cap == Capability::Calendar
@@ -1664,6 +1697,16 @@ async fn api_display(
     crate::theme_web::words_for_scenes(&st.store, &*st.registry()?, &mut d)?;
     let mut v = serde_json::to_value(&d).map_err(|e| AppError(e.into()))?;
     v["locked"] = access.locked(&d).into();
+    // Who may unlock this display as themselves, with their own PIN (D49): ids and names only.
+    v["unlock_as"] = crate::display_web::may_unlock_as(&st, &d)?
+        .into_iter()
+        .map(|p| serde_json::json!({ "id": p.id, "name": p.name }))
+        .collect::<Vec<_>>()
+        .into();
+    // Who this screen is unlocked as right now, if a person's own PIN unlocked it.
+    if let Some(p) = crate::display_web::unlocked_as(&st, &headers, &id)? {
+        v["unlocked_as"] = serde_json::json!({ "id": p.id, "name": p.name });
+    }
     // Only a paired screen acts as the display; the admin's browser previews it.
     v["acts"] = matches!(access, crate::display_web::Access::Device { .. }).into();
     // The admin's preview says why this browser can't be one of the display's screens.

@@ -611,6 +611,35 @@ html.dd-app .card-photo .v-image ~ .v-caption {
   color: #f2efe9;
 }
 
+/* A this-day show (D52): how long ago sits over the top of the picture, on a dark band like the
+ * caption's, and the day's first event in the top corner, so neither is hidden under the picture. */
+html.dd-app .card-photo .v-image ~ .v-title {
+  position: absolute;
+  top: var(--dd-padding);
+  left: var(--dd-padding);
+  z-index: 1;
+  margin: 0;
+  padding: 0.3em 0.7em;
+  border-radius: var(--dd-radius) 0 var(--dd-radius) 0;
+  background: rgba(0, 0, 0, 0.6);
+  color: #f2efe9;
+}
+html.dd-app .card-photo .v-slide-was .v-title {
+  visibility: hidden;
+}
+html.dd-app .card-photo:has(.v-image) > .v-stack > .v-stack > .v-text {
+  position: absolute;
+  top: var(--dd-padding);
+  right: var(--dd-padding);
+  z-index: 1;
+  max-width: 50%;
+  margin: 0;
+  padding: 0.3em 0.7em;
+  border-radius: 0 var(--dd-radius) 0 var(--dd-radius);
+  background: rgba(0, 0, 0, 0.6);
+  color: #f2efe9;
+}
+
 /* A photo card's "Hide photo": a small button in the picture's top corner, readable over any photo. */
 html.dd-app .card-photo .v-act {
   position: absolute;
