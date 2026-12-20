@@ -268,6 +268,68 @@ fn a_dropped_connection_shows_players_off_not_stale_music() {
     }
 }
 
+/// D57: a player playing along with another (Music Assistant's synced_to) says which, by id and
+/// name; joining and leaving are one command each, for players the component knows.
+#[test]
+fn players_play_along_and_join_and_leave() {
+    let frame = json!({
+        "message_id": "players",
+        "result": [
+            { "player_id": "kitchen", "display_name": "Kitchen speaker", "state": "playing" },
+            { "player_id": "den", "name": "Den", "state": "playing", "synced_to": "kitchen" },
+            { "player_id": "porch", "name": "Porch", "state": "idle", "synced_to": "porch" },
+            { "player_id": "hall", "name": "Hall", "state": "idle", "synced_to": "gone" },
+        ]
+    });
+    let out = call(json!({ "op": "message", "text": frame.to_string(), "state": null }));
+    let players = &out["data"]["media_player"]["players"];
+    assert_eq!(players[1]["joined_to"], "kitchen", "{players}");
+    assert_eq!(players[1]["joined_to_name"], "Kitchen speaker", "{players}");
+    // Never itself, and never a player that isn't listed.
+    for i in [0, 2, 3] {
+        assert!(players[i].get("joined_to").is_none(), "{players}");
+    }
+    let s = out["state"].clone();
+    let act = |intent: &str, params: Value| {
+        call(json!({ "op": "act", "intent": intent, "params": params, "state": s }))
+    };
+    let join = act(
+        "media_player.join",
+        json!({ "player": "porch", "leader": "kitchen" }),
+    );
+    assert_eq!(
+        sent(&join)
+            .iter()
+            .map(|f| (f["command"].clone(), f["args"].clone()))
+            .collect::<Vec<_>>(),
+        vec![(
+            json!("players/cmd/group"),
+            json!({ "player_id": "porch", "target_player": "kitchen" })
+        )]
+    );
+    let leave = act("media_player.leave", json!({ "player": "den" }));
+    assert_eq!(sent(&leave)[0]["command"], "players/cmd/ungroup");
+    assert_eq!(sent(&leave)[0]["args"], json!({ "player_id": "den" }));
+    for (params, why) in [
+        (json!({ "player": "porch" }), "which speaker"),
+        (json!({ "player": "porch", "leader": "porch" }), "itself"),
+        (
+            json!({ "player": "porch", "leader": "nowhere" }),
+            "no such player",
+        ),
+        (
+            json!({ "player": "nowhere", "leader": "kitchen" }),
+            "no such player",
+        ),
+    ] {
+        let out = act("media_player.join", params.clone());
+        assert!(
+            out["error"].as_str().unwrap_or("").contains(why) && out.get("send").is_none(),
+            "{params}: {out}"
+        );
+    }
+}
+
 #[test]
 fn intents_become_commands_for_known_players_only() {
     let s = listed(&Value::Null)["state"].clone();

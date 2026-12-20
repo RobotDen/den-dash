@@ -35,6 +35,12 @@ monthly (22).
   **Settings → Displays** lists the key with its last use, and **Revoke** unpairs the screens it attached. Making a new
   key revokes the old one; an export leaves kiosk keys out. `kiosk-setup.sh` uses it in the next release; until then,
   nothing changes for a kiosk.
+- **Speakers together on the Music card** (with `group = true`, more than one speaker). **Join** plays a speaker along
+  with the card's speaker (the one picked under **Play on**), and one playing along says with which and has **Leave**.
+  Music Assistant groups them itself (`players/cmd/group`, `players/cmd/ungroup`); the new `media_player.join` and
+  `media_player.leave` intents are everyday, as playing is, and a player says which it plays along with
+  (`joined_to`, `joined_to_name`). A speaker Music Assistant can't group with another is left out by Music Assistant
+  ([music assistant](docs/music-assistant.md)).
 - **Chores that repeat monthly** (D57): on a day of the month (1 to 31), or on each month's last day. A day past a
   month's end falls on its last day, so the 31st is the 30th in April and the 28th in February (the 29th in a leap
   year). Missed days, turns and streaks follow the monthly days as they do the others. Set it on **Settings →
