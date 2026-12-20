@@ -1317,3 +1317,78 @@ fn a_den_dash_chore_shows_its_streak_from_two_days_in_a_row() {
     // A chore that earns coins says how many while it's open (a done one isn't listed).
     assert_eq!(t, "To do | Dishes | 6 in a row | Feed the fish | +5");
 }
+
+/// A this-day picture show (D52): the photos taken on today's date in earlier years, each with how
+/// long ago and its caption, and the day's first event as one line; the plain show otherwise.
+#[test]
+fn a_this_day_show_shows_the_years_and_the_days_first_event() {
+    let now: jiff::Timestamp = "2026-12-05T09:30:00Z".parse().unwrap();
+    let utc = jiff::tz::TimeZone::UTC;
+    let mut photos = sample("photos");
+    for p in photos["photos"].as_array_mut().unwrap() {
+        let id = p["id"].as_str().unwrap().to_string();
+        p["url"] = json!(format!("/media/photos/{id}"));
+    }
+    let mut data = json!({ "photos": photos.clone(), "source": connected() });
+    den_dash::this_day::add_photos(&mut data, &utc, now);
+    data["photos"]["first_event"] =
+        json!({ "title": "Market", "start": "2026-12-05T10:00:00Z", "all_day": false });
+    let t = texts(&render(
+        "photo",
+        json!({ "show": "this-day" }),
+        data.clone(),
+    ));
+    assert_eq!(
+        t, "[img /media/photos/p4] | 3 years ago | The first snowman | 10:00 Market",
+        "only the on-this-day photo, then the event"
+    );
+    // One year ago, and an all-day event.
+    data["photos"]["this_day"][0]["years_ago"] = json!(1);
+    data["photos"]["first_event"] =
+        json!({ "title": "Holiday", "start": "2026-12-05", "all_day": true });
+    let t = texts(&render(
+        "photo",
+        json!({ "show": "this-day" }),
+        data.clone(),
+    ));
+    assert!(
+        t.contains("1 year ago") && t.ends_with("Today: Holiday"),
+        "{t}"
+    );
+    // No event today: no line.
+    data["photos"]
+        .as_object_mut()
+        .unwrap()
+        .remove("first_event");
+    let t = texts(&render("photo", json!({ "show": "this-day" }), data));
+    assert!(t.ends_with("The first snowman"), "{t}");
+
+    // No on-this-day photos: the plain picture show, as "slideshow" draws it.
+    photos["photos"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|p| p["album"] != "on-this-day");
+    let mut none = json!({ "photos": photos, "source": connected() });
+    den_dash::this_day::add_photos(&mut none, &utc, now);
+    assert!(none["photos"].get("this_day").is_none());
+    assert_eq!(
+        texts(&render(
+            "photo",
+            json!({ "show": "this-day" }),
+            none.clone()
+        )),
+        texts(&render("photo", json!({ "show": "slideshow" }), none)),
+    );
+    // Nothing connected: the calm clock of a picture show, not "No photos are connected".
+    let t = texts(&render(
+        "photo",
+        json!({ "show": "this-day" }),
+        json!({ "photos": null, "source": { "connected": false } }),
+    ));
+    assert!(!t.contains("No photos are connected"), "{t}");
+    // A card narrowed to an album shows that album.
+    assert!(!den_dash::this_day::wanted(
+        &json!({ "show": "this-day", "album": "garden" })
+    ));
+    assert!(den_dash::this_day::wanted(&json!({ "show": "this-day" })));
+}

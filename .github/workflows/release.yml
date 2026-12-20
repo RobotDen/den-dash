@@ -209,6 +209,16 @@ jobs:
         run: |
           sudo den-dash-admin export "$RUNNER_TEMP/den-export.db"
           sudo test -s "$RUNNER_TEMP/den-export.db"
+          # A readable export (D56): every file, private, and never over a directory that is there.
+          sudo den-dash-admin export --readable "$RUNNER_TEMP/den-readable"
+          for f in README.md people.md places.md lists.md chores.md ledger.md proposals.md events.csv; do
+            sudo test -s "$RUNNER_TEMP/den-readable/$f"
+          done
+          [ "$(sudo stat -c %a "$RUNNER_TEMP/den-readable")" = 700 ]
+          sudo head -1 "$RUNNER_TEMP/den-readable/events.csv" | grep -q '^seq,at,actor,action,subject,detail'
+          if sudo den-dash-admin export --readable "$RUNNER_TEMP/den-readable" 2>/dev/null; then
+            echo "a readable export over a directory that was there" >&2; exit 1
+          fi
           if sudo den-dash-admin restore "$RUNNER_TEMP/den-export.db" 2>/dev/null; then
             echo "restored over a running service" >&2; exit 1
           fi
