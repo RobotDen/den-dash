@@ -7,8 +7,36 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 25 to 28** on the first start: whether a display shows birthdays (26), the
-household's own names for scenes and ledger units (27), and rewards and their requests (28).
+## [0.1.0-beta.25] - 2026-12-20
+
+Rewards that coins buy (on Settings for now), a chores card with a row per person, the household's own names for scenes
+and ledger units, seasonal themes, birthdays a family board may show, Unlock as… on any display, and an optional
+network allowlist for screens.
+
+**Steps for whoever runs Den Dash:** none. Nothing to do on a kiosk, and nothing in Home Assistant (the new
+sentence-trigger recipe is optional: [Home Assistant](docs/home-assistant.md#fixed-sentences-when-the-assistant-is-down)).
+
+**Upgrading from 0.1.0-beta.24.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.25` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.25` image or chart. **The database schema goes from version 25 to 28**
+on the first start: whether a display shows birthdays (26), the household's own names for scenes and ledger units
+(27), and rewards and their requests (28). 0.1.0-beta.24 refuses the upgraded database, and an export from this
+version, so going back means restoring the export you took first. Screens reload by themselves after the upgrade.
+
+What to know:
+
+- **Rewards are for adults on Settings for now.** An adult adds rewards on **Settings → Rewards** and answers requests
+  there, and gives or takes coins on the ledger report (`/ledger`). Asking for a reward at the wall, and the rewards
+  card, come in the next release ([ledger](docs/ledger.md#rewards)).
+- **`--display-networks` is off by default.** Nothing changes unless you set it; then screens answer only from the
+  networks you name ([install](docs/install.md)).
+- **Birthdays stay as they were** until an adult chooses otherwise: none where guests see a display. **Show birthdays
+  here** on **Settings → Displays** changes that per display.
+
+What's new: rewards that coins buy, held until an adult says yes; a row per person on the chores card; renaming a
+scene and a ledger unit; seasonal themes by date; **Show birthdays here**; **Unlock as…** on a display not in safe
+mode; a screen network allowlist; a recipe for Home Assistant's sentence triggers; and, for anyone changing Den Dash,
+AGENTS.md and a "make it yours" page of data-only recipes ([make it yours](docs/make-it-yours.md)).
 
 ### Added
 
