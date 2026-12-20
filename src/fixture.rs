@@ -330,7 +330,8 @@ pub struct Chore {
 }
 
 impl Chore {
-    /// Its day of the month, if it gives one: a whole number from 1 to 31, or `"last"`.
+    /// Its day of the month, if it gives one: a whole number from 1 to 31, or `"last"` (in any case,
+    /// with spaces around it, as [`MonthDay::parse`](crate::store::chores::MonthDay::parse) reads it).
     pub fn month_day(&self) -> Result<Option<crate::store::chores::MonthDay>, &'static str> {
         use crate::store::chores::{BAD_MONTH_DAY, MonthDay};
         match &self.day_of_month {
@@ -338,7 +339,9 @@ impl Chore {
             Some(toml::Value::Integer(n)) => {
                 MonthDay::from_number(*n).map(Some).ok_or(BAD_MONTH_DAY)
             }
-            Some(toml::Value::String(t)) if t == "last" => Ok(Some(MonthDay::Last)),
+            Some(toml::Value::String(t)) if t.trim().eq_ignore_ascii_case("last") => {
+                Ok(Some(MonthDay::Last))
+            }
             Some(_) => Err(BAD_MONTH_DAY),
         }
     }
@@ -1316,6 +1319,24 @@ mod tests {
         let mut f = stub();
         f.displays[0].purpose = String::new();
         rejects(&f, "purpose is empty");
+    }
+
+    #[test]
+    fn a_chores_last_day_reads_in_any_case() {
+        use crate::store::chores::MonthDay;
+        let chore = |day: &str| -> Chore {
+            toml::from_str(&format!(
+                "id = \"rent\"\nname = \"Rent\"\nrepeats = \"monthly\"\nday_of_month = {day}"
+            ))
+            .unwrap()
+        };
+        for day in ["\"last\"", "\"Last\"", "\"LAST\"", "\" last \""] {
+            assert_eq!(chore(day).month_day(), Ok(Some(MonthDay::Last)), "{day}");
+        }
+        assert_eq!(chore("15").month_day(), Ok(Some(MonthDay::Day(15))));
+        for day in ["\"first\"", "\"15\"", "\"\"", "0", "32", "1.5"] {
+            assert!(chore(day).month_day().is_err(), "{day}");
+        }
     }
 
     #[test]

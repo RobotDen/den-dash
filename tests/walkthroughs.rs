@@ -9,7 +9,7 @@
 //! fill in must be on the form, with the value the test types, and every \`code\` item under
 //! "What you should now see" must be on the screen. With \`DEN_DASH_WALKTHROUGH_SHOTS\` set to a
 //! headless Chrome or Chromium, each test also takes the walkthrough's screenshot from the same run
-//! and writes it to docs/integrations/img/.
+//! and writes it to docs/integrations/img/, drawn by a screen paired with the display.
 
 use axum::Router;
 use axum::body::Body;
@@ -216,7 +216,21 @@ struct Resp {
     status: StatusCode,
     location: Option<String>,
     cookie: Option<String>,
+    /// Every Set-Cookie header, in order.
+    cookies: Vec<String>,
     body: String,
+}
+
+impl Resp {
+    /// The value the response sets for the cookie `name`.
+    fn cookie_named(&self, name: &str) -> Option<String> {
+        self.cookies.iter().find_map(|c| {
+            c.split(';')
+                .next()?
+                .strip_prefix(&format!("{name}="))
+                .map(str::to_string)
+        })
+    }
 }
 
 async fn send(app: &Router, req: Request<Body>) -> Resp {
@@ -228,12 +242,19 @@ async fn send(app: &Router, req: Request<Body>) -> Resp {
             .map(str::to_string)
     };
     let (status, location, cookie) = (res.status(), h(header::LOCATION), h(header::SET_COOKIE));
+    let cookies = res
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect();
     let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
         .unwrap_or_default();
     Resp {
         status,
         location,
         cookie,
+        cookies,
         body,
     }
 }
@@ -466,13 +487,51 @@ impl Install {
         panic!("{name}: the display doesn't show {missing:?}\n{scene}");
     }
 
+    /// Pair a new screen with the display, as a person does: the screen opens /d/<display> and
+    /// shows a code, the admin enters it on Settings → Displays, and the screen's next visit claims
+    /// its device token. Returns the `dd_display` cookie the screen then sends.
+    async fn pair_screen(&self) -> String {
+        let first = send(&self.router, get(&format!("/d/{DISPLAY}"), "")).await;
+        assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+        let pairing = first
+            .cookie_named("dd_pairing")
+            .expect("an unpaired screen gets a pairing cookie");
+        let code = pairing
+            .split_once('.')
+            .expect("a pairing cookie with its code")
+            .1;
+        let ok = send(
+            &self.router,
+            post(
+                &format!("/settings/displays/{DISPLAY}/pair"),
+                &self.cookie,
+                &[("code", code)],
+            ),
+        )
+        .await;
+        assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+        let claimed = send(
+            &self.router,
+            get(&format!("/d/{DISPLAY}"), &format!("dd_pairing={pairing}")),
+        )
+        .await;
+        assert_eq!(claimed.status, StatusCode::SEE_OTHER, "{}", claimed.body);
+        let device = claimed
+            .cookie_named("dd_display")
+            .filter(|t| !t.is_empty())
+            .expect("the paired screen's device token");
+        format!("dd_display={device}")
+    }
+
     /// With DEN_DASH_WALKTHROUGH_SHOTS naming a headless Chrome, take the walkthrough's
-    /// screenshot of the display, as the signed-in admin sees it.
+    /// screenshot of the display as a screen paired with it draws it: not the admin's preview,
+    /// which shows a preview note and the cards a screen leaves out. The kitchen panel is in safe
+    /// mode, so the screen is shown as it rests on the wall, locked.
     async fn screenshot(&self, name: &str) {
         let Some(chrome) = std::env::var_os("DEN_DASH_WALKTHROUGH_SHOTS") else {
             return;
         };
-        let cookie = header::HeaderValue::from_str(&self.cookie).unwrap();
+        let cookie = header::HeaderValue::from_str(&self.pair_screen().await).unwrap();
         let app = self.router.clone().layer(axum::middleware::map_request(
             move |mut req: Request<Body>| {
                 let cookie = cookie.clone();

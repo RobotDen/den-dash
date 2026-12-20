@@ -47,6 +47,11 @@ monthly (22).
   Chores**, by an agent's `chores.add` or `chores.change` (`day_of_month`), or in a household file
   ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
 
+### Fixed
+
+- **A household file's chore can say `day_of_month = "Last"`** (or `"LAST"`, with spaces around it): the last day is
+  read in any case, as Settings and agents already did.
+
 ## [0.1.0-beta.23] - 2026-12-20
 
 A security update for the components' sandbox (wasmtime), reusing a binding's connection for another capability,

@@ -100,6 +100,10 @@ On **Settings → Displays**, under a display that has these cards, an adult can
 - **Lights:** which lights the Lights card shows, in the order listed (none ticked: every light, the place's first).
   It is the card setting `lights` (a list of light ids).
 
+These settings narrow what the cards show, not what the display may control: a speaker or light left out isn't
+shown, but what the display may do is still decided by the grants of the roles its audience lets act there
+([safe mode](#safe-mode)).
+
 The lists are what the cards' binding lists now; one that is saved but not listed now stays, marked "not there now".
 
 **Countdowns.** The day board's countdown card says "14 days until the winter holidays" for each event in one

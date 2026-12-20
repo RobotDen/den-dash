@@ -70,7 +70,8 @@ has the place's name in it as a whole word, in any case: "Kitchen speaker" for a
 first listed. Music Assistant's players carry no area, so the name is what matches; name the panel's speaker after
 its room in Music Assistant, or pick it on **Settings → Displays** under the display (**Speakers**). There, an adult
 can also limit which players the display offers under "Play on" (the card setting `players`, a list of player ids
-or names; none: every player). See [displays](displays.md#starting-a-display).
+or names; none: every player). That narrows what the card shows, not what the display may control: the display's
+grants still decide what it may do ([displays](displays.md#safe-mode)). See [displays](displays.md#starting-a-display).
 
 ## Album art
 
