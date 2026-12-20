@@ -82,11 +82,13 @@ comma-separated list of networks, such as `192.0.2.0/24,2001:db8::/32`. With it,
 shows its pairing code), the display API and the pictures screens show answer only connections from those networks and
 from the machine itself; anyone else gets `403`. Off by default.
 - **What it holds:** screens and pairing, and anyone else who isn't signed in. The signed-in admin's preview and agents
-  with a token (each already authenticated) aren't held to it. A paired screen is: its cookie, taken elsewhere, is
-  refused.
+  with a token (each already authenticated) aren't held to it. A paired screen is, on every route: its cookie, taken
+  elsewhere, reads nothing.
 - **What it reads:** the connection's own address, never a header such as `X-Forwarded-For`. Behind a
-  [reverse proxy](reverse-proxy.md) every request comes from the proxy, so list the proxy's address and limit screens at
-  the proxy too.
+  [reverse proxy](reverse-proxy.md) every request comes from the proxy, so it can't tell screens apart:
+  - **a proxy on this machine** connects from this machine, which is always allowed, so every screen is let through.
+    Limit which networks reach the displays at the proxy instead;
+  - **a proxy on another machine:** list its address, and limit screens at the proxy too.
 - **A bad list** (a typo, an empty list) stops Den Dash from starting, rather than leaving displays open.
 - **On the one-line install,** add it to the service with `sudo systemctl edit den-dash`:
 

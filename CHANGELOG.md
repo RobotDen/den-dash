@@ -14,7 +14,8 @@ checks all three.
 - **Displays for your own network only (optional).** `--display-networks` (`DEN_DASH_DISPLAY_NETWORKS`), such as
   `192.0.2.0/24`: a display's page and its pairing code, the display API and the pictures screens show then answer only
   connections from those networks and this machine. It reads the connection's address, never a forwarded header; the
-  signed-in admin and agents aren't held to it, a paired screen is. Off by default ([install](docs/install.md)).
+  signed-in admin and agents aren't held to it, a paired screen is (on every route). Behind a reverse proxy on the same
+  machine it lets every screen through: limit screens at the proxy. Off by default ([install](docs/install.md)).
 - **Show birthdays here.** Each display has **Show birthdays here** on **Settings → Displays**: *as its audience says*
   (as before: none where guests see the display), *on* or *off*. On a family kitchen board whose guests are family,
   *on* brings its countdowns and birthday days back, with only the birthdays of the people its audience sees; *off*

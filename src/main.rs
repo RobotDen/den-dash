@@ -20,7 +20,8 @@ struct Args {
     /// Show displays only to screens on these networks: a comma-separated list such as
     /// 192.0.2.0/24,2001:db8::/32. A display's page (where a new screen pairs), the display API and
     /// its pictures then answer only connections from them, and from this machine; the admin and
-    /// agents aren't held to it. Unset: any network that can reach Den Dash. See docs/install.md.
+    /// agents aren't held to it. Behind a reverse proxy on this machine every screen comes from
+    /// here and is allowed: limit screens at the proxy. Unset: any network. See docs/install.md.
     #[arg(long, env = "DEN_DASH_DISPLAY_NETWORKS", value_parser = den_dash::display_networks::Networks::parse)]
     display_networks: Option<den_dash::display_networks::Networks>,
 

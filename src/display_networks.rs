@@ -4,11 +4,13 @@
 //! by default: then nothing here changes anything.
 //!
 //! - **What is checked** is the connection's own address, never a header: `X-Forwarded-For` and the
-//!   like are ignored. Behind a reverse proxy every request comes from the proxy, so list the
-//!   proxy's address and restrict screens at the proxy too (docs/reverse-proxy.md).
+//!   like are ignored. Behind a reverse proxy every request comes from the proxy, so it can't tell
+//!   screens apart: a proxy on this machine is loopback and always allowed. Limit screens at the
+//!   proxy (docs/reverse-proxy.md).
 //! - **Who it holds:** screens and pairing, and anyone else who isn't the signed-in admin or an agent
 //!   with a valid token. The admin's preview and agents (each already authenticated) aren't held to
-//!   it; a paired screen's cookie is, so a cookie taken off the house network is refused.
+//!   it. A paired screen's cookie is held on every route, not only a screen's: taken off the house
+//!   network, it reads nothing (not `/api/v0/people`, say).
 //! - **A request with no address** (it didn't come through the listener) is refused while the list
 //!   is set: it can't be shown to be on an allowed network.
 
@@ -47,6 +49,18 @@ impl Net {
                 .filter(|n| *n <= max)
                 .ok_or_else(|| format!("{s:?}: the prefix is 0 to {max}"))?,
         };
+        // An IPv4 network written as IPv6 (::ffff:192.0.2.0/120) is that IPv4 network, as peers are.
+        if let (IpAddr::V6(_), v4 @ IpAddr::V4(_)) = (addr, addr.to_canonical()) {
+            if prefix < 96 {
+                return Err(format!(
+                    "{s:?}: write an IPv4 network as IPv4, like 192.0.2.0/24"
+                ));
+            }
+            return Ok(Self {
+                addr: v4,
+                prefix: prefix - 96,
+            });
+        }
         Ok(Self { addr, prefix })
     }
 
@@ -105,15 +119,14 @@ fn screens_path(path: &str) -> bool {
         || path.starts_with("/media/")
 }
 
-/// The guard, on every route: when the allowlist is set, a screen's route from outside it answers
-/// 403 with nothing about the display.
+/// The guard, on every route: when the allowlist is set, a connection from outside it gets 403, with
+/// nothing about the display, on a screen's routes, and on any route when it shows a paired screen's
+/// cookie.
 pub async fn guard(State(st): State<Arc<AppState>>, req: Request, next: Next) -> Response {
+    use crate::api_caller::{Caller, caller, presents_bearer};
     let Some(nets) = st.display_networks() else {
         return next.run(req).await;
     };
-    if !screens_path(req.uri().path()) {
-        return next.run(req).await;
-    }
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -121,12 +134,21 @@ pub async fn guard(State(st): State<Arc<AppState>>, req: Request, next: Next) ->
     if peer.is_some_and(|ip| nets.allows(ip)) {
         return next.run(req).await;
     }
-    // The admin's preview and agents are already authenticated; anyone else (a screen, a new screen
-    // pairing, a stranger) is held to the networks.
-    match crate::api_caller::caller(&st, req.headers()) {
-        Ok(Some(crate::api_caller::Caller::Admin | crate::api_caller::Caller::Agent(_))) => {
-            next.run(req).await
-        }
+    let held = screens_path(req.uri().path());
+    // Elsewhere only a paired screen's cookie is held. A bearer makes the request an agent's, whatever
+    // cookie comes with it (as in `caller`), and the route checks its token itself.
+    if !held
+        && (presents_bearer(req.headers())
+            || crate::display_web::device_token(req.headers()).is_none())
+    {
+        return next.run(req).await;
+    }
+    // The admin's preview and agents are already authenticated; a paired screen, a new screen
+    // pairing and a stranger are held to the networks.
+    match caller(&st, req.headers()) {
+        Ok(Some(Caller::Admin | Caller::Agent(_))) => next.run(req).await,
+        // Off a screen's route, a cookie that pairs nothing is nobody's: the route answers that.
+        Ok(None) if !held => next.run(req).await,
         _ => {
             tracing::info!("a screen's route refused: not from an allowed network");
             (
@@ -171,6 +193,12 @@ mod tests {
                 .unwrap()
                 .allows("203.0.113.5".parse().unwrap())
         );
+        // An IPv4 network written as IPv6 is the IPv4 network.
+        let m = Networks::parse("::ffff:192.0.2.0/120,::ffff:198.51.100.7").unwrap();
+        assert_eq!(m, Networks::parse("192.0.2.0/24,198.51.100.7").unwrap());
+        assert!(m.allows("192.0.2.9".parse().unwrap()));
+        assert!(m.allows("::ffff:192.0.2.9".parse().unwrap()));
+        assert!(!m.allows("192.0.3.9".parse().unwrap()));
     }
 
     #[test]
@@ -183,6 +211,7 @@ mod tests {
             "den.example",
             "192.0.2.0/x",
             "192.0.2",
+            "::ffff:0.0.0.0/95",
         ] {
             assert!(Networks::parse(bad).is_err(), "{bad:?}");
         }

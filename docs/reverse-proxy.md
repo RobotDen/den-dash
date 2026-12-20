@@ -21,8 +21,12 @@ Install with `--listen` set to an address the proxy reaches ([install](install.m
 > address only the proxy reaches. The display pages have no sign-in of their own.
 
 **With `--display-networks`** ([install](install.md#1-one-line-installer-a-pi-or-any-linux-machine-with-systemd)), Den
-Dash checks the connection's own address, which behind a proxy is the proxy's: list it (or its network), and limit which
-screens reach the displays at the proxy. A forwarded header is never read as the client's address.
+Dash checks the connection's own address, which behind a proxy is the proxy's, so it can't tell screens apart. A
+forwarded header is never read as the client's address.
+- **A proxy on the Den Dash machine** connects from this machine, which is always allowed: every screen is let through,
+  whatever the list says. Limit screens at the proxy, for example with nginx `allow` and `deny` on `/d/`, `/api/v0/`
+  and `/media/`.
+- **A proxy on another machine:** list its address, and limit screens at the proxy too.
 
 ## 2. Pass the original Host header
 

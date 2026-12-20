@@ -201,6 +201,23 @@ async fn a_paired_screen_s_cookie_works_only_from_inside() {
     )
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // On the rest of the API too: the people its audience sees, its place, the install's shape.
+    for uri in [
+        "/api/v0/people",
+        "/api/v0/places",
+        "/api/v0/packs",
+        "/api/v0/capabilities",
+        "/api/v0/intents",
+    ] {
+        let inside = get(&app(&st, Some(INSIDE)), uri, &[("cookie", &cookie)]).await;
+        assert_eq!(inside.status, StatusCode::OK, "{uri}: {}", inside.body);
+        let r = get(&app(&st, Some(OUTSIDE)), uri, &[("cookie", &cookie)]).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri}: {}", r.body);
+        assert!(!r.body.contains("kitchen"), "{uri}: {}", r.body);
+    }
+    // Without the cookie the API answers as it always does: nobody signed in.
+    let r = get(&app(&st, Some(OUTSIDE)), "/api/v0/people", &[]).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
