@@ -465,6 +465,18 @@ fn intents_become_service_calls() {
         ),
         (Some("timer.pasta"), Some(300))
     );
+
+    // A paused timer resumes with timer.start and no duration: it runs on with what it had left.
+    let (_, f) = act("timers.resume", json!({ "timer": "timer.pasta" }));
+    let f = f.unwrap();
+    assert_eq!(
+        (
+            f["service"].as_str(),
+            f["target"]["entity_id"].as_str(),
+            f["service_data"].get("duration")
+        ),
+        (Some("start"), Some("timer.pasta"), None)
+    );
 }
 
 #[test]
