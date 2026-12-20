@@ -3434,8 +3434,11 @@ async fn display_intent(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(body): Json<IntentBody>,
+    Json(mut body): Json<IntentBody>,
 ) -> Result<Response, AppError> {
+    // A card names its binding from its data ("{{ source.binding }}"): empty when nothing is bound
+    // (Den Dash's own timers), which is the same as naming none.
+    body.binding = body.binding.filter(|b| !b.is_empty());
     if !same_origin(&headers) {
         return Ok(json_error(
             StatusCode::FORBIDDEN,
