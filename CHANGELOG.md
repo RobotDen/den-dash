@@ -92,6 +92,16 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   pack lists plans under `[[plans]]`, each room a rectangle or a polygon tied to a place and an area; the sample
   household has an invented one ([packs](docs/packs.md#floor-plans)).
 
+### Fixed
+
+- **An earlier scene rule wins over the scene a later one moved to.** Found on a kitchen panel: the idle day board went
+  to the picture show before 21:00 and stayed there all night, because a scene a rule had moved to kept every other
+  rule out. Now the night clock (rule 1) takes over from the picture show (rule 2) at 21:00, and the morning, or a
+  touch, brings back the board where it began. A touch now brings a screen back from a `back = "clear"` rule's scene
+  too; the rule shows it again once the screen has been unused for a minute. Screens reload by themselves
+  ([displays](docs/displays.md#scene-rules)).
+
+
 ## [0.1.0-beta.23] - 2026-12-20
 
 A security update for the components' sandbox (wasmtime), reusing a binding's connection for another capability,
