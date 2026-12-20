@@ -270,6 +270,67 @@ html.dd-app .card-music .v-button {
   white-space: nowrap;
 }
 
+/* The week card (D51): its seven days side by side, each a column of its events. The days are the
+   card's last stack (a plain list), so nothing scrolls: a day's events past its height are cut. */
+html.dd-app .card-week > .v-stack {
+  height: 100%;
+}
+html.dd-app .card-week > .v-stack > .v-stack.v-column:last-child {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--dd-gap);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+html.dd-app .card-week > .v-stack > .v-stack.v-column:last-child > .v-stack {
+  min-width: 0;
+  overflow: hidden;
+  border-top: 2px solid var(--dd-border);
+  padding-top: 0.3em;
+}
+html.dd-app .card-week .v-text {
+  overflow-wrap: anywhere;
+}
+
+/* A week's or a month's day has its label in one of a few fields, the others empty: those aren't drawn. */
+html.dd-app .card-week .v-badge:empty,
+html.dd-app .card-week .v-text:empty,
+html.dd-app .card-month .v-badge:empty,
+html.dd-app .card-month .v-text:empty {
+  display: none;
+}
+
+/* The month card (D51): its weekday names, then its days, seven to a row. A day shows its number
+   and the first of its events, cut to one line each. */
+html.dd-app .card-month > .v-stack {
+  height: 100%;
+}
+html.dd-app .card-month > .v-stack > .v-stack.v-row,
+html.dd-app .card-month > .v-stack > .v-stack.v-column:last-child {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+html.dd-app .card-month > .v-stack > .v-stack.v-column:last-child {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-auto-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+html.dd-app .card-month > .v-stack > .v-stack.v-column:last-child > .v-stack {
+  min-width: 0;
+  overflow: hidden;
+  gap: 0;
+}
+html.dd-app .card-month > .v-stack > .v-stack.v-column:last-child .v-caption {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: clamp(0.7rem, 3cqmin, 0.95rem);
+}
+
 /* The lights card's scenes: one row of buttons under the lights, wrapping when they don't fit. */
 html.dd-app .card-lights > .v-stack > .v-stack.v-column:last-child {
   flex-direction: row;
