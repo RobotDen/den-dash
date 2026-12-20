@@ -33,6 +33,10 @@ The check passes only when the request's `Origin` (or `Referer`) names the same 
 `src/settings.rs`). `X-Forwarded-Host` isn't read. A proxy that sends its own upstream address as `Host` makes every
 change fail with **cross-site request refused**.
 
+**nginx doesn't pass it by default.** `proxy_pass http://127.0.0.1:8080;` alone sends `Host: 127.0.0.1:8080`. Add
+`proxy_set_header Host $http_host;` beside it. A proxy that only serves display pages may seem to work without it, since
+they are read, not changed, but requests through it then look like they come from this machine itself.
+
 A client that sends no `Origin`, such as an agent calling `/mcp` with its token, isn't affected: it isn't a browser,
 and its token is checked instead.
 

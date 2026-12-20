@@ -435,10 +435,18 @@ ALTER TABLE proposals ADD COLUMN ledger_key TEXT;
 CREATE INDEX proposals_by_ledger_key ON proposals (ledger_key) WHERE ledger_key IS NOT NULL;
 "#;
 
-const MIGRATIONS: [&str; 19] = [
+/// Version 20: where a binding's connection came from. `bindings.connection_from` names the
+/// binding whose connection settings (an address, a token) were copied into it when it was made,
+/// so Settings can say where its token came from; null when they were typed. A copy, not a
+/// reference: the two bindings are independent from then on.
+const SCHEMA_V20: &str = r#"
+ALTER TABLE bindings ADD COLUMN connection_from TEXT;
+"#;
+
+const MIGRATIONS: [&str; 20] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
-    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
+    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -1461,19 +1469,28 @@ impl Store {
 
     /// Create or replace a binding, and log it. Making it the default takes that from any other
     /// binding of the same capability; the first binding of a capability becomes its default.
+    /// What else the binding has (who may see it, where its connection came from) stays as it
+    /// was; where its connection came from is forgotten once a secret of its own replaces it.
     pub fn save_binding(&self, b: &Binding, actor: &str) -> Result<()> {
+        self.save_binding_from(b, None, actor)
+    }
+
+    /// [`Store::save_binding`], for a new binding whose connection settings were copied from
+    /// binding `from` (when given): recorded, so Settings can say where its token came from.
+    pub fn save_binding_from(&self, b: &Binding, from: Option<&str>, actor: &str) -> Result<()> {
         if !crate::capability::provider::is_binding_id(&b.id) {
             return Err(StoreError::Invalid("a binding id is a-z, 0-9 and -".into()));
         }
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        let existing: Option<String> = tx
+        let old: Option<(String, String)> = tx
             .query_row(
-                "SELECT capability FROM bindings WHERE id = ?1",
+                "SELECT capability, settings FROM bindings WHERE id = ?1",
                 [&b.id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
+        let existing = old.as_ref().map(|(c, _)| c.clone());
         if existing.as_deref().is_some_and(|c| c != b.capability.id()) {
             return Err(StoreError::Invalid(format!(
                 "binding {} is for another capability",
@@ -1495,10 +1512,15 @@ impl Store {
                 [b.capability.id()],
             )?;
         }
+        // An update, not a replace: a replace would drop the row's other columns, and with them
+        // who may see the binding (its audience) and where its connection came from.
         tx.execute(
-            "INSERT OR REPLACE INTO bindings \
+            "INSERT INTO bindings \
              (id, capability, provider, label, settings, is_default, secret_keys) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+             ON CONFLICT (id) DO UPDATE SET capability = excluded.capability, \
+             provider = excluded.provider, label = excluded.label, settings = excluded.settings, \
+             is_default = excluded.is_default, secret_keys = excluded.secret_keys",
             params![
                 b.id,
                 b.capability.id(),
@@ -1509,7 +1531,30 @@ impl Store {
                 serde_json::to_string(&b.secret_keys)?,
             ],
         )?;
-        // The log names the provider, never the settings: they may hold a token.
+        // Where its connection came from: named when copied; forgotten once one of its secrets is
+        // its own (changed since), so Settings never says a token came from elsewhere when it
+        // didn't.
+        let secrets_changed = old.as_ref().is_some_and(|(_, s)| {
+            let before: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(s).unwrap_or_default();
+            b.secret_keys
+                .iter()
+                .any(|k| before.get(k) != b.settings.get(k))
+        });
+        if from.is_some() || old.is_none() || secrets_changed {
+            tx.execute(
+                "UPDATE bindings SET connection_from = ?2 WHERE id = ?1",
+                params![b.id, from],
+            )?;
+        }
+        // The log names the provider (and a copied connection's binding), never the settings:
+        // they may hold a token.
+        let mut detail = serde_json::json!({
+            "capability": b.capability.id(), "provider": b.provider, "default": make_default,
+        });
+        if let Some(f) = from {
+            detail["connection_from"] = f.into();
+        }
         log_event(
             &tx,
             actor,
@@ -1519,7 +1564,7 @@ impl Store {
                 "binding.created"
             },
             &b.id,
-            &serde_json::json!({ "capability": b.capability.id(), "provider": b.provider, "default": make_default }),
+            &detail,
         )?;
         tx.commit()?;
         Ok(())
@@ -2681,6 +2726,20 @@ impl Store {
         })
     }
 
+    /// The binding whose connection settings were copied into binding `id` when it was made
+    /// ([`Store::save_binding_from`]), while none of its secrets has been changed since.
+    pub fn binding_connection_from(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT connection_from FROM bindings WHERE id = ?1",
+                [id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     /// Set (or, with `None`, reset to the default) the roles that may see a binding's data.
     pub fn set_binding_audience(
         &self,
@@ -2785,6 +2844,82 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(true)
+    }
+
+    /// Set one setting (or, with `None`, remove it) on every card of a display whose kind is one of
+    /// `kinds` (a basic card's kind, with or without its pack's `basic-cards/`), in all its scenes:
+    /// the speakers a Music card offers, the lights a Lights card shows. How many cards changed;
+    /// `None` when there is no such display. The event says the key and the count, never the value.
+    pub fn set_card_setting(
+        &self,
+        display: &str,
+        kinds: &[&str],
+        key: &str,
+        value: Option<&serde_json::Value>,
+        actor: &str,
+    ) -> Result<Option<usize>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let known: Option<String> = tx
+            .query_row("SELECT id FROM displays WHERE id = ?1", [display], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if known.is_none() {
+            return Ok(None);
+        }
+        let scenes: Vec<(String, String)> = {
+            let mut stmt = tx.prepare("SELECT id, layout FROM scenes WHERE display = ?1")?;
+            stmt.query_map([display], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        let mut changed = 0;
+        for (scene, raw) in scenes {
+            let mut layout: Layout = serde_json::from_str(&raw)?;
+            let mut touched = false;
+            for c in &mut layout.cards {
+                let kind = c.kind.strip_prefix("basic-cards/").unwrap_or(&c.kind);
+                if !kinds.contains(&kind) {
+                    continue;
+                }
+                if !c.settings.is_object() {
+                    c.settings = serde_json::json!({});
+                }
+                let Some(s) = c.settings.as_object_mut() else {
+                    continue;
+                };
+                let before = s.get(key).cloned();
+                match value {
+                    Some(v) => {
+                        s.insert(key.into(), v.clone());
+                    }
+                    None => {
+                        s.remove(key);
+                    }
+                }
+                if s.get(key) != before.as_ref() {
+                    changed += 1;
+                    touched = true;
+                }
+            }
+            if touched {
+                tx.execute(
+                    "UPDATE scenes SET layout = ?1 WHERE display = ?2 AND id = ?3",
+                    params![serde_json::to_string(&layout)?, display, scene],
+                )?;
+            }
+        }
+        if changed > 0 {
+            log_event(
+                &tx,
+                actor,
+                "display.card_setting_set",
+                display,
+                &serde_json::json!({ "key": key, "cards": changed }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(Some(changed))
     }
 
     /// A display's scene rules, as stored (JSON).

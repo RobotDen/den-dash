@@ -34,6 +34,8 @@ pub const ROOTS: &[&str] = &[
     "ledger",
     "settings",
     "card",
+    // Where the display stands: `display.place`, the name of its place.
+    "display",
     "item",
     // A card on a capability (D14) reads its data under the capability's id, and where it came
     // from under `source`.

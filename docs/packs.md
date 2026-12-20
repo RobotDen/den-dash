@@ -291,6 +291,7 @@ A path starts with one of these names:
 | Name | What it holds |
 |---|---|
 | `card` | `card.id` |
+| `display` | on a display: `display.place`, the name of the place it stands in (Kitchen, say) |
 | `settings` | the card's settings from its layout |
 | `now` | for `data = "time"`: the time now (RFC 3339); `time` and `date` show it in the household's time zone |
 | `list` | for `data = "list"`: the list named by `settings.list`, with `name` and `items` |

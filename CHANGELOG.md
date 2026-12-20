@@ -7,6 +7,9 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 19 to 20** on the first start. It records which binding a new binding's
+connection was copied from.
+
 ### Added
 
 - **A week and a month on the calendar.** The `week` card shows today and the six days after it side by side, each
@@ -15,15 +18,39 @@ checks all three.
   **Add the template's new scenes** on **Settings → Displays**. A calendar connection reads only so far ahead (Home
   Assistant 14 days), so the month's later days can be empty. Templates' `date` formatter gains `"weekday-short"`,
   `"day-number"` and `"month"` ([packs](docs/packs.md)).
+- **A new binding can use the connection of one you already have.** When you bind another capability to Home
+  Assistant (or another provider with a token), **Use the connection of** copies the address and token from a binding
+  of the same provider.
+  - The copy happens inside Den Dash, and the token is never sent to the browser.
+  - It's a copy, so changing or removing one binding leaves the other as it is.
+  - Settings says which binding the token came from ([Home Assistant](docs/home-assistant.md#binding-home-assistant)).
+- **Choose who may see a binding on its edit form.** Under **Who may see it**, keep the capability's default or tick
+  adults, children, guests, or agents and robots. Settings shows the choice under the binding, and a change is logged
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
 
 ### Changed
 
+- **The Music card plays on the display's own speaker.** "Play on" starts on the card's `player` if it is set, else
+  on the speaker whose name has the display's place in it as a word ("Kitchen speaker" for the kitchen), else on one
+  in the place's area, else the first; a new `players` setting limits which speakers a display offers (Music and Now
+  playing). **Settings → Displays** has a Speakers form for both ([music](docs/music-assistant.md)).
+- **The Lights card shows the room's lights first,** and leaves out Home Assistant's config and diagnostic entities
+  (a camera's status LED or floodlight switch): the lights in the display's place's area come first, then the rest
+  by area. A new `lights` setting, chosen on **Settings → Displays**, picks which lights a display shows and in what
+  order ([Home Assistant](docs/home-assistant.md)). Templates can read the display's place as `display.place`.
+- **The Calendar card is titled "Calendar"**, or its `title` setting, not the calendar binding's name.
 - **Update a scene from its template asks before it adds.** The comparison lists the template's new cards, each to
   untick. A card whose data isn't there starts unticked, with a line saying why: nothing bound for its capability, or
   no coins given yet for the coins card. A new dinner, countdown or groceries card asks for its calendar or list, as
   New display does. The scene keeps the display's layout: a card moves only where a new one needs the room, so a board
   updated without the new cards keeps its agenda as tall as it was. **Show the result** draws the scene as chosen
   before **Update** ([displays](docs/displays.md#starting-a-display)).
+
+### Fixed
+
+- **Saving a binding keeps who may see it.** Editing a binding, or making it the default, reset who may see it to the
+  capability's default.
+- **A light that is on at its lowest brightness shows at least 1%** on its slider, not 0%.
 
 ### Security
 

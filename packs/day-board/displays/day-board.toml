@@ -37,7 +37,8 @@ cards = [
 ]
 
 # Music (D47): what's playing, with its buttons, beside the library to play from, on the speaker the
-# Music card names (the first one listed, until the admin names the panel's own), and the timers.
+# Music card names (the one named for the display's place until the admin names another, else the first
+# listed), and the timers.
 [[scenes]]
 id = "music"
 name = "Music"
