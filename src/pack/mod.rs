@@ -560,6 +560,8 @@ const BUILTIN: &[(&str, BuiltinFiles)] = &[
             "cards/groceries.toml",
             "cards/dinner.toml",
             "cards/countdown.toml",
+            "cards/week.toml",
+            "cards/month.toml",
             "cards/timers.toml",
             "cards/lights.toml",
             "cards/presence.toml",

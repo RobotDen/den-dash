@@ -443,10 +443,27 @@ const SCHEMA_V20: &str = r#"
 ALTER TABLE bindings ADD COLUMN connection_from TEXT;
 "#;
 
-const MIGRATIONS: [&str; 20] = [
+/// Version 21: kiosk keys (ADR 0003). A display's kiosk key lets the kiosk on the Den Dash machine
+/// attach its browser again by itself: kept by hash with the uid of the desktop user it was made
+/// for, at most one live per display; revoked keys stay listed. A device a kiosk key attached names
+/// it (`display_devices.kiosk_key`), so revoking the key unpairs it.
+const SCHEMA_V21: &str = r#"
+CREATE TABLE kiosk_keys (
+    id         TEXT PRIMARY KEY,
+    display    TEXT NOT NULL,
+    uid        INTEGER NOT NULL,
+    key_hash   TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_used  INTEGER,
+    revoked_at INTEGER
+);
+ALTER TABLE display_devices ADD COLUMN kiosk_key TEXT;
+"#;
+
+const MIGRATIONS: [&str; 21] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
-    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20,
+    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -1829,6 +1846,177 @@ impl Store {
         Ok(n == 1)
     }
 
+    // --- kiosk keys (ADR 0003) ------------------------------------------------------------------------
+
+    /// Make display `display`'s kiosk key for the desktop user `uid`: `key` is printed once and only
+    /// its hash is kept. The display's earlier live key is revoked, and the devices it attached with
+    /// it, so the new one is the only way in.
+    pub fn make_kiosk_key(
+        &self,
+        id: &str,
+        display: &str,
+        uid: u32,
+        key: &str,
+        actor: &str,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let known: Option<String> = tx
+            .query_row("SELECT id FROM displays WHERE id = ?1", [display], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if known.is_none() {
+            return Err(StoreError::Invalid(format!("no display {display}")));
+        }
+        let now = now_unix();
+        let old: Vec<String> = {
+            let mut stmt =
+                tx.prepare("SELECT id FROM kiosk_keys WHERE display = ?1 AND revoked_at IS NULL")?;
+            let rows = stmt.query_map([display], |r| r.get(0))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        for o in &old {
+            tx.execute(
+                "UPDATE kiosk_keys SET revoked_at = ?2 WHERE id = ?1",
+                params![o, now],
+            )?;
+            tx.execute("DELETE FROM display_devices WHERE kiosk_key = ?1", [o])?;
+            log_event(
+                &tx,
+                actor,
+                "kiosk_key.revoked",
+                display,
+                &serde_json::json!({ "key": o, "replaced": true }),
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO kiosk_keys (id, display, uid, key_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, display, uid, sha256_hex(key), now],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "kiosk_key.created",
+            display,
+            &serde_json::json!({ "key": id, "uid": uid }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The kiosk key `key` stands for, if any (revoked or not; the caller says which is which).
+    pub fn kiosk_key(&self, key: &str) -> Result<Option<KioskKey>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, display, uid, created_at, last_used, revoked_at FROM kiosk_keys                  WHERE key_hash = ?1",
+                [sha256_hex(key)],
+                kiosk_key_row,
+            )
+            .optional()?)
+    }
+
+    /// A kiosk key by its id.
+    pub fn kiosk_key_by_id(&self, id: &str) -> Result<Option<KioskKey>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, display, uid, created_at, last_used, revoked_at FROM kiosk_keys                  WHERE id = ?1",
+                [id],
+                kiosk_key_row,
+            )
+            .optional()?)
+    }
+
+    /// A display's kiosk keys, newest first.
+    pub fn kiosk_keys(&self, display: &str) -> Result<Vec<KioskKey>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, display, uid, created_at, last_used, revoked_at FROM kiosk_keys              WHERE display = ?1 ORDER BY created_at DESC, rowid DESC",
+        )?;
+        let rows = stmt.query_map([display], kiosk_key_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Note a kiosk key's use (a ticket made with it).
+    pub fn used_kiosk_key(&self, id: &str) -> Result<()> {
+        self.conn().execute(
+            "UPDATE kiosk_keys SET last_used = ?2 WHERE id = ?1",
+            params![id, now_unix()],
+        )?;
+        Ok(())
+    }
+
+    /// Revoke display `display`'s kiosk key `id`, and unpair the devices it attached. Whether it was
+    /// live.
+    pub fn revoke_kiosk_key(&self, display: &str, id: &str, actor: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE kiosk_keys SET revoked_at = ?3 WHERE id = ?1 AND display = ?2 AND revoked_at IS NULL",
+            params![id, display, now_unix()],
+        )?;
+        if n == 1 {
+            let devices = tx.execute("DELETE FROM display_devices WHERE kiosk_key = ?1", [id])?;
+            log_event(
+                &tx,
+                actor,
+                "kiosk_key.revoked",
+                display,
+                &serde_json::json!({ "key": id, "devices": devices }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(n == 1)
+    }
+
+    /// A device for display `display`, attached by kiosk key `key_id`, with device token `token`. A
+    /// key keeps at most [`KIOSK_DEVICES`] devices: the new one, and of the others the one seen most
+    /// recently. The kiosk's own screen reads its display all day, so an attach by someone else
+    /// drops their earlier device, never the kiosk's; one never seen goes first.
+    pub fn attach_kiosk_device(&self, display: &str, key_id: &str, token: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let now = now_unix();
+        let hash = sha256_hex(token);
+        // Not seen yet: a device is seen when it reads its display (Store::saw_device).
+        tx.execute(
+            "INSERT INTO display_devices (token_hash, display, paired_at, last_seen, kind, kiosk_key) \
+             VALUES (?1, ?2, ?3, NULL, 'kiosk', ?4)",
+            params![hash, display, now, key_id],
+        )?;
+        // Beside the new one, the key's devices seen most recently stay; one never seen goes first.
+        tx.execute(
+            "DELETE FROM display_devices WHERE kiosk_key = ?1 AND token_hash != ?2 AND rowid NOT IN (\
+               SELECT rowid FROM display_devices WHERE kiosk_key = ?1 AND token_hash != ?2 \
+               ORDER BY coalesce(last_seen, 0) DESC, rowid DESC LIMIT ?3)",
+            params![key_id, hash, KIOSK_DEVICES - 1],
+        )?;
+        log_event(
+            &tx,
+            "display",
+            "kiosk_key.attached",
+            display,
+            &serde_json::json!({ "key": key_id }),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The kiosk key a device token was attached with, if it was.
+    pub fn device_kiosk_key(&self, token: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT kiosk_key FROM display_devices WHERE token_hash = ?1",
+                [sha256_hex(token)],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     // --- service-actor tokens (D17, D18) ----------------------------------------------------------
 
     /// Issue a token for service actor `person`, acting for `for_person` when given. Only the hash
@@ -3020,6 +3208,33 @@ fn voice_key_row(r: &rusqlite::Row) -> rusqlite::Result<VoiceKey> {
         created_at: r.get(2)?,
         last_used: r.get(3)?,
         revoked_at: r.get(4)?,
+    })
+}
+
+/// How many devices one kiosk key may have attached at once (ADR 0003): the kiosk's own, and one
+/// more, so an attach by someone else never pushes out the kiosk's working one.
+pub const KIOSK_DEVICES: i64 = 2;
+
+/// A display's kiosk key (ADR 0003), as Settings lists it: never the key itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KioskKey {
+    pub id: String,
+    pub display: String,
+    /// The desktop user it was made for: only that uid may trade it for a ticket.
+    pub uid: u32,
+    pub created_at: i64,
+    pub last_used: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+fn kiosk_key_row(r: &rusqlite::Row) -> rusqlite::Result<KioskKey> {
+    Ok(KioskKey {
+        id: r.get(0)?,
+        display: r.get(1)?,
+        uid: r.get(2)?,
+        created_at: r.get(3)?,
+        last_used: r.get(4)?,
+        revoked_at: r.get(5)?,
     })
 }
 

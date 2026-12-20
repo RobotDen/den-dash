@@ -48,6 +48,7 @@ it is written at the database's own schema version, even by a newer Den Dash (a 
 | Paired screens and waiting pairing codes | Each screen shows a pairing code again; pair it on `/settings`. |
 | Admin codes and sessions | Get a code with `den-dash admin code` and sign in again. |
 | Agent tokens ([MCP](mcp.md)) | Issue them again on **Settings → Agents and robots** and give them to the agents. |
+| Kiosk keys ([ADR 0003](adr/0003-kiosk-reattaches-by-itself.md)) | Run `kiosk-setup.sh` again on the kiosk. A key names a user of the machine it was made on. |
 
 `export` and `restore` both print that list for the install at hand, by binding and display. What was removed is
 also gone from the file's free space (the copy is written with `secure_delete` and compacted), so the file can't

@@ -1,0 +1,25 @@
+# The week ahead from whichever calendar the card is bound to (the default calendar binding, or the
+# one settings.binding names): today and the six days after it, side by side, each with its events
+# (all-day ones first, then by time; one over several days is on each). The server works out the
+# days in the household's time zone (calendar.week), with the calendars skip_calendar(s) names
+# already left out.
+# settings: binding (optional); title (optional); max_items = events shown a day (all that fit, by default);
+# skip_calendar / skip_calendars = calendars to leave out, as on the agenda card; hour_cycle =
+# "12h" for 2:05 PM.
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ settings.title | default \"This week\" }}" },
+  { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No calendar is connected." },
+  { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
+  { type = "badge", tone = "warning", when = "has(source.stale) && source.stale", text = "not updated since {{ source.updated | time }}" },
+  { type = "list", when = "source.connected", each = "calendar.week", plain = true, item = { type = "stack", children = [
+    { type = "badge", tone = "accent", text = "{{ item.today_label }}" },
+    { type = "badge", text = "{{ item.tomorrow_label }}" },
+    { type = "text", style = "caption", text = "{{ item.other_day | date \"short\" }}" },
+    { type = "list", each = "item.events", plain = true, limit = "settings.max_items", empty = "", item = { type = "stack", children = [
+      { type = "text", style = "caption", text = "{{ item.start_time | time settings.hour_cycle }}" },
+      { type = "text", text = "{{ item.title }}" },
+    ] } },
+  ] } },
+]
