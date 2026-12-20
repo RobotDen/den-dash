@@ -1126,7 +1126,8 @@ async fn a_new_event_goes_to_the_picked_calendar_and_says_it_can_t_be_undone() {
         .unwrap();
     let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
 
-    // The tool asks for a title and a start; the calendar is never the agent's to name.
+    // The tool asks for a title and a start. The calendar is optional: left out, Den Dash fills
+    // the picked one; named, it may be only that, or, answering on a display, its dinner calendar.
     let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
     let v: Value = serde_json::from_str(&r.body).unwrap();
     let tool = v["result"]["tools"]
@@ -1137,7 +1138,13 @@ async fn a_new_event_goes_to_the_picked_calendar_and_says_it_can_t_be_undone() {
         .unwrap()
         .clone();
     let props = &tool["inputSchema"]["properties"];
-    assert!(props.get("calendar").is_none(), "{tool}");
+    let cal = props["calendar"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        cal.contains("Leave it out") && cal.contains("dinner card"),
+        "{tool}"
+    );
     assert!(
         props.get("title").is_some() && props.get("end").is_some(),
         "{tool}"

@@ -314,8 +314,16 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
         };
         let mut props = Map::new();
         for (p, kind) in &i.params {
-            // A new event's calendar is the one the household picked: Den Dash fills it.
+            // A new event's calendar: the one the household picked, which Den Dash fills when it
+            // is left out, or, while answering on a display, its dinner card's (D51).
             if i.name == crate::intent::ADD_EVENT && p == "calendar" {
+                props.insert(
+                    p.clone(),
+                    json!({
+                        "type": "string", "minLength": 1, "maxLength": 200,
+                        "description": "Leave it out: the event goes to the calendar the household picked for new events. Name a calendar only to add a dinner (\"dinner tonight is soup\") while answering a question on a display: the calendar that display's dinner card shows (its id, as read shows it under calendar.calendars). Any other calendar is refused.",
+                    }),
+                );
                 continue;
             }
             // An event to remove is named by its id; Den Dash takes the calendar and uid from it.
@@ -379,7 +387,8 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
              settings, or, when you propose it while answering a question on a display, with that \
              display's PIN there; the answer is a proposal id to check with proposal."
         } else if i.name == crate::intent::ADD_EVENT {
-            "Add an event to the family calendar (the one the household picked for new events). \
+            "Add an event to the family calendar (the one the household picked for new events), \
+             or, answering on a display, a dinner to its dinner calendar (name that calendar). \
              start is a day (2026-12-07: all day) or a time (2026-12-07T19:30, the household's time \
              unless it has an offset); end is optional (an all-day event ends the next day, a timed \
              one an hour later). Carried out at once. Den Dash doesn't undo it by itself: to take a \

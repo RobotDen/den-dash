@@ -129,8 +129,13 @@ time.
 **Calendar events.** `calendar_add_event` takes `title`, `start` and an optional `end`. A day (`2026-12-07`) is an
 all-day event that ends the next day unless `end` says otherwise; a time is read as `due` is (the household's when it
 has no offset) and ends an hour later. `start` and `end` are both days or both times, and the end comes after the
-start. The event goes to the calendar an adult picked on **Settings → New calendar events**, and nowhere else: the tool
-has no calendar to name, and naming another binding is `denied`, as is every call while no calendar is picked. The
+start. The event goes to the calendar an adult picked on **Settings → New calendar events**, and naming another binding
+is `denied`, as is a call that leaves the calendar out while none is picked. An optional `calendar` may name that
+picked calendar, or, only while the assistant is answering a question on a display (a chat card or its voice), the
+calendar that display's dinner card shows: "dinner tonight is soup" goes on the dinner card, through the binding that
+card reads. Any other calendar is `denied`, and so is a dinner calendar named by an agent that isn't answering on a
+display. A proposal for it (when a household holds new events for an adult) names the calendar, and is confirmed only
+while it is still that display's dinner calendar ([the dinner recipe](assistant.md#recipe-whats-for-dinner)). The
 result carries a `note`: Den Dash doesn't undo it by itself, and a wrong one is taken back with
 `calendar_remove_event`. That tool takes `event`, an event's id from `read` (`calendar.family/<uid>`), on the same
 calendar only. It is sensitive, so the answer is a proposal an adult confirms. An event with no uid (a repeating one,
