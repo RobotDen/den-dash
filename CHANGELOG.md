@@ -15,6 +15,10 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
 
 ### Added
 
+- **The day board's picture show remembers this day.** When the photos include some taken on today's date in earlier
+  years, the picture show shows those large, with how long ago ("3 years ago") and the caption, and the day's first
+  calendar event as one line; otherwise it is the plain picture show. A board made before is offered it by
+  **Update** on its Picture show scene ([displays](docs/displays.md#starting-a-display)).
 - **Pause, resume and cancel a timer on the Timers card** (its new `actions = true`). Each running timer has **Pause**
   and **Cancel**, a paused one **Resume** and **Cancel**, and a done one **Clear**, for Den Dash's own timers and Home
   Assistant's alike, as the display (safe mode and its grants apply). The day board turns them on for its Timers cards
