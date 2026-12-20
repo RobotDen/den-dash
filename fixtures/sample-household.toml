@@ -93,7 +93,7 @@ cards = [
   { id = "chores", kind = "tasks", x = 6, y = 0, w = 3, h = 2, settings = { title = "Chores", list = "chores", max_items = 4 } },
   { id = "coins", kind = "ledger/balances", x = 6, y = 2, w = 3, h = 2, settings = { title = "Coins" } },
   { id = "groceries", kind = "groceries", x = 6, y = 4, w = 3, h = 2, settings = { max_items = 4, list = "groceries" } },
-  { id = "timers", kind = "timers", x = 9, y = 0, w = 3, h = 2 },
+  { id = "timers", kind = "timers", x = 9, y = 0, w = 3, h = 2, settings = { actions = true } },
   { id = "photo", kind = "photo", x = 9, y = 2, w = 3, h = 4 },
 ]
 
@@ -116,7 +116,7 @@ dim = true
 cards = [
   { id = "night-clock", kind = "clock", x = 2, y = 0, w = 8, h = 3, settings = { hour_cycle = "24h", show_date = true } },
   { id = "night-next", kind = "agenda", x = 2, y = 3, w = 4, h = 3, settings = { max_items = 2, skip_calendar = "dinners", skip_calendars = ["countdowns"] } },
-  { id = "night-timers", kind = "timers", x = 6, y = 3, w = 4, h = 3 },
+  { id = "night-timers", kind = "timers", x = 6, y = 3, w = 4, h = 3, settings = { actions = true } },
 ]
 
 # The first-party cards on the family's data (bound to the sample data by default): groceries and
@@ -132,7 +132,7 @@ cards = [
   { id = "dinner", kind = "dinner", x = 3, y = 4, w = 5, h = 2, settings = { calendar = "dinners", max_items = 2 } },
   { id = "agenda", kind = "agenda", x = 3, y = 6, w = 5, h = 2, settings = { max_items = 2, skip_calendar = "dinners", skip_calendars = ["countdowns"] } },
   { id = "now-playing", kind = "now-playing", x = 8, y = 0, w = 4, h = 3 },
-  { id = "timers", kind = "timers", x = 8, y = 3, w = 4, h = 3 },
+  { id = "timers", kind = "timers", x = 8, y = 3, w = 4, h = 3, settings = { actions = true } },
   { id = "photo", kind = "photo", x = 8, y = 6, w = 4, h = 2 },
 ]
 

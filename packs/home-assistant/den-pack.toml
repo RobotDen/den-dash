@@ -15,7 +15,7 @@ name = "Home Assistant"
 provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "voice", "calendar"]
 source = "component"
 component = "home-assistant.wasm"
-component_sha256 = "cd6a4fe77edfc25740e4611e1dbfc5e99820c61d1ab75f7fca3394a36990e700"
+component_sha256 = "5faa5df788154bed89ccceff1fc696db1ccf9f4d05225711477e008ab693d6a2"
 
 # The connection the host holds. On events the component may send only these read-only requests;
 # service calls that change anything go out only through actions, behind intents (D44), and each
@@ -62,6 +62,7 @@ on_events = [
 "calendar.remove_event" = [{ type = "calendar/event/delete", entity_id = "{params.calendar}", uid = "{params.uid}" }]
 "timers.start" = [{ type = "call_service", domain = "timer", service = "start", "target.entity_id" = "{any}", "service_data.duration" = "{params.seconds}" }]
 "timers.pause" = [{ type = "call_service", domain = "timer", service = "pause", "target.entity_id" = "{params.timer}" }]
+"timers.resume" = [{ type = "call_service", domain = "timer", service = "start", "target.entity_id" = "{params.timer}" }]
 "timers.cancel" = [{ type = "call_service", domain = "timer", service = "cancel", "target.entity_id" = "{params.timer}" }]
 
 [[integrations.settings]]

@@ -45,7 +45,13 @@ pub async fn serve(
             state.begin_shutdown();
         }
     };
-    let served = axum::serve(listener, router(state.clone())).with_graceful_shutdown(signalled);
+    // The client's address is read by one route only: a kiosk's attach, which must come from this
+    // machine itself (crate::kiosk::local).
+    let served = axum::serve(
+        listener,
+        router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(signalled);
     let mut stopping = state.shutting_down();
     let bounded = async move {
         let _ = stopping.wait_for(|s| *s).await;
@@ -112,6 +118,8 @@ pub struct AppState {
     pub(crate) voice: crate::voice::Hub,
     /// Events displays added themselves, for their Undo (crate::display_web::RecentAdds).
     pub(crate) recent_adds: crate::display_web::RecentAdds,
+    /// Kiosk tickets waiting to be spent (ADR 0003, crate::kiosk).
+    pub(crate) kiosk: crate::kiosk::Kiosk,
 }
 
 impl AppState {
@@ -206,6 +214,7 @@ impl AppState {
             showing: Mutex::default(),
             voice: Default::default(),
             recent_adds: Default::default(),
+            kiosk: Default::default(),
         })
     }
 
@@ -320,6 +329,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/", get(index))
         .route("/setup", get(setup_page).post(setup_submit))
         .route("/d/{display}", get(display_page))
+        .route("/d/{display}/attach", get(crate::kiosk::attach))
         .route("/ui/app.js", get(ui_js))
         .route("/ui/app.css", get(ui_css))
         .route("/ui/base.css", get(base_css))
@@ -1007,6 +1017,13 @@ fn card_view(
                         add_birthdays(&birthdays, &mut d, tz, now);
                     }
                     crate::today::annotate(cap, &mut d, tz, now, &names);
+                    // The week and month cards' days, worked out once here with the card's own
+                    // calendars left out, so their templates' conditions stay simple.
+                    if cap == Capability::Calendar
+                        && let Some(view) = calendar_view(&card.kind)
+                    {
+                        crate::today::calendar_days(&mut d, tz, now, &card.settings, view);
+                    }
                     // The time too, for a card that shows it when it has nothing else (a picture
                     // show with no pictures).
                     if let Some(o) = d.as_object_mut() {
@@ -1035,6 +1052,15 @@ fn card_view(
         drop_unused_choices(&mut view);
     }
     Ok(Some(view))
+}
+
+/// The calendar view a card reads (`calendar.week` or `calendar.month`): the week and the month cards.
+fn calendar_view(kind: &str) -> Option<crate::today::CalendarView> {
+    match kind.strip_prefix("basic-cards/").unwrap_or(kind) {
+        "week" => Some(crate::today::CalendarView::Week),
+        "month" => Some(crate::today::CalendarView::Month),
+        _ => None,
+    }
 }
 
 /// A display's place, with the name the household gave it; `None` when the place is gone.

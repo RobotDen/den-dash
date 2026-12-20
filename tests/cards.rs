@@ -56,6 +56,20 @@ fn on_saturday(kind: &str, cap: &str, settings: Value) -> String {
         "2026-12-05T09:30:00Z".parse().unwrap(),
         &names,
     );
+    let view = match kind {
+        "week" => Some(den_dash::today::CalendarView::Week),
+        "month" => Some(den_dash::today::CalendarView::Month),
+        _ => None,
+    };
+    if let Some(view) = view {
+        den_dash::today::calendar_days(
+            &mut data,
+            &jiff::tz::TimeZone::UTC,
+            "2026-12-05T09:30:00Z".parse().unwrap(),
+            &settings,
+            view,
+        );
+    }
     texts(&render(kind, settings, data))
 }
 
@@ -290,6 +304,13 @@ fn the_cards_know_what_day_it_is() {
         c,
         "Chores | Feed the cat | Juniper | late: Thu 3 Dec | [Done] | Water the plants | Pip | [Done]"
     );
+    // Each grocery has its tick: tasks.complete_item on that list and item (the screen then offers
+    // Undo for a few seconds, as for a chore's Done).
+    let g = on_saturday("groceries", "tasks", json!({ "list": "groceries" }));
+    assert_eq!(
+        g,
+        "Groceries | [Add to Groceries: Add] | Oats | [Got it] | Lemons | [Got it]"
+    );
 }
 
 #[test]
@@ -348,10 +369,35 @@ fn timers() {
     let rows = format!(
         "Pasta | [countdown {ends} chime timer:pasta] | ends 09:38 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
     );
+    // With actions, each timer can be paused or resumed, and cancelled, on the screen (not by
+    // default: a one-row strip has no room for them).
+    let rows_acting = format!(
+        "Pasta | [countdown {ends} chime timer:pasta] | ends 09:38 | 10:00 | [Pause] | [Cancel] | Bread proving | paused, 20:00 left | 1:00:00 | [Resume] | [Cancel]"
+    );
     assert_eq!(
         texts(&on("timers", "timers", json!({}))),
         format!("Timers | {rows}")
     );
+    assert_eq!(
+        texts(&on("timers", "timers", json!({ "actions": true }))),
+        format!("Timers | {rows_acting}")
+    );
+    let s = serde_json::to_value(on("timers", "timers", json!({ "actions": true })))
+        .unwrap()
+        .to_string();
+    for (intent, timer) in [
+        ("timers.pause", "pasta"),
+        ("timers.resume", "bread"),
+        ("timers.cancel", "pasta"),
+        ("timers.cancel", "bread"),
+    ] {
+        assert!(
+            s.contains(&format!(
+                "\"binding\":\"sample\",\"intent\":\"{intent}\",\"params\":{{\"timer\":\"{timer}\"}}"
+            )),
+            "{intent} {timer}: {s}"
+        );
+    }
     // The server's time comes at the top of the card's data (now), as web.rs puts it: the
     // countdown then carries how long was left by it, whatever the screen's clock says.
     let at = ends - jiff::SignedDuration::from_secs(41);
@@ -568,6 +614,99 @@ fn agenda_adds_an_event_today_or_tomorrow() {
 }
 
 #[test]
+fn a_busy_month_draws_every_day() {
+    // As many events as a list takes (200), five a day for 40 days, all in this month's grid: every
+    // day still shows its number, within the conditions' time budget (on a debug build too).
+    let mut events = Vec::new();
+    for i in 0..200 {
+        let day = jiff::civil::date(2026, 11, 30)
+            .checked_add(jiff::Span::new().days(i / 5))
+            .unwrap();
+        events.push(json!({
+            "id": format!("e{i}"), "calendar": "family", "title": format!("Event {i}"),
+            "start": format!("{day}T{:02}:00:00Z", 8 + i % 5), "end": format!("{day}T{:02}:30:00Z", 8 + i % 5),
+        }));
+    }
+    let now: jiff::Timestamp = "2026-12-05T09:30:00Z".parse().unwrap();
+    let mut data =
+        json!({ "calendar": { "calendars": [], "events": events }, "source": connected() });
+    den_dash::today::annotate(
+        den_dash::capability::Capability::Calendar,
+        &mut data,
+        &jiff::tz::TimeZone::UTC,
+        now,
+        &Default::default(),
+    );
+    den_dash::today::calendar_days(
+        &mut data,
+        &jiff::tz::TimeZone::UTC,
+        now,
+        &json!({ "max_items": 2 }),
+        den_dash::today::CalendarView::Month,
+    );
+    let t = texts(&render("month", json!({ "max_items": 2 }), data));
+    let numbers: Vec<&str> = t.split(" | ").filter(|s| s.parse::<u8>().is_ok()).collect();
+    assert_eq!(numbers.len(), 35, "{t}");
+    assert_eq!(numbers.last(), Some(&"3"), "{t}");
+}
+
+#[test]
+fn week_and_month() {
+    // A day's labels the screen doesn't draw (the empty ones) left out.
+    let drawn = |t: String| {
+        t.split(" | ")
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
+    // The week from today, as the server draws it on the sample's Saturday: each day's events,
+    // all-day ones first, then by time; days with none are empty.
+    let week = drawn(on_saturday("week", "calendar", json!({})));
+    assert!(
+        week.starts_with(
+            "This week | Today | Grandpa Teo visits | Lasagne | Tomorrow | Fish pie | 10:00 | Bike repair | Mon 7 Dec | Tue 8 Dec"
+        ),
+        "{week}"
+    );
+    assert!(week.ends_with("Thu 10 Dec | Fri 11 Dec"), "{week}");
+    // A calendar left out, as on the agenda card.
+    let no_dinners = drawn(on_saturday(
+        "week",
+        "calendar",
+        json!({ "skip_calendar": "dinners" }),
+    ));
+    assert!(!no_dinners.contains("Lasagne") && no_dinners.contains("Grandpa Teo"));
+    // At most so many a day.
+    let one = drawn(on_saturday("week", "calendar", json!({ "max_items": 1 })));
+    assert!(
+        one.contains("Today | Grandpa Teo visits | Tomorrow |"),
+        "{one}"
+    );
+
+    // The month: its name, the weekdays from Monday, then whole weeks (30 November to 3 January),
+    // each day with the first of its events.
+    let month = drawn(on_saturday("month", "calendar", json!({ "max_items": 2 })));
+    assert!(
+        month.starts_with("December 2026 | Mon | Tue | Wed | Thu | Fri | Sat | Sun | 30 | 1 | 2 | 3 | 4 | Swimming lesson | 5 |"),
+        "{month}"
+    );
+    assert!(
+        month.contains("| 5 | Grandpa Teo visits | Lasagne | 6 | Fish pie | Bike repair | 7 |"),
+        "{month}"
+    );
+    assert!(month.contains("| 19 | the winter holidays |"), "{month}");
+    assert!(month.ends_with("| 31 | 1 | 2 | 3"), "{month}");
+    assert_eq!(
+        unbound("month", "calendar", json!({})),
+        "Month | No calendar is connected."
+    );
+    assert_eq!(
+        unbound("week", "calendar", json!({})),
+        "This week | No calendar is connected."
+    );
+}
+
+#[test]
 fn now_playing() {
     let t = texts(&on("now-playing", "media_player", json!({})));
     assert_eq!(
@@ -693,6 +832,59 @@ fn many_speakers() -> Value {
         json!({ "id": "downstairs", "name": "Downstairs group", "state": "idle" }),
     );
     m
+}
+
+/// D57: with group = true, "Speakers together" lists the speakers: Join plays one along with the
+/// card's speaker, and one playing along says with which and has Leave.
+#[test]
+fn music_groups_speakers_when_asked() {
+    const TILES: &str = "[Sunday morning] | [Harbour FM] | [Indoor Weather]";
+    // Not asked: nothing new.
+    assert!(!texts(&on("music", "media_player", json!({}))).contains("Speakers together"));
+    let v = on("music", "media_player", json!({ "group": true }));
+    assert_eq!(
+        texts(&v),
+        format!(
+            "Music | Play on | (Kitchen speaker) | [Living room] | {TILES} | Speakers together | Kitchen speaker | Living room | [Join]"
+        )
+    );
+    let s = serde_json::to_value(&v).unwrap().to_string();
+    assert!(
+        s.contains(r#""binding":"sample","choose":{"leader":"speaker"},"intent":"media_player.join","params":{"leader":"kitchen-speaker","player":"living-room-tv"}"#),
+        "{s}"
+    );
+    // Playing along: with which, and Leave.
+    let mut joined = sample("media_player");
+    joined["players"][1]["joined_to"] = json!("kitchen-speaker");
+    joined["players"][1]["joined_to_name"] = json!("Kitchen speaker");
+    let v = render(
+        "music",
+        json!({ "group": true }),
+        json!({ "media_player": joined, "source": connected() }),
+    );
+    assert!(
+        texts(&v).ends_with(
+            "Speakers together | Kitchen speaker | Living room | with Kitchen speaker | [Leave]"
+        ),
+        "{}",
+        texts(&v)
+    );
+    let s = serde_json::to_value(&v).unwrap().to_string();
+    assert!(
+        s.contains(r#""binding":"sample","intent":"media_player.leave","params":{"player":"living-room-tv"}"#),
+        "{s}"
+    );
+    // The card's own speaker has no Join: it is the one the others join.
+    let v = on(
+        "music",
+        "media_player",
+        json!({ "group": true, "player": "living-room-tv" }),
+    );
+    assert!(
+        texts(&v).ends_with("Speakers together | Kitchen speaker | [Join] | Living room"),
+        "{}",
+        texts(&v)
+    );
 }
 
 fn music_in(settings: Value, place: Option<(&str, &str)>) -> String {

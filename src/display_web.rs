@@ -248,6 +248,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/settings/displays/{id}/assistant", post(assistant_submit))
         .route("/settings/displays/{id}/speakers", post(speakers_submit))
         .route("/settings/displays/{id}/lights", post(lights_submit))
+        .route(
+            "/settings/displays/{id}/kiosk-keys/{key}/revoke",
+            post(kiosk_key_revoke),
+        )
         .route("/settings/displays/{id}/voice-keys", post(voice_key_make))
         .route(
             "/settings/displays/{id}/voice-keys/{key}/revoke",
@@ -295,7 +299,7 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, v)| v.to_string())
 }
 
-fn device_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn device_token(headers: &HeaderMap) -> Option<String> {
     cookie_value(headers, DEVICE_COOKIE)
         .filter(|v| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()))
 }
@@ -788,6 +792,51 @@ fn displays_html(st: &AppState, notice: Option<(&str, &str)>) -> Result<String, 
     displays_html_with(st, notice, None)
 }
 
+/// A display's kiosk keys (ADR 0003): each by its id, never the key, with its last use and a Revoke
+/// button while it works. Keys are made on the Den Dash machine (`kiosk-setup.sh`), not here.
+fn kiosk_keys_html(display: &str, keys: &[crate::store::KioskKey]) -> String {
+    if keys.is_empty() {
+        return String::new();
+    }
+    let now = crate::store::now_unix();
+    let d = esc(display);
+    let mut out = String::from(
+        "<h3>Kiosk</h3><p class=\"muted\">A kiosk key lets the kiosk on the Den Dash machine attach \
+         its browser to this display again by itself, after a restart or a lost cookie. It is made \
+         there by <code>kiosk-setup.sh</code>; revoking it unpairs the screens it attached.</p>\
+         <ul class=\"kiosk-keys\">",
+    );
+    for k in keys {
+        let used = match k.last_used {
+            Some(t) => format!("last used {}", ago(now - t)),
+            None => "never used".into(),
+        };
+        match k.revoked_at {
+            Some(t) => {
+                let _ = write!(
+                    out,
+                    "<li class=\"muted\">Kiosk key <code>{id}</code> · made {made} · {used} · revoked {rev}</li>",
+                    id = esc(&k.id),
+                    made = ago(now - k.created_at),
+                    rev = ago(now - t),
+                );
+            }
+            None => {
+                let _ = write!(
+                    out,
+                    "<li>Kiosk key <code>{id}</code> · made {made} · {used} \
+                     <form class=\"inline\" method=\"post\" action=\"/settings/displays/{d}/kiosk-keys/{id}/revoke\">\
+                     <button type=\"submit\">Revoke</button></form></li>",
+                    id = esc(&k.id),
+                    made = ago(now - k.created_at),
+                );
+            }
+        }
+    }
+    out.push_str("</ul>");
+    out
+}
+
 /// A display's voice keys (D46): each listed by its id, never the key, with a Revoke button while
 /// it works; `shown` is a key just made, shown this once.
 fn voice_keys_html(display: &str, keys: &[crate::store::VoiceKey], shown: Option<&str>) -> String {
@@ -984,6 +1033,7 @@ fn displays_html_with(
             &st.store.voice_keys(&d.id)?,
             shown.filter(|(sd, _)| *sd == d.id).map(|(_, k)| k),
         ));
+        body.push_str(&kiosk_keys_html(&d.id, &st.store.kiosk_keys(&d.id)?));
         // Its assistant: a chat card to place, change or drop, where the display has one or a
         // template keeps a place for one (the day board's photo), when there's an assistant.
         let chats: Vec<&crate::fixture::Card> = d
@@ -3067,6 +3117,26 @@ async fn voice_key_make(
         .into_response())
 }
 
+/// Revoke a display's kiosk key (ADR 0003): it stops working at once, and the screens it attached
+/// are unpaired.
+async fn kiosk_key_revoke(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, key)): Path<(String, String)>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    if !st.store.revoke_kiosk_key(&id, &key, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such working kiosk key\n").into_response());
+    }
+    Ok(Html(displays_html(
+        &st,
+        Some(("muted", "Kiosk key revoked: its screens are unpaired.")),
+    )?)
+    .into_response())
+}
+
 /// Revoke a display's voice key: it stops working at once.
 async fn voice_key_revoke(
     State(st): State<Arc<AppState>>,
@@ -3364,8 +3434,11 @@ async fn display_intent(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(body): Json<IntentBody>,
+    Json(mut body): Json<IntentBody>,
 ) -> Result<Response, AppError> {
+    // A card names its binding from its data ("{{ source.binding }}"): empty when nothing is bound
+    // (Den Dash's own timers), which is the same as naming none.
+    body.binding = body.binding.filter(|b| !b.is_empty());
     if !same_origin(&headers) {
         return Ok(json_error(
             StatusCode::FORBIDDEN,

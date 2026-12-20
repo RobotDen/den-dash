@@ -683,6 +683,21 @@ fn a_timer_starts_with_nothing_bound_and_never_reaches_a_provider() {
     assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
     assert!(exec.ran().is_empty());
     assert!(s.timer(&id).unwrap().unwrap().remaining_seconds.is_some());
+    // And resumed here: it ends what it had left from now.
+    let o = ask(
+        &s,
+        &exec,
+        &person("ada"),
+        "timers.resume",
+        json!({ "timer": id }),
+    );
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    assert!(exec.ran().is_empty());
+    let t = s.timer(&id).unwrap().unwrap();
+    assert!(
+        t.ends_at.is_some() && t.remaining_seconds.is_none(),
+        "{t:?}"
+    );
 
     // Made sensitive by the admin, a start with nothing bound waits for an adult, and an adult
     // can confirm it: a Den Dash timer needs no binding.
@@ -908,4 +923,175 @@ fn an_event_is_removed_only_from_the_picked_calendar_and_only_once_an_adult_conf
     assert!(denied(&o).contains("has changed"), "{o:?}");
     assert_eq!(exec.ran().len(), 1);
     assert_eq!(s.waiting_proposals().unwrap().len(), 1);
+}
+
+/// An intent as an assistant answering on `display` asks for it (crate::mcp), or with none.
+fn ask_on(s: &Store, exec: &Recorder, actor: &Actor, p: Value, display: Option<&str>) -> Outcome {
+    intent::request_on(
+        s,
+        &Registry::builtin_only(),
+        exec,
+        Request {
+            actor,
+            intent: "calendar.add_event",
+            binding: None,
+            params: params(p),
+        },
+        display,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_dinner_goes_to_the_asking_display_s_dinner_calendar_and_only_there() {
+    let s = household();
+    s.set_event_calendar(Some(("sample-calendar", "family")), "test")
+        .unwrap();
+    s.set_grants("person:house-helper", &["calendar.*".to_string()], "test")
+        .unwrap();
+    let exec = Recorder::default();
+    let soup = json!({ "title": "Soup", "start": "2026-12-05", "calendar": "dinners" });
+    let helper = person("house-helper");
+    let kitchen = Actor::Display("kitchen-panel".into());
+
+    // The kitchen panel's dinner card shows "dinners": asked there, by the assistant answering on
+    // it or by the screen itself, "dinner tonight is soup" goes to that calendar.
+    let o = ask_on(&s, &exec, &helper, soup.clone(), Some("kitchen-panel"));
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    let o = ask_on(&s, &exec, &kitchen, soup.clone(), None);
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    let ran = exec.ran();
+    assert_eq!(ran.len(), 2, "{ran:?}");
+    for r in &ran {
+        assert!(
+            r.starts_with("calendar.add_event via sample-calendar "),
+            "{r}"
+        );
+        assert!(
+            r.contains(r#""calendar":"dinners""#) && r.contains(r#""end":"2026-12-06""#),
+            "{r}"
+        );
+    }
+
+    // Refused, and nothing sent: an agent with no display; a display without a dinner card; a
+    // calendar that is neither the picked one nor the display's dinner calendar.
+    for (actor, p, display) in [
+        (&helper, soup.clone(), None),
+        (&helper, soup.clone(), Some("hall-glance")),
+        (
+            &helper,
+            json!({ "title": "Swim", "start": "2026-12-05", "calendar": "school" }),
+            Some("kitchen-panel"),
+        ),
+    ] {
+        let o = ask_on(&s, &exec, actor, p, display);
+        assert!(
+            denied(&o).contains("calendar picked on Settings, or, asked on a display"),
+            "{o:?}"
+        );
+    }
+    assert_eq!(exec.ran().len(), 2);
+
+    // The picked calendar, named or not, as before, with or without a display.
+    let o = ask_on(
+        &s,
+        &exec,
+        &helper,
+        json!({ "title": "Dentist", "start": "2026-12-07" }),
+        None,
+    );
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    let o = ask_on(
+        &s,
+        &exec,
+        &helper,
+        json!({ "title": "Swim", "start": "2026-12-07", "calendar": "family" }),
+        Some("kitchen-panel"),
+    );
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    assert!(
+        exec.ran()[2..]
+            .iter()
+            .all(|r| r.contains(r#""calendar":"family""#))
+    );
+
+    // With no calendar picked for new events, a display's dinner still goes to its dinner calendar.
+    s.set_event_calendar(None, "test").unwrap();
+    let o = ask_on(&s, &exec, &helper, soup.clone(), Some("kitchen-panel"));
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    assert_eq!(
+        denied(&ask_on(
+            &s,
+            &exec,
+            &helper,
+            json!({ "title": "x", "start": "2026-12-07" }),
+            None
+        )),
+        intent::NO_EVENT_CALENDAR
+    );
+}
+
+#[test]
+fn a_proposed_dinner_says_its_calendar_and_is_confirmed_while_it_is_still_that_display_s() {
+    let s = household();
+    s.set_event_calendar(Some(("sample-calendar", "family")), "test")
+        .unwrap();
+    s.set_grants("person:house-helper", &["calendar.*".to_string()], "test")
+        .unwrap();
+    // A household that holds new events for an adult.
+    s.set_intent_sensitivity("calendar.add_event", Some(true), "test")
+        .unwrap();
+    let exec = Recorder::default();
+    let soup = json!({ "title": "Soup", "start": "2026-12-05", "calendar": "dinners" });
+    let Outcome::Proposed { id, .. } = ask_on(
+        &s,
+        &exec,
+        &person("house-helper"),
+        soup.clone(),
+        Some("kitchen-panel"),
+    ) else {
+        panic!("a proposal")
+    };
+    // What the adult sees names the calendar it goes to.
+    let p = s
+        .waiting_proposals()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == id)
+        .unwrap();
+    assert_eq!(p.params["calendar"], "dinners");
+    assert_eq!(p.binding.as_deref(), Some("sample-calendar"));
+    let reg = Registry::builtin_only();
+    let o = intent::decide(&s, &reg, &exec, &person("ada"), &id, true).unwrap();
+    assert!(matches!(o, Outcome::Executed { .. }), "{o:?}");
+    assert!(exec.ran()[0].contains(r#""calendar":"dinners""#));
+
+    // Once that display shows another dinner calendar, a proposal for the old one is refused.
+    let Outcome::Proposed { id, .. } = ask_on(
+        &s,
+        &exec,
+        &person("house-helper"),
+        soup,
+        Some("kitchen-panel"),
+    ) else {
+        panic!("a proposal")
+    };
+    let mut d = s.display("kitchen-panel").unwrap().unwrap();
+    for sc in &mut d.scenes {
+        for c in &mut sc.layout.cards {
+            if c.kind == "dinner" {
+                c.settings["calendar"] = json!("school");
+            }
+        }
+    }
+    for sc in &d.scenes {
+        s.set_scene_cards("kitchen-panel", &sc.id, &sc.layout.cards, "test")
+            .unwrap();
+    }
+    let o = intent::decide(&s, &reg, &exec, &person("ada"), &id, true).unwrap();
+    assert!(
+        denied(&o).contains("has changed since this was proposed"),
+        "{o:?}"
+    );
+    assert_eq!(exec.ran().len(), 1);
 }

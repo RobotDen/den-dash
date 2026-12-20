@@ -16,7 +16,7 @@ name = "Music Assistant"
 provides = ["media_player"]
 source = "component"
 component = "music-assistant.wasm"
-component_sha256 = "8ceeb4bbb5d183d360a65f4bca911a35de539c783462c517ea192ceafc36443d"
+component_sha256 = "5e3a12a86a756eaa75676c8ea6b3ef893259961bb03e474a2ea72a12cb491af0"
 
 # Album art: the component names each player's art as the server gives it (its image proxy). The
 # host serves only art on the bound address under this prefix, at /media/<binding>/<id>, and passes
@@ -52,6 +52,9 @@ on_events = [
 "media_player.set_volume" = [{ message_id = "{any}", command = "players/cmd/volume_set", "args.player_id" = "{params.player}", "args.volume_level" = "{params.volume}" }]
 # A search waits for the server's answer: its message id is the key the host gave this action.
 "media_player.search" = [{ message_id = "{reply}", command = "music/search", "args.search_query" = "{params.query}", "args.limit" = "10" }]
+# D57: a player plays along with another (a sync group), and leaves it. The leader is the intent's.
+"media_player.join" = [{ message_id = "{any}", command = "players/cmd/group", "args.player_id" = "{params.player}", "args.target_player" = "{params.leader}" }]
+"media_player.leave" = [{ message_id = "{any}", command = "players/cmd/ungroup", "args.player_id" = "{params.player}" }]
 # D47: play an item on a player's queue, replacing what was there: the item is the intent's (its URI).
 "media_player.play_item" = [{ message_id = "{any}", command = "player_queues/play_media", "args.queue_id" = "{params.player}", "args.media" = "{params.item}", "args.option" = "replace" }]
 

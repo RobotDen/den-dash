@@ -414,6 +414,26 @@ async fn music_assistant_lists_players_updates_live_acts_and_reconnects() {
     ints.act(&b, "media_player.pause", &pause).unwrap();
     assert_eq!(next_frame(&mut fake).await["command"], "players/cmd/pause");
 
+    // D57: the other speaker plays along with the kitchen, then stops: one command each, past the
+    // manifest's pins on the intent's player and leader.
+    let other = v["players"][1]["id"].as_str().unwrap().to_string();
+    let mut join = serde_json::Map::new();
+    join.insert("player".into(), other.clone().into());
+    join.insert("leader".into(), "kitchen".into());
+    ints.act(&b, "media_player.join", &join).unwrap();
+    let cmd = next_frame(&mut fake).await;
+    assert_eq!(cmd["command"], "players/cmd/group");
+    assert_eq!(
+        cmd["args"],
+        json!({ "player_id": other, "target_player": "kitchen" })
+    );
+    let mut leave = serde_json::Map::new();
+    leave.insert("player".into(), other.clone().into());
+    ints.act(&b, "media_player.leave", &leave).unwrap();
+    let cmd = next_frame(&mut fake).await;
+    assert_eq!(cmd["command"], "players/cmd/ungroup");
+    assert_eq!(cmd["args"], json!({ "player_id": other }));
+
     // A player the server never listed is refused by the component, said plainly with what to
     // do; nothing is sent.
     params.insert("player".into(), "nobody".into());

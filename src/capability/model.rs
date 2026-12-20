@@ -247,6 +247,15 @@ impl Data {
                     if let Some(u) = &x.art_url {
                         portal_path("art_url", u)?;
                     }
+                    // It plays along with another player of this list, never itself.
+                    if let Some(j) = &x.joined_to
+                        && (j == &x.id || !m.players.iter().any(|p| &p.id == j))
+                    {
+                        return Err(format!("player {}: joined to no other player", x.id));
+                    }
+                    if let Some(n) = &x.joined_to_name {
+                        text("joined player name", n)?;
+                    }
                 }
                 Ok(())
             }
@@ -913,6 +922,11 @@ pub struct Player {
     pub art_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<u8>,
+    /// The player it plays along with (D57: a group led by that player), and that player's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_to_name: Option<String>,
 }
 
 /// Status lists: what machines, services, agents and jobs are doing. Read-only. Items belong to a
@@ -1030,6 +1044,18 @@ mod tests {
         assert!(checked_result("media_player.search", json!({ "items": eleven })).is_err());
         // An action with no result shape can't return one.
         assert!(checked_result("media_player.play", json!({})).is_err());
+        // D57: a player plays along with another player of the list, never itself or one not there.
+        let two = |joined: &str| {
+            json!({ "players": [
+                { "id": "a", "name": "A", "state": "playing" },
+                { "id": "b", "name": "B", "state": "playing", "joined_to": joined, "joined_to_name": "A" },
+            ] })
+        };
+        assert!(Data::parse(Capability::MediaPlayer, two("a")).is_ok());
+        for bad in ["b", "c"] {
+            let e = Data::parse(Capability::MediaPlayer, two(bad)).unwrap_err();
+            assert!(e.contains("joined to no other player"), "{bad}: {e}");
+        }
     }
 
     fn bad(cap: Capability, v: serde_json::Value, needle: &str) {

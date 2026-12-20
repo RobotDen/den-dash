@@ -40,6 +40,7 @@ Each media intent becomes one command for one player the server has listed:
 | `media_player.play`, `pause`, `next`, `previous` | `players/cmd/play`, `pause`, `next`, `previous` |
 | `media_player.set_volume` (0 to 100) | `players/cmd/volume_set` |
 | `media_player.search` (`query`, optional `kind`) | `music/search` (no player) |
+| `media_player.join` (`player`, `leader`), `media_player.leave` (`player`) | `players/cmd/group` (the player joins the leader's group), `players/cmd/ungroup` |
 
 **Search** (D47) asks Music Assistant to search every provider it has (Spotify through its Spotify provider, local
 files, radio) and waits up to 10 seconds for the answer. It returns up to ten items, of every kind in turn (an artist,
