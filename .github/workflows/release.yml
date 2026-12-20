@@ -303,6 +303,142 @@ jobs:
           uid=$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")
           others=$(sudo find /var/lib/private/den-dash ! -uid "$uid")
           test -z "$others" || { echo "not the service's after theme use: $others" >&2; exit 1; }
+      - name: A kiosk key, as the desktop user (ADR 0003)
+        run: |
+          # A display to attach to: a household with a place, and a day board made on Settings.
+          f="$RUNNER_TEMP/kiosk-household.toml"
+          sudo sh -c "umask 077; cat > '$f'" <<'EOF'
+          format = "den-dash/fixture@0"
+          kind = "household"
+          id = "invented-family"
+          name = "The Invented Family"
+
+          [[people]]
+          id = "sam"
+          name = "Sam"
+          role = "adult"
+
+          [[places]]
+          id = "kitchen"
+          name = "Kitchen"
+          EOF
+          sudo den-dash-admin household-replace "$f" > /dev/null
+          code=$(sudo den-dash-admin code | sed -n 's/^Admin code[^:]*: //p')
+          curl -fsS -c "$RUNNER_TEMP/jar" -o /dev/null -d "code=$code" http://127.0.0.1:8080/admin
+          curl -fsS -b "$RUNNER_TEMP/jar" -o /dev/null --data-urlencode "name=Kitchen wall" --data-urlencode "place=kitchen" \
+            --data-urlencode "template=day-board/day-board" http://127.0.0.1:8080/settings/displays/new
+          curl -fsS -b "$RUNNER_TEMP/jar" -o /dev/null http://127.0.0.1:8080/api/v0/displays/kitchen-wall
+          # The key, for this user; the socket, for this user's group only.
+          uid=$(id -u)
+          key=$(sudo den-dash-admin kiosk-key kitchen-wall "$uid")
+          case "$key" in ddk_*) ;; *) echo "no key printed" >&2; exit 1 ;; esac
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          sock=/run/den-dash-kiosk/kiosk.sock
+          test -S "$sock"
+          [ "$(stat -c '%a %g' "$sock")" = "660 $(id -g)" ] || { stat "$sock"; exit 1; }
+          hdr="$RUNNER_TEMP/kiosk-header"
+          (umask 077; printf 'Authorization: Bearer %s\n' "$key" > "$hdr")
+          ticket() { curl -fsS --unix-socket "$sock" -X POST -H @"$hdr" "http://kiosk/d/$1/kiosk-ticket"; }
+          url=$(ticket kitchen-wall | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+          case "$url" in /d/kitchen-wall/attach\?ticket=*) ;; *) echo "no ticket: $url" >&2; exit 1 ;; esac
+          # The attach, from this machine: a 303 to the display with its cookie, which then works.
+          curl -s -D attach.txt -o /dev/null "http://127.0.0.1:8080$url"
+          grep -q '^HTTP/1.1 303' attach.txt
+          grep -qi '^cache-control: no-store' attach.txt
+          grep -qi '^referrer-policy: no-referrer' attach.txt
+          cookie=$(sed -n 's/^[Ss]et-[Cc]ookie: dd_display=\([^;]*\).*/\1/p' attach.txt | tr -d '\r')
+          [ -n "$cookie" ]
+          curl -fsS -o /dev/null -b "dd_display=$cookie" http://127.0.0.1:8080/api/v0/displays/kitchen-wall
+          # Refused: another user can't even open the socket; a forwarded attach; a spent ticket.
+          if sudo -u nobody curl -fsS --unix-socket "$sock" -X POST -H @/dev/null http://kiosk/d/kitchen-wall/kiosk-ticket 2>/dev/null; then
+            echo "another user reached the kiosk socket" >&2; exit 1
+          fi
+          url=$(ticket kitchen-wall | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 127.0.0.1' "http://127.0.0.1:8080$url")" = 403 ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: den.example' "http://127.0.0.1:8080$url")" = 403 ]
+          curl -s -D spent.txt -o /dev/null "http://127.0.0.1:8080$url"
+          curl -s -D spent.txt -o /dev/null "http://127.0.0.1:8080$url"
+          if grep -qi '^set-cookie: dd_display=' spent.txt; then echo "a spent ticket attached" >&2; exit 1; fi
+          # A new key revokes the old one, and unpairs what it attached.
+          # A second key restarts nothing: the socket is set up, and Den Dash reads keys per request.
+          pid=$(systemctl show -p MainPID --value den-dash)
+          newer=$(sudo den-dash-admin kiosk-key kitchen-wall "$uid")
+          [ "$newer" != "$key" ]
+          [ "$(systemctl show -p MainPID --value den-dash)" = "$pid" ] || { echo "a second key restarted the service" >&2; exit 1; }
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          if ticket kitchen-wall 2>/dev/null; then echo "the old key still works" >&2; exit 1; fi
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -b "dd_display=$cookie" http://127.0.0.1:8080/api/v0/displays/kitchen-wall)" = 401 ]
+          # Refused: a display that isn't there, a uid that isn't a number.
+          if sudo den-dash-admin kiosk-key no-such-display "$uid" 2>/dev/null; then echo "a key for no display" >&2; exit 1; fi
+          if sudo den-dash-admin kiosk-key kitchen-wall me 2>/dev/null; then echo "took a uid that isn't a number" >&2; exit 1; fi
+          # One kiosk user per machine: root's group would take the socket from this user's kiosk.
+          if sudo den-dash-admin kiosk-key kitchen-wall 0 2>err.txt; then echo "moved the socket to another user's group" >&2; exit 1; fi
+          grep -q "one kiosk user per machine" err.txt
+          (umask 077; printf 'Authorization: Bearer %s\n' "$newer" > "$hdr")
+          ticket kitchen-wall >/dev/null
+          [ "$(stat -c '%g' "$sock")" = "$(id -g)" ]
+          # Never in the service's log, and every file still the service's.
+          if sudo journalctl -u den-dash --no-pager | grep -qF "$key"; then echo "the key is in the log" >&2; exit 1; fi
+          pid=$(systemctl show -p MainPID --value den-dash)
+          suid=$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")
+          others=$(sudo find /var/lib/private/den-dash ! -uid "$suid")
+          test -z "$others" || { echo "not the service's after kiosk-key: $others" >&2; exit 1; }
+          # Test only: this job has started den-dash many times within seconds (the installs, the restores,
+          # the kiosk socket's setup), which a real install doesn't; clear systemd's start-limit count so
+          # the stop, start and restart below test the kiosk socket, not that count.
+          sudo systemctl reset-failed den-dash.service den-dash-kiosk.socket
+          # Stopping the service stops its kiosk socket too, so no connection starts it again while it is
+          # stopped (a restore, an upgrade); starting it starts both, and a ticket works again.
+          sudo systemctl stop den-dash 2> stop.txt
+          if grep -q 'triggering units' stop.txt; then cat stop.txt >&2; exit 1; fi
+          if systemctl is-active --quiet den-dash-kiosk.socket; then echo "the kiosk socket outlived the service" >&2; exit 1; fi
+          if curl -s --max-time 3 --unix-socket "$sock" -X POST -H @"$hdr" http://kiosk/d/kitchen-wall/kiosk-ticket >/dev/null 2>&1; then
+            echo "a connection reached a stopped service" >&2; exit 1
+          fi
+          if systemctl is-active --quiet den-dash; then echo "a connection started the service again" >&2; exit 1; fi
+          sudo systemctl start den-dash
+          systemctl is-active --quiet den-dash-kiosk.socket
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          ticket kitchen-wall >/dev/null
+          # A restart (an upgrade) takes the socket along, and a ticket works after it.
+          sudo systemctl restart den-dash
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          ticket kitchen-wall >/dev/null
+      - name: kiosk-setup.sh makes and uses a kiosk key, as the desktop user (ADR 0003)
+        run: |
+          set -eu
+          home="$RUNNER_TEMP/kiosk-home"; bin="$RUNNER_TEMP/kiosk-bin"; mkdir -p "$home" "$bin"
+          # A stand-in for Chromium, which notes the address it was started on; sudo, den-dash-admin, curl
+          # and the kiosk socket are the real ones.
+          # shellcheck disable=SC2016 # the stand-in's own $, written as it is
+          printf '%s\n' '#!/bin/sh' 'for a; do last=$a; done' 'echo "$last" > "$HOME/chromium-url"' > "$bin/chromium"
+          chmod +x "$bin/chromium"
+          run() { HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$RUNNER_TEMP/kiosk-policies" sh packaging/kiosk-setup.sh --display kitchen-wall --no-systemd; }
+          keyf="$home/.local/share/den-dash-kiosk/key"
+          pid=$(systemctl show -p MainPID --value den-dash)
+          run > out.txt; cat out.txt
+          grep -q 'wrote the kiosk key' out.txt
+          test "$(stat -c %a "$keyf")" = 600
+          # The socket is set up already: making the key restarted nothing.
+          [ "$(systemctl show -p MainPID --value den-dash)" = "$pid" ] || { echo "kiosk-setup.sh restarted the service" >&2; exit 1; }
+          key=$(sed -n 's/^Authorization: Bearer //p' "$keyf")
+          # The launcher trades it for a ticket, and the address attaches a browser with no cookie.
+          HOME="$home" PATH="$bin:$PATH" timeout 90 sh "$home/.local/share/den-dash-kiosk/kiosk" browser || true
+          url=$(cat "$home/chromium-url")
+          case "$url" in
+            'http://127.0.0.1:8080/d/kitchen-wall/attach?ticket='*) ;;
+            *) echo "Chromium was started on $url" >&2; exit 1 ;;
+          esac
+          curl -s -D attach.txt -o /dev/null "$url"
+          grep -q '^HTTP/1.1 303' attach.txt
+          grep -qi '^set-cookie: dd_display=' attach.txt
+          # Again: the key works, so it is kept.
+          run > out.txt
+          grep -q 'kiosk key: kept, it works' out.txt
+          test "$(sed -n 's/^Authorization: Bearer //p' "$keyf")" = "$key"
+          # Neither the key nor the ticket is in the service's log.
+          ticket=${url##*=}
+          if sudo journalctl -u den-dash --no-pager | grep -qF -e "$key" -e "$ticket"; then echo "the key or the ticket is in the log" >&2; exit 1; fi
       - name: den-dash-admin leaves an existing file alone, and says what a failed first restore left
         run: |
           echo keep > "$RUNNER_TEMP/existing.db"
@@ -313,8 +449,13 @@ jobs:
           # No data before: the message must match what is left in the data directory.
           sudo systemctl stop den-dash
           sudo mv /var/lib/private/den-dash /var/lib/private/den-dash.ci-saved
+          # A kiosk socket started by hand, alone: the restore stops it first, so no connection starts the
+          # service during the restore, and it stays stopped.
+          sudo systemctl start den-dash-kiosk.socket
           if sudo den-dash-admin restore "$RUNNER_TEMP/junk.db" 2> err.txt; then echo "restored junk" >&2; exit 1; fi
           cat err.txt
+          if systemctl is-active --quiet den-dash-kiosk.socket; then echo "the restore left the kiosk socket listening" >&2; exit 1; fi
+          if systemctl is-active --quiet den-dash; then echo "the service was started during the restore" >&2; exit 1; fi
           if grep -q 'nothing was changed' err.txt; then
             sudo sh -c '[ ! -e /var/lib/private/den-dash ] || [ -z "$(ls -A /var/lib/private/den-dash)" ]'
           else
@@ -347,6 +488,11 @@ jobs:
           if grep -q 'made /var/lib/den-dash private' "$RUNNER_TEMP/journal.txt"; then
             echo "a start had to make the data directory private" >&2; exit 1
           fi
+      - name: The service's state, after a failure
+        if: failure()
+        run: |
+          sudo systemctl status den-dash den-dash-kiosk.socket --no-pager || true
+          sudo journalctl -u den-dash -u den-dash-kiosk.socket --no-pager -n 80 || true
 
   # A component integration on the one-line install, under the systemd unit exactly as the installer
   # writes it, on amd64 and arm64: bound on the settings page to a fake feed on the runner, and its
@@ -585,6 +731,110 @@ jobs:
           done
           if sudo sh packaging/kiosk-setup.sh --display kitchen-panel --dry-run 2>err.txt; then exit 1; fi
           grep -q 'not root' err.txt
+      - name: The kiosk key (ADR 0003), under dash and bash
+        run: |
+          set -eu
+          for shell in dash bash; do
+            home="$RUNNER_TEMP/key-home-$shell"; bin="$RUNNER_TEMP/key-bin-$shell"
+            mkdir -p "$home" "$bin"
+            # Stand-ins: Chromium notes its address; sudo runs the command; den-dash-admin makes the key in
+            # $HOME/next-key and makes it the live one; curl answers on the kiosk socket as Den Dash would
+            # (201 and a ticket for the live key, 403 otherwise, nothing while $HOME/den-dash-down exists).
+            # shellcheck disable=SC2016 # the stand-ins' own $, written as they are
+            printf '%s\n' '#!/bin/sh' 'for a; do last=$a; done' 'echo "$last" > "$HOME/chromium-url"' > "$bin/chromium"
+            printf '%s\n' '#!/bin/sh' 'exit 0' > "$bin/systemctl"
+            # shellcheck disable=SC2016 # as above
+            printf '%s\n' '#!/bin/sh' 'echo "sudo $*" >> "$HOME/calls"' 'exec "$@"' > "$bin/sudo"
+            cat > "$bin/den-dash-admin" <<'EOF'
+          #!/bin/sh
+          echo "den-dash-admin $*" >> "$HOME/calls"
+          if [ -e "$HOME/admin-fails" ]; then echo "den-dash-admin: no such display" >&2; exit 1; fi
+          cp "$HOME/next-key" "$HOME/live-key"
+          cat "$HOME/next-key"
+          if [ -e "$HOME/admin-fails-after" ]; then echo "den-dash-admin: couldn't restart den-dash" >&2; exit 1; fi
+          EOF
+            cat > "$bin/curl" <<'EOF'
+          #!/bin/sh
+          echo curl >> "$HOME/curl-calls"
+          if [ -e "$HOME/den-dash-down" ]; then exit 7; fi
+          hdr=""; quiet=0; prev=""
+          for a; do
+            case "$prev" in -H) hdr=${a#@} ;; -o) quiet=1 ;; esac
+            prev=$a
+          done
+          if [ -n "$hdr" ] && [ "$(cat "$hdr")" = "Authorization: Bearer $(cat "$HOME/live-key")" ]; then
+            code=201 body='{"ticket":"0123abcd","url":"/d/kitchen-panel/attach?ticket=0123abcd","expires_in":30}'
+          else
+            code=403 body='{"error":"no such kiosk key"}'
+          fi
+          if [ "$quiet" = 1 ]; then printf '%s' "$code"; else printf '%s\n%s' "$body" "$code"; fi
+          EOF
+            chmod +x "$bin"/*
+            k1=ddk_$(printf '1%.0s' $(seq 64)); k2=ddk_$(printf '2%.0s' $(seq 64)); k3=ddk_$(printf '3%.0s' $(seq 64))
+            echo "$k1" > "$home/next-key"
+            run() { HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$RUNNER_TEMP/key-pol-$shell" "$shell" packaging/kiosk-setup.sh --display kitchen-panel "$@"; }
+            launch() { rm -f "$home/chromium-url"; HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_TICKET_WAIT=4 timeout 20 sh "$launcher" browser; cat "$home/chromium-url"; }
+            keyf="$home/.local/share/den-dash-kiosk/key"; launcher="$home/.local/share/den-dash-kiosk/kiosk"
+            run --dry-run > out.txt
+            grep -q "would make a kiosk key for display kitchen-panel (there is none yet) with: sudo $bin/den-dash-admin kiosk-key kitchen-panel $(id -u)" out.txt
+            test ! -e "$keyf" && test ! -e "$home/calls"
+            # A run makes it with sudo, for this user; the file holds the header line only, for this user only.
+            run > out.txt
+            grep -qx "sudo $bin/den-dash-admin kiosk-key kitchen-panel $(id -u)" "$home/calls"
+            test "$(cat "$keyf")" = "Authorization: Bearer $k1"
+            test "$(stat -c %a "$keyf")" = 600 && test -z "$(find "${keyf%/*}" -maxdepth 0 -perm /077)"
+            if grep -qF "$k1" out.txt; then echo "the key was printed" >&2; exit 1; fi
+            if grep -rqF "$k1" "$launcher" "$home/.config"; then echo "the key is in another file" >&2; exit 1; fi
+            # The launcher trades it for a ticket and opens the ticket's address.
+            test "$(launch)" = 'http://127.0.0.1:8080/d/kitchen-panel/attach?ticket=0123abcd'
+            # Again: the key works, so it is kept, and nothing changes.
+            run > out.txt
+            grep -q 'kiosk key: kept, it works' out.txt && grep -q 'nothing to change' out.txt
+            test "$(grep -c '^den-dash-admin' "$home/calls")" = 1
+            # Revoked (Den Dash refuses it): the launcher opens the plain page at once, and a run makes a new key.
+            echo "$k2" > "$home/next-key"; echo revoked > "$home/live-key"
+            : > "$home/curl-calls"
+            test "$(launch)" = 'http://127.0.0.1:8080/d/kitchen-panel'
+            test "$(wc -l < "$home/curl-calls")" = 1
+            run > out.txt
+            grep -q 'Den Dash refused the one kept' out.txt
+            test "$(cat "$keyf")" = "Authorization: Bearer $k2"
+            # --new-key makes a new one though the kept one works, past a temporary file a crash left
+            # behind, even one that is a link to a file elsewhere (left as it was).
+            echo "$k3" > "$home/next-key"
+            echo elsewhere > "$home/elsewhere"; ln -s "$home/elsewhere" "$keyf.tmp"
+            run --new-key > out.txt
+            test "$(cat "$keyf")" = "Authorization: Bearer $k3"
+            test "$(cat "$home/elsewhere")" = elsewhere && test ! -e "$keyf.tmp" && test ! -L "$keyf.tmp"
+            test "$(grep -c '^den-dash-admin' "$home/calls")" = 3
+            # Den Dash not answering: the launcher asks again for a while, then opens the plain page; a run
+            # keeps the key.
+            touch "$home/den-dash-down"; : > "$home/curl-calls"
+            test "$(launch)" = 'http://127.0.0.1:8080/d/kitchen-panel'
+            test "$(wc -l < "$home/curl-calls")" -ge 2
+            run > out.txt
+            grep -q "Den Dash didn't answer to check it" out.txt
+            test "$(cat "$keyf")" = "Authorization: Bearer $k3"
+            rm "$home/den-dash-down"
+            # den-dash-admin failing after it printed the key (the socket's setup, say): the key is kept.
+            echo "$k2" > "$home/next-key"; touch "$home/admin-fails-after"
+            run --new-key > out.txt
+            grep -q 'made the key but then failed' out.txt
+            test "$(cat "$keyf")" = "Authorization: Bearer $k2"
+            rm "$home/admin-fails-after"; echo "$k3" > "$home/next-key"; run --new-key > out.txt
+            # den-dash-admin failing: said, the run goes on, the kept key stays.
+            touch "$home/admin-fails"
+            run --new-key > out.txt
+            grep -q "couldn't make a kiosk key" out.txt
+            test "$(cat "$keyf")" = "Authorization: Bearer $k3"
+            rm "$home/admin-fails"
+            # Den Dash on another machine: no key, and no sudo.
+            : > "$home/calls"
+            run --url http://192.0.2.10:8080 > out.txt
+            grep -q "kiosk key: none, as Den Dash isn't on this machine" out.txt
+            test ! -s "$home/calls"
+            test "$(launch)" = 'http://192.0.2.10:8080/d/kitchen-panel'
+          done
 
   image:
     name: image

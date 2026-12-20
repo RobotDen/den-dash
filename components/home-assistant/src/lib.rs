@@ -1211,7 +1211,19 @@ impl State {
             }
             "timers.pause" => ("timer", "pause", known(need("timer")?, "timer")?, json!({})),
             // Home Assistant's timer.start, on a paused timer, runs it on with what it had left.
-            "timers.resume" => ("timer", "start", known(need("timer")?, "timer")?, json!({})),
+            "timers.resume" => {
+                let id = known(need("timer")?, "timer")?;
+                // timer.start on an idle or running timer starts it afresh: resume only a paused one.
+                if self
+                    .entity(&id)
+                    .and_then(|e| e.get("state"))
+                    .and_then(Value::as_str)
+                    != Some("paused")
+                {
+                    return Err(format!("the timer {} isn't paused", self.name(&id)));
+                }
+                ("timer", "start", id, json!({}))
+            }
             "timers.cancel" => (
                 "timer",
                 "cancel",

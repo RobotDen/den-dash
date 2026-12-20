@@ -609,3 +609,35 @@ fn changing_a_role_to_or_from_service_revokes_the_tokens_that_no_longer_fit() {
     assert!(live(&s).is_empty());
     assert_eq!(events(&s, "tokens.revoked"), ["t-r"]);
 }
+
+#[test]
+fn a_birthday_is_a_month_and_a_day_and_not_a_service_actor_s() {
+    let s = sample();
+    // The sample's own: Juniper's, from the household file.
+    assert_eq!(s.birthday("juniper").unwrap().as_deref(), Some("12-12"));
+    let id = s.add_person("Kit", Role::Child, None, "admin").unwrap();
+    s.set_birthday(&id, Some("02-29"), "admin").unwrap();
+    assert_eq!(s.birthday(&id).unwrap().as_deref(), Some("02-29"));
+    assert!(
+        s.birthdays()
+            .unwrap()
+            .iter()
+            .any(|b| b.id == id && b.name == "Kit" && b.role == "child" && b.birthday == "02-29")
+    );
+    for bad in ["2-29", "02-30", "13-01", "00-10", "12/27", "soon"] {
+        assert!(s.set_birthday(&id, Some(bad), "admin").is_err(), "{bad}");
+    }
+    assert_eq!(s.birthday(&id).unwrap().as_deref(), Some("02-29"));
+    s.set_birthday(&id, None, "admin").unwrap();
+    assert_eq!(s.birthday(&id).unwrap(), None);
+    // A service actor has none.
+    let bot = s
+        .add_person("Helper", Role::Service, Some(ServiceKind::Agent), "admin")
+        .unwrap();
+    assert!(s.set_birthday(&bot, Some("01-01"), "admin").is_err());
+    assert!(s.set_birthday("nobody", Some("01-01"), "admin").is_err());
+    // The event log says one changed, never the date.
+    assert!(events(&s, "people.birthday_changed").contains(&id));
+    let ev = s.recent_events(50).unwrap();
+    assert!(!format!("{ev:?}").contains("02-29"));
+}

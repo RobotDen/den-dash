@@ -559,8 +559,13 @@ fn check_params(
             "when" => v.as_str().is_some_and(|s| when(s).is_some()),
             // An item a media provider plays from its catalog, never an address (D47).
             "item" => v.as_str().is_some_and(crate::capability::model::is_item_id),
+            // A monthly chore's day: 1 to 31, or "last".
+            "monthday" => crate::chores::month_day_param(v).is_some(),
             _ => false,
         };
+        if !ok && kind == "monthday" {
+            return Err(format!("{}: {p} must be 1 to 31, or last", i.name));
+        }
         if !ok {
             return Err(format!("{}: {p} must be {kind}", i.name));
         }
@@ -680,8 +685,25 @@ pub fn request_on(
     if let Err(e) = normalize_params(store, &i, &mut params)? {
         return deny(e);
     }
+    // The display asking, if one is: a screen acting itself, or the one an assistant is answering
+    // on. A new event may go to a calendar its dinner card shows (D51), as well as to the one
+    // picked on Settings.
+    let asking = match r.actor {
+        // A screen acting itself, or unlocked as a person there (D49): that display asks.
+        Actor::Display(id) | Actor::AtDisplay { display: id, .. } => Some(id.as_str()),
+        // Anyone else: the display an assistant is answering on, if any.
+        Actor::Person(_) | Actor::Admin | Actor::Service { .. } => display,
+    };
+    let dinner = if i.name == ADD_EVENT {
+        match dinner_target(store, &params, r.binding, asking)? {
+            Ok(t) => t,
+            Err(e) => return deny(e),
+        }
+    } else {
+        None
+    };
     if i.name == ADD_EVENT
-        && let Err(e) = complete_event(store, &mut params)?
+        && let Err(e) = complete_event(store, &mut params, dinner.as_ref())?
     {
         return deny(e);
     }
@@ -697,9 +719,19 @@ pub fn request_on(
     {
         return deny(e);
     }
-    let binding = match binding_for(store, &i, r.binding, &params)? {
-        Ok(b) => b,
-        Err(e) => return deny(e),
+    let binding = match &dinner {
+        // A display's dinner calendar: through the binding its dinner card reads.
+        Some((b, _)) => match store
+            .binding(b)?
+            .filter(|b| b.capability == Capability::Calendar)
+        {
+            Some(b) => Some(b),
+            None => return deny("that display's dinner calendar is no longer bound".into()),
+        },
+        None => match binding_for(store, &i, r.binding, &params)? {
+            Ok(b) => b,
+            Err(e) => return deny(e),
+        },
     };
     // An event to remove must be on the calendar now; its title and start, read by Den Dash, go
     // with it, so the adult confirming it sees which event it is (never words the asker gave).
@@ -920,42 +952,138 @@ pub fn undo_added_event(
 }
 
 /// For a calendar intent's proposal: whether its binding and calendar are still the ones picked
-/// for new events on Settings (an adult may have picked another since it was proposed).
+/// for new events on Settings (an adult may have picked another since it was proposed), or, for a
+/// new event asked on a display (`display`), still a calendar that display's dinner card shows
+/// (D51).
 fn calendar_still_picked(
     store: &Store,
     i: &Intent,
     binding: Option<&str>,
     params: &serde_json::Map<String, serde_json::Value>,
+    display: Option<&str>,
 ) -> Result<bool, StoreError> {
     if i.name != ADD_EVENT && i.name != REMOVE_EVENT {
         return Ok(true);
     }
     let calendar = params.get("calendar").and_then(|v| v.as_str());
-    Ok(match (store.event_calendar()?, binding, calendar) {
+    let picked = match (store.event_calendar()?, binding, calendar) {
         (Some((b, c)), Some(pb), Some(pc)) => b == pb && c == pc,
+        _ => false,
+    };
+    if picked || i.name != ADD_EVENT {
+        return Ok(picked);
+    }
+    Ok(match (display, binding, calendar) {
+        (Some(d), Some(pb), Some(pc)) => dinner_calendars(store, d)?
+            .iter()
+            .any(|(b, c)| b == pb && c == pc),
         _ => false,
     })
 }
 
-/// A new event's parameters as its provider gets them: the calendar picked on Settings (one named
-/// otherwise is refused), and an end when none is given (the next day for an all-day event, an
-/// hour on for a timed one). The end comes after the start, and both are days or both times.
+/// The calendars a display's dinner cards show, each with the binding the card reads (its own
+/// `binding` setting, else the default calendar binding), as (binding, calendar).
+pub fn dinner_calendars(store: &Store, display: &str) -> Result<Vec<(String, String)>, StoreError> {
+    let Some(d) = store.display(display)? else {
+        return Ok(Vec::new());
+    };
+    let default = store.default_binding(Capability::Calendar)?.map(|b| b.id);
+    let mut out = Vec::new();
+    for s in &d.scenes {
+        for c in &s.layout.cards {
+            if c.kind.strip_prefix("basic-cards/").unwrap_or(&c.kind) != "dinner" {
+                continue;
+            }
+            let Some(cal) = c.settings.get("calendar").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let b = c
+                .settings
+                .get("binding")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .or_else(|| default.clone());
+            if let Some(b) = b {
+                out.push((b, cal.to_string()));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// Where a new event that names a calendar goes when that calendar isn't the one picked on
+/// Settings (D51): the asking display's dinner calendar, through its dinner card's binding, if it
+/// is one; any other is refused. `None` when the event goes to the picked calendar as usual (no
+/// calendar named, or that one). A call with no display (an agent on its own) may name only the
+/// picked calendar.
+fn dinner_target(
+    store: &Store,
+    params: &serde_json::Map<String, serde_json::Value>,
+    named_binding: Option<&str>,
+    asking: Option<&str>,
+) -> Result<Result<Option<(String, String)>, String>, StoreError> {
+    let Some(named) = params.get("calendar").and_then(|v| v.as_str()) else {
+        return Ok(Ok(None));
+    };
+    let picked = store.event_calendar()?;
+    if picked.as_ref().is_some_and(|(_, c)| c == named) {
+        return Ok(Ok(None));
+    }
+    let refused = || {
+        Ok(Err(
+            "a new event goes to the calendar picked on Settings, or, asked on a display, to the \
+             calendar its dinner card shows"
+                .into(),
+        ))
+    };
+    let Some(display) = asking else {
+        return refused();
+    };
+    let Some((b, c)) = dinner_calendars(store, display)?
+        .into_iter()
+        .find(|(b, c)| c == named && named_binding.is_none_or(|n| n == b))
+    else {
+        return refused();
+    };
+    // What the display may not see, it may not add to (D37).
+    let Some(d) = store.display(display)? else {
+        return refused();
+    };
+    match store.binding(&b)? {
+        Some(binding) if crate::web::audience_may_see(store, &d, &binding)? => Ok(Ok(Some((b, c)))),
+        _ => refused(),
+    }
+}
+
+/// A new event's parameters as its provider gets them: the calendar picked on Settings, or
+/// `dinner`'s (see [`dinner_target`]; one named otherwise is refused), and an end when none is
+/// given (the next day for an all-day event, an hour on for a timed one). The end comes after the
+/// start, and both are days or both times.
 fn complete_event(
     store: &Store,
     params: &mut serde_json::Map<String, serde_json::Value>,
+    dinner: Option<&(String, String)>,
 ) -> Result<Result<(), String>, StoreError> {
-    let Some((_, calendar)) = store.event_calendar()? else {
-        return Ok(Err(NO_EVENT_CALENDAR.into()));
+    let calendar = match dinner {
+        Some((_, c)) => c.clone(),
+        None => {
+            let Some((_, calendar)) = store.event_calendar()? else {
+                return Ok(Err(NO_EVENT_CALENDAR.into()));
+            };
+            if params
+                .get("calendar")
+                .and_then(|v| v.as_str())
+                .is_some_and(|c| c != calendar)
+            {
+                return Ok(Err(
+                    "new events go only to the calendar picked on Settings".into()
+                ));
+            }
+            calendar
+        }
     };
-    if params
-        .get("calendar")
-        .and_then(|v| v.as_str())
-        .is_some_and(|c| c != calendar)
-    {
-        return Ok(Err(
-            "new events go only to the calendar picked on Settings".into()
-        ));
-    }
     params.insert("calendar".into(), calendar.into());
     let text = |k: &str| params.get(k).and_then(|v| v.as_str()).map(str::to_string);
     let Some(start) = text("start") else {
@@ -1243,7 +1371,7 @@ pub fn confirm_on_display(
     if !allowed(store, &actor, &i.name)? {
         return refuse("this display's audience may not do that");
     }
-    if !calendar_still_picked(store, &i, p.binding.as_deref(), &p.params)? {
+    if !calendar_still_picked(store, &i, p.binding.as_deref(), &p.params, Some(display))? {
         return refuse("the calendar picked for new events has changed since this was proposed");
     }
     let binding = match p.binding.as_deref() {
@@ -1325,7 +1453,13 @@ pub fn decide(
     }
     if confirm
         && let Some(p) = waiting.as_ref()
-        && !calendar_still_picked(store, &i, p.binding.as_deref(), &p.params)?
+        && !calendar_still_picked(
+            store,
+            &i,
+            p.binding.as_deref(),
+            &p.params,
+            store.proposal_display(&p.id)?.as_deref(),
+        )?
     {
         return refuse("the calendar picked for new events has changed since this was proposed");
     }

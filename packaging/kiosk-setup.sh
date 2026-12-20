@@ -5,7 +5,7 @@
 # POSIX sh; run it with `sh kiosk-setup.sh`, as the desktop user (not root). It prints every change,
 # changes nothing with --dry-run, and running it again changes nothing that is already right.
 #
-#   sh kiosk-setup.sh --display <display> [--url URL] [--profile DIR] [--no-systemd] [--ssid <ssid>] [--dry-run]
+#   sh kiosk-setup.sh --display <display> [--url URL] [--profile DIR] [--no-systemd] [--ssid <ssid>] [--new-key] [--dry-run]
 #
 # See docs/kiosk.md.
 set -eu
@@ -16,6 +16,7 @@ SSID=""
 PROFILE=""
 DEFAULT_PROFILE=0
 NO_SYSTEMD=0
+NEW_KEY=0
 DRY=0
 
 usage() {
@@ -34,6 +35,9 @@ touchscreens (labwc's mouse emulation can keep taps from reaching the page). Wit
 your own it starts from a copy of the system's; a file it changes is kept as it was in
 rc.xml.before-den-dash. And it turns Chromium's password manager off (a managed policy, written
 with sudo), so the screen never offers to save a PIN.
+When Den Dash runs on this machine (the one-line install), it also gets a kiosk key for the display
+(with sudo), kept in ~/.local/share/den-dash-kiosk/key: before each browser start the launcher
+trades it for a one-time ticket, so a screen that lost its pairing attaches again by itself.
 
   --display ID    the display's id, as in Settings -> Displays (for /d/<display>)
   --url URL       where Den Dash answers; default http://127.0.0.1:8080 (on this machine)
@@ -43,6 +47,7 @@ with sudo), so the screen never offers to save a PIN.
                   go back to the kiosk's own profile, ~/.config/den-dash-kiosk
   --no-systemd    restart the browser with the launcher's loop even where systemd could
   --ssid NAME     also turn Wi-Fi power save off for this NetworkManager connection
+  --new-key       make a new kiosk key even if the kept one works (the old one stops working)
   --dry-run       print what would change, change nothing
   -h, --help      this text
 
@@ -61,6 +66,7 @@ while [ $# -gt 0 ]; do
     --profile) [ $# -ge 2 ] || die "--profile needs a value"; PROFILE=$2; shift 2 ;;
     --default-profile) DEFAULT_PROFILE=1; shift ;;
     --no-systemd) NO_SYSTEMD=1; shift ;;
+    --new-key) NEW_KEY=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
@@ -184,6 +190,91 @@ if [ "$NO_SYSTEMD" = 0 ] && command -v systemctl >/dev/null 2>&1 &&
   RESTART=systemd
 fi
 
+# --- the kiosk key (ADR 0003) ----------------------------------------------------------------------------
+# With Den Dash on this machine, the screen re-attaches by itself: a kiosk key for this display, made by
+# den-dash-admin (with sudo) for this user, is kept in a file only this user reads. Before each browser
+# start the launcher trades it for a one-time ticket over the kiosk socket, and Chromium opens the
+# ticket's address, which gives a browser that lost its pairing the display's cookie again. The key
+# itself never reaches the browser. A run keeps a key that works; --new-key makes a new one.
+KEY_FILE=""
+SOCK=/run/den-dash-kiosk/kiosk.sock
+host=${URL#http://}
+case "$host" in
+  */*|"$URL") host="" ;;
+esac
+case "$host" in
+  127.0.0.1|127.0.0.1:*|localhost|localhost:*|\[::1\]|\[::1\]:*) ;;
+  *) host="" ;;
+esac
+ADMIN=""
+for a in den-dash-admin /usr/local/sbin/den-dash-admin; do
+  if command -v "$a" >/dev/null 2>&1; then ADMIN=$(command -v "$a"); break; fi
+done
+if [ -z "$host" ]; then
+  say "kiosk key: none, as Den Dash isn't on this machine (--url); a screen that loses its pairing pairs again by hand"
+else
+  case "$DISPLAY_ID" in
+    *[!a-z0-9-]*) say "kiosk key: none, as the display's id has characters a kiosk key can't name (a-z, 0-9 and - only)" ;;
+    *) KEY_FILE="$HOME/.local/share/den-dash-kiosk/key" ;;
+  esac
+fi
+if [ -n "$KEY_FILE" ]; then
+  why=""
+  if [ -z "$ADMIN" ]; then
+    say "kiosk key: none made, as den-dash-admin isn't here (it comes with the one-line install, docs/install.md)"
+  elif ! command -v curl >/dev/null 2>&1; then
+    say "kiosk key: none made, as curl isn't installed (sudo apt install curl), and the launcher needs it"
+  elif [ "$NEW_KEY" = 1 ]; then
+    why="a new one, as asked (--new-key)"
+  elif [ ! -s "$KEY_FILE" ]; then
+    why="there is none yet"
+  elif [ "$DRY" = 1 ]; then
+    say "kiosk key: would check that the one in $KEY_FILE still works"
+  else
+    # Does the kept key still work? Den Dash refuses one that was revoked, or is for another display or
+    # user. Not answering (stopped, say) isn't a refusal: the key is kept.
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --unix-socket "$SOCK" -X POST \
+      -H @"$KEY_FILE" "http://kiosk/d/$DISPLAY_ID/kiosk-ticket" 2>/dev/null) || true
+    case "$code" in
+      403) why="Den Dash refused the one kept (revoked, or for another display or user)" ;;
+      201) say "kiosk key: kept, it works ($KEY_FILE; --new-key makes a new one)" ;;
+      *) say "kiosk key: kept ($KEY_FILE); Den Dash didn't answer to check it" ;;
+    esac
+  fi
+  if [ -n "$why" ]; then
+    changed=1
+    if [ "$DRY" = 1 ]; then
+      say "would make a kiosk key for display $DISPLAY_ID ($why) with: sudo $ADMIN kiosk-key $DISPLAY_ID $(id -u)"
+    else
+      say "making a kiosk key for display $DISPLAY_ID ($why), with sudo"
+      # A key it printed is kept even if den-dash-admin failed after it (setting up the socket, say):
+      # making it revoked the one before, so it is the only one that can work.
+      admin_ok=1
+      key=$(sudo "$ADMIN" kiosk-key "$DISPLAY_ID" "$(id -u)") || admin_ok=0
+      if printf '%s\n' "$key" | grep -Eqx 'ddk_[0-9a-f]{64}'; then
+        [ "$admin_ok" = 1 ] || say "den-dash-admin made the key but then failed (above); keeping the key"
+        mkdir -p "${KEY_FILE%/*}"
+        chmod 0700 "${KEY_FILE%/*}"
+        # Only this user may read it: made new (noclobber is O_EXCL, never through a link left there),
+        # then renamed over the old one. It holds the request's header line, for curl -H @file, so the
+        # key is never on a command line.
+        # A temporary file a crash left behind would make the O_EXCL write fail after the old key was
+        # revoked: it goes first. The directory is this user's own (0700), and rm takes a link
+        # itself, never what it points to.
+        tmp="$KEY_FILE.tmp"
+        rm -f "$tmp"
+        ( umask 077; set -C; printf 'Authorization: Bearer %s\n' "$key" > "$tmp" ) ||
+          die "couldn't write $tmp"
+        mv -f "$tmp" "$KEY_FILE"
+        say "wrote the kiosk key to $KEY_FILE (only you can read it); the key made before for this display no longer works"
+      else
+        say "couldn't make a kiosk key; a screen that loses its pairing pairs again by hand (docs/kiosk.md)"
+      fi
+      key=""
+    fi
+  fi
+fi
+
 # put FILE MODE WHAT CONTENT: writes FILE (mode MODE) unless it already holds CONTENT; says what it did.
 put() {
   if [ -f "$1" ] && [ "$(cat "$1")" = "$4" ]; then
@@ -215,11 +306,30 @@ put "$LAUNCHER" 0755 "the kiosk launcher (Chromium full screen on $PAGE, restart
 set -u
 RESTART='$RESTART'
 if [ "\${1:-}" = browser ]; then
+  start='$PAGE'
+  # The kiosk key (ADR 0003), if kiosk-setup.sh made one: traded for a one-time ticket over the kiosk
+  # socket, for an address that attaches this browser to its display if it lost its pairing. Den Dash may
+  # still be starting at boot, so it asks for up to a minute; without a ticket, the plain page.
+  key='$KEY_FILE'
+  if [ -n "\$key" ] && [ -r "\$key" ] && command -v curl >/dev/null 2>&1; then
+    end=\$((\$(date +%s) + \${DEN_DASH_KIOSK_TICKET_WAIT:-60}))
+    while :; do
+      out=\$(curl -s --max-time 3 --unix-socket '$SOCK' -X POST -H @"\$key" -w '\n%{http_code}' \
+        'http://kiosk/d/$DISPLAY_ID/kiosk-ticket' 2>/dev/null) || out=""
+      code=\$(printf '%s\n' "\$out" | tail -n 1)
+      url=\$(printf '%s\n' "\$out" | sed -n 's|.*"url":"\(/d/$DISPLAY_ID/attach?ticket=[0-9a-f]*\)".*|\1|p')
+      if [ "\$code" = 201 ] && [ -n "\$url" ]; then start='$URL'"\$url"; break; fi
+      # Refused (a revoked key, say): asking again won't help. kiosk-setup.sh makes a new one.
+      case "\$code" in 4??) echo "den-dash-kiosk: the kiosk key was refused; run kiosk-setup.sh again" >&2; break ;; esac
+      [ "\$(date +%s)" -lt "\$end" ] || break
+      sleep 3
+    done
+  fi
   exec '$BROWSER' --kiosk --noerrdialogs --disable-infobars --no-first-run --password-store=basic \\
     --autoplay-policy=no-user-gesture-required --force-device-scale-factor=1 \\
     --overscroll-history-navigation=0 --disable-pinch --disable-session-crashed-bubble \\
     --check-for-update-interval=31536000 --disable-features='$DISABLE_FEATURES' \\
-    --user-data-dir='$PROFILE' '$PAGE'
+    --user-data-dir='$PROFILE' "\$start"
 fi
 # The pre-start step: an executable file of yours (pinning the sound output, say), run before the
 # browser each time the desktop starts, whatever keeps the browser running. At most 30 seconds; the

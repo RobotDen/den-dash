@@ -1126,7 +1126,8 @@ async fn a_new_event_goes_to_the_picked_calendar_and_says_it_can_t_be_undone() {
         .unwrap();
     let token = issue(&app, &cookie, "person=house-helper&label=kitchen+assistant").await;
 
-    // The tool asks for a title and a start; the calendar is never the agent's to name.
+    // The tool asks for a title and a start. The calendar is optional: left out, Den Dash fills
+    // the picked one; named, it may be only that, or, answering on a display, its dinner calendar.
     let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
     let v: Value = serde_json::from_str(&r.body).unwrap();
     let tool = v["result"]["tools"]
@@ -1137,7 +1138,13 @@ async fn a_new_event_goes_to_the_picked_calendar_and_says_it_can_t_be_undone() {
         .unwrap()
         .clone();
     let props = &tool["inputSchema"]["properties"];
-    assert!(props.get("calendar").is_none(), "{tool}");
+    let cal = props["calendar"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        cal.contains("Leave it out") && cal.contains("dinner card"),
+        "{tool}"
+    );
     assert!(
         props.get("title").is_some() && props.get("end").is_some(),
         "{tool}"
@@ -1300,11 +1307,15 @@ impl Executor for Players {
         i: &Intent,
         params: &Map<String, Value>,
     ) -> Result<Value, String> {
-        let player = params
+        let mut player = params
             .get("player")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        // A join's leader too, after the player.
+        if let Some(leader) = params.get("leader").and_then(Value::as_str) {
+            player = format!("{player} with {leader}");
+        }
         self.0.lock().unwrap().push((i.name.clone(), player));
         Ok(json!({ "ok": true }))
     }
@@ -1391,6 +1402,49 @@ async fn a_media_player_is_named_by_id_or_by_its_name_in_any_case() {
             "living-room-tv".to_string()
         ))
     );
+
+    // A join names both players by name: the provider gets both ids (D57).
+    let r = call(
+        &app,
+        &token,
+        "media_player_join",
+        json!({ "player": "Living Room", "leader": " kitchen SPEAKER" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "executed", "{r}");
+    assert_eq!(
+        last(),
+        Some((
+            "media_player.join".to_string(),
+            "living-room-tv with kitchen-speaker".to_string()
+        ))
+    );
+    let r = rpc(&app, Some(&token), "tools/list", json!({})).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let join = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "media_player_join")
+        .unwrap()
+        .clone();
+    assert!(
+        join["inputSchema"]["properties"]["leader"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("its id from read, or its name")
+    );
+    // A leader no player is called: refused, nothing sent.
+    let before = players.0.lock().unwrap().len();
+    let r = call(
+        &app,
+        &token,
+        "media_player_join",
+        json!({ "player": "living room", "leader": "Attic" }),
+    )
+    .await;
+    assert_eq!(r["structuredContent"]["status"], "denied", "{r}");
+    assert_eq!(players.0.lock().unwrap().len(), before);
 
     // No player called so: refused before the provider, with the players to choose from.
     let before = players.0.lock().unwrap().len();

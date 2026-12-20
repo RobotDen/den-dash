@@ -36,7 +36,7 @@ A **kiosk key** names one display, as a voice key does:
 
 ### Made on the machine, by root, for one desktop user
 
-`kiosk-setup.sh` gets the key with `sudo den-dash-admin kiosk-key <display> --user <desktop user>` (one sudo prompt,
+`kiosk-setup.sh` gets the key with `sudo den-dash-admin kiosk-key <display> <desktop user's uid>` (one sudo prompt,
 as it already asks for the browser policy file). That runs `den-dash admin kiosk-key create --display <display> --uid
 <uid>` as the service's user, like the other admin commands.
 - It prints the key once.
@@ -52,8 +52,11 @@ The script writes the key to `~/.local/share/den-dash-kiosk/key`:
 - the file is created new each time (O_EXCL on a temporary name, then renamed over the old one), never through a link;
 - it is outside the browser's profile, so a profile reset doesn't lose it.
 
-Running the script again for the same display makes a new key, revoking the old one. That is the rotation. The
-script prints that it did.
+Running the script again keeps a key that works, so the script stays safe to run again (it changes nothing that is
+already right). It makes a new key, revoking the old one, when the kept one is refused (revoked, or for another display
+or user), when there is none, or when asked with `--new-key`: that is the rotation. The script prints which it did.
+(Amended in the build. The first text had every run make a new key, which would have restarted Den Dash and changed
+the key on every run.)
 
 ### How the browser is attached: a one-time ticket, never the key
 
