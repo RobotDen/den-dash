@@ -17,7 +17,11 @@ keeping private detail out of a public repository as much as about code.
 2. **Never commit** real people's names, birthdays, photos or addresses; real hostnames, internal domains, IP
    addresses or subnets; device serials or MAC addresses; tokens, keys, passwords or PINs; or paths and text copied
    from private notes.
-3. **Screenshots and recordings** come from the sample household only, never from a real installation.
+3. **Screenshots and recordings** come from the sample household only, never from a real installation. The images
+   in the docs (`docs/images/day-board-1920x860.png` and `docs/integrations/img/`) are drawn by CI, as a paired
+   screen draws them: to refresh them, download the `doc-shots` artifact from the **day board at 1920x860** job of a
+   run on your branch and copy its files over the old ones (`day-board-1920x860.png` to `docs/images/`, the rest to
+   `docs/integrations/img/`).
 4. **A leak counts as published.** If a secret reaches the repository, rotate it first. Rewriting history comes
    second, and nobody relies on deletion.
 

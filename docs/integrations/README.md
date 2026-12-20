@@ -17,6 +17,10 @@ again, point the test at a headless Chrome or Chromium:
 DEN_DASH_WALKTHROUGH_SHOTS=$(command -v chromium) cargo test --test walkthroughs
 ```
 
+Each screenshot is drawn by a screen paired with the kitchen panel, as it rests on the wall (locked, in safe mode), not
+by the admin's preview. CI takes them on every run: the `doc-shots` artifact of the **day board at 1920x860** job has
+them, with the day board's image for [displays](../displays.md); copy them over the ones here to refresh them.
+
 ## When a card says it isn't working
 
 A card on a bound service shows one of three things when it has nothing to show:

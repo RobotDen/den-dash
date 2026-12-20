@@ -2842,6 +2842,7 @@ mod tests {
         for (text, want) in [
             ("last", Some(Last)),
             ("LAST", Some(Last)),
+            (" Last ", Some(Last)),
             (" 15 ", Some(Day(15))),
             ("1", Some(Day(1))),
             ("31", Some(Day(31))),

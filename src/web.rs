@@ -1028,17 +1028,23 @@ fn card_view(
                     // day's first event from the default calendar, if this display may see it.
                     if cap == Capability::Photos && crate::this_day::wanted(&card.settings) {
                         crate::this_day::add_photos(&mut d, tz, now);
+                        // The display's own calendar choice (Settings → Displays → Calendars, D60):
+                        // the binding and calendars its calendar cards show.
+                        let chosen = display
+                            .map(crate::this_day::calendar_choice)
+                            .unwrap_or_else(|| serde_json::json!({}));
                         let cal = capability_data(
                             store,
                             reg,
                             ints,
                             Capability::Calendar,
-                            &serde_json::json!({}),
+                            &chosen,
                             display,
                             today,
                             now,
                         )?;
                         if let Some(mut cal) = cal {
+                            crate::here::arrange(Capability::Calendar, &mut cal, &chosen, None);
                             crate::today::annotate(
                                 Capability::Calendar,
                                 &mut cal,
