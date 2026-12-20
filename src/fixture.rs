@@ -575,10 +575,16 @@ fn card_kind_ok(kind: &str) -> bool {
 }
 
 /// The settings a display's choices set on a card of each kind when it was started (the dinner
-/// calendar, the groceries list, the album, the clock): copied onto a card a template update adds.
+/// calendar, the groceries list, the album, the clock), or the Calendars form on Settings →
+/// Displays (which calendars its calendar cards show): copied onto a card a template update adds.
 const CHOICE_KEYS: &[(&str, &[&str])] = &[
     ("dinner", &["calendar"]),
-    ("agenda", &["skip_calendar", "skip_calendars"]),
+    (
+        "agenda",
+        &["skip_calendar", "skip_calendars", "binding", "calendars"],
+    ),
+    ("week", &["binding", "calendars"]),
+    ("month", &["binding", "calendars"]),
     ("groceries", &["list"]),
     ("countdown", &["calendar"]),
     ("photo", &["album"]),

@@ -111,8 +111,24 @@ On **Settings → Displays**, under a display that has these cards, an adult can
   `player` and `players` (a list of player ids or names).
 - **Lights:** which lights the Lights card shows, in the order listed (none ticked: every light, the place's first).
   It is the card setting `lights` (a list of light ids).
+- **Calendars:** which calendar connection (binding) the agenda, week and month cards read (none picked: the default
+  calendar binding), and which of its calendars they show (none ticked: every one). They are the card settings
+  `binding` and `calendars` (a list of calendar ids), set on all three kinds of card on the display. After picking
+  another connection, save, then tick its calendars: ticks for the old one's calendars aren't kept. A card's
+  `skip_calendar` / `skip_calendars` (the dinner and countdown calendars a template leaves out) still leave theirs
+  out. The household's birthdays still show.
+
+These narrow what the cards show, not what the display may do: its audience and grants stay as they are, and a
+calendar the display may not see is never shown, whatever is ticked.
 
 The lists are what the cards' binding lists now; one that is saved but not listed now stays, marked "not there now".
+
+**New events must show where they are added.** An event added from a display (its agenda's Add field, or the
+assistant) goes to the calendar picked on **Settings → New calendar events**. If none of the display's agenda, week
+and month cards shows that calendar, the Calendars form says so in plain words, and keeps saying so until it is
+ticked here or another calendar is picked on Settings. It saves anyway, since the admin may be partway through a
+change (moving the household to a new calendar, say). Right after an add, the display's cards show the new event:
+the display waits (2 seconds at most) until the calendar it went to lists it, so the screen's next read has it.
 
 **Countdowns.** The day board's countdown card says "14 days until the winter holidays" for each event in one
 calendar: make a calendar for them in your calendar app ("Countdowns", say), put birthdays, trips and holidays there,
@@ -309,7 +325,10 @@ audience; see **An assistant on a display** under [Starting a display](#starting
 - **Unlocking as a person** (D49, [ADR 0004](adr/0004-a-persons-own-pin-at-the-wall.md)). Someone with a PIN of
   their own (set on **Settings → Household**) whose role the display lets act (`audience.act`) can unlock it as
   themselves: `POST /api/v0/displays/<id>/unlock` with `{"pin", "person"}`. The display's state lists who may
-  (`unlock_as`, ids and names) and who it is unlocked as (`unlocked_as`).
+  (`unlock_as`, ids and names) and who it is unlocked as (`unlocked_as`, with the `seconds_left` of its unlock).
+  - **On the screen:** the padlock's pad has an **Unlock as…** row above the digits, one button per person who may.
+    Tap a name, then enter that person's own PIN; tap it again (or none) for the display's PIN. While it lasts, the
+    bar says "Unlocked as <name> · 4 min left" beside the open padlock, which locks it again when tapped.
   - It lasts the same 5 minutes. The screen then acts as the display, held to that person's grants as well (both
     must allow an action), and every action is logged as them at the display.
   - A chore ticked that way pays its coins to whoever ticked it; naming who did it on **Settings → Chores** still
@@ -406,7 +425,12 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 - Every ten seconds the screen reports these values; the server evaluates the rules, within a time limit, and says
   which hold.
 - The first rule that holds and would show another scene moves the screen there.
-- A touch that brings a screen back from a `back = "touch"` scene does nothing else.
+- An earlier rule wins over the scene a later one moved to: an idle board in the picture show (rule 2) goes to the
+  night clock (rule 1) at 21:00, and comes back to the board, where it began, in the morning or on a touch. A later
+  rule never moves a screen away from an earlier rule's scene.
+- A touch brings a screen back from a rule's scene, `back = "touch"` or `"clear"`, and does nothing else. A
+  `"clear"` rule that still holds moves it there again once the screen has been unused for a minute: a touch on the
+  night clock shows the board for a minute.
 - No rule moves a screen in use: whatever the scene, the rules wait until a minute after its last use (a tap, a key,
   or an assistant's reply still arriving). Someone typing to the assistant at 20:59 isn't cut off by the night clock
   at 21:00. So a rule acts at the earliest a minute after the screen was last used, even one whose `when` holds

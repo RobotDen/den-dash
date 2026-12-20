@@ -13,6 +13,11 @@
 //!   Empty or missing: every light, the place's own first (a light whose `area` is the place, by its
 //!   name or id, in any case), then the rest by area, lights without an area last. Scenes of the
 //!   place come first too.
+//! - **calendar:** `settings.calendars` (a list of calendar ids, set on Settings → Displays for the
+//!   agenda, week and month cards) keeps only those calendars and their events; empty or missing
+//!   keeps every one. `skip_calendar` / `skip_calendars` still leave theirs out afterwards (the
+//!   agenda's template, and crate::today for the week and month). The household's birthdays are
+//!   added after this, so they always show where they would.
 //!
 //! Only the order and the set of entries change, and only the one field above is added: a template
 //! that doesn't know about it still renders.
@@ -59,6 +64,7 @@ pub fn arrange(cap: Capability, data: &mut Value, settings: &Value, place: Optio
     match cap {
         Capability::MediaPlayer => players(d, settings, place),
         Capability::Lights => lights(d, settings, place),
+        Capability::Calendar => calendars(d, settings),
         _ => {}
     }
 }
@@ -141,6 +147,21 @@ fn lights(d: &mut Value, settings: &Value, place: Option<&Place>) {
     }
     if let (Some(p), Some(scenes)) = (place, d.get_mut("scenes").and_then(Value::as_array_mut)) {
         scenes.sort_by_key(|s| !p.is_area(text(s, "area")));
+    }
+}
+
+/// Only the calendars `settings.calendars` names, and their events; none named: every one.
+fn calendars(d: &mut Value, settings: &Value) {
+    let shown = list_setting(settings, "calendars");
+    if shown.is_empty() {
+        return;
+    }
+    let keep = |v: &Value, key: &str| shown.iter().any(|c| c == text(v, key));
+    if let Some(list) = d.get_mut("calendars").and_then(Value::as_array_mut) {
+        list.retain(|c| keep(c, "id"));
+    }
+    if let Some(list) = d.get_mut("events").and_then(Value::as_array_mut) {
+        list.retain(|e| keep(e, "calendar"));
     }
 }
 
@@ -343,6 +364,54 @@ mod tests {
             Some(&kitchen()),
         );
         assert_eq!(ids(&d, "lights", "lights"), ["light.sofa", "light.ceiling"]);
+    }
+
+    fn family_calendar() -> Value {
+        json!({ "calendar": {
+            "calendars": [
+                { "id": "family", "name": "Family" },
+                { "id": "school", "name": "School" },
+                { "id": "dinners", "name": "Dinners" },
+            ],
+            "events": [
+                { "id": "e1", "calendar": "school", "title": "Swim" },
+                { "id": "e2", "calendar": "family", "title": "Visit" },
+                { "id": "e3", "calendar": "dinners", "title": "Soup" },
+                { "id": "e4", "calendar": "family", "title": "Bikes" },
+            ],
+        } })
+    }
+
+    #[test]
+    fn the_calendars_setting_keeps_only_those_calendars_and_their_events() {
+        let mut d = family_calendar();
+        arrange(
+            Capability::Calendar,
+            &mut d,
+            &json!({ "calendars": ["family", "dinners", "gone", 3, ""] }),
+            Some(&kitchen()),
+        );
+        assert_eq!(ids(&d, "calendar", "calendars"), ["family", "dinners"]);
+        assert_eq!(ids(&d, "calendar", "events"), ["e2", "e3", "e4"]);
+        // Empty, missing or not a list: every calendar.
+        for settings in [
+            json!({ "calendars": [] }),
+            json!({}),
+            json!({ "calendars": "school" }),
+        ] {
+            let mut d = family_calendar();
+            arrange(Capability::Calendar, &mut d, &settings, None);
+            assert_eq!(d, family_calendar(), "{settings}");
+        }
+        // Not ASCII: compared as it is, never a panic.
+        let mut d = family_calendar();
+        arrange(
+            Capability::Calendar,
+            &mut d,
+            &json!({ "calendars": ["küche-★"] }),
+            None,
+        );
+        assert!(ids(&d, "calendar", "events").is_empty());
     }
 
     #[test]

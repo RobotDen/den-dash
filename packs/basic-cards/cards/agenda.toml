@@ -3,6 +3,9 @@
 # settings: binding = a binding id (optional); title (optional; "Calendar" if unset); max_items = how many events to show at most;
 # skip_calendar = a calendar id to leave out (optional), such as the one a dinner card shows;
 # skip_calendars = a list of them (optional), such as a countdown card's (anything else is ignored);
+# calendars = the only calendar ids to show (optional; none: every one), left out by the server before
+# skip_calendar(s) apply (Settings → Displays → Calendars sets it, and binding, on a display's agenda,
+# week and month cards);
 # add = true for an Add field above the events: a title, today or tomorrow, all day, into the calendar
 # the household picked for new events on Settings (calendar.add_event, as the display: safe mode and
 # the display's grants apply).

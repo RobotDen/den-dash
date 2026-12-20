@@ -620,6 +620,9 @@ pub struct Device {
     /// Who it is unlocked as right now, when a person's own PIN unlocked it (D49); `None` for the
     /// display's PIN, or when it isn't unlocked.
     pub unlocked_as: Option<String>,
+    /// While unlocked, how many seconds the unlock has left (0 when locked), on the server's clock,
+    /// so a screen can say how long it stays unlocked whatever its own clock says.
+    pub unlocked_secs_left: i64,
 }
 
 /// One paired screen, as Settings → Displays lists it.
@@ -2715,11 +2718,13 @@ impl Store {
                  WHERE token_hash = ?1",
                 [sha256_hex(token)],
                 |r| {
-                    let unlocked = r.get::<_, i64>(1)? > now_unix();
+                    let left = r.get::<_, i64>(1)? - now_unix();
+                    let unlocked = left > 0;
                     Ok(Device {
                         display: r.get(0)?,
                         unlocked,
                         unlocked_as: r.get::<_, Option<String>>(2)?.filter(|_| unlocked),
+                        unlocked_secs_left: left.max(0),
                     })
                 },
             )

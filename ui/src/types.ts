@@ -44,7 +44,22 @@ export type View =
   /** Counts down to `until` (RFC 3339) on the screen; at zero "done", and the chime `chime`. */
   | { type: "countdown"; until: string; left_ms?: number; chime?: string }
   /** One item at a time, the next every `every_secs` seconds (0: stays on the first). */
-  | { type: "slides"; every_secs: number; items: View[] };
+  | { type: "slides"; every_secs: number; items: View[] }
+  /** A floor plan (D58): rooms drawn to scale in a `width` x `height` plan. */
+  | { type: "plan"; width: number; height: number; binding?: string; rooms: PlanRoom[] };
+
+/** One room of a floor plan: a rectangle [x, y, w, h] or a polygon, lit or not, with motion or
+ * not (never who), `here` the display's own room. A tap asks for `intent` once per light. */
+export interface PlanRoom {
+  name: string;
+  rect?: [number, number, number, number];
+  points?: [number, number][];
+  lit: boolean;
+  motion: boolean;
+  here: boolean;
+  intent?: string;
+  lights?: string[];
+}
 
 /** What a button asks for: POST /api/v0/displays/{display}/intents. */
 export interface ActRequest {
@@ -80,6 +95,12 @@ export interface ConfirmOffer {
  * waiting for an adult is news (accent); a refusal or failure is a warning. */
 export type ActNote = { text: string; tone: "accent" | "warning" } | null;
 
+/** A person of the household, as a display names them: by id and name only. */
+export interface Person {
+  id: string;
+  name: string;
+}
+
 /** GET /api/v0/displays/{display} */
 export interface DisplayInfo {
   id: string;
@@ -93,6 +114,11 @@ export interface DisplayInfo {
   while_locked?: "everyday" | "pin";
   /** A paired screen, which acts as the display; false for the admin's preview. */
   acts?: boolean;
+  /** Who may unlock this display as themselves, with their own PIN (D49): by id and name. */
+  unlock_as?: Person[];
+  /** Who this screen is unlocked as right now, when a person's own PIN unlocked it (D49), with the
+   * seconds its unlock has left on the server's clock. */
+  unlocked_as?: (Person & { seconds_left?: number }) | null;
   /** On the admin's preview only: why this browser can't be one of the display's screens. */
   preview_note?: string;
   /** Scene rules (D34): the server evaluates them; the screen moves itself. */

@@ -1061,6 +1061,31 @@ fn card_view(
                     {
                         crate::today::calendar_days(&mut d, tz, now, &card.settings, view);
                     }
+                    // A floor plan (crate::floor_plan): the plan's rooms with their lights, and
+                    // motion from the sensors this display may see.
+                    if cap == Capability::Lights && crate::floor_plan::is_card(&card.kind) {
+                        let sensors = capability_data(
+                            store,
+                            reg,
+                            ints,
+                            Capability::Sensors,
+                            &serde_json::json!({}),
+                            display,
+                            today,
+                            now,
+                        )?;
+                        let plan = crate::floor_plan::data(
+                            reg,
+                            &card.settings,
+                            &d["lights"],
+                            sensors.as_ref().map(|s| &s["sensors"]),
+                            display.map(|d| d.place.as_str()),
+                        );
+                        // No plan: an empty one, so the card can say so (`has(plan.rooms)`).
+                        if let Some(o) = d.as_object_mut() {
+                            o.insert("plan".into(), plan.unwrap_or_else(|| serde_json::json!({})));
+                        }
+                    }
                     // The time too, for a card that shows it when it has nothing else (a picture
                     // show with no pictures).
                     if let Some(o) = d.as_object_mut() {
@@ -1230,6 +1255,26 @@ fn keep_usable(
             *vs = kept;
             Ok(true)
         }
+        // A floor plan stays; a room the display may not switch is drawn without its tap.
+        View::Plan { rooms, .. } => {
+            for r in rooms {
+                if let Some(intent) = &r.intent {
+                    let ok = match allowed.get(intent.as_str()) {
+                        Some(&ok) => ok,
+                        None => {
+                            let ok = crate::intent::allowed(store, actor, intent)?;
+                            allowed.insert(intent.clone(), ok);
+                            ok
+                        }
+                    };
+                    if !ok {
+                        r.intent = None;
+                        r.lights.clear();
+                    }
+                }
+            }
+            Ok(true)
+        }
         _ => Ok(true),
     }
 }
@@ -1388,7 +1433,7 @@ fn not_shown_here() -> View {
 
 /// Whether a binding's data comes from the integrations host's cache: a component's (polled or
 /// connected), or a connector's (pushed).
-fn is_live(reg: &Registry, b: &crate::capability::Binding) -> bool {
+pub(crate) fn is_live(reg: &Registry, b: &crate::capability::Binding) -> bool {
     reg.integration(&b.provider).is_some_and(|i| {
         matches!(
             i.entry.source,
@@ -1509,6 +1554,33 @@ fn draw(v: &View, out: &mut String) {
         View::Countdown { .. } => {}
         // The server-drawn page is read-only: a button needs the browser renderer.
         View::Button { .. } | View::Slider { .. } | View::Entry { .. } | View::Choose { .. } => {}
+        // A still page can't draw the plan: its rooms as a list, which lit and where there is motion.
+        View::Plan { rooms, .. } => {
+            out.push_str("<ul class=\"v-list\">");
+            for r in rooms {
+                let mut notes = Vec::new();
+                if r.lit {
+                    notes.push("lights on");
+                }
+                if r.motion {
+                    notes.push("motion");
+                }
+                if r.here {
+                    notes.push("here");
+                }
+                let _ = write!(
+                    out,
+                    "<li>{}{}</li>",
+                    esc(&r.name),
+                    if notes.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", notes.join(", "))
+                    }
+                );
+            }
+            out.push_str("</ul>");
+        }
         // A conversation needs the browser renderer; the server-drawn page names who it is with.
         View::Chat { name, .. } => {
             let _ = write!(out, "<p class=\"v-text v-caption\">{}</p>", esc(name));
@@ -1636,8 +1708,15 @@ async fn api_display(
         .collect::<Vec<_>>()
         .into();
     // Who this screen is unlocked as right now, if a person's own PIN unlocked it.
+    // With the seconds its unlock has left, on the server's clock, for the bar's "minutes left".
     if let Some(p) = crate::display_web::unlocked_as(&st, &headers, &id)? {
-        v["unlocked_as"] = serde_json::json!({ "id": p.id, "name": p.name });
+        let left = match &access {
+            crate::display_web::Access::Device { token, .. } => {
+                st.store.device(token)?.map_or(0, |d| d.unlocked_secs_left)
+            }
+            crate::display_web::Access::Admin => 0,
+        };
+        v["unlocked_as"] = serde_json::json!({ "id": p.id, "name": p.name, "seconds_left": left });
     }
     // Only a paired screen acts as the display; the admin's browser previews it.
     v["acts"] = matches!(access, crate::display_web::Access::Device { .. }).into();

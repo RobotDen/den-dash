@@ -24,6 +24,12 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   years, the picture show shows those large, with how long ago ("3 years ago") and the caption, and the day's first
   calendar event as one line; otherwise it is the plain picture show. A board made before is offered it by
   **Update** on its Picture show scene ([displays](docs/displays.md#starting-a-display)).
+- **A readable export.** `den-dash export --readable DIR` (and `sudo den-dash-admin export --readable DIR` on the
+  one-line install) writes the household's people, places and lists, Den Dash's chores, the ledger's postings and the
+  proposals as Markdown, and the event log as CSV, into a new private directory, with a README saying what each file
+  holds. It's made from an export (`--from FILE` reads one you have), so it leaves out the same things: secrets, PINs,
+  paired screens, tokens and keys. For reading; restore from the export file
+  ([operations](docs/operations.md#a-readable-export)).
 - **Pause, resume and cancel a timer on the Timers card** (its new `actions = true`). Each running timer has **Pause**
   and **Cancel**, a paused one **Resume** and **Cancel**, and a done one **Clear**, for Den Dash's own timers and Home
   Assistant's alike, as the display (safe mode and its grants apply). The day board turns them on for its Timers cards
@@ -39,12 +45,20 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   ticked that way pays them. It never confirms a sensitive intent: the display's PIN stays the adult key. A person's
   PIN is never a display's, wrong tries count at the display and for the person, and an export leaves the PINs out
   ([displays](docs/displays.md#safe-mode), [household](docs/household.md#editing-it-on-settings--household)).
+- **Unlock as a person on the screen.** The safe-mode pad offers **Unlock as…** with the people who may unlock that
+  display as themselves; choose one, then enter their own PIN. The bar then says who the screen is unlocked as and
+  how many minutes are left ([displays](docs/displays.md#safe-mode)).
 - **A week and a month on the calendar.** The `week` card shows today and the six days after it side by side, each
   with its events. The `month` card shows this month in weeks from Monday, each day with its number and the first of
   its events, today marked. The day board has a new **Week** scene with both. A display started earlier gets it with
   **Add the template's new scenes** on **Settings → Displays**. A calendar connection reads only so far ahead (Home
   Assistant 14 days), so the month's later days can be empty. Templates' `date` formatter gains `"weekday-short"`,
   `"day-number"` and `"month"` ([packs](docs/packs.md)).
+- **Choose which calendars a display shows.** **Settings → Displays** has a **Calendars** form: pick the calendar
+  connection the display's agenda, week and month cards read, and tick which of its calendars they show (none ticked:
+  every one). When new events go to a calendar none of those cards shows, the form says so, and saves anyway. After
+  an event is added on a display, its cards show it at once: the display waits (2 seconds at most) until the calendar
+  lists it. A card's `skip_calendar` / `skip_calendars` still apply ([displays](docs/displays.md)).
 - **A kiosk key, for a kiosk that re-attaches to its display by itself** ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md)).
   `sudo den-dash-admin kiosk-key DISPLAY UID` makes a display's kiosk key for one desktop user on the Den Dash machine,
   prints it once, and sets up the kiosk socket for that user's group (`den-dash-kiosk.socket`). Den Dash trades the key
@@ -82,6 +96,24 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   board's default), and only the people its audience sees. They aren't in what an agent reads of the calendar. A household file takes
   `birthday = "12-12"` on a person. **The database schema goes from version 22 to 23** (the birthday)
   ([household](docs/household.md)).
+- **A house floor plan.** The new `floor-plan` card draws the house's rooms to scale from a plan a pack provides:
+  each room lit while one of its lights is on, a dot where there is motion now (never who: it reads motion and
+  occupancy sensors only, and only where the display may see the sensors), and the display's own room outlined. A tap
+  on a room turns its lights on, or its lit ones off, as the display (safe mode and its grants apply; a display that
+  may not shows the plan without the taps). The whole house's scenes are buttons under it. The day board has a new
+  **House** scene with it and the timers; a display started earlier gets it with **Add the template's new scenes**. A
+  pack lists plans under `[[plans]]`, each room a rectangle or a polygon tied to a place and an area; the sample
+  household has an invented one ([packs](docs/packs.md#floor-plans)).
+
+### Fixed
+
+- **An earlier scene rule wins over the scene a later one moved to.** Found on a kitchen panel: the idle day board went
+  to the picture show before 21:00 and stayed there all night, because a scene a rule had moved to kept every other
+  rule out. Now the night clock (rule 1) takes over from the picture show (rule 2) at 21:00, and the morning, or a
+  touch, brings back the board where it began. A touch now brings a screen back from a `back = "clear"` rule's scene
+  too; the rule shows it again once the screen has been unused for a minute. Screens reload by themselves
+  ([displays](docs/displays.md#scene-rules)).
+
 
 ### Changed
 
