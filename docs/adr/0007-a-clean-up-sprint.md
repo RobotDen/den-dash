@@ -1,4 +1,4 @@
-# ADR 0006: A clean-up sprint
+# ADR 0007: A clean-up sprint
 
 - Status: proposed
 - Date: 2026-12-20
