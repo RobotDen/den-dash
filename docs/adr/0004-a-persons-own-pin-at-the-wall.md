@@ -129,10 +129,11 @@ a person's or an admin's path.
 ### Chores: whoever ticked it
 
 A chore's **Done** from a screen unlocked as a person is credited to that person: the coins rule (`chores::Coins`)
-reads the person from the executed event's structured `person` detail and proposes the coins for them, not for the day's assignee.
+reads the person from the executed event's structured `person` detail and proposes the coins for them, not for the
+day's assignee.
 - **The streak** stays the assignee's day: the chore was done that day, whoever did it.
-- **An adult still has the last word:** naming who did it on **Settings → Chores** (`chores.done_by`) overrides the credit, as
-  today.
+- **An adult still has the last word:** naming who did it on **Settings → Chores** (`chores.done_by`) overrides the
+  credit, as today.
 - **A child ticking a sibling's chore** gets the coins and is logged as having done it. The adult sees that and can
   change it.
 - **Undo** from the same screen, as the same person, withdraws their proposal as today.
