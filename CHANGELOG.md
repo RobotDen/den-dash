@@ -7,6 +7,12 @@ checks all three.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The night clock, after a long press and on a locked screen.** A touch held for a while on the night clock no longer
+  presses what is under it on the board it brings back, and a tap on a button that can't be pressed now (a timer's,
+  on a locked screen) brings the board back like a tap anywhere else ([displays](docs/displays.md#scene-rules)).
+
 ## [0.1.0-beta.24] - 2026-12-20
 
 A kiosk that re-attaches to its display by itself, each person's own PIN at the wall, safe mode that lets everyday
