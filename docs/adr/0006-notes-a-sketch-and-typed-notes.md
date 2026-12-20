@@ -93,8 +93,12 @@ would fill with them and they say nothing. A sketch's `updated_at` records when 
   (`for_person`) is held to that person's grants as well, as today.
 
 **Who sees it.**
-- **Shown** on a display whose `audience.see` includes the recipient's role, as the ruling says. Anyone standing at
+- **Household-facing only:** notes, private or not, never show on a display whose `audience.see` includes `guest`.
+  Elsewhere a note shows on a display whose `audience.see` includes the recipient's role, and anyone standing at
   such a display can read it, as the Balances card is read.
+- **This narrows the ruling,** which said only "displays whose audience includes that person's role". A family board
+  that also shows to guests would have put "Pip: the dentist moved to 4pm" in front of visitors. Who's home and
+  birthdays already keep to household-facing displays, and notes are as personal, so they follow the same rule.
 - **Private:** a note written `private = yes` shows there only as "A note for <name>" until a screen is unlocked as
   that person (D49). Then the note's text shows on that screen.
 - **Agents:** an agent reads a note only when it acts for its recipient (`for_person`). Otherwise an agent sees no
@@ -155,6 +159,8 @@ text.
 - **Agents write notes directly:** refused, as above.
 - **Notes shown everywhere their recipient might stand:** refused by the ruling. They show only where the display's
   audience includes the recipient's role.
+- **Notes on guest-facing displays, as the ruling's words allow:** narrowed, as above. Private notes alone wouldn't
+  be enough, since a note that isn't private would still be read by visitors.
 
 ## Plan
 
@@ -171,6 +177,7 @@ text.
    - safe mode;
    - who may clear and who may dismiss;
    - a private note before and after an unlock;
+   - no note on a display whose `see` includes guests;
    - an agent's note proposed, not written;
    - retention;
    - a removed card or display taking its sketch along;
