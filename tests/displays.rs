@@ -2927,6 +2927,52 @@ async fn the_day_board_s_rewards_scene_shows_rewards_where_the_household_alone_s
         .unwrap();
     let card = scene("family-board").await;
     assert!(card.contains("Kite day"), "{card}");
+    // Turned off there by an adult: it says so, not that guests see it.
+    let r = admin_form(
+        &app,
+        "/settings/displays/family-board/rewards",
+        "show_rewards=off",
+    )
+    .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let card = scene("family-board").await;
+    assert!(
+        card.contains("Rewards are turned off on this display"),
+        "{card}"
+    );
+    assert!(
+        !card.contains("guests") && !card.contains("Kite day"),
+        "{card}"
+    );
+    let r = admin_form(
+        &app,
+        "/settings/displays/family-board/rewards",
+        "show_rewards=audience",
+    )
+    .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert!(scene("family-board").await.contains("Kite day"));
+
+    // A household-only board from before the scene, rewards turned off there: the offer says that,
+    // not that guests see it.
+    let mut den = t.template.display("den-board", "Den board", "kitchen");
+    den.audience.see = vec![Role::Adult, Role::Child];
+    den.scenes.retain(|s| s.id != "rewards");
+    st.store
+        .create_display_from(&den, Some("day-board/day-board"), "test")
+        .unwrap();
+    assert!(
+        st.store
+            .set_show_rewards("den-board", Some(false), "test")
+            .unwrap()
+    );
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        page.body
+            .contains("Rewards: Rewards: Show rewards here is off for this display"),
+        "{}",
+        page.body
+    );
 }
 
 #[tokio::test]

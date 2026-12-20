@@ -1049,13 +1049,18 @@ fn card_view(
             // Household-facing unless an adult chooses (D50, as approved): who asked for what, and
             // their coins, are the household's. A display that guests see shows nothing of it, and
             // nothing is read, until **Show rewards here** is on for it.
-            if display.is_some_and(|d| !shows_rewards(d)) {
+            if let Some(d) = display.filter(|d| !shows_rewards(d)) {
                 use crate::pack::view::TextStyle;
+                // Why: an adult turned it off here, or guests see this display.
+                let text = if d.show_rewards == Some(false) {
+                    "Rewards are turned off on this display. An adult can turn on Show rewards \
+                     here on Settings → Displays."
+                } else {
+                    "Not shown on a display guests see: rewards are the household's. An adult \
+                     can turn on Show rewards here on Settings → Displays."
+                };
                 return Ok(Some(View::Text {
-                    text:
-                        "Not shown on a display guests see: rewards are the household's. An adult \
-                           can turn on Show rewards here on Settings → Displays."
-                            .into(),
+                    text: text.into(),
                     style: TextStyle::Caption,
                 }));
             }

@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Changed
+
+- **The Rewards card says why it shows nothing.** Where an adult turned **Show rewards here** off, the card (and the
+  offer of the day board's Rewards scene on **Settings → Displays**) says rewards are turned off there, not that guests
+  see the display. The Rewards scene's coins and timers take half its height each, so three timers fit
+  ([displays](docs/displays.md)).
+
 ## [0.1.0-beta.26] - 2026-12-20
 
 Rewards are complete: a person asks for one at the wall with their own PIN, an adult says yes or no there with the

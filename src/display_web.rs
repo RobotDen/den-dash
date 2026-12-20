@@ -1383,9 +1383,13 @@ fn card_missing(
                 .then(|| "nobody has coins yet: no ledger rule or posting has given any".into())
         }
         DataSource::Rewards if !crate::web::shows_rewards(d) => Some(
-            "guests see this display, and rewards are the household's: turn on Show rewards here \
-             first, if they may"
-                .into(),
+            if d.show_rewards == Some(false) {
+                "Show rewards here is off for this display: turn it on first"
+            } else {
+                "guests see this display, and rewards are the household's: turn on Show rewards \
+                 here first, if they may"
+            }
+            .into(),
         ),
         DataSource::Rewards => st
             .store
