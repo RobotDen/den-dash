@@ -3,7 +3,8 @@
 # chores with who does each and the coins they have earned, what's for dinner, the groceries, the
 # timers (a timer that is done chimes on a screen with sound), now playing and a photo; a Music scene
 # to choose what plays; a Home scene with the lights and who's home; and a Week scene, the week
-# ahead beside this month; a House scene, the floor plan with its lights. Idle, it turns
+# ahead beside this month; a House scene, the floor plan with its lights; a Rewards scene, what coins
+# buy beside the chores and the coins (shown where only the household sees it). Idle, it turns
 # to the picture show; at night, to a quiet clock, drawn dark and dim. Dinner and groceries need a
 # calendar and a list, and the countdowns a calendar of their own: the admin picks them when starting a
 # display from this template.
@@ -84,6 +85,20 @@ grid = { columns = 12, rows = 6 }
 cards = [
   { id = "house-plan", kind = "floor-plan", x = 0, y = 0, w = 9, h = 6 },
   { id = "house-timers", kind = "timers", x = 9, y = 0, w = 3, h = 6, settings = { presets = true, actions = true } },
+]
+
+# Rewards (D50, ADR 0005): what coins buy, with Ask, Withdraw, and an adult's Yes or No, each behind
+# its PIN; beside it the chores (a row each, with their ticks) and everyone's coins, and the timers.
+# Rewards are the household's: a display guests see shows the card's reason instead.
+[[scenes]]
+id = "rewards"
+name = "Rewards"
+grid = { columns = 12, rows = 6 }
+cards = [
+  { id = "rewards", kind = "ledger/rewards", x = 0, y = 0, w = 6, h = 6 },
+  { id = "rewards-chores", kind = "tasks", x = 6, y = 0, w = 3, h = 6, settings = { title = "Chores", list = "chores" } },
+  { id = "rewards-coins", kind = "ledger/balances", x = 9, y = 0, w = 3, h = 4, settings = { title = "Coins" } },
+  { id = "rewards-timers", kind = "timers", x = 9, y = 4, w = 3, h = 2, settings = { actions = true } },
 ]
 
 # The picture show keeps a strip of timers, so a timer that finishes while it shows still chimes. With

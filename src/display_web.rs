@@ -251,6 +251,7 @@ pub fn routes() -> Router<Arc<AppState>> {
             post(while_locked_submit),
         )
         .route("/settings/displays/{id}/birthdays", post(birthdays_submit))
+        .route("/settings/displays/{id}/rewards", post(rewards_submit))
         .route(
             "/settings/displays/{id}/scenes/{scene}/update",
             get(scene_update_page).post(scene_update_submit),
@@ -1129,6 +1130,33 @@ fn displays_html_with(
                 ""
             },
         );
+        // Whether its rewards card shows the rewards (D50): by its audience, or an adult's choice.
+        let rsel = |v: Option<bool>| {
+            if d.show_rewards == v { " selected" } else { "" }
+        };
+        let _ = write!(
+            body,
+            "<form method=\"post\" action=\"/settings/displays/{id}/rewards\"><label>Show rewards here \
+             <select name=\"show_rewards\">\
+             <option value=\"audience\"{a}>as its audience says: {now}</option>\
+             <option value=\"on\"{on}>on: the rewards, who asked for what, and the coins</option>\
+             <option value=\"off\"{off}>off</option></select></label> \
+             <button type=\"submit\">Save</button>{warn}</form>",
+            a = rsel(None),
+            on = rsel(Some(true)),
+            off = rsel(Some(false)),
+            now = if guests {
+                "off, as guests see it"
+            } else {
+                "on"
+            },
+            warn = if guests && d.show_rewards == Some(true) {
+                " <span class=\"muted\">Guests see this display: they see who asked for what, and \
+                 the coins, too.</span>"
+            } else {
+                ""
+            },
+        );
         body.push_str(&template_scenes_html(st, &reg, &d)?);
         body.push_str(&scene_updates_html(st, &reg, &d)?);
         body.push_str(&voice_html(st, &d.id, &voices)?);
@@ -1328,6 +1356,7 @@ struct SceneUpdate {
 fn card_missing(
     st: &AppState,
     reg: &crate::pack::Registry,
+    d: &DisplayView,
     c: &crate::fixture::Card,
 ) -> Result<Option<String>, StoreError> {
     use crate::pack::DataSource;
@@ -1353,6 +1382,11 @@ fn card_missing(
             (none("balances") && none("recent"))
                 .then(|| "nobody has coins yet: no ledger rule or posting has given any".into())
         }
+        DataSource::Rewards if !crate::web::shows_rewards(d) => Some(
+            "guests see this display, and rewards are the household's: turn on Show rewards here \
+             first, if they may"
+                .into(),
+        ),
         DataSource::Rewards => st
             .store
             .rewards()?
@@ -1400,7 +1434,7 @@ fn scene_update(
         let has = now.cards.iter().any(|o| o.id == c.id && o.kind == c.kind)
             || replaced.contains(&c.id.as_str());
         if !has {
-            let missing = card_missing(st, reg, c)?;
+            let missing = card_missing(st, reg, d, c)?;
             let added = match &ch.add {
                 Some(add) => add.contains(&c.id),
                 None => missing.is_none(),
@@ -1849,10 +1883,29 @@ fn template_scenes_html(
                 return Ok(String::new());
             }
             let names: Vec<String> = plan.added.iter().map(|s| esc(&s.name)).collect();
+            // A new scene's card that would show nothing here says why, as Update a scene does.
+            let mut why = String::new();
+            for scene in &plan.added {
+                for c in &scene.cards {
+                    if let Some(m) = card_missing(st, reg, d, c)? {
+                        let name = reg
+                            .card(&c.kind)
+                            .map(|e| e.entry.name.clone())
+                            .unwrap_or_else(|| c.kind.clone());
+                        let _ = write!(
+                            why,
+                            "<br><span class=\"muted\">{}: {}: {}</span>",
+                            esc(&scene.name),
+                            esc(&name),
+                            esc(&m)
+                        );
+                    }
+                }
+            }
             Ok(format!(
                 "<form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"template\" \
                  value=\"{t}\"><button type=\"submit\">Add the {tname} template's new scenes</button> \
-                 <span class=\"muted\">{scenes}: everything else on this display stays as it is.</span></form>",
+                 <span class=\"muted\">{scenes}: everything else on this display stays as it is.</span>{why}</form>",
                 t = esc(&t),
                 tname = esc(&entry.entry.name),
                 scenes = names.join(", "),
@@ -3669,6 +3722,48 @@ async fn birthdays_submit(
         None => "Saved: birthdays show here as its audience says.",
         Some(true) => "Saved: birthdays show here.",
         Some(false) => "Saved: no birthdays here.",
+    };
+    Ok(Html(displays_html(&st, Some(("muted", msg)))?).into_response())
+}
+
+#[derive(Deserialize)]
+struct RewardsShownForm {
+    show_rewards: String,
+}
+
+/// Whether a display's rewards card shows the rewards (D50): as its audience says (not where
+/// guests see it), on, or off. Logged with what it was.
+async fn rewards_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<RewardsShownForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let to = match form.show_rewards.as_str() {
+        "audience" => None,
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Html(displays_html(
+                    &st,
+                    Some(("error", "Choose whether rewards show here.")),
+                )?),
+            )
+                .into_response());
+        }
+    };
+    if !st.store.set_show_rewards(&id, to, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    let msg = match to {
+        None => "Saved: rewards show here as its audience says.",
+        Some(true) => "Saved: rewards show here.",
+        Some(false) => "Saved: no rewards here.",
     };
     Ok(Html(displays_html(&st, Some(("muted", msg)))?).into_response())
 }

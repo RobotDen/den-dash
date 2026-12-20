@@ -347,6 +347,22 @@ jobs:
           name: day-board-chores-1920x860
           path: ${{ runner.temp }}/chores-shots/*.png
           if-no-files-found: error
+      # The day board's Rewards scene (D50), as a paired screen draws it: invented rewards, coins given
+      # on the ledger page, and Show rewards here turned on (guests see a day board).
+      - name: The day board's Rewards scene, on a screen
+        run: bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/rewards-shots"
+        env:
+          CHROME: google-chrome
+          SHOT_SCREEN: "1"
+          SHOT_SCENES: rewards
+          SHOT_REWARDS: "Kite day at the park:30,Movie night pick:50,Stay up 30 minutes late:80"
+          SHOT_COINS: "juniper:45,pip:90"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: day-board-rewards-1920x860
+          path: ${{ runner.temp }}/rewards-shots/*.png
+          if-no-files-found: error
       # The same board before anything is connected, as a paired screen draws it: no empty cards,
       # one calm card that says what to do.
       - name: The day board with nothing connected, on a screen

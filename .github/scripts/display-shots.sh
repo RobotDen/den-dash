@@ -8,6 +8,9 @@
 # household's week unless set), so the pictures show the same day whenever they are taken.
 # SHOT_THEME names the theme pack every display uses (den-dash theme use), the sample theme if unset.
 # SHOT_CHORES adds daily chores on Settings → Chores before the pictures: "person:Chore,Chore;person:Chore"
+# SHOT_REWARDS adds rewards in coins on Settings → Rewards ("Name:price,Name:price"), gives each person
+# in SHOT_COINS ("person:amount,person:amount") coins on the ledger page, and turns Show rewards here on for
+# the display, so its Rewards scene shows them though guests see it.
 # (person ids of the household's people), as CI does for the chores card's row per person.
 # usage: display-shots.sh BINARY OUTDIR   (CHROME names a Chrome or Chromium binary)
 set -e
@@ -45,6 +48,20 @@ if [ -n "$SHOT_UNBOUND" ]; then
     curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" -X POST "http://127.0.0.1:$PORT/settings/bindings/$id/delete"
   done
   ! curl -fsS -H "Cookie: dd_admin=$COOKIE" http://127.0.0.1:$PORT/settings | grep -q '/settings/bindings/[^/"]*/delete' || { echo "bindings left after SHOT_UNBOUND" >&2; exit 1; }
+fi
+if [ -n "${SHOT_REWARDS:-}" ]; then
+  IFS=',' read -ra REWARDS <<< "$SHOT_REWARDS"
+  for r in "${REWARDS[@]}"; do
+    curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" --data-urlencode "name=${r%:*}" --data "price=${r##*:}" \
+      --data "unit=ledger/coins" http://127.0.0.1:$PORT/settings/rewards
+  done
+  IFS=',' read -ra COINS <<< "${SHOT_COINS:-}"
+  for c in "${COINS[@]}"; do
+    curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" --data "person=${c%%:*}" --data "unit=ledger/coins" \
+      --data "way=give" --data "amount=${c##*:}" --data-urlencode "memo=Pocket money" http://127.0.0.1:$PORT/ledger/give-or-take
+  done
+  curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" --data "show_rewards=on" \
+    "http://127.0.0.1:$PORT/settings/displays/$DISPLAY_ID/rewards"
 fi
 if [ -n "${SHOT_CHORES:-}" ]; then
   IFS=';' read -ra WHO <<< "$SHOT_CHORES"

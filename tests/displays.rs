@@ -779,7 +779,7 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
     assert_eq!(
         d.scenes.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
         [
-            "board", "music", "home", "week", "house", "pictures", "night"
+            "board", "music", "home", "week", "house", "rewards", "pictures", "night"
         ]
     );
     for s in &d.scenes {
@@ -2754,6 +2754,181 @@ async fn the_displays_page_tells_paired_screens_apart_and_forgets_one() {
     assert_eq!(st.store.paired_devices("kitchen-panel").unwrap(), 1);
 }
 
+/// The day board's Rewards scene (D50): offered to a board made before it, with why its rewards card
+/// would show nothing there; on a board guests see, the card says so until an adult turns on **Show
+/// rewards here** (logged); a household-only board shows them as its audience says.
+#[tokio::test]
+async fn the_day_board_s_rewards_scene_shows_rewards_where_the_household_alone_sees_or_an_adult_says()
+ {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    // A board from before the Rewards scene, its template recorded. Guests see it (the template's
+    // audience), and there are no rewards yet.
+    let mut old = t.template.display("hall-board", "Hall board", "kitchen");
+    old.scenes.retain(|s| s.id != "rewards");
+    st.store
+        .create_display_from(&old, Some("day-board/day-board"), "test")
+        .unwrap();
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        page.body
+            .contains("Rewards: everything else on this display stays as it is."),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body
+            .contains("Rewards: Rewards: guests see this display, and rewards are the household"),
+        "{}",
+        page.body
+    );
+    let r = admin_form(
+        &app,
+        "/settings/displays/hall-board/template-scenes",
+        "template=day-board/day-board",
+    )
+    .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert!(r.body.contains("Hall board: added Rewards."), "{}", r.body);
+
+    let scene = |display: &'static str| {
+        let app = app.clone();
+        let admin = admin.clone();
+        async move {
+            let r = get(
+                &app,
+                &format!("/api/v0/displays/{display}/scenes/rewards"),
+                Some(&admin),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+            texts_of(&serde_json::from_str(&r.body).unwrap(), "rewards")
+        }
+    };
+    st.store
+        .add_reward(
+            "Kite day",
+            "ledger/coins",
+            30,
+            &["ledger/coins".to_string()],
+            "admin",
+        )
+        .unwrap();
+    // Guests see it: the card says why, and nothing of the rewards.
+    let card = scene("hall-board").await;
+    assert!(card.contains("Not shown on a display guests see"), "{card}");
+    assert!(!card.contains("Kite day"), "{card}");
+
+    // An adult turns it on: shown, and logged with what it was.
+    let r = admin_form(
+        &app,
+        "/settings/displays/hall-board/rewards",
+        "show_rewards=on",
+    )
+    .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert!(r.body.contains("Saved: rewards show here."), "{}", r.body);
+    assert!(
+        r.body
+            .contains("Guests see this display: they see who asked for what"),
+        "{}",
+        r.body
+    );
+    assert_eq!(
+        st.store
+            .display("hall-board")
+            .unwrap()
+            .unwrap()
+            .show_rewards,
+        Some(true)
+    );
+    st.store.set_ledger_cursor(0).unwrap();
+    let logged: Vec<_> = st
+        .store
+        .ledger_events(100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.action == "display.show_rewards")
+        .collect();
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].subject, "hall-board");
+    assert_eq!(
+        logged[0].detail,
+        serde_json::json!({ "from": "audience", "to": "on" })
+    );
+    let card = scene("hall-board").await;
+    assert!(card.contains("Kite day"), "{card}");
+
+    // Back to its audience: not shown again. Only the admin; only a display there is; a known
+    // choice.
+    let r = admin_form(
+        &app,
+        "/settings/displays/hall-board/rewards",
+        "show_rewards=audience",
+    )
+    .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert!(
+        scene("hall-board")
+            .await
+            .contains("Not shown on a display guests see")
+    );
+    let r = send(
+        &app,
+        Request::post("/settings/displays/hall-board/rewards")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("show_rewards=on"))
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        !r.status.is_success() && r.status != StatusCode::SEE_OTHER,
+        "{}",
+        r.status
+    );
+    assert_eq!(
+        admin_form(
+            &app,
+            "/settings/displays/nowhere/rewards",
+            "show_rewards=on"
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        admin_form(
+            &app,
+            "/settings/displays/hall-board/rewards",
+            "show_rewards=maybe"
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        st.store
+            .display("hall-board")
+            .unwrap()
+            .unwrap()
+            .show_rewards,
+        None
+    );
+
+    // A board only the household sees shows them, as its audience says.
+    let mut family = t
+        .template
+        .display("family-board", "Family board", "kitchen");
+    family.audience.see = vec![Role::Adult, Role::Child];
+    st.store
+        .create_display_from(&family, Some("day-board/day-board"), "test")
+        .unwrap();
+    let card = scene("family-board").await;
+    assert!(card.contains("Kite day"), "{card}");
+}
+
 #[tokio::test]
 async fn a_display_gains_its_template_s_new_scenes_and_keeps_everything_else() {
     let (st, app) = household();
@@ -2818,7 +2993,7 @@ async fn a_display_gains_its_template_s_new_scenes_and_keeps_everything_else() {
     assert_eq!(
         ids,
         [
-            "board", "music", "home", "week", "house", "pictures", "night"
+            "board", "music", "home", "week", "house", "rewards", "pictures", "night"
         ]
     );
     assert!(d.scenes[0].layout.dim, "the board stays dim");

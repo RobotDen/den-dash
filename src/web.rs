@@ -1046,12 +1046,16 @@ fn card_view(
         // everyone's requests; the panel of their own coins only for the person this screen is
         // unlocked as (D49). The last day's answers.
         DataSource::Rewards => {
-            // Household-facing only (D50, as approved): who asked for what, and their coins, are
-            // the household's. A display that guests see shows nothing of it, and nothing is read.
-            if display.is_some_and(|d| d.audience.see.contains(&fixture::Role::Guest)) {
+            // Household-facing unless an adult chooses (D50, as approved): who asked for what, and
+            // their coins, are the household's. A display that guests see shows nothing of it, and
+            // nothing is read, until **Show rewards here** is on for it.
+            if display.is_some_and(|d| !shows_rewards(d)) {
                 use crate::pack::view::TextStyle;
                 return Ok(Some(View::Text {
-                    text: "Not shown on a display guests see: rewards are the household's.".into(),
+                    text:
+                        "Not shown on a display guests see: rewards are the household's. An adult \
+                           can turn on Show rewards here on Settings → Displays."
+                            .into(),
                     style: TextStyle::Caption,
                 }));
             }
@@ -1234,6 +1238,13 @@ fn display_place(store: &Store, d: &DisplayView) -> Result<Option<crate::here::P
 /// on Settings → Displays, else by its audience: not where guests see it (D51).
 pub fn shows_birthdays(d: &crate::store::DisplayView) -> bool {
     d.show_birthdays
+        .unwrap_or_else(|| !crate::api_caller::audience_sees_role(d, "guest"))
+}
+
+/// Whether display `d`'s rewards card shows the household's rewards and requests (D50): an adult's
+/// choice on Settings → Displays, else by its audience: not where guests see it.
+pub fn shows_rewards(d: &crate::store::DisplayView) -> bool {
+    d.show_rewards
         .unwrap_or_else(|| !crate::api_caller::audience_sees_role(d, "guest"))
 }
 

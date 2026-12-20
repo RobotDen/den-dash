@@ -164,6 +164,10 @@ pub struct Display {
     /// audience (not when guests are in `see`, as who's home), `Some` is an adult's choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_birthdays: Option<bool>,
+    /// Whether its rewards card shows the household's rewards and requests (D50): `None` follows
+    /// its audience (not when guests are in `see`), `Some` is an adult's choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_rewards: Option<bool>,
     pub profile: Profile,
     pub audience: Audience,
     pub scenes: Vec<Scene>,
