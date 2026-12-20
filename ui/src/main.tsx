@@ -1,6 +1,7 @@
 import { render } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { Display, unlockBody } from "./display";
+import { Display, RewardsPad, unlockBody } from "./display";
+import { type RewardsCall, isRewardsTap, rewardsAnswer } from "./rewards";
 import { showingReporter, showingSend } from "./slides";
 import { OnScreenKeyboard } from "./keyboard";
 import {
@@ -378,7 +379,29 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     return () => clearTimeout(t);
   }, [confirm]);
 
+  // A rewards card's tap (D50): its own pad and route, never the intents route. One at a time.
+  const [rewardsTap, setRewardsTap] = useState<ActRequest | null>(null);
+  const [rewardsSaid, setRewardsSaid] = useState<string | null>(null);
+  useEffect(() => {
+    if (!rewardsSaid) return;
+    const t = setTimeout(() => setRewardsSaid(null), 6000);
+    return () => clearTimeout(t);
+  }, [rewardsSaid]);
+  const onRewardsSend = async (call: RewardsCall, pin: string): Promise<string | null> => {
+    const tap = rewardsTap;
+    const r = await post(call.path, { ...call.body, pin });
+    const out: unknown = await r.json().catch(() => ({}));
+    await refresh();
+    const a = rewardsAnswer(tap ?? { intent: "", params: {} }, r.status, out);
+    if (a.ok) setRewardsSaid(a.text);
+    return a.ok ? null : a.text;
+  };
+
   const onAct = async (req: ActRequest): Promise<ActNote> => {
+    if (isRewardsTap(req)) {
+      setRewardsTap(req);
+      return null;
+    }
     const d = data.display;
     if (d.safe_mode && d.locked && d.while_locked !== "everyday" && !(await askUnlock())) {
       return { text: "locked: nothing was done", tone: "warning" };
@@ -449,6 +472,20 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       onConfirm={onConfirm}
       onConfirmClose={() => setConfirm(null)}
     />
+    {rewardsTap && (
+      <RewardsPad
+        tap={rewardsTap}
+        people={data.display.unlock_as ?? []}
+        unlocked={data.display.unlocked_as ?? null}
+        onSend={onRewardsSend}
+        onClose={() => setRewardsTap(null)}
+      />
+    )}
+    {rewardsSaid && (
+      <p class="dd-undo" role="status">
+        <span>{rewardsSaid}</span>
+      </p>
+    )}
     {/* A touch screen has no keyboard: the page draws its own while a field has focus. */}
     {/* A spoken exchange over a scene with no chat card for it (D46). */}
     <VoiceOverlay turn={voiceTurn} scene={data.scene} />

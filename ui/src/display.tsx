@@ -5,6 +5,7 @@ import { Act, CardChoices, SheetHost, SheetLayer, ViewNode } from "./view";
 import { PreviewNote, ProposalPin } from "./chat";
 import { type ShownPhoto, Showing } from "./slides";
 import { type VoiceInfo, VoiceIndicator } from "./voice";
+import { type RewardsCall, rewardsCall, rewardsWords, takesOwnPin } from "./rewards";
 
 // A display: its name and scene switcher on one bar, then the scene's grid filling the rest of
 // the screen. Touch-first: the scene buttons are large targets, nothing depends on hover, and
@@ -612,6 +613,9 @@ export function UnlockPad({
   chosen = null,
   onChoose,
   requirePerson = false,
+  label = "Unlock as…",
+  why,
+  enterLabel = "Unlock",
 }: {
   pin: string;
   error: string | null;
@@ -627,13 +631,19 @@ export function UnlockPad({
   /** The person chosen, whose own PIN the digits are; null for the display's PIN. */
   chosen?: string | null;
   onChoose?: (id: string) => void;
+  /** The people row's label ("Ask as…" on the rewards card). */
+  label?: string;
+  /** What the pad says, in place of the unlock's own words. */
+  why?: string;
+  /** The Enter key's label. */
+  enterLabel?: string;
 }) {
   const who = people.find((p) => p.id === chosen);
   return (
-    <div class="dd-unlock" role="dialog" aria-label="Unlock with the PIN" data-dd-keys="off">
+    <div class="dd-unlock" role="dialog" aria-label="Enter a PIN" data-dd-keys="off">
       {people.length > 0 && (
-        <div class="dd-unlock-as" role="group" aria-label="Unlock as a person">
-          <p class="dd-unlock-as-label">Unlock as…</p>
+        <div class="dd-unlock-as" role="group" aria-label={label}>
+          <p class="dd-unlock-as-label">{label}</p>
           {people.map((p) => (
             <button
               type="button"
@@ -648,7 +658,9 @@ export function UnlockPad({
         </div>
       )}
       <p class="dd-unlock-why">
-        {who
+        {why
+          ? why
+          : who
           ? `Enter ${who.name}'s own PIN.`
           : requirePerson
             ? "Choose who you are, then enter your own PIN."
@@ -659,11 +671,67 @@ export function UnlockPad({
       <p class="dd-unlock-dots" aria-label="PIN entered">
         {pin.length ? "\u2022".repeat(pin.length) : "PIN"}
       </p>
-      <Keys layout="digits" enterLabel="Unlock" onKey={onKey} onBack={onBack} onEnter={onEnter} />
+      <Keys layout="digits" enterLabel={enterLabel} onKey={onKey} onBack={onBack} onEnter={onEnter} />
       <button type="button" class="dd-unlock-cancel" onClick={onCancel}>
         Cancel
       </button>
       {error && <span class="badge v-warning">{error}</span>}
     </div>
+  );
+}
+
+/** A rewards card's tap (D50): the pad for the PIN it takes. Ask and Withdraw take the person's own
+ * PIN: the screen's unlocked person's, else one chosen here; Yes and No take the display's. It closes
+ * when the call went through (`onSend` gives null), and otherwise says why and stays for another PIN. */
+export function RewardsPad({
+  tap,
+  people = [],
+  unlocked = null,
+  onSend,
+  onClose,
+}: {
+  tap: ActRequest;
+  people?: Person[];
+  unlocked?: Person | null;
+  onSend: (call: RewardsCall, pin: string) => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const own = takesOwnPin(tap);
+  const [person, setPerson] = useState<string | null>(own ? (unlocked?.id ?? null) : null);
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const chooser = own && !unlocked ? people : [];
+  const name = people.find((p) => p.id === person)?.name ?? unlocked?.name ?? null;
+  const submit = async () => {
+    if (busy || pin.length < 4) return;
+    const call = rewardsCall(tap, person);
+    if (!call) {
+      setError(own ? "choose who you are first" : "that can't be done here");
+      return;
+    }
+    setBusy(true);
+    const err = await onSend(call, pin);
+    setBusy(false);
+    setPin("");
+    if (err) setError(err);
+    else onClose();
+  };
+  return (
+    <UnlockPad
+      pin={pin}
+      error={error}
+      people={chooser}
+      chosen={person}
+      onChoose={(id) => setPerson((c) => choosePerson(c, id))}
+      requirePerson={own}
+      label="Ask as…"
+      why={rewardsWords(tap, name)}
+      enterLabel="OK"
+      onKey={(d) => setPin((v) => (v.length < MAX_PIN ? v + d : v))}
+      onBack={() => setPin((v) => v.slice(0, -1))}
+      onEnter={submit}
+      onCancel={onClose}
+    />
   );
 }

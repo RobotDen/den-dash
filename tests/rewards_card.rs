@@ -310,7 +310,7 @@ async fn card_text(app: &Router, scene: &str, device: &str) -> String {
 
 #[tokio::test]
 async fn a_screen_shows_ones_own_coins_only_unlocked_as_oneself() {
-    let (_st, app, scene) = household().await;
+    let (st, app, scene) = household().await;
     let device = pair(&app).await;
     // Locked, as nobody: the rewards and their price, no one's coins.
     let t = card_text(&app, &scene, &device).await;
@@ -331,12 +331,36 @@ async fn a_screen_shows_ones_own_coins_only_unlocked_as_oneself() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let t = card_text(&app, &scene, &device).await;
     assert!(t.contains("Pip") && t.contains("50 coins free"), "{t}");
-    assert!(t.contains("you can ask"), "{t}");
+    assert!(
+        t.contains(r#""intent":"rewards.request""#),
+        "an Ask button: {t}"
+    );
+    assert!(
+        !t.contains(r#""intent":"rewards.withdraw""#),
+        "nothing of Pip's to withdraw yet: {t}"
+    );
 
-    // Another screen of the same display, not unlocked: not Pip's coins.
+    // Pip asks, through the wall's ask route with Pip's own PIN: Pip's request then has Withdraw,
+    // and Yes and No for an adult; Pip's coins show it held.
+    let reward = st.store.rewards().unwrap()[0].id;
+    let r = screen_json(
+        &app,
+        &format!("/api/v0/displays/{PANEL}/rewards/ask"),
+        &device,
+        json!({ "person": "pip", "reward": reward, "pin": PIP_PIN }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let t = card_text(&app, &scene, &device).await;
+    assert!(t.contains(r#""intent":"rewards.withdraw""#), "{t}");
+    assert!(t.contains(r#""intent":"rewards.decide""#), "{t}");
+    assert!(t.contains("10 coins free") && t.contains("40 held"), "{t}");
+
+    // Another screen of the same display, not unlocked: not Pip's coins, nor Pip's Withdraw.
     let other = pair(&app).await;
     let t = card_text(&app, &scene, &other).await;
     assert!(!t.contains("free"), "{t}");
+    assert!(!t.contains(r#""intent":"rewards.withdraw""#), "{t}");
 
     // Locked again: gone.
     let r = screen_json(
@@ -349,6 +373,7 @@ async fn a_screen_shows_ones_own_coins_only_unlocked_as_oneself() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let t = card_text(&app, &scene, &device).await;
     assert!(!t.contains("free"), "{t}");
+    assert!(!t.contains(r#""intent":"rewards.withdraw""#), "{t}");
 }
 
 #[test]
