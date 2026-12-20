@@ -206,6 +206,9 @@ const MEDIA_ACTIONS: &[Action] = &[
     // it was playing.
     // The item is an item id (`<catalog>://<kind>/<id>`), never a URL: see model::is_item_id.
     Action::new("play_item", &[("player", "id"), ("item", "item")], false),
+    // D57: a player plays along with another (`leader`), and stops. Everyday, as playing is.
+    Action::new("join", &[("player", "id"), ("leader", "id")], false),
+    Action::new("leave", &[("player", "id")], false),
 ];
 
 impl std::fmt::Display for Capability {

@@ -168,9 +168,36 @@ impl State {
     fn changed(&self) -> Value {
         json!({
             "state": self.to_json(),
-            "data": { "media_player": { "players": self.players, "library": self.shown_library() } },
+            "data": { "media_player": { "players": self.shown_players(), "library": self.shown_library() } },
             "media": self.art,
         })
+    }
+
+    /// The players as the capability shows them: one playing along with another (`joined_to`) has
+    /// that player's name too (`joined_to_name`), and loses `joined_to` when that player isn't
+    /// listed, so it never names a player the data doesn't have.
+    fn shown_players(&self) -> Vec<Value> {
+        let name = |id: &Value| {
+            self.players
+                .iter()
+                .find(|p| p["id"] == *id)
+                .map(|p| p["name"].clone())
+        };
+        self.players
+            .iter()
+            .map(|p| {
+                let mut p = p.clone();
+                if let Some(leader) = p.get("joined_to").cloned() {
+                    match name(&leader) {
+                        Some(n) => p["joined_to_name"] = n,
+                        None => {
+                            p.as_object_mut().map(|o| o.remove("joined_to"));
+                        }
+                    }
+                }
+                p
+            })
+            .collect()
     }
 
     /// The library as the capability shows it: favourites first, then by kind (playlists, albums,
@@ -455,6 +482,11 @@ fn player(p: &Value) -> Option<(Value, Option<String>)> {
     out.insert("id".into(), json!(id));
     out.insert("name".into(), json!(name));
     out.insert("state".into(), json!(state));
+    // Playing along with another player (Music Assistant's sync group): that player's id. The
+    // host adds nothing; the name is filled in once every player is known (`joined_names`).
+    if let Some(leader) = p["synced_to"].as_str().filter(|s| valid_id(s) && *s != id) {
+        out.insert("joined_to".into(), json!(leader));
+    }
     if state != "off" {
         let media = &p["current_media"];
         for (from, to) in [("title", "title"), ("artist", "artist"), ("album", "album")] {
@@ -646,6 +678,24 @@ fn act(mut state: State, v: &Value) -> Value {
         "media_player.pause" => ("players/cmd/pause", Map::new()),
         "media_player.next" => ("players/cmd/next", Map::new()),
         "media_player.previous" => ("players/cmd/previous", Map::new()),
+        // Play along with another player (Music Assistant's sync group, `players/cmd/group`): the
+        // player joins the leader's group. Both must be players the component knows.
+        "media_player.join" => {
+            let Some(leader) = params["leader"].as_str() else {
+                return json!({ "error": "say which speaker to join" });
+            };
+            if leader == player {
+                return json!({ "error": "a speaker can't join itself" });
+            }
+            if !state.players.iter().any(|p| p["id"] == leader) {
+                return json!({ "error": "no such player to join" });
+            }
+            let mut a = Map::new();
+            a.insert("target_player".into(), json!(leader));
+            ("players/cmd/group", a)
+        }
+        // Stop playing along: the player leaves whatever group it is in (`players/cmd/ungroup`).
+        "media_player.leave" => ("players/cmd/ungroup", Map::new()),
         "media_player.set_volume" => {
             let volume = params["volume"]
                 .as_f64()

@@ -695,6 +695,59 @@ fn many_speakers() -> Value {
     m
 }
 
+/// D57: with group = true, "Speakers together" lists the speakers: Join plays one along with the
+/// card's speaker, and one playing along says with which and has Leave.
+#[test]
+fn music_groups_speakers_when_asked() {
+    const TILES: &str = "[Sunday morning] | [Harbour FM] | [Indoor Weather]";
+    // Not asked: nothing new.
+    assert!(!texts(&on("music", "media_player", json!({}))).contains("Speakers together"));
+    let v = on("music", "media_player", json!({ "group": true }));
+    assert_eq!(
+        texts(&v),
+        format!(
+            "Music | Play on | (Kitchen speaker) | [Living room] | {TILES} | Speakers together | Kitchen speaker | Living room | [Join]"
+        )
+    );
+    let s = serde_json::to_value(&v).unwrap().to_string();
+    assert!(
+        s.contains(r#""binding":"sample","choose":{"leader":"speaker"},"intent":"media_player.join","params":{"leader":"kitchen-speaker","player":"living-room-tv"}"#),
+        "{s}"
+    );
+    // Playing along: with which, and Leave.
+    let mut joined = sample("media_player");
+    joined["players"][1]["joined_to"] = json!("kitchen-speaker");
+    joined["players"][1]["joined_to_name"] = json!("Kitchen speaker");
+    let v = render(
+        "music",
+        json!({ "group": true }),
+        json!({ "media_player": joined, "source": connected() }),
+    );
+    assert!(
+        texts(&v).ends_with(
+            "Speakers together | Kitchen speaker | Living room | with Kitchen speaker | [Leave]"
+        ),
+        "{}",
+        texts(&v)
+    );
+    let s = serde_json::to_value(&v).unwrap().to_string();
+    assert!(
+        s.contains(r#""binding":"sample","intent":"media_player.leave","params":{"player":"living-room-tv"}"#),
+        "{s}"
+    );
+    // The card's own speaker has no Join: it is the one the others join.
+    let v = on(
+        "music",
+        "media_player",
+        json!({ "group": true, "player": "living-room-tv" }),
+    );
+    assert!(
+        texts(&v).ends_with("Speakers together | Kitchen speaker | [Join] | Living room"),
+        "{}",
+        texts(&v)
+    );
+}
+
 fn music_in(settings: Value, place: Option<(&str, &str)>) -> String {
     let mut data = json!({ "media_player": many_speakers(), "source": connected() });
     let place = place.map(|(id, name)| den_dash::here::Place {
