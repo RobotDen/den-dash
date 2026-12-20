@@ -23,6 +23,7 @@ const SAMPLE_PICTURES: &[(&str, &[u8])] = &[
     ("p1", include_bytes!("../packs/sample-data/pictures/p1.png")),
     ("p2", include_bytes!("../packs/sample-data/pictures/p2.png")),
     ("p3", include_bytes!("../packs/sample-data/pictures/p3.png")),
+    ("p4", include_bytes!("../packs/sample-data/pictures/p4.png")),
 ];
 
 /// The picture of the sample household's photo `id`, for a binding to `provider`: a PNG.

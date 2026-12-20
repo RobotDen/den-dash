@@ -36,8 +36,20 @@ says to choose one.
 backdrop shows, by day and at night (no blurred copy, which is heavy for a small board's GPU). The picture fills its
 card's space exactly, and its caption sits over the foot of it on a dark band. A card that would rather
 fill its space and crop takes `fit = "cover"` in its settings. **New display** offers a **Picture album**: every
-album to start with, or one, for the display's photo cards and its picture show. The sample household has three
-invented pictures (a landscape, a portrait and a panorama), so its picture show has something to show.
+album to start with, or one, for the display's photo cards and its picture show. The sample household has four
+invented pictures (a landscape, a portrait, a panorama and, on this day, a snowman), so its picture show has
+something to show.
+
+**On this day.** The day board's picture show is a *this-day* show (a photo card's `show = "this-day"`): when the
+photo source has photos taken on today's date in earlier years (Immich's *on this day*), it shows those, large, each
+with how long ago ("3 years ago") and its caption, and under them the day's first calendar event that hasn't ended,
+as one line ("Today: Grandpa Teo visits", or "10:00 Market"). With no such photos it is the plain picture show.
+- **The event:** it comes from the default calendar binding, and only when the display's audience may see that
+  calendar; otherwise the line isn't there and nothing of the calendar is read for it.
+- **An album picked for the show:** a show narrowed to one album (**Picture album** on **New display**) shows that
+  album as before.
+- **A board made before this:** **Update** on its Picture show scene (**Settings → Displays**) offers the this-day
+  card in place of the old one.
 
 **The pictures move on.** The picture show goes on to the next picture every 30 seconds, and a photo card on a board
 every 2 minutes, in order, starting again after the last. The next picture is loaded before it shows, so the screen is
@@ -376,7 +388,12 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 - Every ten seconds the screen reports these values; the server evaluates the rules, within a time limit, and says
   which hold.
 - The first rule that holds and would show another scene moves the screen there.
-- A touch that brings a screen back from a `back = "touch"` scene does nothing else.
+- An earlier rule wins over the scene a later one moved to: an idle board in the picture show (rule 2) goes to the
+  night clock (rule 1) at 21:00, and comes back to the board, where it began, in the morning or on a touch. A later
+  rule never moves a screen away from an earlier rule's scene.
+- A touch brings a screen back from a rule's scene, `back = "touch"` or `"clear"`, and does nothing else. A
+  `"clear"` rule that still holds moves it there again once the screen has been unused for a minute: a touch on the
+  night clock shows the board for a minute.
 - No rule moves a screen in use: whatever the scene, the rules wait until a minute after its last use (a tap, a key,
   or an assistant's reply still arriving). Someone typing to the assistant at 20:59 isn't cut off by the night clock
   at 21:00. So a rule acts at the earliest a minute after the screen was last used, even one whose `when` holds

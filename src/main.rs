@@ -66,8 +66,16 @@ enum Cmd {
     Export {
         /// The file to write; it must not exist. `-` writes it to standard output. Default:
         /// den-dash-export-<date>-<time>.db here.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "readable")]
         to: Option<PathBuf>,
+        /// Write a readable export into this new directory instead (D56): Markdown for the people,
+        /// places, lists, chores, ledger postings and proposals, and the event log as CSV, with
+        /// the same things left out. For reading, not for restoring.
+        #[arg(long, value_name = "DIR")]
+        readable: Option<PathBuf>,
+        /// With --readable: read this export file instead of this install's data.
+        #[arg(long, value_name = "EXPORT", requires = "readable")]
+        from: Option<PathBuf>,
     },
     /// Restore an export into an empty data directory (stop Den Dash first). Prints what to enter
     /// or do again.
@@ -190,7 +198,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Export and restore handle the data directory themselves: restore needs it empty.
     match &args.command {
-        Some(Cmd::Export { to }) => return export_cmd(&args.data_dir, to.clone()),
+        Some(Cmd::Export {
+            readable: Some(dir),
+            from,
+            ..
+        }) => return readable_cmd(&args.data_dir, dir, from.as_deref()),
+        Some(Cmd::Export { to, .. }) => return export_cmd(&args.data_dir, to.clone()),
         Some(Cmd::Restore { file }) => return restore_cmd(file, &args.data_dir),
         _ => {}
     }
@@ -394,6 +407,37 @@ fn scratch_file(what: &str) -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or_default();
     std::env::temp_dir().join(format!("den-dash-{what}-{}-{nanos}.db", std::process::id()))
+}
+
+/// A readable export (D56) into `dir`: from export file `from`, or from an export of this install
+/// made for it (in a private scratch file, removed after).
+fn readable_cmd(data_dir: &Path, dir: &Path, from: Option<&Path>) -> CliResult {
+    let tmp;
+    let export = match from {
+        Some(f) => f,
+        None => {
+            tmp = scratch_file("export");
+            if let Err(e) = den_dash::ops::export(data_dir, &tmp) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e.into());
+            }
+            tmp.as_path()
+        }
+    };
+    let result = den_dash::readable::write(export, dir);
+    if from.is_none() {
+        let _ = std::fs::remove_file(export);
+    }
+    let w = result?;
+    println!("Wrote a readable export to {}:", dir.display());
+    for f in &w.files {
+        println!("  {}", f.name);
+    }
+    left_out(
+        &w.left_out,
+        "Left out, as from every export (enter or do again after a restore):",
+    );
+    Ok(())
 }
 
 fn export_cmd(data_dir: &Path, to: Option<PathBuf>) -> CliResult {

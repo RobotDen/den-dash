@@ -15,6 +15,16 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
 
 ### Added
 
+- **The day board's picture show remembers this day.** When the photos include some taken on today's date in earlier
+  years, the picture show shows those large, with how long ago ("3 years ago") and the caption, and the day's first
+  calendar event as one line; otherwise it is the plain picture show. A board made before is offered it by
+  **Update** on its Picture show scene ([displays](docs/displays.md#starting-a-display)).
+- **A readable export.** `den-dash export --readable DIR` (and `sudo den-dash-admin export --readable DIR` on the
+  one-line install) writes the household's people, places and lists, Den Dash's chores, the ledger's postings and the
+  proposals as Markdown, and the event log as CSV, into a new private directory, with a README saying what each file
+  holds. It's made from an export (`--from FILE` reads one you have), so it leaves out the same things: secrets, PINs,
+  paired screens, tokens and keys. For reading; restore from the export file
+  ([operations](docs/operations.md#a-readable-export)).
 - **Pause, resume and cancel a timer on the Timers card** (its new `actions = true`). Each running timer has **Pause**
   and **Cancel**, a paused one **Resume** and **Cancel**, and a done one **Clear**, for Den Dash's own timers and Home
   Assistant's alike, as the display (safe mode and its grants apply). The day board turns them on for its Timers cards
@@ -76,6 +86,16 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   board's default), and only the people its audience sees. They aren't in what an agent reads of the calendar. A household file takes
   `birthday = "12-12"` on a person. **The database schema goes from version 22 to 23** (the birthday)
   ([household](docs/household.md)).
+
+### Fixed
+
+- **An earlier scene rule wins over the scene a later one moved to.** Found on a kitchen panel: the idle day board went
+  to the picture show before 21:00 and stayed there all night, because a scene a rule had moved to kept every other
+  rule out. Now the night clock (rule 1) takes over from the picture show (rule 2) at 21:00, and the morning, or a
+  touch, brings back the board where it began. A touch now brings a screen back from a `back = "clear"` rule's scene
+  too; the rule shows it again once the screen has been unused for a minute. Screens reload by themselves
+  ([displays](docs/displays.md#scene-rules)).
+
 
 ## [0.1.0-beta.23] - 2026-12-20
 
