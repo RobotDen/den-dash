@@ -7,9 +7,9 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 20 to 25** on the first start: kiosk keys (21), chores that can repeat
-monthly (22), birthdays (23), each person's own PIN with who a screen is unlocked as (24), and what a display's
-locked screens may do in safe mode (25).
+**The database schema goes from version 20 to 26** on the first start: kiosk keys (21), chores that can repeat
+monthly (22), birthdays (23), each person's own PIN with who a screen is unlocked as (24), what a display's
+locked screens may do in safe mode (25), and whether a display shows birthdays (26).
 
 **Safe mode on a day board changes on upgrade** (D59): a display started from the day-board template lets everyday
 taps work while locked, as the template now does; a tap that needs an adult asks for the PIN there. Every other display
@@ -108,6 +108,11 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   **House** scene with it and the timers; a display started earlier gets it with **Add the template's new scenes**. A
   pack lists plans under `[[plans]]`, each room a rectangle or a polygon tied to a place and an area; the sample
   household has an invented one ([packs](docs/packs.md#floor-plans)).
+- **Show birthdays here.** Each display has **Show birthdays here** on **Settings → Displays**: *as its audience says*
+  (as before: none where guests see the display), *on* or *off*. On a family kitchen board whose guests are family,
+  *on* brings its countdowns and birthday days back, with only the birthdays of the people its audience sees; *off*
+  hides them on a household-only display. Agents still never read birthdays. The choice is logged and goes with an
+  export ([household](docs/household.md)).
 
 ### Fixed
 

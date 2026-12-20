@@ -250,6 +250,7 @@ pub fn routes() -> Router<Arc<AppState>> {
             "/settings/displays/{id}/while-locked",
             post(while_locked_submit),
         )
+        .route("/settings/displays/{id}/birthdays", post(birthdays_submit))
         .route(
             "/settings/displays/{id}/scenes/{scene}/update",
             get(scene_update_page).post(scene_update_submit),
@@ -1083,6 +1084,37 @@ fn displays_html_with(
              <button type=\"submit\">Save</button></form>",
             e = if every { " selected" } else { "" },
             p = if every { "" } else { " selected" },
+        );
+        // Whether it shows the household's birthdays (D62): by its audience, or an adult's choice.
+        let guests = crate::api_caller::audience_sees_role(&d, "guest");
+        let sel = |v: Option<bool>| {
+            if d.show_birthdays == v {
+                " selected"
+            } else {
+                ""
+            }
+        };
+        let _ = write!(
+            body,
+            "<form method=\"post\" action=\"/settings/displays/{id}/birthdays\"><label>Show birthdays here \
+             <select name=\"show_birthdays\">\
+             <option value=\"audience\"{a}>as its audience says: {now}</option>\
+             <option value=\"on\"{on}>on: its audience's people's birthdays</option>\
+             <option value=\"off\"{off}>off</option></select></label> \
+             <button type=\"submit\">Save</button>{warn}</form>",
+            a = sel(None),
+            on = sel(Some(true)),
+            off = sel(Some(false)),
+            now = if guests {
+                "off, as guests see it"
+            } else {
+                "on"
+            },
+            warn = if guests && d.show_birthdays == Some(true) {
+                " <span class=\"muted\">Guests see this display: they see these birthdays too.</span>"
+            } else {
+                ""
+            },
         );
         body.push_str(&template_scenes_html(st, &reg, &d)?);
         body.push_str(&scene_updates_html(st, &reg, &d)?);
@@ -3497,6 +3529,48 @@ async fn while_locked_submit(
             "Saved: while locked, everyday taps work; the rest asks for the PIN."
         }
         crate::fixture::WhileLocked::Pin => "Saved: while locked, nothing works until the PIN.",
+    };
+    Ok(Html(displays_html(&st, Some(("muted", msg)))?).into_response())
+}
+
+#[derive(Deserialize)]
+struct BirthdaysForm {
+    show_birthdays: String,
+}
+
+/// Whether a display shows the household's birthdays (D62): as its audience says (not where guests
+/// see it), on, or off. Logged with what it was.
+async fn birthdays_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<BirthdaysForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let to = match form.show_birthdays.as_str() {
+        "audience" => None,
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Html(displays_html(
+                    &st,
+                    Some(("error", "Choose whether birthdays show here.")),
+                )?),
+            )
+                .into_response());
+        }
+    };
+    if !st.store.set_show_birthdays(&id, to, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    let msg = match to {
+        None => "Saved: birthdays show here as its audience says.",
+        Some(true) => "Saved: birthdays show here.",
+        Some(false) => "Saved: no birthdays here.",
     };
     Ok(Html(displays_html(&st, Some(("muted", msg)))?).into_response())
 }
