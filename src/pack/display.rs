@@ -102,6 +102,7 @@ impl DisplayTemplate {
             home_scene: self.home_scene.clone(),
             safe_mode: self.safe_mode,
             while_locked: self.while_locked,
+            show_birthdays: None,
             profile: self.profile.clone(),
             audience: self.audience.clone(),
             scenes: self.scenes.clone(),
