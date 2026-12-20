@@ -36,12 +36,19 @@ The display's own PIN stays the adult key.
 - **Where it's set:** on **Settings → Household**, under each person: **Set PIN** or **Remove PIN**, by a signed-in
   adult only. It's the same same-origin form `POST` as other settings changes. The PIN is never shown again;
   Settings says only "PIN set".
-- **A display's PIN is refused as a person's PIN.** When a PIN is set, it is checked against each display's PIN
-  (there are few), and refused with "That is a display's PIN; choose another." Otherwise a child who learned their
-  own PIN would also hold the adult key. The adult setting it knows the display PINs already, so the refusal tells
-  them nothing new.
+- **A display's PIN and a person's PIN always differ, both ways.** Otherwise a child's own PIN, typed on the display
+  pad, would be the adult key.
+  - **Setting a person's PIN:** it is checked against each display's PIN (there are few) and refused with "That is a
+    display's PIN; choose another."
+  - **Setting or changing a display's PIN:** it is checked against each person's PIN and refused with "That is
+    someone's own PIN; choose another." It doesn't say whose.
+  - **What the refusal reveals:** only that the PIN is taken, and only to a signed-in adult, who can set every one of
+    these PINs anyway.
 - **What ends a person's unlocks on every screen:** changing or removing the PIN, removing the person, or changing
   their role.
+  - The same transaction that changes the PIN or the person clears `unlocked_as` and `unlocked_until` on every device
+    row unlocked as them (`WHERE unlocked_as = <person>`).
+  - Nothing waits for a 5-minute unlock to run out.
 
 ### Unlocking as a person
 
@@ -52,6 +59,9 @@ PIN and whose role is in the display's `audience.act`.
 
 The person is chosen first, then the PIN. The server checks that person's hash only, so two people may share a PIN
 without making it ambiguous.
+
+The row shows the names of the people who may act there to anyone standing at the locked screen. That's the same
+reach as the household's names on the day board, and docs/displays.md will say so.
 
 - **The request:** `POST /d/<id>/unlock` with `{"pin", "person"}` (`person` absent: the display's PIN, as today). It
   has the same checks as today: same-origin, a paired device token for this display. Then:
@@ -70,7 +80,9 @@ wrong PIN counts on both.
   A pad that takes person PINs gives no extra guesses at a display. Five wrong in 10 minutes lock the display's
   unlocking (anyone's) for 5 minutes, doubling to an hour, as today.
 - **`pin:person:<id>`:** a new counter, with the same policy. Guessing one person's PIN across several displays is
-  held to five tries per 10 minutes in all.
+  held to five tries per 10 minutes in all. It counts only for a known person who has a PIN and may act there; a
+  request naming anyone else is refused before any PIN is counted or checked, and spends nothing but the display's
+  counter.
 
 The cost: a child mistyping five times locks the display's adult PIN for 5 minutes too. That is accepted. A split
 counter would give an attacker the person tries on top of the display tries.
@@ -79,6 +91,17 @@ counter would give an attacker the person tries on top of the display tries.
 
 An action from a screen unlocked as a person goes through the existing checks with a new actor,
 `Actor::AtDisplay { display, person }`.
+
+**`AtDisplay` is the display first.** Every check that applies to `Actor::Display` applies to it unchanged:
+- the safe-mode lock (the unlock is the screen's);
+- the display's `audience.see` and each binding's audience;
+- "doesn't act on this display";
+- Undo, which finds the display's own recent adds;
+- never confirming a sensitive intent.
+
+The person only narrows the grants (below) and names the actor. In the build, every `match` on `Actor` names
+`AtDisplay` explicitly. `intent.rs` has wildcard arms today, and a new variant must not fall through one of them into
+a person's or an admin's path.
 - **It's allowed only when both allow it:** `allowed(Person(person))` and `allowed(Display(display))`. The person's
   grants (their role's, plus their own) intersect with what the display's `audience.act` roles may do. A child's PIN
   never opens more than the display already allows, and on an adults-only display it isn't offered at all.
@@ -94,6 +117,8 @@ An action from a screen unlocked as a person goes through the existing checks wi
 
 - **The log name:** `Actor::AtDisplay` is logged as `person:<id> (at display:<display>)`, on every `intent.executed`,
   `intent.denied` and `intent.proposed` it causes.
+- **The event detail:** each of those events also carries `{"display": "<id>", "person": "<id>"}`. The coins rule and
+  any later reader use that, never a parse of the log name.
 - **New events:**
   - `person_pin.set` and `person_pin.removed`: actor `admin`, subject the person, no detail (never the PIN or its
     hash);
@@ -104,7 +129,7 @@ An action from a screen unlocked as a person goes through the existing checks wi
 ### Chores: whoever ticked it
 
 A chore's **Done** from a screen unlocked as a person is credited to that person: the coins rule (`chores::Coins`)
-reads the person from the executed event's actor and proposes the coins for them, not for the day's assignee.
+reads the person from the executed event's structured `person` detail and proposes the coins for them, not for the day's assignee.
 - **The streak** stays the assignee's day: the chore was done that day, whoever did it.
 - **An adult still has the last word:** naming who did it on **Settings → Chores** (`chores.done_by`) overrides the credit, as
   today.
@@ -194,8 +219,10 @@ try every one offline.
 
    Tests cover:
    - each refusal: an unknown person, no PIN, a role not in `act`, a wrong PIN on each counter, a service actor
-     given a PIN, a display's PIN as a person's PIN;
+     given a PIN, a display's PIN as a person's PIN, and a person's PIN as a display's;
    - the intersection, both ways;
+   - `AtDisplay` held to the display: an adult unlocked as themselves can't confirm a sensitive intent, can't act on
+     a binding the display may not see, and is refused while the screen is locked;
    - a sensitive intent proposed, not confirmed;
    - credit to the one who ticked, and an adult's override;
    - every way an unlock ends;
