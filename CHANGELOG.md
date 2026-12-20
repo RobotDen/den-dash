@@ -7,6 +7,16 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Asking for a reward at the wall** (D50, ADR 0005). A person asks on a paired screen with their own PIN every time,
+  checked as an unlock is, and may withdraw their own waiting request the same way; an adult says yes or no at the
+  panel with the display's PIN (a person's own PIN never decides). Safe mode doesn't stop an ask, and the screen
+  stays locked. `rewards.request` and `rewards.withdraw` are refused to anyone but a person at a display, whatever
+  their grants, so agents can't ask; `rewards.decide` isn't offered to agents at all. Children may ask by
+  default. Refusals are logged by a fixed code, and the words go to the screen only
+  ([ledger](docs/ledger.md#asking-at-the-wall)).
+
 ## [0.1.0-beta.25] - 2026-12-20
 
 Rewards that coins buy (on Settings for now), a chores card with a row per person, the household's own names for scenes

@@ -168,6 +168,9 @@ after 15 minutes.
 The core's own changes (settings, grants, people, plugins, tokens) are not on this surface at all: they are made only
 on the settings pages, by an adult. The ledger's `ledger.post` is, as `ledger_post` (no binding; `amount` a whole,
 non-zero number): it is sensitive by default (D44), so an agent only proposes a posting, for an adult to confirm; keep it so ([ledger](ledger.md)).
+Rewards are not on it either: asking for one is a person's own, at the wall with their PIN, so `rewards_request` and
+`rewards_withdraw` are refused to any agent whatever it is granted, and an adult decides `rewards.decide` on
+Settings or at the panel ([ledger](ledger.md#asking-at-the-wall)).
 
 ### Chores
 

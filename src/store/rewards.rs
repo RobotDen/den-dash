@@ -413,6 +413,28 @@ impl Store {
         Ok(out)
     }
 
+    /// Run a read `f` with now on the store's clock: on the connection as it is, with no write
+    /// lock, unless a request has run out and is still waiting, when it runs in [`Self::rewards_tx`]
+    /// so that request is released first. A read never shows an expired request as held, and the
+    /// card's reads (every render) don't take the database's write lock.
+    fn rewards_read<T>(&self, f: impl FnOnce(&Connection, i64) -> Result<T>) -> Result<T> {
+        let now = self.now().as_second();
+        let stale: bool = {
+            let conn = self.conn();
+            conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM reward_requests \
+                 WHERE state = 'waiting' AND asked_at <= ?1)",
+                [now - REQUEST_TTL_SECS],
+                |r| r.get(0),
+            )?
+        };
+        if stale {
+            return self.rewards_tx(f);
+        }
+        let conn = self.conn();
+        f(&conn, now)
+    }
+
     // --- rewards ----------------------------------------------------------------------------------
 
     /// Add a reward in `unit`, one of `units` (those the packs declare). Logged as
@@ -741,18 +763,18 @@ impl Store {
 
     /// A request, in whatever state (after releasing those that ran out).
     pub fn reward_request(&self, id: i64) -> Result<Option<RewardRequest>> {
-        self.rewards_tx(|tx, _| request_in(tx, id))
+        self.rewards_read(|tx, _| request_in(tx, id))
     }
 
     /// Every waiting request, oldest first (after releasing those that ran out).
     pub fn waiting_requests(&self) -> Result<Vec<RewardRequest>> {
-        self.rewards_tx(|tx, _| waiting_where(tx, "1", []))
+        self.rewards_read(|tx, _| waiting_where(tx, "1", []))
     }
 
     /// The requests answered, withdrawn or released since `since` (unix seconds, on the store's
     /// clock), newest first, at most `limit`.
     pub fn answered_requests(&self, since: i64, limit: u32) -> Result<Vec<RewardRequest>> {
-        self.rewards_tx(|tx, _| {
+        self.rewards_read(|tx, _| {
             let mut q = tx.prepare(&format!(
                 "SELECT {REQUEST_COLUMNS} FROM reward_requests WHERE state != 'waiting' \
                  AND decided_at >= ?1 ORDER BY decided_at DESC, id DESC LIMIT ?2"
@@ -766,7 +788,7 @@ impl Store {
 
     /// What each person holds in each unit they have requests waiting in, by person then unit.
     pub fn held(&self) -> Result<Vec<Held>> {
-        self.rewards_tx(|tx, _| {
+        self.rewards_read(|tx, _| {
             let mut q = tx.prepare(
                 "SELECT person, unit, SUM(price), COUNT(*) FROM reward_requests \
                  WHERE state = 'waiting' GROUP BY person, unit ORDER BY person, unit",
@@ -787,7 +809,7 @@ impl Store {
 
     /// A person's balance in a unit, what is held of it, and what is available.
     pub fn account(&self, person: &str, unit: &str) -> Result<Account> {
-        self.rewards_tx(|tx, _| {
+        self.rewards_read(|tx, _| {
             let balance = balance_in(tx, person, unit)?;
             let (held, _) = held_in(tx, person, unit, None)?;
             Ok(Account {

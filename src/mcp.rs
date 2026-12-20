@@ -240,6 +240,10 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
     let displays = asking(st, actor)?;
     let mut granted = Vec::new();
     for i in agent_intents() {
+        // A person's ask at the wall (ADR 0005) is never an agent's, whatever it is granted.
+        if intent::at_the_wall(&i.name) {
+            continue;
+        }
         if intent::allowed(store, actor, &i.name)? && held_by_ask(st, &displays, &i.name)?.is_none()
         {
             let sensitive = intent::is_sensitive(store, &i)?;
@@ -1189,6 +1193,30 @@ fn call_tool(
     else {
         return Ok(None);
     };
+    // Not listed, but called anyway: a person's ask at the wall (ADR 0005). The intent path
+    // refuses it by the kind of actor, and logs only that code.
+    if intent::at_the_wall(&i.name) {
+        let reg = st.registry()?;
+        let outcome = intent::request(
+            &st.store,
+            &reg,
+            st.executor.as_ref(),
+            Request {
+                actor,
+                intent: &i.name,
+                binding: None,
+                params: args,
+            },
+        )?;
+        let reason = match outcome {
+            Outcome::Denied { reason } => reason,
+            _ => "only a person at the wall asks for a reward".into(),
+        };
+        return Ok(Some(tool_result(
+            json!({ "status": "denied", "intent": i.name, "reason": reason }),
+            true,
+        )));
+    }
     let mut binding = match args.remove("binding") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s),
@@ -1435,6 +1463,8 @@ mod tests {
             );
         }
         assert!(names.contains(&"ledger.post".to_string()));
+        // A reward's decision is an adult's: never a tool, not even to propose.
+        assert!(!names.contains(&crate::intent::REWARDS_DECIDE.to_string()));
         assert!(
             !names
                 .iter()

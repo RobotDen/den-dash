@@ -288,6 +288,15 @@ pub fn routes() -> Router<Arc<AppState>> {
             post(confirm_proposal),
         )
         .route("/api/v0/displays/{id}/lock", post(lock))
+        .route("/api/v0/displays/{id}/rewards/ask", post(reward_ask))
+        .route(
+            "/api/v0/displays/{id}/rewards/withdraw",
+            post(reward_withdraw),
+        )
+        .route(
+            "/api/v0/displays/{id}/rewards/requests/{request}/decide",
+            post(reward_decide),
+        )
         .route("/api/v0/displays/{id}/intents", post(display_intent))
         .route("/api/v0/displays/{id}/rules", get(rules))
 }
@@ -3871,22 +3880,36 @@ async fn unlock(
     Ok(Json(serde_json::json!({ "unlocked_for": UNLOCK_SECS })).into_response())
 }
 
-/// Unlock a screen as `person`, with their own PIN (D49, ADR 0004). Counted on the display's
-/// count first, so a pad that takes people's PINs gives no more guesses at a display than its own
-/// PIN does. Someone who can't unlock here (unknown, no PIN, a role the display doesn't let act)
-/// is refused before any PIN is checked, in the same words, and that try counts on the display
-/// only. Then on the person's own count too. A right PIN takes back the display's count without
-/// clearing it: a person's PIN never resets the tries at the display's own.
-async fn unlock_as(
+/// Who a person's PIN may be typed for at a display.
+#[derive(Clone, Copy)]
+enum PinFor {
+    /// To unlock the screen as them: their role must act there.
+    Unlock,
+    /// For one ask at the wall (ADR 0005). Who may is the same as for an unlock: a person whose role
+    /// acts at that display, checked before any PIN (ADR 0004), so a screen where they can't act
+    /// learns nothing of their PIN and never counts against it. The intent path checks the role
+    /// again (`role`), as a backstop.
+    Ask,
+}
+
+/// A person's own PIN typed at display `id` (D49, ADR 0004), checked as an unlock checks it.
+/// Counted on the display's count first, so a pad that takes people's PINs gives no more guesses
+/// at a display than its own PIN does. Someone it can't be typed for here (unknown, no PIN, a
+/// service actor, and for an unlock a role the display doesn't let act) is refused before any PIN
+/// is checked, in the same words, and that try counts on the display only. Then on the person's
+/// own count too. A wrong PIN is `display.unlock_refused`, with ids only. A right PIN takes back
+/// the display's count without clearing it: a person's PIN never resets the tries at the
+/// display's own. `Err` is the answer to send instead.
+async fn person_pin(
     st: &AppState,
     id: &str,
-    token: &str,
     person: &str,
     pin: String,
-) -> Result<Response, AppError> {
+    pin_for: PinFor,
+) -> Result<Result<crate::store::PersonRow, Response>, AppError> {
     let display_try = match st.limits.begin(&format!("pin:{id}"), PIN_POLICY) {
         Ok(a) => a,
-        Err(busy) => return Ok(busy_answer(busy)),
+        Err(busy) => return Ok(Err(busy_answer(busy))),
     };
     let known = crate::pack::is_id(person)
         .then(|| person_at(st, id, person))
@@ -3904,15 +3927,18 @@ async fn unlock_as(
             id,
             &serde_json::json!({}),
         )?;
-        return Ok(json_error(
+        return Ok(Err(json_error(
             StatusCode::FORBIDDEN,
-            "that person can't unlock this display",
-        ));
+            match pin_for {
+                PinFor::Unlock => "that person can't unlock this display",
+                PinFor::Ask => "that person can't ask here",
+            },
+        )));
     };
     let person_try = match st.limits.begin(&format!("pin:person:{}", p.id), PIN_POLICY) {
         Ok(a) => a,
         // Their own count is locked out: the try still counts at the display.
-        Err(busy) => return Ok(busy_answer(busy)),
+        Err(busy) => return Ok(Err(busy_answer(busy))),
     };
     let ok = pin_ok(&pin)
         && tokio::task::spawn_blocking(move || verify_pin(&pin, &phc))
@@ -3928,10 +3954,25 @@ async fn unlock_as(
             id,
             &serde_json::json!({ "as": p.id }),
         )?;
-        return Ok(json_error(StatusCode::FORBIDDEN, "wrong PIN"));
+        return Ok(Err(json_error(StatusCode::FORBIDDEN, "wrong PIN")));
     }
     display_try.uncounted();
     person_try.succeeded();
+    Ok(Ok(p))
+}
+
+/// Unlock a screen as `person`, with their own PIN (D49, ADR 0004), checked by [`person_pin`].
+async fn unlock_as(
+    st: &AppState,
+    id: &str,
+    token: &str,
+    person: &str,
+    pin: String,
+) -> Result<Response, AppError> {
+    let p = match person_pin(st, id, person, pin, PinFor::Unlock).await? {
+        Ok(p) => p,
+        Err(answer) => return Ok(answer),
+    };
     st.store.set_unlocked_as(token, UNLOCK_SECS, Some(&p.id))?;
     Ok(Json(serde_json::json!({
         "unlocked_for": UNLOCK_SECS,
@@ -3995,39 +4036,20 @@ async fn confirm_proposal(
             "this proposal is no longer waiting here as it was shown",
         ));
     }
-    let attempt = match st.limits.begin(&format!("pin:{id}"), PIN_POLICY) {
-        Ok(a) => a,
-        Err(busy) => {
-            let secs = busy.retry_after();
-            let error = match busy {
-                Busy::Locked(_) => "too many wrong PINs",
-                Busy::InFlight => "another PIN is being checked",
-            };
-            return Ok((
-                StatusCode::TOO_MANY_REQUESTS,
-                [(header::RETRY_AFTER, secs.to_string())],
-                Json(serde_json::json!({ "error": error, "retry_after": secs })),
-            )
-                .into_response());
+    match display_pin_typed(&st, &id, body.pin, phc).await {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::warn!("display {id}: a wrong PIN for a proposal");
+            st.store.log(
+                &format!("display:{id}"),
+                "display.confirm_refused",
+                &proposal,
+                &serde_json::json!({}),
+            )?;
+            return Ok(json_error(StatusCode::FORBIDDEN, "wrong PIN"));
         }
-    };
-    let pin = body.pin;
-    let ok = pin_ok(&pin)
-        && tokio::task::spawn_blocking(move || verify_pin(&pin, &phc))
-            .await
-            .unwrap_or(false);
-    if !ok {
-        drop(attempt);
-        tracing::warn!("display {id}: a wrong PIN for a proposal");
-        st.store.log(
-            &format!("display:{id}"),
-            "display.confirm_refused",
-            &proposal,
-            &serde_json::json!({}),
-        )?;
-        return Ok(json_error(StatusCode::FORBIDDEN, "wrong PIN"));
+        Err(answer) => return Ok(answer),
     }
-    attempt.succeeded();
     let reg = st.registry()?;
     let outcome = crate::intent::confirm_on_display(
         &st.store,
@@ -4053,6 +4075,30 @@ async fn confirm_proposal(
     })
 }
 
+/// The display's own PIN (hash `phc`) typed for one decision at the screen: a proposal's
+/// confirmation, or a yes or no to a request for a reward. On the same per-display count as an
+/// unlock (one count for all), so a pad here gives no extra guesses. `Ok(false)` is a wrong PIN,
+/// counted; `Err` the answer while the count is busy.
+async fn display_pin_typed(
+    st: &AppState,
+    id: &str,
+    pin: String,
+    phc: String,
+) -> Result<bool, Response> {
+    let attempt = match st.limits.begin(&format!("pin:{id}"), PIN_POLICY) {
+        Ok(a) => a,
+        Err(busy) => return Err(busy_answer(busy)),
+    };
+    let ok = pin_ok(&pin)
+        && tokio::task::spawn_blocking(move || verify_pin(&pin, &phc))
+            .await
+            .unwrap_or(false);
+    if ok {
+        attempt.succeeded();
+    }
+    Ok(ok)
+}
+
 async fn lock(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -4069,6 +4115,252 @@ async fn lock(
     };
     st.store.set_unlocked(&token, 0)?;
     Ok(Json(serde_json::json!({ "locked": true })).into_response())
+}
+
+// --- rewards at the wall (D50, ADR 0005) -----------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WallBody {
+    person: String,
+    pin: String,
+    /// For an ask: the reward's id.
+    #[serde(default)]
+    reward: Option<serde_json::Value>,
+    /// For a withdrawal: the request's id.
+    #[serde(default)]
+    request: Option<serde_json::Value>,
+}
+
+/// An id sent as a number or as a string, as the intent's `id` parameter takes it.
+fn id_param(v: Option<serde_json::Value>) -> Option<serde_json::Value> {
+    match v? {
+        serde_json::Value::Number(n) => n.as_i64().map(|n| n.to_string().into()),
+        s @ serde_json::Value::String(_) => Some(s),
+        _ => None,
+    }
+}
+
+/// An ask or a withdrawal at the wall: a paired screen of the display, the person's own PIN
+/// typed for this one ([`person_pin`], as an unlock checks it), then `intent` as
+/// [`Actor::AtDisplay`] through the intent path. Safe mode is no bar: the PIN typed for it lifts
+/// it for this one, and the screen stays as it was (locked or not). Answers:
+///
+/// - 200 `{status: "executed", request, state}`;
+/// - 400 for a body that isn't `{person, pin, <param>}`;
+/// - 403 for a wrong PIN, or someone who can't ask here (unknown, no PIN of their own, an agent);
+/// - 409 `{status: "denied", reason}` when the intent path refuses it, in words for the screen
+///   (the log has only the code: `balance`, `three_waiting`, `role`, ...);
+/// - 429 while the display's or the person's count is locked out.
+async fn at_the_wall(
+    st: &AppState,
+    headers: &HeaderMap,
+    id: &str,
+    body: &[u8],
+    intent: &str,
+    param: &str,
+) -> Result<Response, AppError> {
+    if !same_origin(headers) {
+        return Ok(json_error(
+            StatusCode::FORBIDDEN,
+            "cross-site request refused",
+        ));
+    }
+    let Some(Access::Device { .. }) = access(st, headers, id)? else {
+        return Ok(not_paired());
+    };
+    let bad = || {
+        Ok(json_error(
+            StatusCode::BAD_REQUEST,
+            &format!("send {{\"person\", \"{param}\", \"pin\"}} as JSON"),
+        ))
+    };
+    let Ok(mut body) = serde_json::from_slice::<WallBody>(body) else {
+        return bad();
+    };
+    let value = match param {
+        "reward" => id_param(body.reward.take()).filter(|_| body.request.is_none()),
+        _ => id_param(body.request.take()).filter(|_| body.reward.is_none()),
+    };
+    let Some(value) = value else {
+        return bad();
+    };
+    let p = match person_pin(st, id, &body.person, body.pin, PinFor::Ask).await? {
+        Ok(p) => p,
+        Err(answer) => return Ok(answer),
+    };
+    let mut params = serde_json::Map::new();
+    params.insert(param.into(), value);
+    let reg = st.registry()?;
+    let o = intent::request_at_wall(
+        &st.store,
+        &reg,
+        st.executor.as_ref(),
+        id,
+        &p.id,
+        intent,
+        params,
+    )?;
+    Ok(match o {
+        Outcome::Executed { result } => {
+            let mut v = serde_json::json!({ "status": "executed" });
+            if let (Some(o), serde_json::Value::Object(r)) = (v.as_object_mut(), result) {
+                o.extend(r);
+            }
+            Json(v).into_response()
+        }
+        Outcome::Denied { reason } => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "status": "denied", "reason": reason })),
+        )
+            .into_response(),
+        // Neither is proposed (an ask is everyday, and always so); a failure is a bad request.
+        Outcome::Failed { error } => json_error(StatusCode::BAD_REQUEST, &error),
+        Outcome::Proposed { .. } => json_error(StatusCode::CONFLICT, "it was only proposed"),
+    })
+}
+
+/// POST /api/v0/displays/{id}/rewards/ask, `{person, reward, pin}`: a person asks for a reward,
+/// with their PIN every time (ADR 0005: an unlock left open mustn't let a sibling ask in their
+/// name). See [`at_the_wall`] for the answers.
+async fn reward_ask(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> Result<Response, AppError> {
+    at_the_wall(&st, &headers, &id, &body, intent::REWARDS_REQUEST, "reward").await
+}
+
+/// POST /api/v0/displays/{id}/rewards/withdraw, `{person, request, pin}`: a person withdraws
+/// their own waiting request, with their PIN; anyone else's is refused (`not_waiting`). See
+/// [`at_the_wall`] for the answers.
+async fn reward_withdraw(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> Result<Response, AppError> {
+    at_the_wall(
+        &st,
+        &headers,
+        &id,
+        &body,
+        intent::REWARDS_WITHDRAW,
+        "request",
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecideBody {
+    /// `yes` or `no`.
+    answer: String,
+    pin: String,
+}
+
+/// POST /api/v0/displays/{id}/rewards/requests/{request}/decide, `{answer, pin}`: an adult's yes
+/// or no at the panel (ADR 0005), with the **display's** PIN typed for it, checked as a
+/// proposal's confirmation is ([`display_pin_typed`], the same per-display count). A person's own
+/// PIN never decides, an adult's included, and a screen merely unlocked doesn't either. Locked or
+/// not, the PIN is the check. Recorded as `display:<id>`. Answers:
+///
+/// - 200 `{status: "spent" | "declined", request, posting}`;
+/// - 400 for a body that isn't `{answer: "yes" | "no", pin}`;
+/// - 403 for a wrong PIN (`display.confirm_refused`, ids only);
+/// - 404 for a request there isn't; 409 for one no longer waiting (both before any PIN counts,
+///   so a stale screen doesn't spend the display's tries), or a display with no PIN ("decide it
+///   in Settings");
+/// - 409 `{status: "denied", reason}` when the store refuses it (a yes that no longer fits): the
+///   words for the screen, and `intent.denied` of `rewards.decide` with only the code and the
+///   request's id in the log;
+/// - 429 while the display's count is locked out.
+async fn reward_decide(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, request)): Path<(String, String)>,
+    body: axum::body::Bytes,
+) -> Result<Response, AppError> {
+    if !same_origin(&headers) {
+        return Ok(json_error(
+            StatusCode::FORBIDDEN,
+            "cross-site request refused",
+        ));
+    }
+    let Some(Access::Device { .. }) = access(&st, &headers, &id)? else {
+        return Ok(not_paired());
+    };
+    let (yes, pin) = match serde_json::from_slice::<DecideBody>(&body) {
+        Ok(b) if b.answer == "yes" || b.answer == "no" => (b.answer == "yes", b.pin),
+        _ => {
+            return Ok(json_error(
+                StatusCode::BAD_REQUEST,
+                "send {\"answer\": \"yes\" or \"no\", \"pin\"} as JSON",
+            ));
+        }
+    };
+    let Some(phc) = st.store.display_pin(&id)? else {
+        return Ok(json_error(
+            StatusCode::CONFLICT,
+            "this display has no PIN: decide it in Settings",
+        ));
+    };
+    let Some(q) = request
+        .parse::<i64>()
+        .ok()
+        .map(|r| st.store.reward_request(r))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(json_error(StatusCode::NOT_FOUND, "no such request"));
+    };
+    if q.state != crate::store::rewards::RequestState::Waiting {
+        return Ok(json_error(
+            StatusCode::CONFLICT,
+            "That request isn't waiting any more.",
+        ));
+    }
+    match display_pin_typed(&st, &id, pin, phc).await {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::warn!("display {id}: a wrong PIN for a reward");
+            st.store.log(
+                &format!("display:{id}"),
+                "display.confirm_refused",
+                intent::REWARDS_DECIDE,
+                &serde_json::json!({ "request": q.id }),
+            )?;
+            return Ok(json_error(StatusCode::FORBIDDEN, "wrong PIN"));
+        }
+        Err(answer) => return Ok(answer),
+    }
+    let by = format!("display:{id}");
+    match st.store.decide_request(q.id, yes, &by) {
+        Ok(r) => Ok(Json(serde_json::json!({
+            "status": r.state,
+            "request": r.id,
+            "posting": r.posting,
+        }))
+        .into_response()),
+        Err(StoreError::Refused(x)) => {
+            intent::log_refusal(
+                &st.store,
+                &by,
+                intent::REWARDS_DECIDE,
+                None,
+                &x,
+                serde_json::json!({ "request": q.id }),
+            )?;
+            Ok((
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({ "status": "denied", "reason": x.message })),
+            )
+                .into_response())
+        }
+        Err(StoreError::Invalid(m)) => Ok(json_error(StatusCode::BAD_REQUEST, &m)),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// How long a display may undo a chore it ticked off, or an event it added, itself, in seconds.

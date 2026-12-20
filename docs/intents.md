@@ -19,6 +19,14 @@ is written to the event log with the actor. Agents and robots reach the same int
 - So are the chores Den Dash keeps: `chores.add`, `chores.change`, `chores.remove` and `chores.swap_turn`
   ([capabilities](capabilities.md#chores-den-dash-keeps), [MCP](mcp.md#chores)). They are sensitive by default, since
   they change what a child owes and what earns coins. An adult on **Settings → Chores** changes chores directly.
+- The rewards' ([ledger](ledger.md#asking-at-the-wall)): `rewards.request` (reward) and `rewards.withdraw` (request)
+  are a person's ask at the wall and its withdrawal. They are everyday, since a request only holds coins, and they
+  are refused by the **kind of actor** before any grant: only a person at a paired display, with their own PIN typed
+  for that ask, may make them. Agents, the admin, a display acting as itself and a tap on an unlocked screen are all
+  refused (`actor_kind`), and the MCP server doesn't offer them. `rewards.decide` (request, answer) is sensitive and
+  never requested here at all: an adult decides on **Settings → Rewards** or at the panel with the display's PIN, and
+  agents can't even propose it. An admin can't change these three's sensitivity. A refusal of any of them is logged
+  with a fixed reason code, never the words the screen shows.
 - Every intent that is carried out or fails is logged with its id and number parameters (ids cut to 100 characters),
   so ledger rules can tell which chore was done. Free text (an item's text, a timer's name, a memo) is not logged:
   the log is append-only and travels in exports.
@@ -30,9 +38,10 @@ is written to the event log with the actor. Agents and robots reach the same int
 
 These are sensitive by default:
 - deletions (`tasks.remove_item`);
-- people, roles, grants, plugins and settings (every core intent);
+- people, roles, grants, plugins and settings (every core intent but a reward's ask and its withdrawal);
 - ledger postings and approvals (`ledger.post`);
-- changes to the chores Den Dash keeps (`chores.*`).
+- changes to the chores Den Dash keeps (`chores.*`);
+- deciding on a request for a reward (`rewards.decide`).
 
 Locks, doors, garage, alarm, cameras, money and messages to anyone outside the house will be sensitive by default
 when their capabilities arrive. Lights, scenes, media, timers and lists are everyday.
@@ -47,7 +56,7 @@ a grant covers it. **Anything else is denied:** an unknown actor, an unknown int
 | Role | Default grants |
 |---|---|
 | adult | `*` |
-| child | `lights.*`, `media_player.*`, `timers.*`, `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item` |
+| child | `lights.*`, `media_player.*`, `timers.*`, `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item`, `rewards.request`, `rewards.withdraw` |
 | guest | `lights.*`, `media_player.*`, `timers.*` |
 | service (agents, robots) | none, until an admin grants them |
 

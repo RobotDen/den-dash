@@ -373,6 +373,80 @@ fn a_removed_person_s_requests_are_released() {
     assert_eq!(removed.last().unwrap()["requests_released"], 1);
 }
 
+/// Someone made an agent or a robot, on Settings or by a household file, holds nothing: their
+/// waiting requests are released, as for someone removed.
+#[test]
+fn someone_made_an_agent_or_a_robot_holds_nothing() {
+    let (s, kid) = store();
+    post(&s, &kid, 100);
+    let ride = s.add_reward(REWARD, COINS, 40, &units(), "admin").unwrap();
+    let r = ask(&s, ride.id, &kid).unwrap();
+    s.update_person(
+        &kid,
+        PERSON,
+        Role::Service,
+        Some(fixture::ServiceKind::Robot),
+        "admin",
+    )
+    .unwrap();
+    let gone = s.reward_request(r.id).unwrap().unwrap();
+    assert_eq!(
+        (gone.state, gone.reason),
+        (RequestState::Released, Some(Release::PersonRemoved))
+    );
+    assert!(s.held().unwrap().is_empty());
+
+    // By a household file: Pip, kept, is now an agent.
+    let s = Store::open_in_memory().unwrap();
+    let f = fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap();
+    s.install_fixture(&f, "test").unwrap();
+    post(&s, "pip", 100);
+    let ride = s.add_reward(REWARD, COINS, 40, &units(), "admin").unwrap();
+    let r = ask(&s, ride.id, "pip").unwrap();
+    let mut g = f.clone();
+    for p in &mut g.people {
+        if p.id == "pip" {
+            p.role = Role::Service;
+            p.kind = Some(fixture::ServiceKind::Agent);
+        }
+    }
+    g.chores.iter_mut().for_each(|c| {
+        c.assignee = None;
+        c.turns.clear();
+    });
+    s.replace_household(&g, "test").unwrap();
+    let gone = s.reward_request(r.id).unwrap().unwrap();
+    assert_eq!(
+        (gone.state, gone.reason),
+        (RequestState::Released, Some(Release::PersonRemoved))
+    );
+}
+
+/// Reading what is held takes no write lock (the card reads it on every render): it answers while
+/// another connection holds one, when nothing has run out.
+#[test]
+fn reading_the_holds_takes_no_write_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = den_dash::store::prepare_data_dir(dir.path()).unwrap();
+    let s = Store::open(&path).unwrap();
+    let kid = household(&s);
+    post(&s, &kid, 100);
+    let ride = s.add_reward(REWARD, COINS, 40, &units(), "admin").unwrap();
+    let r = ask(&s, ride.id, &kid).unwrap();
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let began = std::time::Instant::now();
+    assert_eq!(s.held().unwrap().len(), 1);
+    assert_eq!(s.account(&kid, COINS).unwrap().available, 60);
+    assert_eq!(s.waiting_requests().unwrap().len(), 1);
+    assert_eq!(
+        s.reward_request(r.id).unwrap().unwrap().state,
+        RequestState::Waiting
+    );
+    assert!(began.elapsed() < std::time::Duration::from_secs(1));
+    other.execute_batch("ROLLBACK").unwrap();
+}
+
 #[test]
 fn a_request_runs_out_after_seven_days_on_the_store_s_clock() {
     let (s, kid) = store();
