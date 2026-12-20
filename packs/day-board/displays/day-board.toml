@@ -97,8 +97,8 @@ grid = { columns = 12, rows = 6 }
 cards = [
   { id = "rewards", kind = "ledger/rewards", x = 0, y = 0, w = 6, h = 6 },
   { id = "rewards-chores", kind = "tasks", x = 6, y = 0, w = 3, h = 6, settings = { title = "Chores", list = "chores" } },
-  { id = "rewards-coins", kind = "ledger/balances", x = 9, y = 0, w = 3, h = 4, settings = { title = "Coins" } },
-  { id = "rewards-timers", kind = "timers", x = 9, y = 4, w = 3, h = 2, settings = { actions = true } },
+  { id = "rewards-coins", kind = "ledger/balances", x = 9, y = 0, w = 3, h = 3, settings = { title = "Coins" } },
+  { id = "rewards-timers", kind = "timers", x = 9, y = 3, w = 3, h = 3, settings = { actions = true } },
 ]
 
 # The picture show keeps a strip of timers, so a timer that finishes while it shows still chimes. With
