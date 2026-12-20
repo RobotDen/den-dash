@@ -238,6 +238,9 @@ case "\${1:-}" in
       inactive|failed|unknown) ;;
       *) die "stop the service first: systemctl stop den-dash" ;;
     esac
+    # Its kiosk socket too, if it has one (it stops with the service; this covers one started alone),
+    # so no connection starts the service during the restore.
+    systemctl stop den-dash-kiosk.socket 2>/dev/null || true
     aside=""
     if [ -d "\$STATE" ] && [ -n "\$(ls -A "\$STATE")" ]; then
       aside="\$STATE.before-restore-\$(date +%Y%m%d-%H%M%S)"
@@ -302,6 +305,9 @@ case "\${1:-}" in
 # Den Dash's kiosk socket (ADR 0003), written by den-dash-admin kiosk-key.
 [Unit]
 Description=Den Dash kiosk socket
+# Stopped and restarted with the service: a socket left listening while the service is stopped would
+# start it again at the first connection, in the middle of a restore or an upgrade.
+PartOf=den-dash.service
 
 [Socket]
 ListenStream=/run/den-dash-kiosk/kiosk.sock
@@ -321,13 +327,13 @@ UNIT
       > /etc/systemd/system/den-dash.service.d/kiosk.conf
     systemctl daemon-reload
     systemctl enable den-dash-kiosk.socket >/dev/null 2>&1 || die "couldn't enable den-dash-kiosk.socket"
-    # The service takes the socket when it starts: stopped for the few seconds this takes.
-    systemctl stop den-dash
-    systemctl restart den-dash-kiosk.socket || die "couldn't start den-dash-kiosk.socket"
+    # The service takes the socket when it starts: both stopped for the few seconds this takes, and
+    # started together (the socket first), so nothing starts the service while the key is made.
+    systemctl stop den-dash den-dash-kiosk.socket
     # Only the key on standard output; the rest goes to standard error.
     status=0
     run admin kiosk-key create --display "\$2" --uid "\$3" || status=\$?
-    systemctl start den-dash || die "couldn't start den-dash again: systemctl status den-dash"
+    systemctl start den-dash-kiosk.socket den-dash || die "couldn't start den-dash again: systemctl status den-dash den-dash-kiosk.socket"
     [ "\$status" = 0 ] || die "couldn't make the kiosk key" ;;
   *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE | household-replace FILE [--dry-run] | theme use ID | pack list | kiosk-key DISPLAY UID" ;;
 esac
