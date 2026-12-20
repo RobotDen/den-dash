@@ -90,6 +90,23 @@ pub struct Person {
     /// Only for `role = "service"`: what kind of service actor it is.
     #[serde(default)]
     pub kind: Option<ServiceKind>,
+    /// A person's birthday (D51), "MM-DD": a month and a day, no year. Not for a service actor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday: Option<String>,
+}
+
+/// A birthday as Den Dash keeps it, "MM-DD", checked: a real day of some year (29 February too).
+/// The same string back, or why not.
+pub fn birthday_ok(b: &str) -> Result<&str, String> {
+    let bad = || format!("a birthday is a month and a day, MM-DD (\"12-27\"), not {b:?}");
+    let (m, d) = b.split_once('-').ok_or_else(bad)?;
+    if m.len() != 2 || d.len() != 2 {
+        return Err(bad());
+    }
+    let (m, d): (i8, i8) = (m.parse().map_err(|_| bad())?, d.parse().map_err(|_| bad())?);
+    // 2000 was a leap year, so 29 February is a day of it.
+    jiff::civil::Date::new(2000, m, d).map_err(|_| bad())?;
+    Ok(b)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -346,6 +363,14 @@ impl Fixture {
         unique_ids("display", self.displays.iter().map(|d| &d.id), &mut errs);
 
         for p in &self.people {
+            if let Some(b) = &p.birthday {
+                if let Err(e) = birthday_ok(b) {
+                    errs.push(format!("person {}: {e}", p.id));
+                }
+                if p.role == Role::Service {
+                    errs.push(format!("person {}: a service actor has no birthday", p.id));
+                }
+            }
             match (p.role, p.kind) {
                 (Role::Service, None) => errs.push(format!(
                     "person {}: a service actor needs kind = \"agent\" or \"robot\"",

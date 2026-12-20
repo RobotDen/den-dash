@@ -435,10 +435,16 @@ ALTER TABLE proposals ADD COLUMN ledger_key TEXT;
 CREATE INDEX proposals_by_ledger_key ON proposals (ledger_key) WHERE ledger_key IS NOT NULL;
 "#;
 
-const MIGRATIONS: [&str; 19] = [
+// A person's birthday (D51): month and day, "MM-DD", with no year. Only for a person who isn't a
+// service actor; checked where it is written (store::household).
+const SCHEMA_V20: &str = r#"
+ALTER TABLE people ADD COLUMN birthday TEXT;
+"#;
+
+const MIGRATIONS: [&str; 20] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
-    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
+    SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -692,8 +698,14 @@ impl Store {
         }
         for p in &f.people {
             tx.execute(
-                "INSERT INTO people (id, name, role, kind) VALUES (?1, ?2, ?3, ?4)",
-                params![p.id, p.name, p.role.as_str(), p.kind.map(|k| k.as_str())],
+                "INSERT INTO people (id, name, role, kind, birthday) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    p.id,
+                    p.name,
+                    p.role.as_str(),
+                    p.kind.map(|k| k.as_str()),
+                    p.birthday
+                ],
             )?;
         }
         for d in &f.displays {

@@ -258,12 +258,12 @@ takes an optional `binding` setting to pick a binding other than the default one
 | `date` | time | none | the weekday and the date, large |
 | `list` | list | `list`, `max_items` | a list from the install's own lists |
 | `status` | status | `group`, `title`, `max_items` | machines, hardware, agents and jobs, each with its state |
-| `agenda` | calendar | `max_items`, `skip_calendar` (a calendar to leave out, such as dinner's), `skip_calendars` (a list of them, such as the countdowns'), `add` (`true`: an Add field, a title for today or tomorrow, all day, into the calendar picked for new events) | the next events, with their day and time |
+| `agenda` | calendar | `max_items`, `skip_calendar` (a calendar to leave out, such as dinner's, or `den-dash/birthdays`), `skip_calendars` (a list of them, such as the countdowns'), `add` (`true`: an Add field, a title for today or tomorrow, all day, into the calendar picked for new events) | the next events, with their day and time |
 | `weather` | weather | `days` (3 if unset) | now, and the days ahead |
 | `tasks` | tasks | `list` (every list if unset), `title`, `max_items` | open to-dos; done ones are left out |
 | `groceries` | tasks | `list` (required), `max_items`, `add` (`false` leaves out the Add field) | what's left to buy on one tasks list, with an Add field above it |
 | `dinner` | calendar | `calendar` (required), `max_items` | the next dinners on one calendar, tonight's and tomorrow's marked |
-| `countdown` | calendar | `calendar` (required), `max_items` | "14 days until …" for each next event on one calendar, today's and tomorrow's by name |
+| `countdown` | calendar | `calendar` (without one, only the birthdays), `max_items`, `birthdays` (`false` leaves them out) | "14 days until …" for each next event on one calendar and each of the household's birthdays, today's and tomorrow's by name |
 | `timers` | timers | `hide_empty` (`true`: nothing at all while there are no timers, and the screen gives the card's rows to the cards around it), `presets` (`true`: buttons that start a 5, 10, 15 or 30 minute timer; for a card with room for them, not a strip; never with `hide_empty`) | running timers counting down to the second, chiming on time at zero; paused ones with how long is left |
 | `lights` | lights | `area` (one area's lights and scenes), `title` | the lights, by area, each a button that turns it on or off, a brightness slider for one that dims, and the scenes as buttons |
 | `presence` | presence | `title` | who's home: each person home or away (or not known) and since when (the time alone for today, else the day too, in the household's zone); never where |

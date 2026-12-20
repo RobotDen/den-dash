@@ -7,6 +7,16 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Birthdays.** A person can have a birthday on **Settings → Household**: a month and a day, no year (not a service
+  actor). The countdown card counts down to the household's birthdays by itself, beside its calendar's events, even
+  with no calendar chosen (`birthdays = false` leaves them out). The agenda shows each birthday on its day as an
+  all-day event on a calendar of its own, `den-dash/birthdays`, which a card's `skip_calendar` can leave out.
+  Birthdays show only on displays, not in what an agent reads of the calendar. A household file takes
+  `birthday = "12-12"` on a person. **The database schema goes from version 19 to 20** (the birthday)
+  ([household](docs/household.md)).
+
 ### Changed
 
 - **The Music card plays on the display's own speaker.** "Play on" starts on the card's `player` if it is set, else

@@ -1650,10 +1650,88 @@ async fn the_day_board_counts_down_to_the_events_in_its_countdown_calendar() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let scene: serde_json::Value = serde_json::from_str(&r.body).unwrap();
     let t = texts_of(&scene, "countdown");
-    assert!(t.contains("14 | days until the winter holidays"), "{t}");
-    assert!(t.contains("35 | days until Pip's birthday"), "{t}");
+    // A household birthday (Juniper's, 12-12) counts down by itself, beside that calendar's
+    // events; the board shows two.
+    assert_eq!(
+        t,
+        "7 | days until Juniper's birthday | 14 | days until the winter holidays"
+    );
     // Only that calendar's events: the family's are on the calendar card.
     assert!(!t.contains("Bike repair"), "{t}");
+    // The calendar card shows the birthday on its day too.
+    assert!(
+        texts_of(&scene, "agenda").contains("Juniper's birthday"),
+        "{}",
+        texts_of(&scene, "agenda")
+    );
+
+    // Set on Settings → Household (a month and a day): Pip's, tomorrow.
+    let r = admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=12&birthday_day=6",
+    )
+    .await;
+    assert!(
+        r.status.is_success() || r.status == StatusCode::SEE_OTHER,
+        "{}",
+        r.body
+    );
+    assert_eq!(st.store.birthday("pip").unwrap().as_deref(), Some("12-06"));
+    let r = get(
+        &app,
+        "/api/v0/displays/kitchen-panel/scenes/day-board",
+        Some(&format!("dd_display={device}")),
+    )
+    .await;
+    let scene: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    assert!(
+        texts_of(&scene, "countdown").starts_with("Tomorrow | Pip's birthday"),
+        "{}",
+        texts_of(&scene, "countdown")
+    );
+    // A day that doesn't exist, or half a birthday, is refused; both empty clears it.
+    let r = admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=2&birthday_day=30",
+    )
+    .await;
+    assert!(
+        r.body.contains("a birthday is a month and a day"),
+        "{}",
+        r.status
+    );
+    let r = admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=2&birthday_day=",
+    )
+    .await;
+    assert!(
+        r.body.contains("needs both its month and its day"),
+        "{}",
+        r.status
+    );
+    assert_eq!(st.store.birthday("pip").unwrap().as_deref(), Some("12-06"));
+    admin_form(
+        &app,
+        "/settings/household/people/pip",
+        "name=Pip&role=child&birthday_month=&birthday_day=",
+    )
+    .await;
+    assert_eq!(st.store.birthday("pip").unwrap(), None);
+    // The household page shows Juniper's, and no birthday field for the service actor.
+    let page = get(
+        &app,
+        "/settings/household",
+        Some(&format!("dd_admin={ADMIN}")),
+    )
+    .await;
+    assert!(
+        page.body
+            .contains(r#"<option value="12" selected>December</option>"#)
+    );
 
     // The sample's dates move with today (`dates_from`), so its countdowns stay this far ahead;
     // today's and tomorrow's are worked out by `today::annotate` (see its tests).

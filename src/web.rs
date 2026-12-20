@@ -982,6 +982,11 @@ fn card_view(
                             .collect(),
                         _ => Default::default(),
                     };
+                    // The household's birthdays, each on its next day (D51): the countdown counts
+                    // down to them, and the calendar cards show them on their day.
+                    if cap == Capability::Calendar {
+                        add_birthdays(&store.birthdays()?, &mut d, tz, now);
+                    }
                     crate::today::annotate(cap, &mut d, tz, now, &names);
                     // The time too, for a card that shows it when it has nothing else (a picture
                     // show with no pictures).
@@ -1023,6 +1028,60 @@ fn display_place(store: &Store, d: &DisplayView) -> Result<Option<crate::here::P
             id: p.id,
             name: p.name,
         }))
+}
+
+/// The calendar every birthday is on (no provider's calendar id has a slash).
+pub const BIRTHDAYS_CALENDAR: &str = "den-dash/birthdays";
+
+/// Add each birthday ((id, name, "MM-DD")) to a calendar card's events as an all-day event on its
+/// next day, today included, in the household's zone: "Ada's birthday" on `BIRTHDAYS_CALENDAR`, with
+/// `birthday = true`. 29 February is 28 February in a year without it. Nothing when the card has no
+/// events (nothing bound).
+fn add_birthdays(
+    birthdays: &[(String, String, String)],
+    d: &mut serde_json::Value,
+    tz: &jiff::tz::TimeZone,
+    now: jiff::Timestamp,
+) {
+    let Some(events) = d
+        .get_mut("calendar")
+        .and_then(|c| c.get_mut("events"))
+        .and_then(|e| e.as_array_mut())
+    else {
+        return;
+    };
+    let today = now.to_zoned(tz.clone()).date();
+    let on = |year: i16, m: i8, day: i8| {
+        jiff::civil::Date::new(year, m, day)
+            .or_else(|_| jiff::civil::Date::new(year, m, day - 1))
+            .ok()
+    };
+    for (id, name, mmdd) in birthdays {
+        let Some((m, day)) = mmdd
+            .split_once('-')
+            .and_then(|(m, d)| Some((m.parse::<i8>().ok()?, d.parse::<i8>().ok()?)))
+        else {
+            continue;
+        };
+        let Some(next) = on(today.year(), m, day)
+            .filter(|n| *n >= today)
+            .or_else(|| on(today.year() + 1, m, day))
+        else {
+            continue;
+        };
+        let Ok(end) = next.tomorrow() else {
+            continue;
+        };
+        events.push(serde_json::json!({
+            "id": format!("birthday-{id}"),
+            "calendar": BIRTHDAYS_CALENDAR,
+            "title": format!("{name}'s birthday"),
+            "start": next.to_string(),
+            "end": end.to_string(),
+            "all_day": true,
+            "birthday": true,
+        }));
+    }
 }
 
 /// Leave out a card's on-screen choice options that no button or entry left on it uses (they were
@@ -2062,6 +2121,41 @@ mod tests {
             esc("<a href=\"x\">'&'</a>"),
             "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
         );
+    }
+
+    #[test]
+    fn a_birthday_is_on_its_next_day() {
+        let b = |id: &str, mmdd: &str| (id.to_string(), id.to_string(), mmdd.to_string());
+        let birthdays = [
+            b("ada", "12-05"),   // today
+            b("rowan", "12-04"), // yesterday: next year
+            b("pip", "02-29"),   // 2027 has no 29 February: the 28th
+        ];
+        let mut d = serde_json::json!({ "calendar": { "events": [] } });
+        let tokyo = crate::zone::lookup("Asia/Tokyo").unwrap();
+        // 23:30 UTC on the 4th is the 5th in Tokyo.
+        add_birthdays(
+            &birthdays,
+            &mut d,
+            &tokyo,
+            "2026-12-04T23:30:00Z".parse().unwrap(),
+        );
+        let ev = d["calendar"]["events"].as_array().unwrap();
+        let starts: Vec<&str> = ev.iter().map(|e| e["start"].as_str().unwrap()).collect();
+        assert_eq!(starts, ["2026-12-05", "2027-12-04", "2027-02-28"]);
+        assert_eq!(ev[0]["title"], "ada's birthday");
+        assert_eq!(ev[0]["end"], "2026-12-06");
+        assert_eq!(ev[0]["calendar"], BIRTHDAYS_CALENDAR);
+        assert_eq!(ev[0]["birthday"], true);
+        // Nothing bound: no events to add to.
+        let mut none = serde_json::json!({ "calendar": null });
+        add_birthdays(
+            &birthdays,
+            &mut none,
+            &tokyo,
+            "2026-12-04T23:30:00Z".parse().unwrap(),
+        );
+        assert_eq!(none, serde_json::json!({ "calendar": null }));
     }
 
     #[test]
