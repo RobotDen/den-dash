@@ -247,8 +247,12 @@ if [ -n "$KEY_FILE" ]; then
       say "would make a kiosk key for display $DISPLAY_ID ($why) with: sudo $ADMIN kiosk-key $DISPLAY_ID $(id -u)"
     else
       say "making a kiosk key for display $DISPLAY_ID ($why), with sudo"
-      if key=$(sudo "$ADMIN" kiosk-key "$DISPLAY_ID" "$(id -u)") &&
-         printf '%s\n' "$key" | grep -Eqx 'ddk_[0-9a-f]{64}'; then
+      # A key it printed is kept even if den-dash-admin failed after it (setting up the socket, say):
+      # making it revoked the one before, so it is the only one that can work.
+      admin_ok=1
+      key=$(sudo "$ADMIN" kiosk-key "$DISPLAY_ID" "$(id -u)") || admin_ok=0
+      if printf '%s\n' "$key" | grep -Eqx 'ddk_[0-9a-f]{64}'; then
+        [ "$admin_ok" = 1 ] || say "den-dash-admin made the key but then failed (above); keeping the key"
         mkdir -p "${KEY_FILE%/*}"
         chmod 0700 "${KEY_FILE%/*}"
         # Only this user may read it: made new (noclobber is O_EXCL, never through a link left there),
