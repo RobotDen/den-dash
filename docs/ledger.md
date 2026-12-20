@@ -98,8 +98,7 @@ reward, the ask holds its price, and an adult says yes (the coins are spent) or 
   requests in it) and what is **available** (the balance less what is held). An ask is refused when the price is
   more than what is available, or when the person has three requests waiting already, in any unit. The check and
   the hold are one transaction, so two asks from two screens can't both pass. A request keeps the name and price it
-  was asked at, whatever the reward becomes. A person asks at the wall (below); the rewards card that does it on
-  screen comes next.
+  was asked at, whatever the reward becomes. A person asks at the wall (below), from the Rewards card.
 - **Decide on Settings.** **Settings → Rewards → Waiting** lists every waiting request with **Yes** and **No**. A
   yes checks that the person's balance, less their other waiting requests in the unit, still covers the price (a
   fine could have taken it below), then posts the price taken away, with the memo "Reward: " and the reward's name,
@@ -125,6 +124,21 @@ reward, the ask holds its price, and an adult says yes (the coins are spent) or 
   withdrawal or decision is `intent.denied` of `rewards.request`, `rewards.withdraw` or `rewards.decide` with a fixed
   reason code (`balance`, `three_waiting`, `reward_removed`, `unit_gone`, `role`, `not_waiting` or `actor_kind`)
   and ids, never the words on the screen or the page. Never a reward's name or a memo.
+- **The Rewards card** (`ledger/rewards` in the Chore coins pack, data `rewards`) is household-facing only: on a
+  display whose audience sees guests it shows "Not shown on a display guests see", and nothing of the rewards, the
+  requests or anyone's coins is read for it. Elsewhere it shows the rewards with their prices,
+  everyone's requests waiting for an adult, and the last day's answers (yes, no, withdrawn or expired). On a screen
+  unlocked as a person with their own PIN ([D49](displays.md#safe-mode)), it also shows that person's coins free and
+  held, marks what they can ask for ("you can ask"), and says why not otherwise ("too few free", "three are
+  waiting"); their own requests are marked as theirs. Another screen of the same display, or the same screen once
+  locked, shows no one's coins. Whoever sees the card sees everyone's requests, as on the Balances card. It reads in
+  a plain read, never the write lock an ask or a decision takes: a request past its week drops off the card at once,
+  and the ledger's regular pass releases it.
+  - **Its buttons** go to the wall's endpoints, each through its own PIN pad: **Ask** (on what the unlocked person
+    can afford; with no one unlocked, on every reward, the person chosen on the pad) and **Withdraw** (on their own
+    requests) take the person's own PIN; **Yes** and **No** (on every waiting request) take the display's. The pad
+    says what happened in words and the card refreshes. Decisions can still be made on **Settings → Rewards →
+    Waiting**.
 - **No rule feeds on rewards.** The ledger skips `reward.*` events and the intent events of `rewards.*`, as it skips
   its own, so no pack's rule can pay for asking, withdrawing or spending.
 

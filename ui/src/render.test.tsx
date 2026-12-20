@@ -1,7 +1,7 @@
 import { themeCssHref } from "./view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
-import { Display, UnlockPad, WaitingNotice, canSubmit, choosePerson, cssIdent, minutesLeft, positive, safeModeLabel, unlockBody } from "./display";
+import { Display, RewardsPad, UnlockPad, WaitingNotice, canSubmit, choosePerson, cssIdent, minutesLeft, positive, safeModeLabel, unlockBody } from "./display";
 import { visibleCount } from "./fit";
 import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Scene, UndoOffer, View } from "./types";
 import {
@@ -1440,5 +1440,58 @@ describe("the theme's style sheet", () => {
     expect(themeCssHref("sample-theme")).toBe("/theme.css?theme=sample-theme");
     expect(themeCssHref('x" onload="y')).toBe("/theme.css");
     expect(themeCssHref("")).toBe("/theme.css");
+  });
+});
+
+describe("the rewards card's pad (D50)", () => {
+  const people = [
+    { id: "pip", name: "Pip" },
+    { id: "juniper", name: "Juniper" },
+  ];
+  const send = async () => null;
+  const close = () => {};
+
+  it("asks as the screen's unlocked person, with no one to choose", () => {
+    const html = renderToString(
+      <RewardsPad tap={{ intent: "rewards.request", params: { reward: "7" } }} people={people} unlocked={people[0]} onSend={send} onClose={close} />,
+    );
+    expect(html).toContain("Ask as Pip: enter your own PIN.");
+    expect(html).not.toContain("Ask as…");
+  });
+
+  it("asks who is asking when nobody is unlocked here", () => {
+    const html = renderToString(
+      <RewardsPad tap={{ intent: "rewards.request", params: { reward: "7" } }} people={people} onSend={send} onClose={close} />,
+    );
+    expect(html).toContain("Ask as…");
+    expect(html).toContain("Juniper");
+    expect(html).toContain("Choose who is asking, then enter your own PIN.");
+  });
+
+  it("decides with the display's PIN, offering no person", () => {
+    const html = renderToString(
+      <RewardsPad
+        tap={{ intent: "rewards.decide", params: { request: "3", answer: "yes" } }}
+        people={people}
+        unlocked={people[0]}
+        onSend={send}
+        onClose={close}
+      />,
+    );
+    expect(html).toMatch(/Yes: enter the display(&#39;|&#x27;|')s PIN./);
+    expect(html).not.toContain("Juniper");
+  });
+
+  it("draws a person's name as text", () => {
+    const html = renderToString(
+      <RewardsPad
+        tap={{ intent: "rewards.request", params: { reward: "7" } }}
+        people={[{ id: "x", name: "<b>Bold</b>" }]}
+        onSend={send}
+        onClose={close}
+      />,
+    );
+    expect(html).not.toContain("<b>Bold</b>");
+    expect(html).toContain("&lt;b>Bold&lt;/b>");
   });
 });

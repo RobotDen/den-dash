@@ -197,6 +197,75 @@ pub struct Account {
     pub available: i64,
 }
 
+/// What the rewards card shows (ADR 0005): [`Store::rewards_board`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RewardsBoard {
+    pub rewards: Vec<BoardReward>,
+    /// Everyone's waiting requests, oldest first.
+    pub waiting: Vec<BoardRequest>,
+    /// The answers since the board's `since`, newest first.
+    pub answered: Vec<BoardAnswer>,
+    /// The person the screen is unlocked as, with their accounts; absent otherwise.
+    #[serde(rename = "unlocked", skip_serializing_if = "Option::is_none")]
+    pub me: Option<BoardPerson>,
+}
+
+/// A reward on the card: with, for the person unlocked, whether an ask can pass and why not
+/// (`balance`: too few coins free; `three_waiting`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardReward {
+    pub id: i64,
+    pub name: String,
+    pub unit: String,
+    pub unit_name: String,
+    pub price: i64,
+    pub can_ask: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why_not: Option<String>,
+}
+
+/// A waiting request on the card; `mine` when it is the unlocked person's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardRequest {
+    pub id: i64,
+    pub person: String,
+    pub person_name: String,
+    pub name: String,
+    pub price: i64,
+    pub unit_name: String,
+    pub asked_at: i64,
+    pub mine: bool,
+}
+
+/// An answer on the card: `yes`, `no`, `withdrawn`, `expired` or `released`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardAnswer {
+    pub person_name: String,
+    pub name: String,
+    pub answer: String,
+    pub at: i64,
+}
+
+/// The unlocked person's own panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardPerson {
+    pub person: String,
+    pub name: String,
+    pub accounts: Vec<BoardAccount>,
+    /// How many requests of theirs wait, in all units.
+    pub waiting: i64,
+}
+
+/// A unit of the unlocked person's: balance, held and available.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardAccount {
+    pub unit: String,
+    pub unit_name: String,
+    pub balance: i64,
+    pub held: i64,
+    pub available: i64,
+}
+
 const REQUEST_COLUMNS: &str = "id, reward, person, unit, price, name, asked_at, display, state, \
      decided_by, decided_at, posting, reason";
 
@@ -829,6 +898,151 @@ impl Store {
         let n = expire_in(&tx, now)?;
         tx.commit()?;
         Ok(n)
+    }
+
+    /// What the rewards card shows (ADR 0005), read in one plain read transaction, never the
+    /// `BEGIN IMMEDIATE` write lock [`Store::rewards_tx`] takes: the card is drawn on every screen's
+    /// refresh. A request past its 7 days is treated as gone here (the ledger's regular pass
+    /// releases it within seconds). `viewer` is the person the requesting screen is unlocked as, for
+    /// their own panel; `since` bounds the answers shown (unix seconds, on the store's clock).
+    pub fn rewards_board(&self, viewer: Option<&str>, since: i64) -> Result<RewardsBoard> {
+        let now = self.now().as_second();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let rewards: Vec<Reward> = {
+            let mut q = tx.prepare(
+                "SELECT id, name, unit, price, created_at, removed_at FROM rewards \
+                 WHERE removed_at IS NULL ORDER BY id",
+            )?;
+            q.query_map([], reward_row)?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        let live = now - REQUEST_TTL_SECS;
+        let waiting = waiting_where(&tx, "asked_at > ?1", [live])?;
+        let answered: Vec<RewardRequest> = {
+            let mut q = tx.prepare(&format!(
+                "SELECT {REQUEST_COLUMNS} FROM reward_requests WHERE state != 'waiting' \
+                 AND decided_at >= ?1 ORDER BY decided_at DESC, id DESC LIMIT 20"
+            ))?;
+            q.query_map([since], request_row)?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        let mut names = std::collections::HashMap::new();
+        let mut name_of = |id: &str| -> Result<String> {
+            if let Some(n) = names.get(id) {
+                return Ok(std::string::String::clone(n));
+            }
+            let n = person_name(&tx, id)?;
+            names.insert(id.to_string(), n.clone());
+            Ok(n)
+        };
+        let mut units = std::collections::BTreeMap::new();
+        for u in rewards
+            .iter()
+            .map(|r| r.unit.clone())
+            .chain(waiting.iter().map(|r| r.unit.clone()))
+            .chain(answered.iter().map(|r| r.unit.clone()))
+        {
+            if let std::collections::btree_map::Entry::Vacant(e) = units.entry(u) {
+                let w = unit_word(&tx, e.key())?;
+                e.insert(w);
+            }
+        }
+        let mut waiting_out = Vec::new();
+        for r in &waiting {
+            waiting_out.push(BoardRequest {
+                id: r.id,
+                person_name: name_of(&r.person)?,
+                mine: viewer == Some(r.person.as_str()),
+                person: r.person.clone(),
+                name: r.name.clone(),
+                price: r.price,
+                unit_name: units.get(&r.unit).cloned().unwrap_or_default(),
+                asked_at: r.asked_at,
+            });
+        }
+        let mut answered_out = Vec::new();
+        for r in &answered {
+            answered_out.push(BoardAnswer {
+                person_name: name_of(&r.person)?,
+                name: r.name.clone(),
+                answer: match (r.state, r.reason) {
+                    (RequestState::Spent, _) => "yes",
+                    (RequestState::Declined, _) => "no",
+                    (RequestState::Withdrawn, _) => "withdrawn",
+                    (_, Some(Release::Expired)) => "expired",
+                    _ => "released",
+                }
+                .into(),
+                at: r.decided_at.unwrap_or(r.asked_at),
+            });
+        }
+        let me = match viewer {
+            None => None,
+            Some(p) => {
+                let mut accounts = Vec::new();
+                let mut waiting_n = 0;
+                for (unit, word) in &units {
+                    let balance = balance_in(&tx, p, unit)?;
+                    let (held, n) = {
+                        let (held, n): (i64, i64) = tx.query_row(
+                            "SELECT COALESCE(SUM(price), 0), COUNT(*) FROM reward_requests \
+                             WHERE state = 'waiting' AND person = ?1 AND unit = ?2 AND asked_at > ?3",
+                            params![p, unit, live],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )?;
+                        (held, n)
+                    };
+                    waiting_n += n;
+                    accounts.push(BoardAccount {
+                        unit: unit.clone(),
+                        unit_name: word.clone(),
+                        balance,
+                        held,
+                        available: balance - held,
+                    });
+                }
+                Some(BoardPerson {
+                    person: p.to_string(),
+                    name: name_of(p)?,
+                    accounts,
+                    waiting: waiting_n,
+                })
+            }
+        };
+        let rewards_out = rewards
+            .iter()
+            .map(|r| {
+                let why_not = me.as_ref().and_then(|m| {
+                    if m.waiting >= MAX_WAITING {
+                        return Some("three_waiting".to_string());
+                    }
+                    let free = m
+                        .accounts
+                        .iter()
+                        .find(|a| a.unit == r.unit)
+                        .map_or(0, |a| a.available);
+                    (r.price > free).then(|| "balance".to_string())
+                });
+                BoardReward {
+                    id: r.id,
+                    name: r.name.clone(),
+                    unit: r.unit.clone(),
+                    unit_name: units.get(&r.unit).cloned().unwrap_or_default(),
+                    price: r.price,
+                    can_ask: me.is_some() && why_not.is_none(),
+                    why_not,
+                }
+            })
+            .collect();
+        drop(name_of);
+        tx.commit()?;
+        Ok(RewardsBoard {
+            rewards: rewards_out,
+            waiting: waiting_out,
+            answered: answered_out,
+            me,
+        })
     }
 
     // --- Give or take -----------------------------------------------------------------------------

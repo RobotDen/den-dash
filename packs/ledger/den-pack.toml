@@ -5,7 +5,7 @@ format = "den-dash/pack@0"
 id = "ledger"
 name = "Chore coins"
 version = "0.3.0"
-description = "Chores earn coins: each chore ticked off proposes coins for whoever it was assigned to, for an adult to approve. With a balances card."
+description = "Chores earn coins: each chore ticked off proposes coins for whoever it was assigned to, for an adult to approve. With a balances card and a rewards card."
 license = "Apache-2.0"
 
 [[cards]]
@@ -13,6 +13,12 @@ id = "balances"
 name = "Balances"
 data = "ledger"
 template = "cards/balances.toml"
+
+[[cards]]
+id = "rewards"
+name = "Rewards"
+data = "rewards"
+template = "cards/rewards.toml"
 
 [[ledger.units]]
 id = "coins"

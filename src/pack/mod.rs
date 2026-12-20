@@ -164,6 +164,9 @@ pub enum DataSource {
     Capability(crate::capability::Capability),
     /// `ledger`: the household's balances and recent postings (D16).
     Ledger,
+    /// `rewards`: the household's rewards and their requests, and the unlocked person's own
+    /// coins (D50, ADR 0005).
+    Rewards,
 }
 
 impl TryFrom<String> for DataSource {
@@ -173,11 +176,12 @@ impl TryFrom<String> for DataSource {
             "time" => Ok(DataSource::Time),
             "list" => Ok(DataSource::List),
             "ledger" => Ok(DataSource::Ledger),
+            "rewards" => Ok(DataSource::Rewards),
             other => crate::capability::Capability::from_id(other)
                 .map(DataSource::Capability)
                 .ok_or_else(|| {
                     format!(
-                        "unknown data {other:?}: time, list, ledger or a capability ({})",
+                        "unknown data {other:?}: time, list, ledger, rewards or a capability ({})",
                         crate::capability::Capability::ALL
                             .iter()
                             .map(|c| c.id())
@@ -195,6 +199,7 @@ impl From<DataSource> for String {
             DataSource::Time => "time".into(),
             DataSource::List => "list".into(),
             DataSource::Ledger => "ledger".into(),
+            DataSource::Rewards => "rewards".into(),
             DataSource::Capability(c) => c.id().into(),
         }
     }
@@ -659,7 +664,10 @@ const BUILTIN: &[(&str, BuiltinFiles)] = &[
         ["den-pack.toml", "displays/picture-frame.toml"]
     ),
     builtin_pack!("immich", ["den-pack.toml"]),
-    builtin_pack!("ledger", ["den-pack.toml", "cards/balances.toml"]),
+    builtin_pack!(
+        "ledger",
+        ["den-pack.toml", "cards/balances.toml", "cards/rewards.toml"]
+    ),
     builtin_pack!(
         "lab",
         [

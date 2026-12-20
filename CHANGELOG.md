@@ -9,6 +9,12 @@ checks all three.
 
 ### Added
 
+- **The Rewards card.** `ledger/rewards`, in the Chore coins pack, household-facing only (never on a display guests
+  see), shows the rewards and their prices, everyone's
+  requests waiting for an adult, and the last day's answers; on a screen unlocked as a person, their own coins free and
+  held, and what they can ask for. **Ask** and **Withdraw** take the person's own PIN, typed for each tap (the screen's
+  unlocked person, or one chosen on the pad), and **Yes** and **No** the display's; the card says in words what came
+  of it ([ledger](docs/ledger.md#rewards)).
 - **Asking for a reward at the wall** (D50, ADR 0005). A person asks on a paired screen with their own PIN every time,
   checked as an unlock is, and may withdraw their own waiting request the same way; an adult says yes or no at the
   panel with the display's PIN (a person's own PIN never decides). Safe mode doesn't stop an ask, and the screen

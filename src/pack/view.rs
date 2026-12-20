@@ -32,6 +32,8 @@ pub const ROOTS: &[&str] = &[
     "list",
     // A card on the ledger (D16): balances and recent postings.
     "ledger",
+    // A rewards card (D50, ADR 0005): the rewards, their requests, the unlocked person's coins.
+    "rewards",
     "settings",
     "card",
     // Where the display stands: `display.place`, the name of its place.
