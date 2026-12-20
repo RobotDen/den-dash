@@ -7,6 +7,16 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 25 to 26** on the first start: whether a display shows birthdays (26).
+
+### Added
+
+- **Show birthdays here.** Each display has **Show birthdays here** on **Settings → Displays**: *as its audience says*
+  (as before: none where guests see the display), *on* or *off*. On a family kitchen board whose guests are family,
+  *on* brings its countdowns and birthday days back, with only the birthdays of the people its audience sees; *off*
+  hides them on a household-only display. Agents still never read birthdays. The choice is logged and goes with an
+  export ([household](docs/household.md)).
+
 ### Fixed
 
 - **The night clock, after a long press and on a locked screen.** A touch held for a while on the night clock no longer

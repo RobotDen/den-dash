@@ -120,7 +120,11 @@ On **Settings → Displays**, under a display that has these cards, an adult can
   `binding` and `calendars` (a list of calendar ids), set on all three kinds of card on the display. After picking
   another connection, save, then tick its calendars: ticks for the old one's calendars aren't kept. A card's
   `skip_calendar` / `skip_calendars` (the dinner and countdown calendars a template leaves out) still leave theirs
-  out. The household's birthdays still show.
+  out. The household's birthdays still show, where the display shows them (**Show birthdays here**, below).
+
+**Show birthdays here** (D62) decides whether the display's calendar cards show the household's birthdays: *as its
+audience says* (the default: not where guests see the display), *on* (the birthdays of the people its audience sees,
+even with guests in its audience) or *off*. It is logged, and goes with an export ([household](household.md)).
 
 These narrow what the cards show, not what the display may do: its audience and grants stay as they are, and a
 calendar the display may not see is never shown, whatever is ticked.

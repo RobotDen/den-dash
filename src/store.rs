@@ -549,11 +549,18 @@ ALTER TABLE displays ADD COLUMN while_locked TEXT NOT NULL DEFAULT 'pin'
 UPDATE displays SET while_locked = 'everyday' WHERE template = 'day-board/day-board';
 "#;
 
-const MIGRATIONS: [&str; 25] = [
+/// Version 26: whether a display shows the household's birthdays (D62). NULL follows its audience
+/// (none where guests see it, as #222 did for every display); 1 or 0 is an adult's choice on
+/// Settings → Displays. Every display starts as it was: NULL.
+const SCHEMA_V26: &str = r#"
+ALTER TABLE displays ADD COLUMN show_birthdays INTEGER CHECK (show_birthdays IN (0, 1));
+"#;
+
+const MIGRATIONS: [&str; 26] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
     SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
-    SCHEMA_V25,
+    SCHEMA_V25, SCHEMA_V26,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -682,6 +689,8 @@ pub struct DisplayView {
     pub safe_mode: bool,
     /// What its locked screens may do in safe mode (D59).
     pub while_locked: fixture::WhileLocked,
+    /// Whether it shows the household's birthdays (D62); `None` follows its audience.
+    pub show_birthdays: Option<bool>,
     pub profile: fixture::Profile,
     pub audience: fixture::Audience,
     pub scenes: Vec<SceneView>,
@@ -1402,7 +1411,7 @@ impl Store {
         let head = conn
             .query_row(
                 "SELECT id, name, place, purpose, home_scene, safe_mode, profile, audience, \
-                 while_locked FROM displays WHERE id = ?1",
+                 while_locked, show_birthdays FROM displays WHERE id = ?1",
                 [id],
                 |r| {
                     Ok((
@@ -1417,6 +1426,7 @@ impl Store {
                         r.get::<_, String>(6)?,
                         r.get::<_, String>(7)?,
                         r.get::<_, String>(8)?,
+                        r.get::<_, Option<bool>>(9)?,
                     ))
                 },
             )
@@ -1427,6 +1437,7 @@ impl Store {
             profile,
             audience,
             while_locked,
+            show_birthdays,
         )) = head
         else {
             return Ok(None);
@@ -1454,6 +1465,7 @@ impl Store {
             home_scene,
             safe_mode,
             while_locked,
+            show_birthdays,
             profile: serde_json::from_str(&profile)?,
             audience: serde_json::from_str(&audience)?,
             scenes,
@@ -2377,6 +2389,7 @@ impl Store {
             home_scene: view.home_scene.clone(),
             safe_mode: view.safe_mode,
             while_locked: view.while_locked,
+            show_birthdays: view.show_birthdays,
             profile: view.profile.clone(),
             audience: view.audience.clone(),
             scenes: all,
@@ -2491,6 +2504,7 @@ impl Store {
             home_scene: view.home_scene.clone(),
             safe_mode: view.safe_mode,
             while_locked: view.while_locked,
+            show_birthdays: view.show_birthdays,
             profile: view.profile.clone(),
             audience: view.audience.clone(),
             scenes: view
@@ -3019,6 +3033,44 @@ impl Store {
         Ok(true)
     }
 
+    /// Set whether display `display` shows the household's birthdays (D62): `None` follows its
+    /// audience. Logged with what it was ("on", "off" or "audience"). False when there is no such
+    /// display; nothing is logged when it doesn't change.
+    pub fn set_show_birthdays(&self, display: &str, to: Option<bool>, actor: &str) -> Result<bool> {
+        let word = |v: Option<bool>| match v {
+            Some(true) => "on",
+            Some(false) => "off",
+            None => "audience",
+        };
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let was: Option<Option<bool>> = tx
+            .query_row(
+                "SELECT show_birthdays FROM displays WHERE id = ?1",
+                [display],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(was) = was else {
+            return Ok(false);
+        };
+        if was != to {
+            tx.execute(
+                "UPDATE displays SET show_birthdays = ?2 WHERE id = ?1",
+                params![display, to],
+            )?;
+            log_event(
+                &tx,
+                actor,
+                "display.show_birthdays",
+                display,
+                &serde_json::json!({ "from": word(was), "to": word(to) }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Store a display's PIN, already hashed (an Argon2id PHC string); `None` removes it.
     pub fn set_display_pin(&self, display: &str, phc: Option<&str>, actor: &str) -> Result<bool> {
         let mut conn = self.conn();
@@ -3515,7 +3567,7 @@ fn proposal_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Proposal>> {
 fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
     tx.execute(
         "INSERT INTO displays (id, name, place, purpose, home_scene, safe_mode, profile, audience, rules, \
-         while_locked) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+         while_locked, show_birthdays) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             d.id,
             d.name,
@@ -3527,6 +3579,7 @@ fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
             serde_json::to_string(&d.audience)?,
             serde_json::to_string(&d.rules)?,
             d.while_locked.as_str(),
+            d.show_birthdays,
         ],
     )?;
     for (pos, s) in d.scenes.iter().enumerate() {
@@ -4086,6 +4139,44 @@ mod tests {
             s.conn()
                 .execute(
                     "UPDATE displays SET while_locked = 'maybe' WHERE id = 'old'",
+                    []
+                )
+                .is_err()
+        );
+    }
+
+    /// Version 26 (D62): every display starts following its audience (NULL), and only 0 or 1 is
+    /// stored as an adult's choice.
+    #[test]
+    fn version_26_leaves_every_display_following_its_audience() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("den-dash.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            let v25: String = MIGRATIONS[..25].concat();
+            conn.execute_batch(&format!(
+                "{v25} PRAGMA user_version = 25; \
+                 INSERT INTO places (id, name) VALUES ('den', 'Den'); \
+                 INSERT INTO displays (id, name, place, home_scene, safe_mode, profile, audience) \
+                 VALUES ('board', 'Board', 'den', 'b', 1, '{{}}', '{{}}');"
+            ))
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let got: Option<bool> = s
+            .conn()
+            .query_row(
+                "SELECT show_birthdays FROM displays WHERE id = 'board'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(got, None);
+        assert!(s.set_show_birthdays("board", Some(false), "test").unwrap());
+        assert!(
+            s.conn()
+                .execute(
+                    "UPDATE displays SET show_birthdays = 2 WHERE id = 'board'",
                     []
                 )
                 .is_err()
