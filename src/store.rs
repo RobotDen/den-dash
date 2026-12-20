@@ -549,11 +549,29 @@ ALTER TABLE displays ADD COLUMN while_locked TEXT NOT NULL DEFAULT 'pin'
 UPDATE displays SET while_locked = 'everyday' WHERE template = 'day-board/day-board';
 "#;
 
-const MIGRATIONS: [&str; 25] = [
+/// Version 26: whether a display shows the household's birthdays (D62). NULL follows its audience
+/// (none where guests see it, as #222 did for every display); 1 or 0 is an adult's choice on
+/// Settings → Displays. Every display starts as it was: NULL.
+const SCHEMA_V26: &str = r#"
+ALTER TABLE displays ADD COLUMN show_birthdays INTEGER CHECK (show_birthdays IN (0, 1));
+"#;
+
+/// Version 27: the household's own words (D63). A scene an adult renamed in Settings
+/// (`named`) keeps its name through a template's update and over the theme's word for it; a
+/// ledger unit's name, as the household calls it, over the pack's (`unit_names`).
+const SCHEMA_V27: &str = r#"
+ALTER TABLE scenes ADD COLUMN named INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE unit_names (
+    unit TEXT PRIMARY KEY,
+    name TEXT NOT NULL
+);
+"#;
+
+const MIGRATIONS: [&str; 27] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
     SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
-    SCHEMA_V25,
+    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -682,6 +700,8 @@ pub struct DisplayView {
     pub safe_mode: bool,
     /// What its locked screens may do in safe mode (D59).
     pub while_locked: fixture::WhileLocked,
+    /// Whether it shows the household's birthdays (D62); `None` follows its audience.
+    pub show_birthdays: Option<bool>,
     pub profile: fixture::Profile,
     pub audience: fixture::Audience,
     pub scenes: Vec<SceneView>,
@@ -691,6 +711,9 @@ pub struct DisplayView {
 pub struct SceneView {
     pub id: String,
     pub name: String,
+    /// Named by an adult in Settings (D63): the name stays through a template's update, and the
+    /// theme's word for the scene doesn't replace it.
+    pub named: bool,
     pub layout: Layout,
 }
 
@@ -1402,7 +1425,7 @@ impl Store {
         let head = conn
             .query_row(
                 "SELECT id, name, place, purpose, home_scene, safe_mode, profile, audience, \
-                 while_locked FROM displays WHERE id = ?1",
+                 while_locked, show_birthdays FROM displays WHERE id = ?1",
                 [id],
                 |r| {
                     Ok((
@@ -1417,6 +1440,7 @@ impl Store {
                         r.get::<_, String>(6)?,
                         r.get::<_, String>(7)?,
                         r.get::<_, String>(8)?,
+                        r.get::<_, Option<bool>>(9)?,
                     ))
                 },
             )
@@ -1427,22 +1451,25 @@ impl Store {
             profile,
             audience,
             while_locked,
+            show_birthdays,
         )) = head
         else {
             return Ok(None);
         };
         // Anything else reads as the careful choice: nothing until the PIN.
         let while_locked = fixture::WhileLocked::parse(&while_locked).unwrap_or_default();
-        let mut stmt = conn
-            .prepare("SELECT id, name, layout FROM scenes WHERE display = ?1 ORDER BY position")?;
-        let raw: Vec<(String, String, String)> = stmt
-            .query_map([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        let mut stmt = conn.prepare(
+            "SELECT id, name, named, layout FROM scenes WHERE display = ?1 ORDER BY position",
+        )?;
+        let raw: Vec<(String, String, bool, String)> = stmt
+            .query_map([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<std::result::Result<_, _>>()?;
         let mut scenes = Vec::with_capacity(raw.len());
-        for (sid, sname, layout) in raw {
+        for (sid, sname, named, layout) in raw {
             scenes.push(SceneView {
                 id: sid,
                 name: sname,
+                named,
                 layout: serde_json::from_str(&layout)?,
             });
         }
@@ -1454,6 +1481,7 @@ impl Store {
             home_scene,
             safe_mode,
             while_locked,
+            show_birthdays,
             profile: serde_json::from_str(&profile)?,
             audience: serde_json::from_str(&audience)?,
             scenes,
@@ -2424,6 +2452,7 @@ impl Store {
             home_scene: view.home_scene.clone(),
             safe_mode: view.safe_mode,
             while_locked: view.while_locked,
+            show_birthdays: view.show_birthdays,
             profile: view.profile.clone(),
             audience: view.audience.clone(),
             scenes: all,
@@ -2538,6 +2567,7 @@ impl Store {
             home_scene: view.home_scene.clone(),
             safe_mode: view.safe_mode,
             while_locked: view.while_locked,
+            show_birthdays: view.show_birthdays,
             profile: view.profile.clone(),
             audience: view.audience.clone(),
             scenes: view
@@ -2597,7 +2627,9 @@ impl Store {
             ));
         }
         tx.execute(
-            "UPDATE scenes SET name = ?3, layout = ?4 WHERE display = ?1 AND id = ?2",
+            // A name the household gave the scene stays (D63); otherwise the template's.
+            "UPDATE scenes SET name = CASE WHEN named THEN name ELSE ?3 END, layout = ?4 \
+             WHERE display = ?1 AND id = ?2",
             params![id, new.id, new.name, serde_json::to_string(&layout)?],
         )?;
         tx.execute(
@@ -3066,6 +3098,44 @@ impl Store {
         Ok(true)
     }
 
+    /// Set whether display `display` shows the household's birthdays (D62): `None` follows its
+    /// audience. Logged with what it was ("on", "off" or "audience"). False when there is no such
+    /// display; nothing is logged when it doesn't change.
+    pub fn set_show_birthdays(&self, display: &str, to: Option<bool>, actor: &str) -> Result<bool> {
+        let word = |v: Option<bool>| match v {
+            Some(true) => "on",
+            Some(false) => "off",
+            None => "audience",
+        };
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let was: Option<Option<bool>> = tx
+            .query_row(
+                "SELECT show_birthdays FROM displays WHERE id = ?1",
+                [display],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(was) = was else {
+            return Ok(false);
+        };
+        if was != to {
+            tx.execute(
+                "UPDATE displays SET show_birthdays = ?2 WHERE id = ?1",
+                params![display, to],
+            )?;
+            log_event(
+                &tx,
+                actor,
+                "display.show_birthdays",
+                display,
+                &serde_json::json!({ "from": word(was), "to": word(to) }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Store a display's PIN, already hashed (an Argon2id PHC string); `None` removes it.
     pub fn set_display_pin(&self, display: &str, phc: Option<&str>, actor: &str) -> Result<bool> {
         let mut conn = self.conn();
@@ -3253,6 +3323,71 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(true)
+    }
+
+    /// Rename a display's scene (D63), as the household calls it. `None` gives it back its
+    /// template's name (`default`), and the theme's word for it again. False when there is no
+    /// such scene. The event log has the ids, not the name.
+    pub fn rename_scene(
+        &self,
+        display: &str,
+        scene: &str,
+        name: Option<&str>,
+        default: &str,
+        actor: &str,
+    ) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE scenes SET name = ?3, named = ?4 WHERE display = ?1 AND id = ?2",
+            params![display, scene, name.unwrap_or(default), name.is_some()],
+        )?;
+        if n == 0 {
+            return Ok(false);
+        }
+        log_event(
+            &tx,
+            actor,
+            "display.scene_renamed",
+            &format!("{display}/{scene}"),
+            &serde_json::json!({ "named": name.is_some() }),
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// The household's names for ledger units (D63), by unit (`pack-id/unit-id`).
+    pub fn unit_names(&self) -> Result<std::collections::BTreeMap<String, String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT unit, name FROM unit_names")?;
+        let out = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(out)
+    }
+
+    /// Name a ledger unit as the household calls it (D63); `None` gives it back the pack's name.
+    /// The event log has the unit, not the name.
+    pub fn set_unit_name(&self, unit: &str, name: Option<&str>, actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        match name {
+            Some(n) => tx.execute(
+                "INSERT INTO unit_names (unit, name) VALUES (?1, ?2) \
+                 ON CONFLICT (unit) DO UPDATE SET name = excluded.name",
+                params![unit, n],
+            )?,
+            None => tx.execute("DELETE FROM unit_names WHERE unit = ?1", params![unit])?,
+        };
+        log_event(
+            &tx,
+            actor,
+            "ledger.unit_renamed",
+            unit,
+            &serde_json::json!({ "named": name.is_some() }),
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Set a scene's cards (the Assistant choice on a display's row places or drops a chat card).
@@ -3562,7 +3697,7 @@ fn proposal_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Proposal>> {
 fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
     tx.execute(
         "INSERT INTO displays (id, name, place, purpose, home_scene, safe_mode, profile, audience, rules, \
-         while_locked) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+         while_locked, show_birthdays) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             d.id,
             d.name,
@@ -3574,6 +3709,7 @@ fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
             serde_json::to_string(&d.audience)?,
             serde_json::to_string(&d.rules)?,
             d.while_locked.as_str(),
+            d.show_birthdays,
         ],
     )?;
     for (pos, s) in d.scenes.iter().enumerate() {
@@ -4133,6 +4269,44 @@ mod tests {
             s.conn()
                 .execute(
                     "UPDATE displays SET while_locked = 'maybe' WHERE id = 'old'",
+                    []
+                )
+                .is_err()
+        );
+    }
+
+    /// Version 26 (D62): every display starts following its audience (NULL), and only 0 or 1 is
+    /// stored as an adult's choice.
+    #[test]
+    fn version_26_leaves_every_display_following_its_audience() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("den-dash.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            let v25: String = MIGRATIONS[..25].concat();
+            conn.execute_batch(&format!(
+                "{v25} PRAGMA user_version = 25; \
+                 INSERT INTO places (id, name) VALUES ('den', 'Den'); \
+                 INSERT INTO displays (id, name, place, home_scene, safe_mode, profile, audience) \
+                 VALUES ('board', 'Board', 'den', 'b', 1, '{{}}', '{{}}');"
+            ))
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let got: Option<bool> = s
+            .conn()
+            .query_row(
+                "SELECT show_birthdays FROM displays WHERE id = 'board'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(got, None);
+        assert!(s.set_show_birthdays("board", Some(false), "test").unwrap());
+        assert!(
+            s.conn()
+                .execute(
+                    "UPDATE displays SET show_birthdays = 2 WHERE id = 'board'",
                     []
                 )
                 .is_err()

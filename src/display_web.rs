@@ -250,6 +250,7 @@ pub fn routes() -> Router<Arc<AppState>> {
             "/settings/displays/{id}/while-locked",
             post(while_locked_submit),
         )
+        .route("/settings/displays/{id}/birthdays", post(birthdays_submit))
         .route(
             "/settings/displays/{id}/scenes/{scene}/update",
             get(scene_update_page).post(scene_update_submit),
@@ -262,6 +263,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route(
             "/settings/displays/{id}/scenes/{scene}/dim",
             post(scene_dim_submit),
+        )
+        .route(
+            "/settings/displays/{id}/scenes/{scene}/name",
+            post(scene_name_submit),
         )
         .route("/settings/displays/{id}/assistant", post(assistant_submit))
         .route("/settings/displays/{id}/speakers", post(speakers_submit))
@@ -1084,6 +1089,37 @@ fn displays_html_with(
             e = if every { " selected" } else { "" },
             p = if every { "" } else { " selected" },
         );
+        // Whether it shows the household's birthdays (D62): by its audience, or an adult's choice.
+        let guests = crate::api_caller::audience_sees_role(&d, "guest");
+        let sel = |v: Option<bool>| {
+            if d.show_birthdays == v {
+                " selected"
+            } else {
+                ""
+            }
+        };
+        let _ = write!(
+            body,
+            "<form method=\"post\" action=\"/settings/displays/{id}/birthdays\"><label>Show birthdays here \
+             <select name=\"show_birthdays\">\
+             <option value=\"audience\"{a}>as its audience says: {now}</option>\
+             <option value=\"on\"{on}>on: its audience's people's birthdays</option>\
+             <option value=\"off\"{off}>off</option></select></label> \
+             <button type=\"submit\">Save</button>{warn}</form>",
+            a = sel(None),
+            on = sel(Some(true)),
+            off = sel(Some(false)),
+            now = if guests {
+                "off, as guests see it"
+            } else {
+                "on"
+            },
+            warn = if guests && d.show_birthdays == Some(true) {
+                " <span class=\"muted\">Guests see this display: they see these birthdays too.</span>"
+            } else {
+                ""
+            },
+        );
         body.push_str(&template_scenes_html(st, &reg, &d)?);
         body.push_str(&scene_updates_html(st, &reg, &d)?);
         body.push_str(&voice_html(st, &d.id, &voices)?);
@@ -1129,6 +1165,29 @@ fn displays_html_with(
         body.push_str(&card_settings_html(st, &reg, &d)?);
         // Each scene drawn dark and dim, or as the theme has it: a night scene on a wall in a dark
         // room (a display started from an older template has its scenes as they were then).
+        // Each scene's name, as the household calls it (D63): it wins over the theme's word and
+        // stays through a template's update. Empty gives back the template's name.
+        body.push_str(
+            "<p class=\"muted\">Each scene's name, as the household calls it (empty: the template's \
+             name):</p><ul>",
+        );
+        for s in &d.scenes {
+            let _ = write!(
+                body,
+                "<li><form method=\"post\" action=\"/settings/displays/{id}/scenes/{sid}/name\">\
+                 <label>{sid} <input name=\"name\" value=\"{name}\" maxlength=\"{max}\"></label> \
+                 <button type=\"submit\">Rename</button>{own}</form></li>",
+                sid = esc(&s.id),
+                name = esc(&s.name),
+                max = crate::theme_web::OWN_WORD_MAX,
+                own = if s.named {
+                    " <span class=\"muted\">(the household's name)</span>"
+                } else {
+                    ""
+                },
+            );
+        }
+        body.push_str("</ul>");
         body.push_str("<p class=\"muted\">Dark and dim, for a scene shown at night:</p><ul>");
         for s in &d.scenes {
             let _ = write!(
@@ -1345,6 +1404,10 @@ fn scene_update(
         .map(|o| o.card.id.clone())
         .collect();
     let mut new = crate::fixture::merge_template_scene_leaving_out(&now, tpl, &cards, &leave_out);
+    // A name the household gave the scene (D63) isn't the template's to change.
+    if d.scenes.iter().any(|s| s.id == scene && s.named) {
+        new.name = now.name.clone();
+    }
     apply_choices_to(
         std::slice::from_mut(&mut new),
         &ch.dinner,
@@ -2744,6 +2807,59 @@ async fn scene_dim_submit(
     Ok(Redirect::to("/settings/displays").into_response())
 }
 
+#[derive(Deserialize)]
+struct SceneNameForm {
+    #[serde(default)]
+    name: String,
+}
+
+/// POST /settings/displays/{id}/scenes/{scene}/name: the scene's name, as the household calls it
+/// (D63). Empty gives back its template's name.
+async fn scene_name_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, scene)): Path<(String, String)>,
+    Form(f): Form<SceneNameForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let name = match crate::theme_web::own_word(&f.name) {
+        Ok(n) => n,
+        Err(e) => return Ok((StatusCode::BAD_REQUEST, format!("{e}\n")).into_response()),
+    };
+    let reg = st.registry()?;
+    let default = st
+        .store
+        .display_template(&id)?
+        .and_then(|t| reg.display_template(&t))
+        .and_then(|t| {
+            t.template
+                .scenes
+                .iter()
+                .find(|s| s.id == scene)
+                .map(|s| s.name.clone())
+        });
+    let default = match (&name, default) {
+        (_, Some(d)) => d,
+        (Some(n), None) => n.clone(),
+        (None, None) => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                "this scene has no template's name to go back to: give it a name\n",
+            )
+                .into_response());
+        }
+    };
+    if !st
+        .store
+        .rename_scene(&id, &scene, name.as_deref(), &default, "admin")?
+    {
+        return Ok((StatusCode::NOT_FOUND, "no such scene\n").into_response());
+    }
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
 /// The cards of a display whose kind is one of `kinds` (with or without `basic-cards/`).
 fn cards_of<'a>(d: &'a DisplayView, kinds: &[&str]) -> Vec<&'a crate::fixture::Card> {
     d.scenes
@@ -3497,6 +3613,48 @@ async fn while_locked_submit(
             "Saved: while locked, everyday taps work; the rest asks for the PIN."
         }
         crate::fixture::WhileLocked::Pin => "Saved: while locked, nothing works until the PIN.",
+    };
+    Ok(Html(displays_html(&st, Some(("muted", msg)))?).into_response())
+}
+
+#[derive(Deserialize)]
+struct BirthdaysForm {
+    show_birthdays: String,
+}
+
+/// Whether a display shows the household's birthdays (D62): as its audience says (not where guests
+/// see it), on, or off. Logged with what it was.
+async fn birthdays_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<BirthdaysForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let to = match form.show_birthdays.as_str() {
+        "audience" => None,
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Html(displays_html(
+                    &st,
+                    Some(("error", "Choose whether birthdays show here.")),
+                )?),
+            )
+                .into_response());
+        }
+    };
+    if !st.store.set_show_birthdays(&id, to, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    let msg = match to {
+        None => "Saved: birthdays show here as its audience says.",
+        Some(true) => "Saved: birthdays show here.",
+        Some(false) => "Saved: no birthdays here.",
     };
     Ok(Html(displays_html(&st, Some(("muted", msg)))?).into_response())
 }

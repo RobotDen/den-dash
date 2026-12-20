@@ -43,6 +43,7 @@ import {
   holding,
   isControl,
   swallowNextClick,
+  GHOST_HOLD_MAX_MS,
   ruleQuery,
   stillPicked,
 } from "./rules";
@@ -636,32 +637,70 @@ describe("scene rules", () => {
     expect(isControl(el(false) as unknown as EventTarget)).toBe(false);
     expect(isControl(null)).toBe(false);
     expect(isControl({} as EventTarget)).toBe(false);
+    // A disabled control (a locked screen's timer button) presses nothing: it isn't one.
+    let asked = "";
+    isControl({ closest: (s: string) => ((asked = s), null) } as unknown as EventTarget);
+    const parts = asked.split(", ");
+    expect(parts.every((p) => p.endsWith(':not([aria-disabled="true"])'))).toBe(true);
+    for (const tag of ["button", "input", "select", "textarea"]) {
+      expect(parts).toContain(`${tag}:not(:disabled):not([aria-disabled="true"])`);
+    }
   });
 
   it("swallows the one click that follows a touch that changed the scene", () => {
     // The document, capturing: in a page it sees the click before the control under the finger.
     // Here the control's listener sits on the same target, after it.
-    const doc = new EventTarget();
-    let pressed = 0;
-    let expire: (() => void) | null = null;
-    swallowNextClick(doc, 800, (f) => {
-      expire = f;
-    });
-    doc.addEventListener("click", () => pressed++);
-    const click = () => doc.dispatchEvent(new Event("click", { cancelable: true }));
-    // The ghost click from the same touch: swallowed, and its default cancelled.
-    expect(click()).toBe(false);
-    expect(pressed).toBe(0);
+    // A screen: the swallow on it first (capturing on the document), then the control's listener.
+    let timers: [number, () => void][] = [];
+    const timer = (f: () => void, ms: number) => {
+      timers.push([ms, f]);
+    };
+    const expire = (ms: number) => timers.find(([m]) => m === ms)![1]();
+    const screen = () => {
+      timers = [];
+      const doc = new EventTarget();
+      const s = { pressed: 0 };
+      swallowNextClick(doc, 800, timer);
+      doc.addEventListener("click", () => s.pressed++);
+      return {
+        s,
+        click: () => doc.dispatchEvent(new Event("click", { cancelable: true })),
+        up: () => doc.dispatchEvent(new Event("pointerup")),
+        cancel: () => doc.dispatchEvent(new Event("pointercancel")),
+      };
+    };
+    // The ghost click from the same touch, as the finger lifts: swallowed, its default cancelled.
+    let t = screen();
+    t.up();
+    expect(t.click()).toBe(false);
+    expect(t.s.pressed).toBe(0);
     // The next, a real tap: it presses.
-    expect(click()).toBe(true);
-    expect(pressed).toBe(1);
-    // No click within the time: nothing is swallowed after it.
-    swallowNextClick(doc, 800, (f) => {
-      expire = f;
-    });
-    expire!();
-    expect(click()).toBe(true);
-    expect(pressed).toBe(2);
+    expect(t.click()).toBe(true);
+    expect(t.s.pressed).toBe(1);
+    // No click within the time after the finger lifts: nothing is swallowed after it.
+    t = screen();
+    t.up();
+    expire(800);
+    expect(t.click()).toBe(true);
+    expect(t.s.pressed).toBe(1);
+    // A press held longer than the window: the window starts only when it lifts, so its click is
+    // still swallowed.
+    t = screen();
+    expect(timers.map(([m]) => m)).toEqual([GHOST_HOLD_MAX_MS]);
+    t.up();
+    expect(timers.map(([m]) => m)).toEqual([GHOST_HOLD_MAX_MS, 800]);
+    expect(t.click()).toBe(false);
+    expect(t.s.pressed).toBe(0);
+    // A cancelled touch sends no click: the next tap presses.
+    t = screen();
+    t.cancel();
+    expect(t.click()).toBe(true);
+    expect(t.s.pressed).toBe(1);
+    // A finger that never lifts, as far as the screen knows: after the cap, nothing is swallowed.
+    t = screen();
+    expire(GHOST_HOLD_MAX_MS);
+    expect(t.click()).toBe(true);
+    expect(t.s.pressed).toBe(1);
   });
 
   it("lets an earlier rule win over the scene a later one moved to, and comes back to where it began", () => {

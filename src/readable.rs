@@ -121,7 +121,12 @@ fn write_all(db: &Connection, dir: &Path) -> Result<Written, String> {
         }
     }
     put(&mut files, "chores.md", t, n)?;
-    let (t, n) = q.table_md("Ledger postings", "ledger_entries", "seq")?;
+    let (mut t, n) = q.table_md("Ledger postings", "ledger_entries", "seq")?;
+    if q.has("unit_names")? {
+        let (more, _) = q.table_md("The household's names for units", "unit_names", "unit")?;
+        t.push('\n');
+        t.push_str(&more.replacen("# ", "## ", 1));
+    }
     put(&mut files, "ledger.md", t, n)?;
     let (t, n) = q.table_md("Proposals", "proposals", "created_at, id")?;
     put(&mut files, "proposals.md", t, n)?;

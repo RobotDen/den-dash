@@ -7,13 +7,32 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 25 to 27** on the first start: whether a display shows birthdays (26), and
+the household's own names for scenes and ledger units (27).
+
 ### Added
 
+- **Show birthdays here.** Each display has **Show birthdays here** on **Settings → Displays**: *as its audience says*
+  (as before: none where guests see the display), *on* or *off*. On a family kitchen board whose guests are family,
+  *on* brings its countdowns and birthday days back, with only the birthdays of the people its audience sees; *off*
+  hides them on a household-only display. Agents still never read birthdays. The choice is logged and goes with an
+  export ([household](docs/household.md)).
+- **The household's own words: rename a scene and a ledger unit** (D63). **Settings → Displays** renames each of a
+  display's scenes, and the Ledger page's **Unit names** gives a unit the household's word (Coins can be Acorns). The
+  names are kept in the database, so an export carries them; the household's scene name wins over the theme's word and
+  stays through **Update**, and empty gives back the default. Each rename is logged with ids only
+  ([displays](docs/displays.md#naming-a-scene), [ledger](docs/ledger.md#seeing-it)).
 - **Seasonal themes.** On **Settings → Theme**, theme rules pick a theme for part of the year: each is a condition on the
   household's date (`month`, `day`, `weekday`, as CEL) and a theme, and the first that holds is used, else the theme
   chosen with `den-dash theme use`. Displays switch at once when a rule changes, and within a minute when the date
   moves a rule on, without a reload
   ([packs](docs/packs.md#seasonal-themes-theme-rules)).
+
+### Fixed
+
+- **The night clock, after a long press and on a locked screen.** A touch held for a while on the night clock no longer
+  presses what is under it on the board it brings back, and a tap on a button that can't be pressed now (a timer's,
+  on a locked screen) brings the board back like a tap anywhere else ([displays](docs/displays.md#scene-rules)).
 
 ## [0.1.0-beta.24] - 2026-12-20
 
