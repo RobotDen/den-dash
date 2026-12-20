@@ -935,6 +935,7 @@ fn set_up_view() -> View {
     };
     View::Stack {
         direction: Direction::Column,
+        sheet: false,
         children: vec![
             text(TextStyle::Title, "Nearly ready"),
             text(TextStyle::Body, "Nothing is connected to this display yet."),
@@ -1430,6 +1431,7 @@ fn not_shown_here() -> View {
     use crate::pack::view::{Direction, TextStyle};
     View::Stack {
         direction: Direction::Column,
+        sheet: false,
         children: vec![
             View::Text {
                 text: "Not shown on this display.".into(),
@@ -1531,8 +1533,15 @@ fn draw(v: &View, out: &mut String) {
     match v {
         View::Stack {
             direction,
+            sheet,
             children,
         } => {
+            // A still page can't open a sheet: its first child (what a tap would open it from).
+            let children = if *sheet {
+                &children[..children.len().min(1)]
+            } else {
+                &children[..]
+            };
             let dir = match direction {
                 Direction::Column => "column",
                 Direction::Row => "row",
@@ -2354,6 +2363,32 @@ mod tests {
     }
 
     #[test]
+    fn a_still_page_draws_a_sheet_as_its_first_child_alone() {
+        use crate::pack::view::{Direction, TextStyle};
+        let text = |t: &str| View::Text {
+            text: t.into(),
+            style: TextStyle::Body,
+        };
+        let stack = |sheet: bool| View::Stack {
+            direction: Direction::Column,
+            sheet,
+            children: vec![text("Pip: Feed the cat"), text("in the sheet")],
+        };
+        let mut out = String::new();
+        draw(&stack(true), &mut out);
+        assert!(
+            out.contains("Pip: Feed the cat") && !out.contains("in the sheet"),
+            "{out}"
+        );
+        let mut out = String::new();
+        draw(&stack(false), &mut out);
+        assert!(
+            out.contains("Pip: Feed the cat") && out.contains("in the sheet"),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn a_choice_with_nothing_left_to_use_it_goes() {
         use crate::pack::view::Direction;
         let choose = |name: &str, value: &str| View::Choose {
@@ -2374,9 +2409,11 @@ mod tests {
         };
         let mut v = View::Stack {
             direction: Direction::Column,
+            sheet: false,
             children: vec![
                 View::Stack {
                     direction: Direction::Row,
+                    sheet: false,
                     children: vec![choose("speaker", "a"), choose("day", "today")],
                 },
                 View::List {

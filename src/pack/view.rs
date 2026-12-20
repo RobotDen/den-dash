@@ -72,6 +72,9 @@ enum RawNode {
         when: Option<String>,
         #[serde(default)]
         direction: Direction,
+        /// The first child shows; a tap on it opens the others as a sheet (D64).
+        #[serde(default)]
+        sheet: bool,
         children: Vec<RawNode>,
     },
     Text {
@@ -294,8 +297,13 @@ pub enum Tone {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum View {
+    /// Children side by side or one above another. With `sheet`, the first child is what shows,
+    /// and a tap on it opens the others as a sheet over the screen (a person's chores, D64); a
+    /// page that can't open one (the server-drawn first paint) shows the first child alone.
     Stack {
         direction: Direction,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sheet: bool,
         children: Vec<View>,
     },
     Text {
@@ -406,6 +414,7 @@ enum Node {
     Stack {
         when: Option<Cond>,
         direction: Direction,
+        sheet: bool,
         children: Vec<Node>,
     },
     Text {
@@ -593,6 +602,7 @@ impl Template {
         };
         render(&self.root, &scope, &mut budget).unwrap_or(View::Stack {
             direction: Direction::Column,
+            sheet: false,
             children: vec![],
         })
     }
@@ -611,10 +621,12 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
         RawNode::Stack {
             when,
             direction,
+            sheet,
             children,
         } => Node::Stack {
             when: cond(when)?,
             direction: *direction,
+            sheet: *sheet,
             children: children
                 .iter()
                 .map(|c| compile(c, depth + 1, in_each))
@@ -1232,10 +1244,12 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
     Some(match node {
         Node::Stack {
             direction,
+            sheet,
             children,
             ..
         } => View::Stack {
             direction: *direction,
+            sheet: *sheet,
             children: children
                 .iter()
                 .filter_map(|c| render(c, scope, budget))
@@ -1421,6 +1435,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                 },
                 _ if *plain => View::Stack {
                     direction: Direction::Column,
+                    sheet: false,
                     children: rendered,
                 },
                 _ => View::List { items: rendered },

@@ -12,6 +12,13 @@ the household's own names for scenes and ledger units (27).
 
 ### Added
 
+- **The chores card shows a row per person** when its list has two or more people's chores: their name, how many of
+  theirs are done ("3 of 7 done"), and their open chores, each with a ✓ that ticks it off and "late" beside one that is.
+  Chores nobody is down for come last, as "Anyone". On a small card (`compact = true`, set on the day board's Chores
+  card), each person's open chores are one line of text, so two children's seven daily chores each fit, where it
+  listed the first few and stopped; a tap on a person's line opens a sheet with their chores to tick off, which closes
+  after a tick or 30 seconds. One person's list, and a card with an `assignee`, stay a list as before
+  ([displays](docs/displays.md)). Templates' stacks gain `sheet = true` ([packs](docs/packs.md)).
 - **Show birthdays here.** Each display has **Show birthdays here** on **Settings → Displays**: *as its audience says*
   (as before: none where guests see the display), *on* or *off*. On a family kitchen board whose guests are family,
   *on* brings its countdowns and birthday days back, with only the birthdays of the people its audience sees; *off*
