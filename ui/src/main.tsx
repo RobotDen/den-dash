@@ -1,6 +1,6 @@
 import { render } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { Display } from "./display";
+import { Display, unlockBody } from "./display";
 import { showingReporter, showingSend } from "./slides";
 import { OnScreenKeyboard } from "./keyboard";
 import {
@@ -23,7 +23,7 @@ import {
   type RuleAnswer,
   type Ruled,
 } from "./rules";
-import type { ActNote, ActRequest, DisplayInfo, Scene, UndoOffer } from "./types";
+import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Scene, UndoOffer } from "./types";
 import {
   actNote,
   chimeKeys,
@@ -37,6 +37,8 @@ import {
   setTimerSound,
   themeSound,
   undoOffer,
+  confirmOffer,
+  needsUnlock,
 } from "./view";
 import { ServerWatch, act, afterRefresh, backoff, probeServer, type WatchEvent } from "./server";
 import "./style.css";
@@ -247,8 +249,8 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       body: JSON.stringify(body),
     });
 
-  const onUnlock = async (pin: string): Promise<string | null> => {
-    const r = await post("unlock", { pin });
+  const onUnlock = async (pin: string, person?: string): Promise<string | null> => {
+    const r = await post("unlock", unlockBody(pin, person));
     if (r.ok) {
       await refresh();
       return null;
@@ -335,13 +337,65 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     return () => clearTimeout(t);
   }, [undo]);
 
+  // Safe mode with nothing until the PIN (D59): a tap opens the PIN pad, and runs once the screen
+  // is unlocked; Cancel leaves it undone. One ask at a time.
+  const [unlockAsk, setUnlockAsk] = useState(false);
+  const askResolve = useRef<((unlocked: boolean) => void) | null>(null);
+  const askUnlock = () =>
+    new Promise<boolean>((resolve) => {
+      askResolve.current?.(false);
+      askResolve.current = resolve;
+      setUnlockAsk(true);
+    });
+  const onUnlockAsked = (unlocked: boolean) => {
+    setUnlockAsk(false);
+    const r = askResolve.current;
+    askResolve.current = null;
+    r?.(unlocked);
+  };
+
+  // A tap's proposal this screen may confirm with the PIN (D59), until it stops waiting.
+  const [confirm, setConfirm] = useState<ConfirmOffer | null>(null);
+  useEffect(() => {
+    if (!confirm) return;
+    const left = confirm.expires_at * 1000 - Date.now();
+    const t = setTimeout(() => setConfirm(null), Math.max(0, left));
+    return () => clearTimeout(t);
+  }, [confirm]);
+
   const onAct = async (req: ActRequest): Promise<ActNote> => {
-    const r = await post("intents", req);
-    const out: unknown = await r.json().catch(() => ({}));
+    const d = data.display;
+    if (d.safe_mode && d.locked && d.while_locked !== "everyday" && !(await askUnlock())) {
+      return { text: "locked: nothing was done", tone: "warning" };
+    }
+    let r = await post("intents", req);
+    let out: unknown = await r.json().catch(() => ({}));
+    // Locked after all (its unlock ended meanwhile): through the pad once more, then the tap.
+    if (needsUnlock(r.status, out) && (await askUnlock())) {
+      r = await post("intents", req);
+      out = await r.json().catch(() => ({}));
+    }
     await refresh();
     const offer = undoOffer(out);
     if (r.status === 200 && offer) setUndo(offer);
+    const c = confirmOffer(out);
+    if (r.status === 202 && c) setConfirm(c);
     return actNote(r.status, out);
+  };
+
+  // Confirm that proposal with the display's PIN: null when it went through, else what to say.
+  const onConfirm = async (c: ConfirmOffer, pin: string): Promise<string | null> => {
+    const r = await post(`proposals/${encodeURIComponent(c.id)}/confirm`, { pin, digest: c.digest });
+    const out = (await r.json().catch(() => ({}))) as { error?: unknown; reason?: unknown };
+    if (r.ok) {
+      setConfirm(null);
+      await refresh();
+      return null;
+    }
+    if (r.status === 429) return "too many wrong PINs: try again later";
+    if (r.status === 403) return "wrong PIN";
+    const why = typeof out.error === "string" ? out.error : typeof out.reason === "string" ? out.reason : "";
+    return why || "that didn't work";
   };
 
   // The photo this screen shows (photos.hide's "this picture"): told to the server as it changes.
@@ -374,6 +428,11 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       onUndo={onUndo}
       voice={voice}
       onShowing={onShowing}
+      unlockAsk={unlockAsk}
+      onUnlockAsked={onUnlockAsked}
+      confirm={confirm}
+      onConfirm={onConfirm}
+      onConfirmClose={() => setConfirm(null)}
     />
     {/* A touch screen has no keyboard: the page draws its own while a field has focus. */}
     {/* A spoken exchange over a scene with no chat card for it (D46). */}

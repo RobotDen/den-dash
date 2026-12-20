@@ -5,6 +5,8 @@
 purpose = "Ask the assistant, beside the clock, the alerts and the job queue."
 home_scene = "workshop"
 safe_mode = true
+# Locked in safe mode, nothing works until the PIN (D59).
+while_locked = "pin"
 profile = { width = 1920, height = 1080, orientation = "landscape", input = "touch" }
 audience = { see = ["adult", "service"], act = ["adult"] }
 

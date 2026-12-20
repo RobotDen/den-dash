@@ -13,6 +13,7 @@ pub mod display;
 pub mod install;
 pub mod integration;
 pub mod ledger;
+pub mod plan;
 pub mod theme;
 pub mod view;
 
@@ -58,6 +59,9 @@ pub struct Manifest {
     /// Ledger units and rule tables (D16).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ledger: Option<ledger::LedgerEntry>,
+    /// Floor plans (D58), each in a file of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<plan::PlanEntry>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -236,11 +240,31 @@ impl Manifest {
             && self.integrations.is_empty()
             && self.displays.is_empty()
             && self.ledger.is_none()
+            && self.plans.is_empty()
         {
             return Err(
-                "a pack provides a theme, cards, integrations, display templates, ledger rules, or a mix"
+                "a pack provides a theme, cards, integrations, display templates, ledger rules, floor plans, or a mix"
                     .into(),
             );
+        }
+        let mut plan_ids = std::collections::HashSet::new();
+        for p in &self.plans {
+            if !is_id(&p.id) {
+                return Err(format!("plan id {:?}: a-z, 0-9 and -", p.id));
+            }
+            if !plan_ids.insert(p.id.as_str()) {
+                return Err(format!("plan id {} appears twice", p.id));
+            }
+            if p.name.trim().is_empty()
+                || p.name.chars().count() > 80
+                || p.name.contains(char::is_control)
+            {
+                return Err(format!(
+                    "plan {}: name must be 1 to 80 characters of plain text",
+                    p.id
+                ));
+            }
+            check_file_path(&p.plan).map_err(|e| format!("plan {}: plan: {e}", p.id))?;
         }
         let mut display_ids = std::collections::HashSet::new();
         for d in &self.displays {
@@ -323,6 +347,11 @@ impl Manifest {
         for d in &self.displays {
             if !out.contains(&d.template.as_str()) {
                 out.push(&d.template);
+            }
+        }
+        for p in &self.plans {
+            if !out.contains(&p.plan.as_str()) {
+                out.push(&p.plan);
             }
         }
         out
@@ -410,8 +439,17 @@ pub struct Pack {
     pub displays: BTreeMap<String, DisplayTemplateEntry>,
     /// Ledger rules (D16), parsed.
     pub ledger_rules: Vec<ledger::Rule>,
+    /// Floor plans (D58), by id.
+    pub plans: BTreeMap<String, PlanLoaded>,
     /// A theme's fonts, art, sounds and words (format 1), each checked.
     pub assets: assets::ThemeAssets,
+}
+
+/// A loaded floor plan.
+#[derive(Debug, Clone)]
+pub struct PlanLoaded {
+    pub entry: plan::PlanEntry,
+    pub plan: plan::Plan,
 }
 
 /// A loaded display template.
@@ -495,6 +533,18 @@ impl Pack {
             Some(l) => l.load()?,
             None => Vec::new(),
         };
+        let mut plans = BTreeMap::new();
+        for p in &manifest.plans {
+            let plan =
+                plan::Plan::parse(&file(&p.plan)?).map_err(|e| format!("{}: {e}", p.plan))?;
+            plans.insert(
+                p.id.clone(),
+                PlanLoaded {
+                    entry: p.clone(),
+                    plan,
+                },
+            );
+        }
         Ok(Self {
             manifest,
             source,
@@ -503,6 +553,7 @@ impl Pack {
             integrations,
             displays,
             ledger_rules,
+            plans,
             assets,
         })
     }
@@ -564,6 +615,7 @@ const BUILTIN: &[(&str, BuiltinFiles)] = &[
             "cards/month.toml",
             "cards/timers.toml",
             "cards/lights.toml",
+            "cards/floor-plan.toml",
             "cards/presence.toml",
             "cards/now-playing.toml",
             "cards/music.toml",
@@ -591,7 +643,12 @@ const BUILTIN: &[(&str, BuiltinFiles)] = &[
     ),
     builtin_pack!(
         "sample-data",
-        ["den-pack.toml", "data/household.toml", "data/lab.toml"]
+        [
+            "den-pack.toml",
+            "data/household.toml",
+            "data/lab.toml",
+            "plans/house.toml"
+        ]
     ),
     builtin_pack!("ical", ["den-pack.toml"]),
     builtin_pack!("home-assistant", ["den-pack.toml"]),
@@ -842,6 +899,24 @@ impl Registry {
                     .map(move |(id, t)| (format!("{}/{id}", p.manifest.id), t))
             })
             .collect()
+    }
+
+    /// Every floor plan the packs in use provide: (`pack-id/plan-id`, plan), in order.
+    pub fn plans(&self) -> Vec<(String, &PlanLoaded)> {
+        self.packs
+            .values()
+            .flat_map(|p| {
+                p.plans
+                    .iter()
+                    .map(move |(id, pl)| (format!("{}/{id}", p.manifest.id), pl))
+            })
+            .collect()
+    }
+
+    /// A floor plan by `pack-id/plan-id`.
+    pub fn plan(&self, id: &str) -> Option<&PlanLoaded> {
+        let (pack, p) = id.split_once('/')?;
+        self.packs.get(pack)?.plans.get(p)
     }
 
     /// A display template by `pack-id/template-id`.

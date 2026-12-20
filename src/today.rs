@@ -195,7 +195,7 @@ const MONTH_WEEKS: i64 = 6;
 
 /// Whether a calendar card's settings leave out events of `calendar`: `skip_calendar` (one id) or
 /// `skip_calendars` (a list), as the agenda card's template reads them.
-fn skipped(settings: &Value, calendar: Option<&str>) -> bool {
+pub(crate) fn skipped(settings: &Value, calendar: Option<&str>) -> bool {
     let Some(c) = calendar else {
         return false;
     };

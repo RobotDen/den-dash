@@ -185,6 +185,9 @@ async fn fake_home_assistant_with(cal: Cal) -> Fake {
                             }
                             events.push(e);
                             ws.send(result(Value::Null)).await.unwrap();
+                            // A real Home Assistant takes a moment to list it: a display that
+                            // reads its cards at once would miss it.
+                            tokio::time::sleep(Duration::from_millis(300)).await;
                             if let Some(s) = &sub {
                                 ws.send(send(json!({ "id": s, "type": "event",
                                     "event": { "events": events.clone() } })))
@@ -192,6 +195,9 @@ async fn fake_home_assistant_with(cal: Cal) -> Fake {
                                     .unwrap();
                             }
                         } else {
+                            if events.len() > 1 {
+                                tokio::time::sleep(Duration::from_millis(300)).await;
+                            }
                             ws.send(result(json!({ "response": {
                                 "calendar.family": { "events": events.clone() },
                             } })))
@@ -810,5 +816,233 @@ fn removing_an_event_passes_the_manifest_only_for_the_named_calendar_and_uid() {
         json!({ "id": 7, "type": "calendar/event/update", "entity_id": "calendar.family", "uid": "abc" }),
     ] {
         assert!(!ok(bad.clone()), "{bad}");
+    }
+}
+
+// --- A display's agenda on a Home Assistant calendar --------------------------------------------
+
+mod on_a_display {
+    use super::*;
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use den_dash::store::Store;
+    use den_dash::web::{self, AppState};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    struct Res {
+        status: StatusCode,
+        cookies: Vec<String>,
+        body: String,
+    }
+
+    async fn send(app: &Router, req: Request<Body>) -> Res {
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let cookies = res
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .map(|c| c.split(';').next().unwrap_or("").to_string())
+            .collect();
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        Res {
+            status,
+            cookies,
+            body: String::from_utf8_lossy(&body).into_owned(),
+        }
+    }
+
+    fn cookie(r: &Res, name: &str) -> String {
+        r.cookies
+            .iter()
+            .find_map(|c| c.strip_prefix(&format!("{name}=")).map(str::to_string))
+            .unwrap_or_else(|| panic!("no {name} cookie"))
+    }
+
+    async fn get(app: &Router, uri: &str, cookie: &str) -> Res {
+        send(
+            app,
+            Request::get(uri)
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+    }
+
+    async fn admin_form(app: &Router, uri: &str, form: &str) -> Res {
+        send(
+            app,
+            Request::post(uri)
+                .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(form.to_string()))
+                .unwrap(),
+        )
+        .await
+    }
+
+    async fn screen_json(app: &Router, uri: &str, device: &str, body: Value) -> Res {
+        send(
+            app,
+            Request::post(uri)
+                .header(header::COOKIE, format!("dd_display={device}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+    }
+
+    /// Pair a screen with the kitchen panel, unlock it with its PIN, and return its token.
+    async fn unlocked_panel(app: &Router) -> String {
+        let first = get(app, "/d/kitchen-panel", "").await;
+        let pairing = cookie(&first, "dd_pairing");
+        let code = pairing.split_once('.').unwrap().1.to_string();
+        let r = admin_form(
+            app,
+            "/settings/displays/kitchen-panel/pair",
+            &format!("code={code}"),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+        let claimed = get(app, "/d/kitchen-panel", &format!("dd_pairing={pairing}")).await;
+        let device = cookie(&claimed, "dd_display");
+        let r = admin_form(app, "/settings/displays/kitchen-panel/pin", "pin=2468").await;
+        assert!(
+            r.status.is_redirection() || r.status.is_success(),
+            "{}",
+            r.body
+        );
+        let r = screen_json(
+            app,
+            "/api/v0/displays/kitchen-panel/unlock",
+            &device,
+            json!({ "pin": "2468" }),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        device
+    }
+
+    /// Every text of a card in a scene, joined.
+    fn texts_of(scene: &Value, id: &str) -> String {
+        fn walk(v: &Value, out: &mut Vec<String>) {
+            match v {
+                Value::Object(m) => {
+                    if let Some(t) = m.get("text").and_then(Value::as_str) {
+                        out.push(t.to_string());
+                    }
+                    m.values().for_each(|x| walk(x, out));
+                }
+                Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+                _ => {}
+            }
+        }
+        let card = scene["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap();
+        let mut out = vec![];
+        walk(&card["view"], &mut out);
+        out.join(" | ")
+    }
+
+    /// The kitchen panel's agenda reads the Home Assistant calendar (picked on its Calendars
+    /// form), and an event added on the panel is on it in the very next read of the scene, as the
+    /// screen reads it right after its add: on a Home Assistant that is asked again for its events
+    /// (`cal` Old) and on one whose subscription brings the change (New).
+    async fn an_added_event_is_on_the_agenda_at_once(cal: Cal) {
+        let tmp = tempfile::tempdir().unwrap();
+        let fake = fake_home_assistant_with(cal).await;
+        let store = Store::open_in_memory().unwrap();
+        store
+            .install_fixture(
+                &den_dash::fixture::parse(den_dash::samples::SAMPLE_HOUSEHOLD).unwrap(),
+                "test",
+            )
+            .unwrap();
+        den_dash::settings::bind_samples(&store, "test").unwrap();
+        store.add_admin_session(ADMIN, 3600).unwrap();
+        store.set_time_zone(Some("America/Denver"), "test").unwrap();
+        let mut b = hub_binding(fake.port, TOKEN);
+        b.id = "house-calendar".into();
+        b.capability = Capability::Calendar;
+        b.is_default = false;
+        store.save_binding(&b, "test").unwrap();
+        store
+            .set_event_calendar(Some(("house-calendar", "calendar.family")), "test")
+            .unwrap();
+        let ints = Arc::new(hub_host(tmp.path()));
+        let st = AppState::with_integrations(
+            store,
+            None,
+            None,
+            Box::new(den_dash::intent::Providers::new(ints.clone())),
+            ints.clone(),
+        );
+        st.fix_clock("2026-12-05T16:00:00Z".parse().unwrap());
+        ints.hold_connections(&Registry::builtin_only(), std::slice::from_ref(&b));
+        until(&ints, &b, "the calendar's events", |v| {
+            v["events"].as_array().is_some_and(|e| !e.is_empty())
+        })
+        .await;
+        let app = web::router(st.clone());
+
+        // The agenda reads the default calendar (the sample's) until its form picks Home
+        // Assistant's; the form doesn't warn, since new events go to a calendar it now shows.
+        let scene = || async {
+            let r = get(
+                &app,
+                "/api/v0/displays/kitchen-panel/scenes/day-board",
+                &format!("dd_admin={ADMIN}"),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+            texts_of(&serde_json::from_str(&r.body).unwrap(), "agenda")
+        };
+        assert!(!scene().await.contains("Bins out"));
+        let r = admin_form(
+            &app,
+            "/settings/displays/kitchen-panel/calendars",
+            "binding=house-calendar",
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+        let agenda = scene().await;
+        assert!(agenda.contains("Bins out"), "{agenda}");
+        assert!(!agenda.contains("Recital"), "{agenda}");
+
+        // Added on the panel: the next read of the scene shows it.
+        let device = unlocked_panel(&app).await;
+        let r = screen_json(
+            &app,
+            "/api/v0/displays/kitchen-panel/intents",
+            &device,
+            json!({ "intent": "calendar.add_event",
+                "params": { "title": "Recital", "start": "2026-12-07T19:30" } }),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        let agenda = scene().await;
+        assert!(agenda.contains("Recital"), "{agenda}");
+        assert!(agenda.contains("Bins out"), "{agenda}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_event_added_on_a_display_is_on_its_agenda_at_once_when_read_again() {
+        an_added_event_is_on_the_agenda_at_once(Cal::Old).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_event_added_on_a_display_is_on_its_agenda_at_once_when_subscribed() {
+        an_added_event_is_on_the_agenda_at_once(Cal::New).await;
     }
 }

@@ -13,6 +13,7 @@ pub mod display_web;
 pub mod egress;
 pub mod expr;
 pub mod fixture;
+pub mod floor_plan;
 pub mod here;
 pub mod household_web;
 pub mod integration_host;

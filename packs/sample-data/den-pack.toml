@@ -8,6 +8,12 @@ version = "0.1.0"
 description = "Invented weather, lights, sensors, presence, tasks, timers, calendar, photos, music, an assistant and a voice satellite for the sample household, and status lists, sensors, a runbook, an experiment log and cameras for the sample lab."
 license = "Apache-2.0"
 
+# The sample household's floor plan (D58), for the floor-plan card.
+[[plans]]
+id = "house"
+name = "The house"
+plan = "plans/house.toml"
+
 [[integrations]]
 id = "household"
 name = "Sample household"
