@@ -46,7 +46,7 @@ Den Dash reads the feeds every 15 minutes, so an event you add shows up within a
 On **Settings**, the binding says *Working*. On a display with an agenda card, such as the sample kitchen panel's
 **Family** scene, the agenda shows your events from today on, soonest first, with their dates and times in the
 household's time zone: here `Swim gala` tomorrow and `Library books due` the day after. The agenda is titled
-with the binding's **Name**.
+**Calendar** (or the card's `title` setting, when it has one), whatever the binding is named.
 
 The sample panel's dinner card reads the calendar named in its own settings (`family` in the sample household), so
 it says there are no dinners until a calendar of that name is bound.

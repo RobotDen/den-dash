@@ -1,7 +1,8 @@
 # What's playing: the first player that is playing or paused (or the one settings.player names), with
 # its album art when the provider serves it through the portal. From whichever media player binding
 # the card is bound to (the default, or settings.binding).
-# settings: binding (optional); player = a player id (optional).
+# settings: binding (optional); player = a player id (optional); players = the player ids or names to
+# look among (optional; empty or unset: every player; the server leaves the others out).
 # One row of buttons: back, play or pause, next, and the volume a step quieter or louder, on that
 # player, through the media_player intents (a locked display shows them but can't press them). Short
 # symbols, so the row fits a day board's cell; each is a 48 px target.

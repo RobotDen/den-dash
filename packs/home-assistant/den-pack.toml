@@ -15,7 +15,7 @@ name = "Home Assistant"
 provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "voice", "calendar"]
 source = "component"
 component = "home-assistant.wasm"
-component_sha256 = "34f90da74db8239094b65257a44f7359ef22613d44687eb5b3f89a094589b3f0"
+component_sha256 = "453e027eaf521338e2405e7f1fcaf0b26c91bdeb797d0921e27b1a9cb6489951"
 
 # The connection the host holds. On events the component may send only these read-only requests;
 # service calls that change anything go out only through actions, behind intents (D44), and each

@@ -145,6 +145,10 @@ struct State {
     entity_area: Map<String, Value>,
     /// device id -> area id, from the device registry
     devices: Map<String, Value>,
+    /// Lights and scenes the entity registry files under `config` or `diagnostic` (a camera's
+    /// status LED, say): entity_id -> true. They are settings of a device, not lights of the
+    /// house, and the lights capability leaves them out.
+    hidden: Map<String, Value>,
     /// todo entity_id -> items
     todo: Map<String, Value>,
     /// weather entity_id -> daily forecast
@@ -210,6 +214,7 @@ impl State {
             areas: map("areas"),
             entity_area: map("entity_area"),
             devices: map("devices"),
+            hidden: map("hidden"),
             todo: map("todo"),
             forecast: map("forecast"),
             events: map("events"),
@@ -231,6 +236,7 @@ impl State {
             "areas": self.areas,
             "entity_area": self.entity_area,
             "devices": self.devices,
+            "hidden": self.hidden,
             "todo": self.todo,
             "forecast": self.forecast,
             "events": self.events,
@@ -382,12 +388,21 @@ impl State {
             }
             "entity_registry" => {
                 self.entity_area = Map::new();
+                self.hidden = Map::new();
                 for e in result.as_array().into_iter().flatten() {
                     let Some(id) = e.get("entity_id").and_then(Value::as_str) else {
                         continue;
                     };
                     if !DOMAINS.contains(&domain(id)) {
                         continue;
+                    }
+                    if matches!(domain(id), "light" | "scene")
+                        && matches!(
+                            e.get("entity_category").and_then(Value::as_str),
+                            Some("config" | "diagnostic")
+                        )
+                    {
+                        self.hidden.insert(id.into(), true.into());
                     }
                     if let Some(area) = e.get("area_id").and_then(Value::as_str) {
                         self.entity_area.insert(id.into(), json!({ "area": area }));
@@ -456,6 +471,7 @@ impl State {
             // Registry entries only for the entities kept, and devices only those they name.
             let entities = &self.entities;
             self.entity_area.retain(|id, _| entities.contains_key(id));
+            self.hidden.retain(|id, _| entities.contains_key(id));
             let used: std::collections::HashSet<String> = self
                 .entity_area
                 .values()
@@ -862,6 +878,9 @@ impl State {
     fn lights(&self) -> Value {
         let mut lights = Vec::new();
         for id in sorted(self.entity_ids("light")) {
+            if self.hidden.contains_key(&id) {
+                continue;
+            }
             let e = &self.entities[&id];
             let state = e.get("state").and_then(Value::as_str).unwrap_or("");
             if state == "unavailable" {
@@ -874,7 +893,10 @@ impl State {
                 .and_then(Value::as_f64)
                 .filter(|_| on)
             {
-                l["brightness"] = ((b * 100.0 / 255.0).round().clamp(0.0, 100.0) as u64).into();
+                // Home Assistant's 0 to 255 as a percentage. A light that is on is at least 1%:
+                // its lowest steps (1 of 255) would otherwise round to 0%, a lit light whose
+                // slider says it is dark.
+                l["brightness"] = ((b * 100.0 / 255.0).round().clamp(1.0, 100.0) as u64).into();
             }
             if let Some(a) = self.area(&id) {
                 l["area"] = a.into();
@@ -883,6 +905,9 @@ impl State {
         }
         let mut scenes = Vec::new();
         for id in sorted(self.entity_ids("scene")) {
+            if self.hidden.contains_key(&id) {
+                continue;
+            }
             let mut s = json!({ "id": id, "name": self.name(&id) });
             if let Some(a) = self.area(&id) {
                 s["area"] = a.into();
