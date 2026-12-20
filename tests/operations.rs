@@ -484,6 +484,14 @@ fn a_readable_export_matches_the_export_and_leaves_out_what_it_does() {
             3600,
         )
         .unwrap();
+        // A refused intent's made-up name is logged as it was asked for: a formula, to a spreadsheet.
+        s.log(
+            "person:helper",
+            "intent.denied",
+            "=HYPERLINK(\"http://evil.example\")",
+            &json!({ "reason": "no such intent" }),
+        )
+        .unwrap();
     }
     let d = dir.to_str().unwrap();
     let file = tmp.path().join("export.db");
@@ -608,6 +616,12 @@ fn a_readable_export_matches_the_export_and_leaves_out_what_it_does() {
         events.starts_with("seq,at,actor,action,subject,detail\r\n"),
         "{events}"
     );
+    // A formula stays text in a spreadsheet; numbers stay numbers.
+    assert!(
+        events.contains(",\"'=HYPERLINK(\"\"http://evil.example\"\")\","),
+        "{events}"
+    );
+    assert!(!events.contains(",=HYPERLINK"), "{events}");
     // The memo's bar and line break stay inside its cell.
     assert!(
         read("ledger.md").contains("Tidy \\| room and desk"),

@@ -229,6 +229,8 @@ case "\${1:-}" in
       trap 'rm -f "\$tmp"' EXIT
       run export --to - > "\$tmp" || die "export failed"
       "\$BIN" export --readable "\$3" --from "\$tmp" || die "the readable export failed"
+      # Theirs, when run through sudo: the files are for the person who asked for them.
+      if [ -n "\${SUDO_UID:-}" ] && [ -n "\${SUDO_GID:-}" ]; then chown -R "\$SUDO_UID:\$SUDO_GID" "\$3"; fi
       exit 0
     fi
     [ \$# -eq 2 ] || die "usage: den-dash-admin export FILE | export --readable DIR"

@@ -160,6 +160,10 @@ fn write_all(db: &Connection, dir: &Path) -> Result<Written, String> {
         let _ = writeln!(readme, "| {} | {what} | {} |", f.name, f.rows);
     }
     readme.push_str(
+        "\nIn events.csv, text that a spreadsheet would take for a formula (it starts with =, +, -, @ \
+         or a tab) has a ' before it, so it opens as the text it is.\n",
+    );
+    readme.push_str(
         "\nLeft out, as from every export: secrets (tokens, keys), PINs and their hashes, paired \
          screens, agents' tokens and kiosk keys. Bindings and displays aren't in these files.\n",
     );
@@ -183,7 +187,7 @@ impl Reader<'_> {
     }
 
     /// A table's columns and rows, each value as text (a time in seconds as a UTC time).
-    fn rows(&self, table: &str, order: &str) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+    fn rows(&self, table: &str, order: &str) -> Result<(Vec<String>, Vec<Vec<Value>>), String> {
         let err = |e: rusqlite::Error| format!("reading {table}: {e}");
         if !self.has(table)? {
             return Ok((Vec::new(), Vec::new()));
@@ -203,15 +207,18 @@ impl Reader<'_> {
                 (0..n)
                     .map(|i| {
                         Ok(match r.get_ref(i)? {
-                            ValueRef::Null => String::new(),
-                            ValueRef::Integer(v) if seconds[i] => utc(v),
-                            ValueRef::Integer(v) => v.to_string(),
-                            ValueRef::Real(v) => v.to_string(),
-                            ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
-                            ValueRef::Blob(b) => format!("({} bytes)", b.len()),
+                            ValueRef::Null => Value::other(String::new()),
+                            ValueRef::Integer(v) if seconds[i] => Value::other(utc(v)),
+                            ValueRef::Integer(v) => Value::other(v.to_string()),
+                            ValueRef::Real(v) => Value::other(v.to_string()),
+                            ValueRef::Text(t) => Value {
+                                text: String::from_utf8_lossy(t).into_owned(),
+                                from_text: true,
+                            },
+                            ValueRef::Blob(b) => Value::other(format!("({} bytes)", b.len())),
                         })
                     })
-                    .collect::<rusqlite::Result<Vec<String>>>()
+                    .collect::<rusqlite::Result<Vec<Value>>>()
             })
             .map_err(err)?
             .collect::<rusqlite::Result<Vec<_>>>()
@@ -237,7 +244,10 @@ impl Reader<'_> {
             let _ = writeln!(
                 out,
                 "| {} |",
-                r.iter().map(|v| cell(v)).collect::<Vec<_>>().join(" | ")
+                r.iter()
+                    .map(|v| cell(&v.text))
+                    .collect::<Vec<_>>()
+                    .join(" | ")
             );
         }
         Ok((out, rows.len()))
@@ -247,22 +257,21 @@ impl Reader<'_> {
     fn table_csv(&self, table: &str, order: &str) -> Result<(String, usize), String> {
         let (cols, rows) = self.rows(table, order)?;
         let mut out = String::new();
-        let line = |vals: &[String]| {
-            vals.iter()
-                .map(|v| {
-                    if v.contains([',', '"', '\n', '\r']) {
-                        format!("\"{}\"", v.replace('"', "\"\""))
-                    } else {
-                        v.clone()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(",")
+        let line = |vals: &mut dyn Iterator<Item = String>| {
+            vals.map(|v| {
+                if v.contains([',', '"', '\n', '\r']) {
+                    format!("\"{}\"", v.replace('"', "\"\""))
+                } else {
+                    v
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",")
                 + "\r\n"
         };
-        out.push_str(&line(&cols));
+        out.push_str(&line(&mut cols.iter().cloned()));
         for r in &rows {
-            out.push_str(&line(r));
+            out.push_str(&line(&mut r.iter().map(csv_text)));
         }
         Ok((out, rows.len()))
     }
@@ -280,8 +289,14 @@ impl Reader<'_> {
             return Err("reading lists: its columns aren't id, name and items".into());
         };
         for r in &rows {
-            let _ = writeln!(out, "## {} (`{}`)\n", one_line(&r[name]), one_line(&r[id]));
-            let items: Vec<serde_json::Value> = serde_json::from_str(&r[items]).unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "## {} (`{}`)\n",
+                one_line(&r[name].text),
+                code(&r[id].text)
+            );
+            let items: Vec<serde_json::Value> =
+                serde_json::from_str(&r[items].text).unwrap_or_default();
             if items.is_empty() {
                 out.push_str("Nothing on it.\n\n");
                 continue;
@@ -289,7 +304,7 @@ impl Reader<'_> {
             for it in &items {
                 let done = it["done"] == true;
                 let text = it["text"].as_str().unwrap_or_default();
-                let mut line = format!("- [{}] {}", if done { "x" } else { " " }, one_line(text));
+                let mut line = format!("- [{}] {}", if done { "x" } else { " " }, inline(text));
                 if let Some(o) = it.as_object() {
                     for (k, v) in o {
                         if matches!(k.as_str(), "text" | "done") {
@@ -299,7 +314,7 @@ impl Reader<'_> {
                             .as_str()
                             .map(str::to_string)
                             .unwrap_or_else(|| v.to_string());
-                        let _ = write!(line, " · {k}: {}", one_line(&v));
+                        let _ = write!(line, " · {}: {}", inline(k), inline(&v));
                     }
                 }
                 let _ = writeln!(out, "{line}");
@@ -307,6 +322,33 @@ impl Reader<'_> {
             out.push('\n');
         }
         Ok((out, rows.len()))
+    }
+}
+
+/// A value read from the export, as text, and whether it was text there (not a number or a time).
+#[derive(Debug, Clone)]
+struct Value {
+    text: String,
+    from_text: bool,
+}
+
+impl Value {
+    fn other(text: String) -> Self {
+        Value {
+            text,
+            from_text: false,
+        }
+    }
+}
+
+/// A value for a CSV cell. Text that a spreadsheet would read as a formula (it starts with =, +,
+/// -, @, a tab or a carriage return, as an intent's name an agent made up can) gets a ' before it,
+/// so it stays text when someone opens the file; numbers stay numbers.
+fn csv_text(v: &Value) -> String {
+    if v.from_text && v.text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{}", v.text)
+    } else {
+        v.text.clone()
     }
 }
 
@@ -322,9 +364,23 @@ fn one_line(s: &str) -> String {
     s.replace(['\r', '\n'], " ")
 }
 
-/// Text in a Markdown table's cell: on one line, its bars escaped.
+/// Text in Markdown's running text: on one line, with HTML shown as text, never as markup (a name
+/// with an image tag would otherwise load it in a viewer).
+fn inline(s: &str) -> String {
+    one_line(s)
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Text in a Markdown table's cell: as [`inline`], with its backslashes and bars escaped.
 fn cell(s: &str) -> String {
-    one_line(s).replace('\\', "\\\\").replace('|', "\\|")
+    inline(s).replace('\\', "\\\\").replace('|', "\\|")
+}
+
+/// An id in a code span: on one line, without backticks.
+fn code(s: &str) -> String {
+    one_line(s).replace('`', "")
 }
 
 #[cfg(test)]
@@ -334,6 +390,18 @@ mod tests {
     #[test]
     fn cells_stay_in_their_column() {
         assert_eq!(cell("a|b\nc"), "a\\|b c");
+        assert_eq!(cell("<img src=x>"), "&lt;img src=x&gt;");
+        assert_eq!(code("a`b"), "ab");
+        let text = |t: &str| Value {
+            text: t.into(),
+            from_text: true,
+        };
+        assert_eq!(csv_text(&text("=1+1")), "'=1+1");
+        for f in ["+1", "-2", "@SUM(A1)", "\tx", "\rx"] {
+            assert!(csv_text(&text(f)).starts_with('\''), "{f:?}");
+        }
+        assert_eq!(csv_text(&Value::other("-5".into())), "-5");
+        assert_eq!(csv_text(&text("plain")), "plain");
         assert_eq!(cell("back\\slash"), "back\\\\slash");
         assert_eq!(utc(0), "1970-01-01T00:00:00Z");
     }

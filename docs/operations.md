@@ -87,7 +87,10 @@ new, private to whoever runs it (0700, each file 0600), and holds:
 
 It is made from an export, so it leaves out what an export leaves out: secrets, PINs and their hashes, paired
 screens, agents' tokens and kiosk keys. Bindings and displays aren't in it at all. Times kept in seconds show as UTC
-times. A test checks every file against the export it came from, row for row and id for id, and CI makes one through
+times. Through `sudo den-dash-admin`, the directory belongs to the user who ran sudo. In `events.csv`, text that a
+spreadsheet would take for a formula (it starts with `=`, `+`, `-`, `@` or a tab, as a made-up intent's name an
+agent asked for can) has a `'` before it, so it opens as text; numbers stay numbers. Names and text show HTML as text
+in the Markdown files. A test checks every file against the export it came from, row for row and id for id, and CI makes one through
 `den-dash-admin` on the systemd install.
 
 ## Upgrading in place
