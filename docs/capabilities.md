@@ -65,8 +65,14 @@ timer by that name (see the last point):
 A to-do list doesn't repeat. Den Dash keeps chores itself ([ADR 0001](adr/0001-chores-den-dash-keeps.md)), as a list
 called **Chores** (`chores`, provider `den-dash/chores`) on the `tasks` capability, the way it keeps timers. It gives:
 
-- **Repeats.** A chore happens **once**, **daily**, on **weekdays** (Monday to Friday) or **weekly** on chosen days,
-  optionally **by** a time of day, for one person, in **turns** or for anyone. Days are in the household's time zone.
+- **Repeats.** A chore happens **once**, **daily**, on **weekdays** (Monday to Friday), **weekly** on chosen days, or
+  **monthly** on a day of the month (1 to 31) or on each month's **last day**, optionally **by** a time of day, for one
+  person, in **turns** or for anyone. Days are in the household's time zone.
+  - **A day past the month's end falls on its last day.** A chore on the 31st is due on the 30th in April, June,
+    September and November, and on the 28th in February (the 29th in a leap year). A chore on the 29th or 30th is due
+    on February's last day too: the 28th, or the 29th in a leap year. So a monthly chore is due once every month.
+  - Missed days, turns and streaks count a monthly chore's due days as they do any chore's: its days in between are
+    not its days.
 - **Each day's chore.** On a day it repeats, the chore shows as an open task with the id `chore-<id>-<YYYY-MM-DD>`, due
   that day (or at its time). Ticked off, it shows as done for the rest of the day. A once chore stays open until it is
   done: it shows as late after its day, and is never missed.
@@ -86,9 +92,9 @@ called **Chores** (`chores`, provider `den-dash/chores`) on the `tasks` capabili
   moved back over midnight: only a chore's latest day is ever open.
 - **Turns.** A chore with turns has two or more people in an order instead of one person. The schedule decides whose
   day it is, not who did it last: the chore's first due day is the first person's, its next due day the next
-  person's, and so on round the order (a weekly chore's days count, the days in between don't; a paused chore's days
-  don't take a turn). So whose turn the bins are on Friday is known ahead, and a missed turn doesn't stick to whoever
-  missed it. Each day records its person when it comes, and that person is the task's `assignee`, so the rule that a
+  person's, and so on round the order (a weekly or monthly chore's days count, the days in between don't; a paused
+  chore's days don't take a turn). So whose turn the bins are on Friday is known ahead, and a missed turn doesn't stick
+  to whoever missed it. Each day records its person when it comes, and that person is the task's `assignee`, so the rule that a
   display ticks off a chore only for a person whose role acts there follows the day's turn.
   - An adult can **swap** one day's turn to another of the household's people (today's while it's open, or a day
     ahead); that day only, and the order goes on as before.
@@ -109,8 +115,8 @@ called **Chores** (`chores`, provider `den-dash/chores`) on the `tasks` capabili
   chore earns nothing, since a tick doesn't say who did it, and a chore without coins earns nothing either: the Chore
   coins pack's flat 5 coins are for chores on bound lists and give way on Den Dash's
   ([the ledger](ledger.md#a-chores-own-coins)).
-- **What only Den Dash's chores show.** Each of its tasks also has `repeats` (`once`, `daily`, `weekdays` or
-  `weekly: tue, fri`), `by` (`HH:MM`, when it has a time), `turns` for a chore with turns (`order`, the people, and
+- **What only Den Dash's chores show.** Each of its tasks also has `repeats` (`once`, `daily`, `weekdays`,
+  `weekly: tue, fri`, or `monthly: 15` and `monthly: last`), `by` (`HH:MM`, when it has a time), `turns` for a chore with turns (`order`, the people, and
   `next`, the next 7 due days from today as `{day, person}`), `streak` (the assignee's) and `coins` (`{amount,
   unit}`, when it has some). An agent's `read` shows them, so "whose turn are the bins on Friday?" and "how long is
   Kit's streak?" take one read. A bound provider's items don't have them: Den Dash takes them off. The chores card and per-person cards show the streak beside a chore once it is 2 or more
@@ -119,7 +125,8 @@ called **Chores** (`chores`, provider `den-dash/chores`) on the `tasks` capabili
   person, turns in order, or anyone), its coins, whether it is paused, today's state and the day's person's streak,
   and the days missed in the last two weeks. On the same page an adult:
   - **adds** a chore (its first day today or later: a day gone by is refused, as it is for `chores.add`), and
-    **changes** one: its name, repeats and days, time, person or turns (a new order applies from
+    **changes** one: its name, repeats and days (or its day of the month, shown as "monthly: 15th" or "monthly: last
+    day"), time, person or turns (a new order applies from
     tomorrow; one person, or anyone, applies to today's chore too), and coins, in a unit the household's ledger
     declares (the Chore coins pack's `ledger/coins`, say: the page offers only those);
   - **pauses** and **resumes** it, and **removes** it after a confirm step (its days and swaps go with it);

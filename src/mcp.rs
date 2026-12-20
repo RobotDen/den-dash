@@ -218,6 +218,12 @@ fn param_schema(kind: &str) -> Value {
         "item" => json!({ "type": "string", "minLength": 1, "maxLength": 500 }),
         "number" => json!({ "type": "number", "minimum": 0 }),
         "0-100" => json!({ "type": "integer", "minimum": 0, "maximum": 100 }),
+        "monthday" => json!({
+            "oneOf": [
+                { "type": "integer", "minimum": 1, "maximum": 31 },
+                { "type": "string", "enum": ["last"] },
+            ],
+        }),
         "integer" => json!({
             "type": "integer",
             "minimum": -crate::pack::ledger::MAX_AMOUNT,

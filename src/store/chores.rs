@@ -1,7 +1,9 @@
 //! Chores Den Dash keeps itself (ADR 0001, D48): a chore that repeats, and each day's chore.
 //!
-//! A chore repeats **once**, **daily**, on **weekdays** (Monday to Friday) or **weekly** on chosen
-//! days. On a day it is due it has one occurrence, *that day's chore*, which is `open`, `done` or
+//! A chore repeats **once**, **daily**, on **weekdays** (Monday to Friday), **weekly** on chosen
+//! days, or **monthly** on a day of the month (1 to 31: a day past a shorter month's end falls on
+//! that month's last day, so the 31st is the 30th in April and the 28th or 29th in February) or
+//! on each month's last day ([`MonthDay`]). On a day it is due it has one occurrence, *that day's chore*, which is `open`, `done` or
 //! `missed`. Days are `YYYY-MM-DD` in the household's time zone; the caller says which day today
 //! is, so nothing here reads a clock.
 //!
@@ -84,6 +86,109 @@ pub fn check_coins(c: &Coins) -> Result<Coins> {
     })
 }
 
+/// The day of the month a monthly chore is due: a day from 1 to 31, or the month's last day. A day
+/// past a month's end (31 in April, 29 to 31 in February) falls on that month's last day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MonthDay {
+    /// 1 to 31.
+    Day(i8),
+    /// The month's last day.
+    Last,
+}
+
+impl MonthDay {
+    /// A day of the month from a number, 1 to 31.
+    pub fn from_number(n: i64) -> Option<Self> {
+        (1..=31).contains(&n).then_some(MonthDay::Day(n as i8))
+    }
+
+    /// From its text: `last`, or a day from 1 to 31 in digits (`15`). Any text: never panics.
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("last") {
+            return Some(MonthDay::Last);
+        }
+        if s.is_empty() || s.len() > 2 || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Self::from_number(s.parse().ok()?)
+    }
+
+    /// As the database keeps it: the day, or 0 for the last day.
+    pub fn as_number(self) -> i64 {
+        match self {
+            MonthDay::Day(n) => i64::from(n),
+            MonthDay::Last => 0,
+        }
+    }
+
+    /// From the database's number (0 for the last day).
+    fn from_db(n: i64) -> Option<Self> {
+        if n == 0 {
+            Some(MonthDay::Last)
+        } else {
+            Self::from_number(n)
+        }
+    }
+
+    /// Its text in a read and a household file: `15`, or `last`.
+    pub fn text(self) -> String {
+        match self {
+            MonthDay::Day(n) => n.to_string(),
+            MonthDay::Last => "last".into(),
+        }
+    }
+
+    /// In words for a page: `15th`, or `last day`.
+    pub fn words(self) -> String {
+        match self {
+            MonthDay::Day(n) => {
+                let suffix = match (n % 10, n % 100) {
+                    (_, 11..=13) => "th",
+                    (1, _) => "st",
+                    (2, _) => "nd",
+                    (3, _) => "rd",
+                    _ => "th",
+                };
+                format!("{n}{suffix}")
+            }
+            MonthDay::Last => "last day".into(),
+        }
+    }
+
+    /// The day it falls on in the month of `day`: that day of the month, or the month's last day
+    /// when the month is shorter (or for [`MonthDay::Last`]).
+    pub fn in_month_of(self, day: Date) -> Date {
+        let last = day.days_in_month();
+        let n = match self {
+            MonthDay::Day(n) => n.min(last),
+            MonthDay::Last => last,
+        };
+        // A day 1 to the month's length, in a month that exists: always a date.
+        Date::new(day.year(), day.month(), n).unwrap_or_else(|_| day.last_of_month())
+    }
+
+    /// The first day after `day` it falls on: this month's, or next month's. None past the
+    /// calendar's end.
+    pub fn next_after(self, day: Date) -> Option<Date> {
+        let this = self.in_month_of(day);
+        if this > day {
+            return Some(this);
+        }
+        let next_month = day.last_of_month().tomorrow().ok()?;
+        Some(self.in_month_of(next_month))
+    }
+}
+
+/// Why a chore's repeats are refused, in fixed words.
+pub const REPEATS_WORDS: &str = "repeats is once, daily, weekdays, weekly or monthly";
+/// Why a monthly chore without its day is refused.
+pub const NEEDS_MONTH_DAY: &str = "a monthly chore needs its day of the month: 1 to 31, or last";
+/// Why a day of the month on another chore is refused.
+pub const ONLY_MONTHLY_HAS_A_DAY: &str = "only a monthly chore has a day of the month";
+/// Why a day of the month that isn't one is refused.
+pub const BAD_MONTH_DAY: &str = "a day of the month is 1 to 31, or last";
+
 /// How a chore repeats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Repeats {
@@ -94,6 +199,8 @@ pub enum Repeats {
     Weekdays,
     /// On the chore's chosen days.
     Weekly,
+    /// On one day of each month (clamped to a shorter month's last day), or each month's last.
+    Monthly(MonthDay),
 }
 
 impl Repeats {
@@ -104,18 +211,43 @@ impl Repeats {
             Repeats::Daily => "daily",
             Repeats::Weekdays => "weekdays",
             Repeats::Weekly => "weekly",
+            Repeats::Monthly(_) => "monthly",
         }
     }
 
-    /// From its name.
-    pub fn parse(s: &str) -> Option<Self> {
-        Some(match s {
+    /// From its name, and for a monthly chore its day of the month; why not, in fixed words. Only
+    /// a monthly chore has a day of the month, and it needs one.
+    pub fn from_parts(
+        name: &str,
+        month_day: Option<MonthDay>,
+    ) -> std::result::Result<Self, &'static str> {
+        let r = match name {
             "once" => Repeats::Once,
             "daily" => Repeats::Daily,
             "weekdays" => Repeats::Weekdays,
             "weekly" => Repeats::Weekly,
-            _ => return None,
-        })
+            "monthly" => {
+                return month_day.map(Repeats::Monthly).ok_or(NEEDS_MONTH_DAY);
+            }
+            _ => return Err(REPEATS_WORDS),
+        };
+        match month_day {
+            Some(_) => Err(ONLY_MONTHLY_HAS_A_DAY),
+            None => Ok(r),
+        }
+    }
+
+    /// Whether `name` is one of the names ([`Repeats::as_str`]).
+    pub fn is_name(name: &str) -> bool {
+        matches!(name, "once" | "daily" | "weekdays" | "weekly" | "monthly")
+    }
+
+    /// A monthly chore's day of the month.
+    pub fn month_day(self) -> Option<MonthDay> {
+        match self {
+            Repeats::Monthly(m) => Some(m),
+            _ => None,
+        }
     }
 }
 
@@ -186,7 +318,21 @@ impl Chore {
             Repeats::Daily => true,
             Repeats::Weekdays => !matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday),
             Repeats::Weekly => self.days.contains(&day.weekday()),
+            Repeats::Monthly(m) => day == m.in_month_of(day),
         }
+    }
+
+    /// The next day after `day` a walk over its days need look at: the day after, or for a
+    /// monthly chore its next due day, worked out directly (so a walk over a year of a monthly
+    /// chore's days takes twelve steps, not 366). None past the calendar's end.
+    pub fn step(&self, day: Date) -> Option<Date> {
+        let next = match self.repeats {
+            Repeats::Monthly(m) => m.next_after(day),
+            _ => day.tomorrow().ok(),
+        };
+        // Every walk over a chore's days ends because each step moves forward: never return a day
+        // that isn't later, whatever the rule computed (a day that doesn't move ends the walk).
+        next.filter(|n| *n > day)
     }
 
     /// Whether it has turns.
@@ -194,14 +340,15 @@ impl Chore {
         self.turns.len() >= 2
     }
 
-    /// How it repeats, in words a card or an agent reads: `once`, `daily`, `weekdays`, or
-    /// `weekly: tue, fri`.
+    /// How it repeats, in words a card or an agent reads: `once`, `daily`, `weekdays`,
+    /// `weekly: tue, fri`, or `monthly: 15` (`monthly: last` on the month's last day).
     pub fn repeats_text(&self) -> String {
         match self.repeats {
             Repeats::Weekly => {
                 let days: Vec<&str> = self.days.iter().map(|d| weekday_name(*d)).collect();
                 format!("weekly: {}", days.join(", "))
             }
+            Repeats::Monthly(m) => format!("monthly: {}", m.text()),
             r => r.as_str().to_string(),
         }
     }
@@ -387,8 +534,14 @@ pub fn check_name(name: &str) -> Result<String> {
 }
 
 /// Check how a chore repeats and on which days: a weekly chore needs at least one day, and only a
-/// weekly chore has days. The days come back Monday first, each once.
+/// weekly chore has days; a monthly chore's day is 1 to 31 (or the last). The days come back
+/// Monday first, each once.
 pub fn check_schedule(repeats: Repeats, days: &[Weekday]) -> Result<Vec<Weekday>> {
+    if let Repeats::Monthly(MonthDay::Day(n)) = repeats
+        && !(1..=31).contains(&n)
+    {
+        return Err(StoreError::Invalid(BAD_MONTH_DAY.into()));
+    }
     let days: Vec<Weekday> = DAY_NAMES
         .iter()
         .map(|(_, d)| *d)
@@ -506,8 +659,8 @@ pub(crate) fn insert(conn: &Connection, c: &NewChore<'_>, actor: &str) -> Result
     conn.execute(
         "INSERT INTO chores \
          (id, name, repeats, days, by_time, assignee, paused, since, created_at, turns, coins, \
-          coins_unit) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+          coins_unit, month_day) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             chore.id,
             chore.name,
@@ -520,7 +673,8 @@ pub(crate) fn insert(conn: &Connection, c: &NewChore<'_>, actor: &str) -> Result
             chore.created_at,
             chore.turns.join(","),
             chore.coins.as_ref().map(|c| c.amount),
-            chore.coins.as_ref().map(|c| c.unit.as_str())
+            chore.coins.as_ref().map(|c| c.unit.as_str()),
+            chore.repeats.month_day().map(MonthDay::as_number)
         ],
     )?;
     log_event(
@@ -534,7 +688,7 @@ pub(crate) fn insert(conn: &Connection, c: &NewChore<'_>, actor: &str) -> Result
 }
 
 const COLUMNS: &str = "id, name, repeats, days, by_time, assignee, paused, since, created_at, \
-     turns, turns_from, coins, coins_unit";
+     turns, turns_from, coins, coins_unit, month_day";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Chore> {
     let repeats: String = r.get(2)?;
@@ -544,10 +698,13 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Chore> {
     let turns_from: Option<String> = r.get(10)?;
     let coins: Option<i64> = r.get(11)?;
     let coins_unit: Option<String> = r.get(12)?;
+    let month_day: Option<i64> = r.get(13)?;
     Ok(Chore {
         id: r.get(0)?,
         name: r.get(1)?,
-        repeats: Repeats::parse(&repeats).unwrap_or(Repeats::Once),
+        // The schema's checks keep these together; anything else reads as once (never due again).
+        repeats: Repeats::from_parts(&repeats, month_day.and_then(MonthDay::from_db))
+            .unwrap_or(Repeats::Once),
         days: days.split(',').filter_map(weekday).collect(),
         by: r.get(4)?,
         assignee: r.get(5)?,
@@ -655,7 +812,7 @@ fn turn_index(conn: &Connection, c: &Chore, day: Date) -> Result<i64> {
         if c.due_on(d) {
             ahead += 1;
         }
-        d = match next_day(d) {
+        d = match c.step(d) {
             Some(n) => n,
             None => break,
         };
@@ -742,7 +899,7 @@ fn ahead(conn: &Connection, c: &Chore, today: Date) -> Result<Vec<(Date, Option<
                 break;
             }
         }
-        d = match next_day(d) {
+        d = match c.step(d) {
             Some(n) => n,
             None => break,
         };
@@ -830,9 +987,9 @@ fn roll(conn: &Connection, c: &Chore, today: Date) -> Result<()> {
         if c.due_on(day) {
             insert(day, DayState::Missed)?;
         }
-        day = match day.tomorrow() {
-            Ok(d) => d,
-            Err(_) => break,
+        day = match c.step(day) {
+            Some(d) => d,
+            None => break,
         };
     }
     if c.due_on(today) && last != Some(today) {
@@ -890,7 +1047,7 @@ fn roll_needed(c: &Chore, today: Date, last: Option<&ChoreDay>) -> bool {
         if c.due_on(day) {
             return true;
         }
-        day = match next_day(day) {
+        day = match c.step(day) {
             Some(d) => d,
             None => break,
         };
@@ -1385,8 +1542,14 @@ impl Store {
             let since = c.since.max(today);
             let names: Vec<&str> = days.iter().map(|d| weekday_name(*d)).collect();
             tx.execute(
-                "UPDATE chores SET repeats = ?2, days = ?3, since = ?4 WHERE id = ?1",
-                params![id, r.as_str(), names.join(","), since.to_string()],
+                "UPDATE chores SET repeats = ?2, days = ?3, since = ?4, month_day = ?5 WHERE id = ?1",
+                params![
+                    id,
+                    r.as_str(),
+                    names.join(","),
+                    since.to_string(),
+                    r.month_day().map(MonthDay::as_number)
+                ],
             )?;
             // An open day the new schedule doesn't have goes: a once chore's day gone by, or
             // today's when the chore isn't due today any more. The days on record stay.
@@ -1408,6 +1571,10 @@ impl Store {
             }
             detail.insert("repeats".into(), r.as_str().into());
             detail.insert("days".into(), serde_json::json!(names));
+            if let Some(m) = r.month_day() {
+                // A number, or the fixed word "last": never text that was given.
+                detail.insert("day_of_month".into(), m.text().into());
+            }
         }
         if let Some(b) = by
             && b != c.by
@@ -1737,6 +1904,11 @@ mod tests {
     /// A store with `n` daily chores (half with turns between Kit and Sam, half Kit's), each
     /// started `history` days before `today`, every day before today done.
     fn many(n: usize, history: i64, today: Date) -> Store {
+        many_with(n, history, today, Repeats::Daily)
+    }
+
+    /// [`many`], with chores that repeat as `repeats`.
+    fn many_with(n: usize, history: i64, today: Date, repeats: Repeats) -> Store {
         let s = store();
         s.conn()
             .execute(
@@ -1747,7 +1919,7 @@ mod tests {
         let since = plus_days(today, -history);
         for i in 0..n {
             let name = format!("Chore {i}");
-            let mut c = new(&name, Repeats::Daily, &[], since);
+            let mut c = new(&name, repeats, &[], since);
             let turns = ["kit", "sam"];
             if i % 2 == 0 {
                 c.turns = &turns;
@@ -1823,6 +1995,21 @@ mod tests {
         assert!(turn.ahead.iter().all(|(_, p)| p.is_some()));
         let kit = list.iter().find(|s| !s.chore.has_turns()).unwrap();
         assert_eq!(kit.streak, Some(300));
+
+        // Monthly chores cost the same: no statement per day walked, however far apart their
+        // days are, nor for the months ahead their turns show.
+        let monthly = Repeats::Monthly(MonthDay::Day(14));
+        let m_short = many_with(10, 3, today, monthly);
+        let m_long = many_with(10, 300, today, monthly);
+        assert_eq!(statements_per_read(&m_short, today), a);
+        assert_eq!(statements_per_read(&m_long, today), a);
+        let list = m_long.chore_list(today).unwrap();
+        let turn = list.iter().find(|s| s.chore.has_turns()).unwrap();
+        assert_eq!(turn.ahead.len(), TURNS_AHEAD);
+        assert_eq!(turn.ahead[6].0, date(2027, 6, 14));
+        let kit = list.iter().find(|s| !s.chore.has_turns()).unwrap();
+        // Its days in the 300 before today: the 14th of each month from March.
+        assert_eq!(kit.streak, Some(9));
     }
 
     fn states(s: &Store, id: &str, today: Date) -> Vec<(String, DayState)> {
@@ -2343,7 +2530,12 @@ mod tests {
             .unwrap();
         s.add_chore(&new("Tent", Repeats::Once, &[], day(3)), "t")
             .unwrap();
+        // Monthly, on the 15th (day 1), with turns.
+        let mut plants = new("Plants", Repeats::Monthly(MonthDay::Day(15)), &[], d0);
+        plants.turns = &turns;
+        s.add_chore(&plants, "t").unwrap();
         check("added");
+        let plants = "plants";
         let (dishes, homework, garage, tent) = ("dishes", "homework", "garage", "tent");
 
         // Day 0: read, tick, undo, tick, name who did it, swap a day ahead.
@@ -2365,6 +2557,10 @@ mod tests {
         // changed so today isn't due.
         s.chore_list(day(1)).unwrap();
         check("read d1");
+        s.complete_chore_day(plants, day(1), day(1), "t", 1)
+            .unwrap();
+        s.reopen_chore_day(plants, day(1), day(1)).unwrap();
+        check("monthly reopened");
         s.swap_chore_turn(dishes, day(1), "kit", day(1), "t")
             .unwrap();
         check("swap today");
@@ -2425,8 +2621,28 @@ mod tests {
         s.complete_chore_day(tent, day(3), day(6), "t", 7).unwrap();
         check("future once chore done");
 
-        // Day 7: someone leaves; schedules change between once and repeating.
+        // Day 7: someone leaves; schedules change between once and repeating, and a monthly
+        // chore's day moves to today (the 21st), then on to the month's last.
         s.chore_list(day(7)).unwrap();
+        s.change_chore(
+            plants,
+            &ch(None, Some((Repeats::Monthly(MonthDay::Day(21)), &[]))),
+            day(7),
+            "t",
+        )
+        .unwrap();
+        s.chore_list(day(7)).unwrap();
+        check("monthly moved to today");
+        s.chore_list(day(8)).unwrap();
+        check("monthly missed");
+        s.change_chore(
+            plants,
+            &ch(None, Some((Repeats::Monthly(MonthDay::Last), &[]))),
+            day(8),
+            "t",
+        )
+        .unwrap();
+        check("monthly to the last day");
         s.remove_person("ida", "t").unwrap();
         check("remove person");
         s.change_chore(dishes, &ch(None, Some((Repeats::Once, &[]))), day(7), "t")
@@ -2460,6 +2676,18 @@ mod tests {
             .unwrap();
         s.chore_list(day(14)).unwrap();
         check("rollover d14");
+        // On to the month's last day (the 31st) and the next month's.
+        s.chore_list(day(17)).unwrap();
+        check("monthly on the last day");
+        s.chore_list(day(48)).unwrap();
+        check("monthly a month on");
+        assert_eq!(
+            states(&s, plants, day(48))
+                .iter()
+                .filter(|(_, st)| *st == DayState::Open)
+                .count(),
+            1
+        );
         assert!(s.reopen_chore_day(dishes, day(13), day(13)).is_err());
         check("reopen after the zone moved back");
         let _ = s.complete_chore_day(dishes, day(13), day(13), "t", 10);
@@ -2475,5 +2703,476 @@ mod tests {
             .unwrap();
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check("control")));
         assert!(caught.is_err());
+    }
+
+    // --- monthly chores (D57) -------------------------------------------------------------------
+
+    fn monthly(m: MonthDay) -> Chore {
+        Chore {
+            id: "m".into(),
+            name: "M".into(),
+            repeats: Repeats::Monthly(m),
+            days: Vec::new(),
+            by: None,
+            assignee: None,
+            turns: Vec::new(),
+            turns_from: None,
+            coins: None,
+            paused: false,
+            since: date(2000, 1, 1),
+            created_at: 0,
+        }
+    }
+
+    /// The days of `year` a chore is due, walked one day at a time.
+    fn due_days(c: &Chore, from: Date, to: Date) -> Vec<Date> {
+        let mut out = Vec::new();
+        let mut d = from;
+        while d <= to {
+            if c.due_on(d) {
+                out.push(d);
+            }
+            d = d.tomorrow().unwrap();
+        }
+        out
+    }
+
+    #[test]
+    fn a_monthly_chore_is_due_on_its_day_or_the_month_s_last() {
+        use MonthDay::{Day, Last};
+        // (day of the month, a day it is due, a day it isn't)
+        let table: &[(MonthDay, Date, Date)] = &[
+            // The 15th across months.
+            (Day(15), date(2027, 1, 15), date(2027, 1, 14)),
+            (Day(15), date(2027, 2, 15), date(2027, 2, 16)),
+            (Day(15), date(2028, 2, 15), date(2028, 2, 28)),
+            (Day(15), date(2027, 4, 15), date(2027, 4, 30)),
+            // The 31st in the 30-day months falls on the 30th.
+            (Day(31), date(2027, 4, 30), date(2027, 4, 29)),
+            (Day(31), date(2027, 6, 30), date(2027, 6, 29)),
+            (Day(31), date(2027, 9, 30), date(2027, 9, 29)),
+            (Day(31), date(2027, 11, 30), date(2027, 11, 29)),
+            (Day(31), date(2027, 1, 31), date(2027, 1, 30)),
+            (Day(31), date(2027, 3, 31), date(2027, 3, 30)),
+            // February in a common year: the 31st, 30th and 29th fall on the 28th.
+            (Day(31), date(2027, 2, 28), date(2027, 2, 27)),
+            (Day(30), date(2027, 2, 28), date(2027, 2, 27)),
+            (Day(29), date(2027, 2, 28), date(2027, 2, 27)),
+            (Day(28), date(2027, 2, 28), date(2027, 2, 27)),
+            // February in a leap year: the 31st, 30th and 29th fall on the 29th; the 28th stays.
+            (Day(31), date(2028, 2, 29), date(2028, 2, 28)),
+            (Day(30), date(2028, 2, 29), date(2028, 2, 28)),
+            (Day(29), date(2028, 2, 29), date(2028, 2, 28)),
+            (Day(28), date(2028, 2, 28), date(2028, 2, 29)),
+            // The 1st, and the turn of the year.
+            (Day(1), date(2027, 1, 1), date(2027, 1, 2)),
+            (Day(1), date(2028, 1, 1), date(2027, 12, 31)),
+            (Day(31), date(2027, 12, 31), date(2028, 1, 1)),
+            (Last, date(2027, 12, 31), date(2028, 1, 1)),
+        ];
+        for (m, due, not) in table {
+            let c = monthly(*m);
+            assert!(c.due_on(*due), "{m:?} on {due}");
+            assert!(!c.due_on(*not), "{m:?} not on {not}");
+        }
+        // The last day, every month of a common year and of a leap year: once a month.
+        for (year, lengths) in [
+            (2027, [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]),
+            (2028, [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]),
+        ] {
+            let c = monthly(Last);
+            let days = due_days(&c, date(year, 1, 1), date(year, 12, 31));
+            let want: Vec<Date> = lengths
+                .iter()
+                .enumerate()
+                .map(|(i, n)| date(year, i as i8 + 1, *n))
+                .collect();
+            assert_eq!(days, want, "{year}");
+        }
+        // Any day of the month is due exactly once a month, never before the chore's first day.
+        for n in 1..=31 {
+            let c = monthly(Day(n));
+            let days = due_days(&c, date(2027, 1, 1), date(2028, 12, 31));
+            assert_eq!(days.len(), 24, "day {n}");
+            assert!(days.iter().all(|d| d.day() == n.min(d.days_in_month())));
+        }
+        let mut late = monthly(Day(15));
+        late.since = date(2027, 3, 16);
+        assert!(!late.due_on(date(2027, 3, 15)));
+        assert!(late.due_on(date(2027, 4, 15)));
+    }
+
+    #[test]
+    fn a_monthly_chore_s_walk_steps_straight_to_its_next_day() {
+        use MonthDay::{Day, Last};
+        let step = |m, d| monthly(m).step(d);
+        assert_eq!(step(Day(31), date(2027, 1, 31)), Some(date(2027, 2, 28)));
+        assert_eq!(step(Day(31), date(2028, 1, 31)), Some(date(2028, 2, 29)));
+        assert_eq!(step(Day(30), date(2027, 2, 28)), Some(date(2027, 3, 30)));
+        assert_eq!(step(Day(15), date(2027, 3, 1)), Some(date(2027, 3, 15)));
+        assert_eq!(step(Day(31), date(2027, 12, 31)), Some(date(2028, 1, 31)));
+        assert_eq!(step(Last, date(2027, 12, 31)), Some(date(2028, 1, 31)));
+        assert_eq!(step(Day(1), date(2027, 12, 31)), Some(date(2028, 1, 1)));
+        assert_eq!(step(Day(1), Date::MAX), None);
+        // Stepping visits exactly the days a day-by-day walk finds due.
+        for m in (1..=31).map(Day).chain([Last]) {
+            let c = monthly(m);
+            let mut stepped = Vec::new();
+            let mut d = date(2026, 12, 31);
+            while let Some(n) = c.step(d).filter(|n| *n <= date(2029, 1, 1)) {
+                assert!(c.due_on(n), "{m:?}: {n}");
+                stepped.push(n);
+                d = n;
+            }
+            assert_eq!(
+                stepped,
+                due_days(&c, date(2027, 1, 1), date(2029, 1, 1)),
+                "{m:?}"
+            );
+        }
+        // Other repeats step a day at a time.
+        let mut daily = monthly(Last);
+        daily.repeats = Repeats::Weekly;
+        assert_eq!(daily.step(date(2027, 1, 1)), Some(date(2027, 1, 2)));
+    }
+
+    #[test]
+    fn a_month_day_reads_from_text_and_says_itself() {
+        use MonthDay::{Day, Last};
+        for (text, want) in [
+            ("last", Some(Last)),
+            ("LAST", Some(Last)),
+            (" 15 ", Some(Day(15))),
+            ("1", Some(Day(1))),
+            ("31", Some(Day(31))),
+            ("0", None),
+            ("32", None),
+            ("first", None),
+            ("15.0", None),
+            ("-1", None),
+            ("+5", None),
+            ("", None),
+            ("\u{ff11}\u{ff15}", None),
+            ("l\u{e1}st", None),
+            ("\u{1f600}", None),
+        ] {
+            assert_eq!(MonthDay::parse(text), want, "{text:?}");
+        }
+        assert_eq!(MonthDay::from_number(0), None);
+        assert_eq!(MonthDay::from_number(32), None);
+        assert_eq!(MonthDay::from_number(-1), None);
+        let words: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 31]
+            .into_iter()
+            .map(|n| Day(n).words())
+            .collect();
+        assert_eq!(
+            words,
+            [
+                "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "31st"
+            ]
+        );
+        assert_eq!(Last.words(), "last day");
+        assert_eq!(monthly(Day(15)).repeats_text(), "monthly: 15");
+        assert_eq!(monthly(Last).repeats_text(), "monthly: last");
+        // From a name and a day: only monthly has one, and it needs one.
+        assert_eq!(
+            Repeats::from_parts("monthly", Some(Last)),
+            Ok(Repeats::Monthly(Last))
+        );
+        assert_eq!(Repeats::from_parts("monthly", None), Err(NEEDS_MONTH_DAY));
+        assert_eq!(
+            Repeats::from_parts("daily", Some(Day(3))),
+            Err(ONLY_MONTHLY_HAS_A_DAY)
+        );
+        assert_eq!(Repeats::from_parts("fortnightly", None), Err(REPEATS_WORDS));
+    }
+
+    #[test]
+    fn a_monthly_chore_is_kept_and_checked_by_the_store() {
+        let s = store();
+        let d = date(2027, 1, 10);
+        let c = s
+            .add_chore(
+                &new("Rent", Repeats::Monthly(MonthDay::Day(31)), &[], d),
+                "t",
+            )
+            .unwrap();
+        assert_eq!(
+            s.chore(&c.id).unwrap().unwrap().repeats,
+            Repeats::Monthly(MonthDay::Day(31))
+        );
+        let last = s
+            .add_chore(
+                &new("Filter", Repeats::Monthly(MonthDay::Last), &[], d),
+                "t",
+            )
+            .unwrap();
+        assert_eq!(last.repeats.month_day(), Some(MonthDay::Last));
+        assert_eq!(
+            s.chore(&last.id).unwrap().unwrap().repeats,
+            Repeats::Monthly(MonthDay::Last)
+        );
+        for bad in [0, 32, -3] {
+            let e = s
+                .add_chore(
+                    &new("Bad", Repeats::Monthly(MonthDay::Day(bad)), &[], d),
+                    "t",
+                )
+                .unwrap_err();
+            assert_eq!(e.to_string(), BAD_MONTH_DAY);
+        }
+        let tue = [Weekday::Tuesday];
+        assert!(
+            s.add_chore(&new("Bad", Repeats::Monthly(MonthDay::Last), &tue, d), "t")
+                .is_err()
+        );
+        // The database refuses a monthly chore without its day, and a day on another chore.
+        let conn = s.conn();
+        assert!(
+            conn.execute("UPDATE chores SET month_day = NULL WHERE id = 'rent'", [])
+                .is_err()
+        );
+        assert!(
+            conn.execute("UPDATE chores SET repeats = 'daily' WHERE id = 'rent'", [])
+                .is_err()
+        );
+        assert!(
+            conn.execute("UPDATE chores SET month_day = 32 WHERE id = 'rent'", [])
+                .is_err()
+        );
+        drop(conn);
+
+        // Changed: to another day (from today, its open day going when today isn't due), to
+        // daily (the day goes), and back.
+        let today = date(2027, 1, 20);
+        s.chore_list(today).unwrap();
+        let ch = |r: Repeats| ChoreChange {
+            schedule: Some((r, &[])),
+            ..ChoreChange::default()
+        };
+        let c = s
+            .change_chore("rent", &ch(Repeats::Monthly(MonthDay::Day(20))), today, "t")
+            .unwrap();
+        assert_eq!(c.repeats, Repeats::Monthly(MonthDay::Day(20)));
+        assert_eq!(
+            states(&s, "rent", today),
+            [("2027-01-20".into(), DayState::Open)]
+        );
+        s.change_chore("rent", &ch(Repeats::Monthly(MonthDay::Day(21))), today, "t")
+            .unwrap();
+        assert!(states(&s, "rent", today).is_empty());
+        let c = s
+            .change_chore("rent", &ch(Repeats::Daily), today, "t")
+            .unwrap();
+        assert_eq!(c.repeats, Repeats::Daily);
+        assert!(
+            s.change_chore("rent", &ch(Repeats::Monthly(MonthDay::Day(0))), today, "t")
+                .is_err()
+        );
+        // The log says what changed in ids and numbers: the day, or "last".
+        s.change_chore("rent", &ch(Repeats::Monthly(MonthDay::Last)), today, "t")
+            .unwrap();
+        let detail: String = s
+            .conn()
+            .query_row(
+                "SELECT detail FROM events WHERE action = 'chores.changed' ORDER BY seq DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
+        assert_eq!(detail["repeats"], "monthly");
+        assert_eq!(detail["day_of_month"], "last");
+    }
+
+    #[test]
+    fn a_monthly_chore_is_open_on_its_day_missed_after_and_caught_up_once() {
+        let s = store();
+        let mut c = new(
+            "Rent",
+            Repeats::Monthly(MonthDay::Day(31)),
+            &[],
+            date(2027, 1, 1),
+        );
+        c.assignee = Some("kit");
+        s.add_chore(&c, "t").unwrap();
+        let open = |today: Date| -> Vec<String> {
+            states(&s, "rent", today)
+                .into_iter()
+                .filter(|(_, st)| *st == DayState::Open)
+                .map(|(d, _)| d)
+                .collect()
+        };
+        // Not due on the 1st: nothing shows, nothing is recorded.
+        assert!(s.chore_list(date(2027, 1, 1)).unwrap().is_empty());
+        assert!(states(&s, "rent", date(2027, 1, 1)).is_empty());
+        // Open on its day.
+        let l = s.chore_list(date(2027, 1, 31)).unwrap();
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].day.day, date(2027, 1, 31));
+        assert_eq!(l[0].day.state, DayState::Open);
+        // Missed the day after, and nothing shows until February's (the 28th).
+        assert!(s.chore_list(date(2027, 2, 1)).unwrap().is_empty());
+        assert!(open(date(2027, 2, 1)).is_empty());
+        assert!(s.chore_list(date(2027, 2, 27)).unwrap().is_empty());
+        let l = s.chore_list(date(2027, 2, 28)).unwrap();
+        assert_eq!(l[0].day.day, date(2027, 2, 28));
+        s.complete_chore_day("rent", date(2027, 2, 28), date(2027, 2, 28), "t", 1)
+            .unwrap();
+        // Down from March to mid-July: each due day meanwhile is recorded missed, once.
+        s.chore_list(date(2027, 7, 15)).unwrap();
+        s.chore_list(date(2027, 7, 15)).unwrap();
+        let want: Vec<(String, DayState)> = [
+            ("2027-01-31", DayState::Missed),
+            ("2027-02-28", DayState::Done),
+            ("2027-03-31", DayState::Missed),
+            ("2027-04-30", DayState::Missed),
+            ("2027-05-31", DayState::Missed),
+            ("2027-06-30", DayState::Missed),
+        ]
+        .into_iter()
+        .map(|(d, st)| (d.to_string(), st))
+        .collect();
+        assert_eq!(states(&s, "rent", date(2027, 7, 15)), want);
+        // Down across a leap February: its 29th, once; and never two open.
+        s.chore_list(date(2027, 7, 31)).unwrap();
+        assert_eq!(open(date(2027, 7, 31)), ["2027-07-31"]);
+        s.chore_list(date(2028, 3, 1)).unwrap();
+        let h = states(&s, "rent", date(2028, 3, 1));
+        let days: Vec<&str> = h.iter().map(|(d, _)| d.as_str()).collect();
+        assert_eq!(
+            days[6..],
+            [
+                "2027-07-31",
+                "2027-08-31",
+                "2027-09-30",
+                "2027-10-31",
+                "2027-11-30",
+                "2027-12-31",
+                "2028-01-31",
+                "2028-02-29"
+            ]
+        );
+        assert!(h.iter().all(|(_, st)| *st != DayState::Open));
+        assert_eq!(open(date(2028, 3, 31)), ["2028-03-31"]);
+        // The last day of each month, too.
+        let mut c = new(
+            "Filter",
+            Repeats::Monthly(MonthDay::Last),
+            &[],
+            date(2027, 1, 1),
+        );
+        c.assignee = Some("kit");
+        s.add_chore(&c, "t").unwrap();
+        s.chore_list(date(2027, 4, 1)).unwrap();
+        let days: Vec<String> = states(&s, "filter", date(2027, 4, 1))
+            .into_iter()
+            .map(|(d, _)| d)
+            .collect();
+        assert_eq!(days, ["2027-01-31", "2027-02-28", "2027-03-31"]);
+    }
+
+    #[test]
+    fn a_monthly_chore_s_turns_rotate_by_its_days_across_months() {
+        let s = store();
+        person(&s, "sam");
+        let turns = ["kit", "sam"];
+        let mut c = new(
+            "Rent",
+            Repeats::Monthly(MonthDay::Day(31)),
+            &[],
+            date(2027, 11, 1),
+        );
+        c.turns = &turns;
+        s.add_chore(&c, "t").unwrap();
+        let who = |p: &str| Some(p.to_string());
+        // The next seven due days, months ahead, across a leap February.
+        let ahead = s.chore_ahead("rent", date(2027, 11, 1)).unwrap();
+        assert_eq!(
+            ahead,
+            [
+                (date(2027, 11, 30), who("kit")),
+                (date(2027, 12, 31), who("sam")),
+                (date(2028, 1, 31), who("kit")),
+                (date(2028, 2, 29), who("sam")),
+                (date(2028, 3, 31), who("kit")),
+                (date(2028, 4, 30), who("sam")),
+                (date(2028, 5, 31), who("kit")),
+            ]
+        );
+        assert_eq!(
+            s.chore_person("rent", date(2028, 3, 31)).unwrap(),
+            who("kit")
+        );
+        // Read on February's day (two months unread before it): each day records its turn.
+        let l = s.chore_list(date(2028, 2, 29)).unwrap();
+        assert_eq!(l[0].day.assignee, who("sam"));
+        assert_eq!(l[0].ahead.len(), TURNS_AHEAD);
+        assert_eq!(l[0].ahead[1], (date(2028, 3, 31), who("kit")));
+        let h: Vec<(Date, Option<String>)> = s
+            .chore_history("rent", date(2028, 2, 29))
+            .unwrap()
+            .into_iter()
+            .map(|d| (d.day, d.assignee))
+            .collect();
+        assert_eq!(h, ahead[..4]);
+        // A swap of a day ahead: that day only.
+        s.swap_chore_turn("rent", date(2028, 4, 30), "kit", date(2028, 2, 29), "t")
+            .unwrap();
+        assert!(
+            s.swap_chore_turn("rent", date(2028, 4, 29), "kit", date(2028, 2, 29), "t")
+                .is_err()
+        );
+        let ahead = s.chore_ahead("rent", date(2028, 2, 29)).unwrap();
+        assert_eq!(ahead[2], (date(2028, 4, 30), who("kit")));
+        assert_eq!(ahead[3], (date(2028, 5, 31), who("kit")));
+        assert_eq!(ahead[4], (date(2028, 6, 30), who("sam")));
+    }
+
+    #[test]
+    fn a_monthly_chore_s_streak_counts_its_months_in_a_row() {
+        let s = store();
+        let mut c = new(
+            "Filter",
+            Repeats::Monthly(MonthDay::Last),
+            &[],
+            date(2027, 1, 1),
+        );
+        c.assignee = Some("kit");
+        s.add_chore(&c, "t").unwrap();
+        for d in [
+            date(2027, 1, 31),
+            date(2027, 2, 28),
+            date(2027, 3, 31),
+            date(2027, 4, 30),
+        ] {
+            s.chore_list(d).unwrap();
+            s.complete_chore_day("filter", d, d, "t", 1).unwrap();
+        }
+        // Between its days the streak stands: the days in between aren't the chore's.
+        assert_eq!(
+            s.chore_streak("filter", "kit", date(2027, 4, 15)).unwrap(),
+            3
+        );
+        assert_eq!(
+            s.chore_streak("filter", "kit", date(2027, 5, 15)).unwrap(),
+            4
+        );
+        // May's day still open on the day doesn't end it; missed, it does.
+        assert_eq!(
+            s.chore_streak("filter", "kit", date(2027, 5, 31)).unwrap(),
+            4
+        );
+        assert_eq!(
+            s.chore_streak("filter", "kit", date(2027, 6, 1)).unwrap(),
+            0
+        );
+        s.chore_list(date(2027, 6, 30)).unwrap();
+        s.complete_chore_day("filter", date(2027, 6, 30), date(2027, 6, 30), "t", 2)
+            .unwrap();
+        assert_eq!(
+            s.chore_streak("filter", "kit", date(2027, 7, 1)).unwrap(),
+            1
+        );
     }
 }

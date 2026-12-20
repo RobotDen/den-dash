@@ -7,7 +7,8 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 20 to 21** on the first start: kiosk keys.
+**The database schema goes from version 20 to 22** on the first start: kiosk keys (21), and chores that can repeat
+monthly (22).
 
 ### Added
 
@@ -40,6 +41,11 @@ checks all three.
   `media_player.leave` intents are everyday, as playing is, and a player says which it plays along with
   (`joined_to`, `joined_to_name`). A speaker Music Assistant can't group with another is left out by Music Assistant
   ([music assistant](docs/music-assistant.md)).
+- **Chores that repeat monthly** (D57): on a day of the month (1 to 31), or on each month's last day. A day past a
+  month's end falls on its last day, so the 31st is the 30th in April and the 28th in February (the 29th in a leap
+  year). Missed days, turns and streaks follow the monthly days as they do the others. Set it on **Settings →
+  Chores**, by an agent's `chores.add` or `chores.change` (`day_of_month`), or in a household file
+  ([capabilities](docs/capabilities.md#chores-den-dash-keeps)).
 
 ## [0.1.0-beta.23] - 2026-12-20
 
