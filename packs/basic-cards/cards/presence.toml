@@ -1,6 +1,7 @@
 # Who's home, from the presence binding the card is bound to (the default, or settings.binding): each
 # person, home or away (or not known), and since when, when the provider says. Never where someone is:
-# a place the provider names is left out. Since today shows the time alone; an earlier day, the date too. Read-only. settings: binding (optional); title (optional).
+# a place the provider names is left out. Since today shows the time alone; an earlier day, the date too. Read-only. settings: binding (optional); title (optional);
+# people = the only person ids to show (optional; none: everyone), left out by the server (Settings → Displays → People).
 [view]
 type = "stack"
 children = [

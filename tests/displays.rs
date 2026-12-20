@@ -4331,6 +4331,164 @@ async fn the_house_plan_lights_rooms_marks_motion_and_taps_only_as_the_display_m
     assert_eq!(plan_of(&s, "house-plan")["rooms"][2]["lit"], true);
 }
 
+/// Settings → Displays → People: the admin picks who a display's Who's home cards show (an
+/// assistant's login, never home or away, can be left out); none ticked: everyone listed.
+#[tokio::test]
+async fn a_display_s_who_s_home_shows_only_the_people_ticked_for_it() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    let mut family = t
+        .template
+        .display("family-board", "Family board", "kitchen");
+    family.audience.see = vec![Role::Adult, Role::Child];
+    st.store.create_display(&family, "test").unwrap();
+    let people = || {
+        let app = app.clone();
+        let admin = admin.clone();
+        async move {
+            let r = get(
+                &app,
+                "/api/v0/displays/family-board/scenes/home",
+                Some(&admin),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+            texts_of(&serde_json::from_str(&r.body).unwrap(), "home-people")
+        }
+    };
+    let everyone = people().await;
+    for name in ["Ada", "Rowan", "Juniper", "Pip"] {
+        assert!(everyone.contains(name), "{name}: {everyone}");
+    }
+
+    // Settings → Displays lists the people to choose from.
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    for want in [
+        "action=\"/settings/displays/family-board/people\"",
+        "<legend>People</legend>",
+        "<input type=\"checkbox\" name=\"people\" value=\"ada\"> Ada",
+        "<input type=\"checkbox\" name=\"people\" value=\"pip\"> Pip",
+    ] {
+        assert!(page.body.contains(want), "{want}: {}", page.body);
+    }
+
+    // Two ticked: only those two, on every Who's home card of the display.
+    let r = admin_form(
+        &app,
+        "/settings/displays/family-board/people",
+        "people=pip&people=ada",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let shown = people().await;
+    assert!(shown.starts_with("Who's home | Ada | home"), "{shown}");
+    assert!(shown.contains("Pip"), "{shown}");
+    assert!(
+        !shown.contains("Rowan") && !shown.contains("Juniper"),
+        "{shown}"
+    );
+    let d = st.store.display("family-board").unwrap().unwrap();
+    let cards: Vec<_> = d
+        .scenes
+        .iter()
+        .flat_map(|s| s.layout.cards.iter())
+        .filter(|c| c.kind == "presence")
+        .collect();
+    assert!(!cards.is_empty());
+    for c in cards {
+        assert_eq!(c.settings["people"], serde_json::json!(["pip", "ada"]));
+    }
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        page.body
+            .contains("<input type=\"checkbox\" name=\"people\" value=\"ada\" checked> Ada")
+    );
+
+    // A person no longer listed stays on the form, ticked, until the admin unticks them.
+    let r = admin_form(
+        &app,
+        "/settings/displays/family-board/people",
+        "people=ada&people=moved-out",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(
+        page.body.contains("moved-out (not there now)"),
+        "{}",
+        page.body
+    );
+
+    // None ticked: everyone again.
+    let r = admin_form(&app, "/settings/displays/family-board/people", "").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(people().await, everyone);
+
+    // Ticking doesn't widen who may see it: a guest-facing board still isn't sent who's home.
+    let board = t.template.display("hall-board", "Hall board", "kitchen");
+    st.store.create_display(&board, "test").unwrap();
+    let r = admin_form(&app, "/settings/displays/hall-board/people", "people=ada").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let r = get(
+        &app,
+        "/api/v0/displays/hall-board/scenes/home",
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let hall = texts_of(&serde_json::from_str(&r.body).unwrap(), "home-people");
+    assert!(!hall.contains("Ada"), "{hall}");
+
+    // Only the admin, from this origin; only a display there is; nothing odd.
+    let r = send(
+        &app,
+        Request::post("/settings/displays/family-board/people")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("people=ada"))
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        !r.status.is_success() && r.status != StatusCode::SEE_OTHER,
+        "{}",
+        r.status
+    );
+    let r = send(
+        &app,
+        Request::post("/settings/displays/family-board/people")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::COOKIE, &admin)
+            .header(header::ORIGIN, "https://elsewhere.example")
+            .body(Body::from("people=ada"))
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        !r.status.is_success() && r.status != StatusCode::SEE_OTHER,
+        "{}",
+        r.status
+    );
+    assert_eq!(
+        admin_form(&app, "/settings/displays/nowhere/people", "people=ada")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        admin_form(
+            &app,
+            "/settings/displays/family-board/people",
+            "people=a%0Ab"
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(people().await, everyone);
+}
+
 /// The day board's picture show is a this-day show (D52): on a board made from the template, the
 /// sample's on-this-day photo with how long ago, and the day's first event, only while the
 /// display's audience may see the calendar.

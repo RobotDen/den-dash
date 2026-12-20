@@ -589,6 +589,7 @@ const CHOICE_KEYS: &[(&str, &[&str])] = &[
     ("countdown", &["calendar"]),
     ("photo", &["album"]),
     ("clock", &["hour_cycle"]),
+    ("presence", &["people"]),
 ];
 
 /// A display's scene brought up to its template's version, with every new card the template has:
@@ -1029,6 +1030,33 @@ mod tests {
             h: 1,
             settings,
         }
+    }
+
+    #[test]
+    fn a_new_who_s_home_card_takes_the_people_the_display_picked() {
+        use serde_json::json;
+        let old = Scene {
+            id: "home".into(),
+            name: "Home".into(),
+            grid: Grid {
+                columns: 1,
+                rows: 1,
+            },
+            cards: vec![],
+            dim: false,
+        };
+        let tpl = Scene {
+            cards: vec![card("home-people", "presence", 0, json!({}))],
+            ..old.clone()
+        };
+        let others = [card(
+            "people",
+            "presence",
+            0,
+            json!({ "people": ["ada", "pip"], "title": "Ours" }),
+        )];
+        let m = merge_template_scene(&old, &tpl, &others);
+        assert_eq!(m.cards[0].settings, json!({ "people": ["ada", "pip"] }));
     }
 
     #[test]

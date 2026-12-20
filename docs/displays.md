@@ -111,6 +111,9 @@ On **Settings → Displays**, under a display that has these cards, an adult can
   `player` and `players` (a list of player ids or names).
 - **Lights:** which lights the Lights card shows, in the order listed (none ticked: every light, the place's first).
   It is the card setting `lights` (a list of light ids).
+- **People:** which people Who's home shows (none ticked: everyone the presence binding lists). It is the card setting
+  `people` (a list of person ids). On Home Assistant every login is a `person`, so an assistant's or a service's
+  login shows as someone always "not known": leave it unticked.
 - **Calendars:** which calendar connection (binding) the agenda, week and month cards read (none picked: the default
   calendar binding), and which of its calendars they show (none ticked: every one). They are the card settings
   `binding` and `calendars` (a list of calendar ids), set on all three kinds of card on the display. After picking

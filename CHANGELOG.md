@@ -59,6 +59,10 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   every one). When new events go to a calendar none of those cards shows, the form says so, and saves anyway. After
   an event is added on a display, its cards show it at once: the display waits (2 seconds at most) until the calendar
   lists it. A card's `skip_calendar` / `skip_calendars` still apply ([displays](docs/displays.md)).
+- **Choose who a display's Who's home shows.** **Settings → Displays** has a **People** form: tick the people its Who's
+  home cards show (none ticked: everyone). On Home Assistant, where every login is a person, that leaves out an
+  assistant's login, always "not known". Ticking never shows Who's home to a display whose audience may not see it
+  ([displays](docs/displays.md)).
 - **A kiosk key, for a kiosk that re-attaches to its display by itself** ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md)).
   `sudo den-dash-admin kiosk-key DISPLAY UID` makes a display's kiosk key for one desktop user on the Den Dash machine,
   prints it once, and sets up the kiosk socket for that user's group (`den-dash-kiosk.socket`). Den Dash trades the key

@@ -267,6 +267,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/settings/displays/{id}/speakers", post(speakers_submit))
         .route("/settings/displays/{id}/lights", post(lights_submit))
         .route("/settings/displays/{id}/calendars", post(calendars_submit))
+        .route("/settings/displays/{id}/people", post(people_submit))
         .route(
             "/settings/displays/{id}/kiosk-keys/{key}/revoke",
             post(kiosk_key_revoke),
@@ -1951,6 +1952,19 @@ fn choices_for(
     key: &str,
     items: &str,
 ) -> Result<Vec<(String, String)>, StoreError> {
+    choices_by(st, reg, cap, settings, key, items, "id")
+}
+
+/// [`choices_for`], with each entry's id under `id_key` (a person's is `person`).
+fn choices_by(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    cap: crate::capability::Capability,
+    settings: &serde_json::Value,
+    key: &str,
+    items: &str,
+    id_key: &str,
+) -> Result<Vec<(String, String)>, StoreError> {
     let today = st
         .now()
         .to_zoned(crate::zone::household(&st.store)?.tz)
@@ -1973,7 +1987,7 @@ fn choices_for(
         .into_iter()
         .flatten()
         .filter_map(|c| {
-            let id = c.get("id")?.as_str()?.to_string();
+            let id = c.get(id_key)?.as_str()?.to_string();
             let name = c
                 .get("name")
                 .and_then(|n| n.as_str())
@@ -2782,8 +2796,8 @@ fn ticks(name: &str, listed: &[(String, String)], saved: &[String]) -> String {
 }
 
 /// A display's card settings an admin picks from lists: the speaker its Music card plays on and the
-/// speakers its music cards offer, and the lights its Lights cards show. Each list is what the
-/// binding of the display's first such card lists now.
+/// speakers its music cards offer, the lights its Lights cards show, and the people its Who's home
+/// cards show. Each list is what the binding of the display's first such card lists now.
 fn card_settings_html(
     st: &AppState,
     reg: &crate::pack::Registry,
@@ -2874,6 +2888,33 @@ fn card_settings_html(
         out.push_str("<button type=\"submit\">Save</button></fieldset></form>");
     }
     out.push_str(&calendars_form_html(st, reg, d)?);
+    if let Some(first) = cards_of(d, &["presence"]).first() {
+        let people = choices_by(
+            st,
+            reg,
+            Capability::Presence,
+            &first.settings,
+            "presence",
+            "people",
+            "person",
+        )?;
+        let saved = saved_list(&first.settings, "people");
+        let _ = write!(
+            out,
+            "<form method=\"post\" action=\"/settings/displays/{id}/people\"><fieldset>\
+             <legend>People</legend>"
+        );
+        if people.is_empty() && saved.is_empty() {
+            out.push_str("<p class=\"muted\">No people are listed now.</p>");
+        } else {
+            out.push_str(
+                "<p class=\"muted\">Shown on Who's home (none ticked: everyone listed). Leave out \
+                 a login that isn't a person, such as an assistant's, which is never home or away:</p>",
+            );
+            out.push_str(&ticks("people", &people, &saved));
+        }
+        out.push_str("<button type=\"submit\">Save</button></fieldset></form>");
+    }
     Ok(out)
 }
 
@@ -3191,6 +3232,32 @@ async fn calendars_submit(
             Some(("error", &format!("Saved. {warning}"))),
         )?)
         .into_response());
+    }
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
+/// The people a display's Who's home cards show (none: everyone the presence binding lists).
+async fn people_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let people = match picked(&form, "people") {
+        Ok(p) => p,
+        Err(e) => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Html(displays_html(&st, Some(("error", e)))?),
+            )
+                .into_response());
+        }
+    };
+    if save_list(&st, &id, &["presence"], "people", people)?.is_none() {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
     }
     Ok(Redirect::to("/settings/displays").into_response())
 }
