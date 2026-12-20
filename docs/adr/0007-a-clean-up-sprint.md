@@ -60,16 +60,23 @@ is queued.
 - **A new `sprints` table** in the next schema version:
   - `id`, `started_at`, `ends_at` and `ended_at` (null while running);
   - `end_reason`: `time`, `stopped` or `restored`;
-  - `started_by`: the actor's log name;
+  - **who started it,** as structured fields, never a log name read back (ADR 0004): `started_kind` (`display`,
+    `person_at_display`, `person`, `admin` or `service`), `started_display`, `started_person`, and for an agent or a
+    robot `started_token` (its token's id). The actor is rebuilt from these fields whenever an effect runs;
+  - `started_by`: the actor's log name, for showing only;
   - `scope`: JSON, the list and, if given, the chore ids, fixed at the start;
   - `timer`: the id of its Den Dash timer.
 - **The countdown is a Den Dash timer** named "Clean-up sprint" (`crate::timers`). The timers card, its chime and its
   countdown work as for any timer. Ending the sprint early cancels the timer. Cancelling the timer some other way (a
-  Timers card's **Cancel**) ends the sprint as `stopped`.
+  Timers card's **Cancel**, `timers.cancel`) ends the sprint as `stopped`, and is refused, saying "this timer is the
+  sprint's: stop the sprint", unless the actor may `chores.stop_sprint` (a guest has `timers.*` but may not stop a
+  sprint).
 - **The end:** a Den Dash timer is simply done once its time has passed. The sprint's end is checked in the server's
   five-second background loop, beside the ledger's scan. At `ends_at` the sprint ends as `time`, and its end
   effects run once.
-- **A restart** keeps a running sprint (it's in the database). A **restore** ends any running sprint as `restored`:
+- **A restart** keeps a running sprint (it's in the database). A sprint found more than a minute past its `ends_at`
+  when the server starts (it was down when the time ran out) ends as `time` **without its end effects**: nothing
+  announces "sprint done" hours late. Its `sprint.ended` says `late: true`. A **restore** ends any running sprint as `restored`:
   the clock moved on, and the house shouldn't announce a sprint nobody started.
 
 ### What scene rules read
@@ -100,9 +107,11 @@ A new **`sprint`** card in the first-party card pack, on the tasks capability:
 - **After the end, for 60 seconds:** "Sprint done" or "Sprint stopped", with how many items each person did. Then the
   rule lets the screen go back.
 
-The card reads the sprint itself from a `sprint` value Den Dash puts in every card's data while one runs or has just
-ended: `id`, `ends_at`, `ended` and `end_reason`, and per person the ids of the items done in it. No capability
-changes.
+The card reads the sprint itself from a `sprint` value that Den Dash puts **only in the sprint card's data**, while one
+runs or has just ended: `id`, `ends_at`, `ended` and `end_reason`, and per person the ids of the items done in it.
+The sprint card reads the tasks capability, so the display's audience check on the list's binding applies to it as to
+any tasks card. A display whose audience may not see that list shows no sprint card, and no other card's data carries
+the sprint. No capability changes.
 
 ### "Done in the sprint": recorded on the tick, for the bonus rule
 
@@ -120,14 +129,23 @@ changes.
   person = 'has(event.detail.person) ? event.detail.person : task.assignee'
   unit = "coins"
   amount = 2
+  per = "sprint"
   memo = '"Sprint: " + task.text'
   ```
 
   An install that doesn't want it leaves the rule out of its packs.
 - **It's a proposal,** as all postings are (D16, D44): it waits for an adult. A bonus isn't paid by a timer.
-- **Once per item per sprint.** The rule's proposal is keyed `sprint:<id>:<list>:<item>`, as a chore's coins are keyed
-  per chore and day. A tick, an undo and a tick again in one sprint pays one bonus. The chore's own coins are separate
-  and still once per day.
+- **Its own key: once per item per sprint.** Today the ledger keys every rule's posting for a tick on the chore and day
+  (`ledger::chore_day_key` with the unit, `posting_key`), across all rules. A bonus in coins on a chore that earns its
+  own coins would get the same key and be refused (`key_claimed`). So:
+  - **The rule format gains `per = "sprint"`** (optional; the default stays per chore and day). A rule with it proposes
+    only for an event that carries `detail.sprint`, and its posting is keyed `[sprint id, list, item, unit]`
+    instead of the chore-day key.
+  - **The ledger pack's `sprint-bonus` rule says `per = "sprint"`.**
+  - **The chore's own coins** (the core's `chores::Coins`, and the Chore coins pack's flat rule) keep the chore-day
+    key, so they are still once per chore and day.
+  - **So a chore with its own coins, ticked in a sprint, proposes both:** its coins and the bonus. A tick, an undo and
+    a tick again in one sprint pays one bonus, and one set of coins that day.
 - **Undo** withdraws the bonus while it waits, as it withdraws the chore's coins: the undo declines every `ledger.post`
   still waiting that names the tick's event (`Store::undo_completion`), whichever rule proposed it. An adult's later **Settings → Chores** naming of who
   did it moves the chore's coins as today. A bonus already proposed stays with whoever it was proposed for, and the
@@ -170,8 +188,11 @@ kind = "media_player"
 - **Parameters are the pack's literals or the admin's settings,** never the starter's input. An entity (a light, a
   player, a scene) is install-specific, so the pack asks for it as a setting, and the admin picks it on
   **Settings → Sprint**. An effect whose setting is empty is skipped.
-- **Run as whoever started the sprint,** held to their grants: a family board's sprint turns on the lights only if the
-  board's audience may. An effect refused that way is skipped and logged (`sprint.effect_skipped`, with the effect's id
+- **Run as whoever started the sprint,** rebuilt from the sprint's stored fields and **checked against their grants
+  at each effect's run**, not only at the start. A person removed, a role changed or a token revoked during a 60-minute
+  sprint stops its later effects, as D49 checks at each action. A family board's sprint turns on the lights only if the
+  board's audience may: a locked family board (D59) starts it with the board's grants, the union of its act roles, so
+  its effects run with those. An effect refused that way is skipped and logged (`sprint.effect_skipped`, with the effect's id
   and the reason in fixed words), and the sprint goes on. An effect that fails at its provider is logged
   (`sprint.effect_failed`) and isn't retried.
 - **`voice.announce`** is the new intent for the spoken start, minutes-left and end.
@@ -181,8 +202,12 @@ kind = "media_player"
   - **What it says:** its `message` is one of Den Dash's fixed phrases, by key: `sprint_started` ("A 15-minute clean-up
     sprint starts now"), `five_minutes_left`, `one_minute_left`, `sprint_done` and `sprint_stopped`. Only minutes are
     filled in, never free text.
-  - **Who may call it:** it is **not callable by agents** (`intent::agent_callable` false) and has no default grant.
-    Only the sprint engine sends it, as the starter.
+  - **Who may call it:** nobody directly. It is **not an intent anyone can ask for**: not callable by agents
+    (`intent::agent_callable` false), not in any grant, refused from a screen or the agent surface. Only the sprint
+    engine sends it.
+  - **Who gets announcements:** every sprint whose starter may still `chores.start_sprint` when the announcement is
+    due, whoever that is: an adult, a family board, a child unlocked as themselves, or an agent granted sprints. The
+    phrases are fixed, so this reaches no further than starting the sprint does.
 - **One sprint pack, chosen by the admin.** Effects come from the packs installed. The first-party **Clean-up sprint**
   pack (`packs/sprint`) declares the start, five-minutes-left, one-minute-left and end announcements, music on at the
   start and paused at the end, and a lights scene at the start. With two packs declaring effects, **Settings → Sprint**
@@ -194,7 +219,7 @@ All with ids, numbers and fixed words, like the rest of the log:
 - **`sprint.started`:** subject the sprint's id; detail `minutes`, `list`, `chores` (ids) and `items` (how many open
   items were in scope).
 - **`sprint.ended`:** subject the sprint's id; detail `reason` (`time`, `stopped` or `restored`), `done` (how many),
-  and `by_person` (person id to count).
+  `by_person` (person id to count), and `late: true` when it ended without its end effects after a restart.
 - **`sprint.effect_skipped` and `sprint.effect_failed`:** subject the effect's id (`pack-id/effect-id`); detail the
   sprint's id and a fixed reason.
 - **On each tick:** `intent.executed` for `tasks.complete_item` with `sprint` in its detail (above).
@@ -244,14 +269,26 @@ out of the readable export (D56), like bindings.
    - the `sprint` value in card data;
    - `sprint` on a tick's detail.
 
-   Tests cover: one at a time, the scope, the end by time, stop and cancel, and a restore ending one.
+   Tests cover:
+   - one at a time;
+   - the scope;
+   - the end by time, and a late end after a restart with no end effects;
+   - stop, and cancelling the timer (refused for a guest);
+   - a restore ending one;
+   - the starter's fields rebuilt into the actor.
 3. **The card, the scene and the bonus:**
    - the `sprint` card and the day board's Sprint scene and rule;
-   - the `ledger/sprint-bonus` rule and its per-item key, with tests for once per item and undo.
+   - `per = "sprint"` in the rule format and the `ledger/sprint-bonus` rule;
+   - tests: a chore with its own coins, ticked in a sprint, proposes both its coins and the bonus; one bonus per item
+     per sprint; undo withdraws both.
 4. **The house effects:**
    - `[[sprint.effects]]` and `[[sprint.settings]]` in the pack format, refused outside the allowed intents;
    - `voice.announce` and its `on_act` pin in the Home Assistant pack;
    - **Settings → Sprint**;
    - the first-party `packs/sprint`;
-   - tests that an effect runs as the starter, is skipped when not granted, and that nothing else can be named.
+   - tests that:
+     - an effect runs as the starter;
+     - it is skipped when the starter no longer holds the grant at that moment;
+     - `voice.announce` can't be asked for directly;
+     - nothing outside the list can be named.
 5. **Docs:** a sprint section in docs/displays.md, docs/ledger.md and docs/packs.md, and the CHANGELOG.
