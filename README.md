@@ -56,7 +56,9 @@ den-dash theme use night
 ```
 
 Installing needs nothing else on the machine: Git is built in. The format, the template language and what an
-install checks are in [docs/packs.md](docs/packs.md).
+install checks are in [docs/packs.md](docs/packs.md). Recipes for changing Den Dash with data alone (a theme, a scene,
+a rule, a card, a pack): [docs/make-it-yours.md](docs/make-it-yours.md). Working on the code itself, as a person or a
+coding agent: [AGENTS.md](AGENTS.md).
 
 ## Capabilities and settings
 
