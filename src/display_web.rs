@@ -357,10 +357,26 @@ pub fn access(
             if let Err(e) = st.store.saw_device(&token, screen_kind(headers).as_deref()) {
                 tracing::debug!("display {}: last seen not written: {e}", d.display);
             }
+            // Unlocked as a person (D49) who may no longer act here as themselves (their role
+            // taken out of the display's audience.act, their PIN or role changed by a household
+            // file, the person gone): not unlocked at all. Never left unlocked as the display,
+            // which would hand them the display's own grants. The unlock is ended, and every
+            // locked() check sees it locked.
+            if d.unlocked
+                && let Some(p) = &d.unlocked_as
+                && person_at(st, display, p)?.is_none()
+            {
+                st.store.set_unlocked(&token, 0)?;
+                return Ok(Some(Access::Device {
+                    token,
+                    unlocked: false,
+                    unlocked_as: None,
+                }));
+            }
             Some(Access::Device {
                 token,
                 unlocked: d.unlocked,
-                unlocked_as: d.unlocked_as,
+                unlocked_as: d.unlocked_as.filter(|_| d.unlocked),
             })
         }
         _ => None,
@@ -3583,7 +3599,17 @@ async fn display_intent(
         Access::Device {
             unlocked_as: Some(p),
             ..
-        } => person_at(&st, &id, p)?,
+        } => match person_at(&st, &id, p)? {
+            Some(p) => Some(p),
+            // access() already ended such an unlock; should one still slip through, refuse
+            // rather than act as the display.
+            None => {
+                return Ok(json_error(
+                    StatusCode::FORBIDDEN,
+                    "this screen is locked: unlock it again",
+                ));
+            }
+        },
         Access::Device { .. } | Access::Admin => None,
     };
     let actor = match as_person {

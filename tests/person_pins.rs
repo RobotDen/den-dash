@@ -720,3 +720,64 @@ fn an_export_leaves_peoples_pins_out_and_says_so() {
         "no PIN hash in the export"
     );
 }
+
+/// A person unlocked at a display who may no longer act there as themselves (here their role is
+/// taken out of the display's audience.act behind the app's back, as a future audience setting
+/// or a restore could) is not unlocked at all: never left acting with the display's own grants.
+#[tokio::test]
+async fn a_person_who_stops_qualifying_is_locked_out_not_left_as_the_display() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("den-dash.db");
+    let f = fixture::parse(samples::SAMPLE_HOUSEHOLD).unwrap();
+    let store = Store::open(&path).unwrap();
+    store.install_fixture(&f, "test").unwrap();
+    den_dash::settings::bind_samples(&store, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let st = AppState::new(store, None);
+    let app = web::router(st.clone());
+    let device = pair(&app).await;
+    pins(&app).await;
+    let r = unlock_as(&app, &device, "pip", PIP_PIN).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // Children no longer act at this display; adults still do.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let raw: String = conn
+        .query_row(
+            "SELECT audience FROM displays WHERE id = ?1",
+            [PANEL],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut audience: Value = serde_json::from_str(&raw).unwrap();
+    audience["act"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|r| r != "child");
+    assert!(
+        audience["act"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "adult")
+    );
+    conn.execute(
+        "UPDATE displays SET audience = ?1 WHERE id = ?2",
+        rusqlite::params![audience.to_string(), PANEL],
+    )
+    .unwrap();
+
+    // Something the display's adults may do and a child may not: refused, as on a locked screen.
+    let r = act(
+        &app,
+        &device,
+        json!({ "intent": "photos.hide", "params": { "photo": "p1" } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(r.body.contains("safe mode"), "{}", r.body);
+    assert!(!log_text(&st).contains(r#""intent.executed","photos.hide""#));
+    // The screen says it is locked, and as nobody.
+    let v = info(&app, &device).await;
+    assert!(v["unlocked_as"].is_null(), "{v}");
+}
