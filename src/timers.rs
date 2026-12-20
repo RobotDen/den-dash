@@ -7,7 +7,7 @@
 //! - `timers.start` starts a Den Dash timer, unless the bound provider already has a timer with
 //!   that name (in any case) or id: then it starts that one, as before. A provider such as Home
 //!   Assistant can only start a timer that already exists there, so "ten minutes" can't go to it.
-//! - `timers.pause` and `timers.cancel` act on a Den Dash timer when the id is one of its own
+//! - `timers.pause`, `timers.resume` and `timers.cancel` act on a Den Dash timer when the id is one of its own
 //!   ([`ID_PREFIX`]), and go to the bound provider otherwise.
 
 use crate::store::timers::{ID_PREFIX, Timer, TimerState};
@@ -17,13 +17,14 @@ use serde_json::{Map, Value, json};
 /// The intent that starts a timer.
 pub const START: &str = "timers.start";
 const PAUSE: &str = "timers.pause";
+const RESUME: &str = "timers.resume";
 const CANCEL: &str = "timers.cancel";
 
 /// Whether Den Dash carries this intent out itself rather than the bound provider.
 pub fn runs_here(intent: &str, params: &Map<String, Value>) -> bool {
     match intent {
         START => true,
-        PAUSE | CANCEL => params
+        PAUSE | RESUME | CANCEL => params
             .get("timer")
             .and_then(Value::as_str)
             .is_some_and(|id| id.starts_with(ID_PREFIX)),
@@ -58,6 +59,10 @@ pub fn execute(
         }
         PAUSE => {
             let t = store.pause_timer(text("timer"), now).map_err(fail)?;
+            Ok(json!({ "timer": shown(&t, now) }))
+        }
+        RESUME => {
+            let t = store.resume_timer(text("timer"), now).map_err(fail)?;
             Ok(json!({ "timer": shown(&t, now) }))
         }
         CANCEL => {
