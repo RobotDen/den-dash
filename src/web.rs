@@ -983,6 +983,13 @@ fn card_view(
                         _ => Default::default(),
                     };
                     crate::today::annotate(cap, &mut d, tz, now, &names);
+                    // The week and month cards' days, worked out once here with the card's own
+                    // calendars left out, so their templates' conditions stay simple.
+                    if cap == Capability::Calendar
+                        && let Some(view) = calendar_view(&card.kind)
+                    {
+                        crate::today::calendar_days(&mut d, tz, now, &card.settings, view);
+                    }
                     // The time too, for a card that shows it when it has nothing else (a picture
                     // show with no pictures).
                     if let Some(o) = d.as_object_mut() {
@@ -1011,6 +1018,15 @@ fn card_view(
         drop_unused_choices(&mut view);
     }
     Ok(Some(view))
+}
+
+/// The calendar view a card reads (`calendar.week` or `calendar.month`): the week and the month cards.
+fn calendar_view(kind: &str) -> Option<crate::today::CalendarView> {
+    match kind.strip_prefix("basic-cards/").unwrap_or(kind) {
+        "week" => Some(crate::today::CalendarView::Week),
+        "month" => Some(crate::today::CalendarView::Month),
+        _ => None,
+    }
 }
 
 /// A display's place, with the name the household gave it; `None` when the place is gone.

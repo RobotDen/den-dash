@@ -2,7 +2,8 @@
 # scroll). Built from the first-party card pack: the time and date, the weather, the calendar, the
 # chores with who does each and the coins they have earned, what's for dinner, the groceries, the
 # timers (a timer that is done chimes on a screen with sound), now playing and a photo; a Music scene
-# to choose what plays; and a Home scene with the lights and who's home. Idle, it turns
+# to choose what plays; a Home scene with the lights and who's home; and a Week scene, the week
+# ahead beside this month. Idle, it turns
 # to the picture show; at night, to a quiet clock, drawn dark and dim. Dinner and groceries need a
 # calendar and a list, and the countdowns a calendar of their own: the admin picks them when starting a
 # display from this template.
@@ -58,6 +59,18 @@ cards = [
   { id = "home-lights", kind = "lights", x = 0, y = 0, w = 8, h = 6 },
   { id = "home-people", kind = "presence", x = 8, y = 0, w = 4, h = 3 },
   { id = "home-timers", kind = "timers", x = 8, y = 3, w = 4, h = 3, settings = { presets = true, actions = true } },
+]
+
+# Week: the week ahead, day by day (dinner included), beside this month, and a strip of timers (empty,
+# the month takes its row).
+[[scenes]]
+id = "week"
+name = "Week"
+grid = { columns = 12, rows = 6 }
+cards = [
+  { id = "week-days", kind = "week", x = 0, y = 0, w = 8, h = 6 },
+  { id = "week-month", kind = "month", x = 8, y = 0, w = 4, h = 5, settings = { max_items = 1 } },
+  { id = "week-timers", kind = "timers", x = 8, y = 5, w = 4, h = 1, settings = { hide_empty = true } },
 ]
 
 # The picture show keeps a strip of timers, so a timer that finishes while it shows still chimes. With
