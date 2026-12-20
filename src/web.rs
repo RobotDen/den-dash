@@ -45,8 +45,9 @@ pub async fn serve(
             state.begin_shutdown();
         }
     };
-    // The client's address is read by one route only: a kiosk's attach, which must come from this
-    // machine itself (crate::kiosk::local).
+    // The client's address is read by a kiosk's attach, which must come from this machine itself
+    // (crate::kiosk::local), and by the screens' network allowlist when it is set
+    // (crate::display_networks).
     let served = axum::serve(
         listener,
         router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
@@ -98,7 +99,9 @@ pub struct AppState {
     /// Where installed packs live; `None` serves the built-in packs only.
     packs_dir: Option<PathBuf>,
     /// The packs in use, and the store's `packs_rev` they were loaded at.
-    registry: Mutex<Option<(i64, Arc<Registry>)>>,
+    /// The packs in use: the `packs_rev` they were loaded at, and when the theme rules were last
+    /// looked at (the theme a rule picks can change at midnight with no new revision).
+    registry: Mutex<Option<(i64, Arc<Registry>, std::time::Instant)>>,
     /// Carries out intents that may run (D44).
     pub executor: Box<dyn crate::intent::Executor>,
     /// Runs component integrations and caches what they read.
@@ -120,6 +123,8 @@ pub struct AppState {
     pub(crate) recent_adds: crate::display_web::RecentAdds,
     /// Kiosk tickets waiting to be spent (ADR 0003, crate::kiosk).
     pub(crate) kiosk: crate::kiosk::Kiosk,
+    /// The networks screens may connect from (`--display-networks`); unset, any.
+    display_networks: std::sync::OnceLock<crate::display_networks::Networks>,
 }
 
 impl AppState {
@@ -215,6 +220,7 @@ impl AppState {
             voice: Default::default(),
             recent_adds: Default::default(),
             kiosk: Default::default(),
+            display_networks: std::sync::OnceLock::new(),
         })
     }
 
@@ -224,6 +230,26 @@ impl AppState {
         if let Err(e) = self.store.fix_clock(at) {
             tracing::warn!("fixing the clock: {e}");
         }
+        // The date may have moved a theme rule on: look at the rules again at the next request.
+        if let Some((_, _, checked)) = self
+            .registry
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_mut()
+        {
+            *checked = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        }
+    }
+
+    /// Hold screens' routes to these networks (`--display-networks`, crate::display_networks). Set
+    /// once, at start; a second call changes nothing.
+    pub fn set_display_networks(&self, nets: crate::display_networks::Networks) {
+        let _ = self.display_networks.set(nets);
+    }
+
+    /// The networks screens may connect from, when the allowlist is set.
+    pub fn display_networks(&self) -> Option<&crate::display_networks::Networks> {
+        self.display_networks.get()
     }
 
     /// Now, as Den Dash takes it: the store's clock ([`Store::now`]).
@@ -239,20 +265,57 @@ impl AppState {
     /// The packs in use and the `packs_rev` they were loaded at, which names a theme's files
     /// (crate::theme_web).
     pub fn registry_at(&self) -> Result<(i64, Arc<Registry>), StoreError> {
+        /// How often the theme rules are looked at again with no new revision.
+        const RECHECK: std::time::Duration = std::time::Duration::from_secs(60);
         let rev = self.store.packs_rev()?;
         let mut guard = self.registry.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((at, r)) = guard.as_ref()
-            && *at == rev
+        let mut current = match guard.as_ref() {
+            Some((at, r, checked)) if *at == rev => {
+                if checked.elapsed() < RECHECK {
+                    return Ok((rev, r.clone()));
+                }
+                r.clone()
+            }
+            _ => Arc::new(self.load_registry(self.store.active_theme()?.as_deref())?),
+        };
+        // A theme rule that holds today picks the theme; else the one chosen with
+        // `den-dash theme use` (crate::theme_rules).
+        let rules = self.store.theme_rules()?;
+        let wanted = if rules.is_empty() {
+            None
+        } else {
+            let has = |t: &str| current.pack(t).is_some_and(|p| p.theme.is_some());
+            crate::theme_rules::in_effect(&rules, crate::theme_rules::date_vars(&self.store)?, has)
+                .map(|(_, t)| t)
+        };
+        let wanted = match wanted {
+            Some(t) => Some(t),
+            None => self.store.active_theme()?,
+        };
+        let wanted_id = wanted.as_deref().unwrap_or(crate::pack::DEFAULT_THEME);
+        // Only for a theme that is there: a chosen one since removed stays on what the registry
+        // fell back to, rather than reloading every minute.
+        let mut rev = rev;
+        if current.theme_id() != wanted_id
+            && current.pack(wanted_id).is_some_and(|p| p.theme.is_some())
         {
-            return Ok((rev, r.clone()));
+            let switched_by_date = guard.as_ref().is_some_and(|(at, _, _)| *at == rev);
+            current = Arc::new(self.load_registry(wanted.as_deref())?);
+            // The date moved a rule on, with nothing saved: a new revision, so the theme's file
+            // addresses (/theme/<rev>/...) change and screens load the new theme's art and fonts.
+            if switched_by_date {
+                rev = self.store.bump_packs_rev()?;
+            }
         }
-        let theme = self.store.active_theme()?;
-        let r = Arc::new(match &self.packs_dir {
-            Some(dir) => Registry::load(&self.store.installed_packs()?, dir, theme.as_deref()),
-            None => Registry::load(&[], std::path::Path::new(""), theme.as_deref()),
-        });
-        *guard = Some((rev, r.clone()));
-        Ok((rev, r))
+        *guard = Some((rev, current.clone(), std::time::Instant::now()));
+        Ok((rev, current))
+    }
+
+    fn load_registry(&self, theme: Option<&str>) -> Result<Registry, StoreError> {
+        Ok(match &self.packs_dir {
+            Some(dir) => Registry::load(&self.store.installed_packs()?, dir, theme),
+            None => Registry::load(&[], std::path::Path::new(""), theme),
+        })
     }
 
     fn setup_code_matches(&self, given: &str) -> bool {
@@ -355,6 +418,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::agents_web::routes())
         .merge(crate::photos_web::routes())
         .merge(crate::push::routes())
+        // Screens' routes, held to --display-networks when it is set (crate::display_networks).
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::display_networks::guard,
+        ))
         .with_state(state)
 }
 

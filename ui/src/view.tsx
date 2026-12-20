@@ -721,3 +721,9 @@ function Picture({ src, alt, fit }: { src: string; alt: string; fit?: string }) 
     />
   );
 }
+
+/** The theme's style sheet for theme `id`: the same /theme.css, named by the theme so a browser loads
+ * it again when the theme changes. Only an id of a-z, 0-9 and - is used. */
+export function themeCssHref(id: string): string {
+  return /^[a-z0-9-]{1,64}$/.test(id) ? `/theme.css?theme=${id}` : "/theme.css";
+}

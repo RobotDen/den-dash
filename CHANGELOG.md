@@ -7,18 +7,49 @@ checks all three.
 
 ## [Unreleased]
 
-**The database schema goes from version 25 to 28** on the first start: whether a display shows birthdays (26), the
-household's own names for scenes and ledger units (27), and rewards and their requests (28).
-
 ### Added
 
 - **Asking for a reward at the wall** (D50, ADR 0005). A person asks on a paired screen with their own PIN every time,
   checked as an unlock is, and may withdraw their own waiting request the same way; an adult says yes or no at the
   panel with the display's PIN (a person's own PIN never decides). Safe mode doesn't stop an ask, and the screen
   stays locked. `rewards.request` and `rewards.withdraw` are refused to anyone but a person at a display, whatever
-  their grants, so agents can't ask; `rewards.decide` isn't offered to agents at all. Children hold the ask by
+  their grants, so agents can't ask; `rewards.decide` isn't offered to agents at all. Children may ask by
   default. Refusals are logged by a fixed code, and the words go to the screen only
   ([ledger](docs/ledger.md#asking-at-the-wall)).
+
+## [0.1.0-beta.25] - 2026-12-20
+
+Rewards that coins buy (on Settings for now), a chores card with a row per person, the household's own names for scenes
+and ledger units, seasonal themes, birthdays a family board may show, Unlock as… on any display, and an optional
+network allowlist for screens.
+
+**Steps for whoever runs Den Dash:** none. Nothing to do on a kiosk, and nothing in Home Assistant (the new
+sentence-trigger recipe is optional: [Home Assistant](docs/home-assistant.md#fixed-sentences-when-the-assistant-is-down)).
+
+**Upgrading from 0.1.0-beta.24.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere), then run the installer again with `--version v0.1.0-beta.25` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.25` image or chart. **The database schema goes from version 25 to 28**
+on the first start: whether a display shows birthdays (26), the household's own names for scenes and ledger units
+(27), and rewards and their requests (28). 0.1.0-beta.24 refuses the upgraded database, and an export from this
+version, so going back means restoring the export you took first. Screens reload by themselves after the upgrade.
+
+What to know:
+
+- **Rewards are for adults on Settings for now.** An adult adds rewards on **Settings → Rewards** and answers requests
+  there, and gives or takes coins on the ledger report (`/ledger`). Asking for a reward at the wall, and the rewards
+  card, come in the next release ([ledger](docs/ledger.md#rewards)).
+- **`--display-networks` is off by default.** Nothing changes unless you set it; then screens answer only from the
+  networks you name ([install](docs/install.md)).
+- **Birthdays stay as they were** until an adult chooses otherwise: none where guests see a display. **Show birthdays
+  here** on **Settings → Displays** changes that per display.
+
+What's new: rewards that coins buy, held until an adult says yes; a row per person on the chores card; renaming a
+scene and a ledger unit; seasonal themes by date; **Show birthdays here**; **Unlock as…** on a display not in safe
+mode; a screen network allowlist; a recipe for Home Assistant's sentence triggers; and, for anyone changing Den Dash,
+AGENTS.md and a "make it yours" page of data-only recipes ([make it yours](docs/make-it-yours.md)).
+
+### Added
+
 - **Rewards: coins buy something** (D50, ADR 0005, the server's part). **Settings → Rewards** adds, changes and
   removes rewards, each with a name, a unit and a price. A request holds its price until an adult says yes (the coins
   are spent, as one posting) or no on **Settings → Rewards → Waiting**; a yes that no longer fits is refused with the
@@ -47,6 +78,16 @@ household's own names for scenes and ledger units (27), and rewards and their re
   names are kept in the database, so an export carries them; the household's scene name wins over the theme's word and
   stays through **Update**, and empty gives back the default. Each rename is logged with ids only
   ([displays](docs/displays.md#naming-a-scene), [ledger](docs/ledger.md#seeing-it)).
+- **Seasonal themes.** On **Settings → Theme**, theme rules pick a theme for part of the year: each is a condition on the
+  household's date (`month`, `day`, `weekday`, as CEL) and a theme, and the first that holds is used, else the theme
+  chosen with `den-dash theme use`. Displays switch at once when a rule changes, and within a minute when the date
+  moves a rule on, without a reload
+  ([packs](docs/packs.md#seasonal-themes-theme-rules)).
+- **Displays for your own network only (optional).** `--display-networks` (`DEN_DASH_DISPLAY_NETWORKS`), such as
+  `192.0.2.0/24`: a display's page and its pairing code, the display API and the pictures screens show then answer only
+  connections from those networks and this machine. It reads the connection's address, never a forwarded header; the
+  signed-in admin and agents aren't held to it, a paired screen is (on every route). Behind a reverse proxy on the same
+  machine it lets every screen through: limit screens at the proxy. Off by default ([install](docs/install.md)).
 
 ### Fixed
 

@@ -100,6 +100,11 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/admin/sign-out", post(admin_sign_out))
         .route("/settings", get(settings_page))
         .route("/settings/time-zone", post(time_zone_submit))
+        .route("/settings/theme-rules", post(theme_rule_add))
+        .route(
+            "/settings/theme-rules/{index}/remove",
+            post(theme_rule_remove),
+        )
         .route("/settings/event-calendar", post(event_calendar_submit))
         .route("/settings/bind", get(bind_form).post(bind_save))
         .route("/settings/bindings/{id}/default", post(binding_default))
@@ -369,6 +374,151 @@ fn time_zone_section(st: &AppState, error: Option<&str>) -> Result<String, Store
     Ok(out)
 }
 
+/// The theme: the one in use now and why, the one chosen with `den-dash theme use`, and the theme
+/// rules (seasonal looks), with a form to add one and a button to remove each.
+fn theme_section(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    error: Option<&str>,
+) -> Result<String, StoreError> {
+    let rules = st.store.theme_rules()?;
+    let has = |t: &str| reg.pack(t).is_some_and(|p| p.theme.is_some());
+    let holding =
+        crate::theme_rules::in_effect(&rules, crate::theme_rules::date_vars(&st.store)?, has);
+    let chosen = st
+        .store
+        .active_theme()?
+        .unwrap_or_else(|| crate::pack::DEFAULT_THEME.to_string());
+    let name = |id: &str| {
+        reg.pack(id)
+            .map_or(id.to_string(), |p| p.manifest.name.clone())
+    };
+    let mut out = format!(
+        "<h2>Theme</h2><p>Displays use <strong>{}</strong> <span class=\"muted\">({})</span>.</p>",
+        esc(&name(reg.theme_id())),
+        esc(&match &holding {
+            Some((i, _)) => format!("rule {} below holds today", i + 1),
+            None => format!(
+                "the theme chosen with den-dash theme use, {}; no rule below holds today",
+                name(&chosen)
+            ),
+        }),
+    );
+    out.push_str(
+        "<p class=\"muted\">A rule picks a theme for part of the year: the first rule whose condition holds on the \
+         household's date is used, else the chosen theme. A condition reads <code>month</code> (1 to 12), \
+         <code>day</code> (1 to 31) and <code>weekday</code> (0 is Sunday), like <code>month == 12</code> or \
+         <code>month == 10 &amp;&amp; day &gt;= 20</code>.</p>",
+    );
+    if let Some(e) = error {
+        let _ = write!(out, "<p class=\"error\">{}</p>", esc(e));
+    }
+    if !rules.is_empty() {
+        out.push_str("<ol class=\"theme-rules\">");
+        for (i, r) in rules.iter().enumerate() {
+            let _ = write!(
+                out,
+                "<li><code>{when}</code>: {theme}{now} <form method=\"post\" action=\"/settings/theme-rules/{i}/remove\" class=\"inline\"><input type=\"hidden\" name=\"when\" value=\"{when}\"><input type=\"hidden\" name=\"theme\" value=\"{theme_id}\"><button type=\"submit\">Remove</button></form></li>",
+                when = esc(&r.when),
+                theme_id = esc(&r.theme),
+                theme = esc(&name(&r.theme)),
+                now = match &holding {
+                    Some((h, _)) if *h == i => " <span class=\"badge\">in use today</span>",
+                    _ if !has(&r.theme) =>
+                        " <span class=\"badge v-warning\">not installed: passed over</span>",
+                    _ => "",
+                },
+            );
+        }
+        out.push_str("</ol>");
+    }
+    if rules.len() < crate::theme_rules::MAX_RULES {
+        out.push_str(
+            "<form method=\"post\" action=\"/settings/theme-rules\"><label>When \
+             <input name=\"when\" required maxlength=\"200\" placeholder=\"month == 12\" autocomplete=\"off\"></label> \
+             <label>use <select name=\"theme\">",
+        );
+        for p in reg.packs().filter(|p| p.theme.is_some()) {
+            let _ = write!(
+                out,
+                "<option value=\"{}\">{}</option>",
+                esc(&p.manifest.id),
+                esc(&p.manifest.name)
+            );
+        }
+        out.push_str("</select></label> <button type=\"submit\">Add rule</button></form>");
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct ThemeRuleForm {
+    when: String,
+    theme: String,
+}
+
+/// Add a theme rule at the end, once it reads only the date and names an installed theme.
+async fn theme_rule_add(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<ThemeRuleForm>,
+) -> Result<Response, AppError> {
+    guard!(st, headers, true);
+    let reg = st.registry()?;
+    let rule = crate::theme_rules::ThemeRule {
+        when: form.when.trim().to_string(),
+        theme: form.theme.trim().to_string(),
+    };
+    let mut rules = st.store.theme_rules()?;
+    let checked = if rules.len() >= crate::theme_rules::MAX_RULES {
+        Err(format!(
+            "At most {} theme rules: remove one first.",
+            crate::theme_rules::MAX_RULES
+        ))
+    } else {
+        crate::theme_rules::check(&rule, |t| reg.pack(t).is_some_and(|p| p.theme.is_some()))
+    };
+    if let Err(e) = checked {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            Html(settings_html_with(&st, None, Some(&e))?),
+        )
+            .into_response());
+    }
+    rules.push(rule);
+    st.store.set_theme_rules(&rules, ACTOR)?;
+    Ok(Redirect::to("/settings").into_response())
+}
+
+/// Remove theme rule `index` (from 0), if it is still the rule the page showed there: a page left
+/// open while the rules changed elsewhere removes nothing else.
+async fn theme_rule_remove(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(index): Path<usize>,
+    Form(form): Form<ThemeRuleForm>,
+) -> Result<Response, AppError> {
+    guard!(st, headers, true);
+    let mut rules = st.store.theme_rules()?;
+    let Some(r) = rules.get(index) else {
+        return Ok((StatusCode::NOT_FOUND, "no such theme rule\n").into_response());
+    };
+    if r.when != form.when.trim() || r.theme != form.theme.trim() {
+        return Ok((
+            StatusCode::CONFLICT,
+            Html(settings_html_with(
+                &st,
+                None,
+                Some("The theme rules changed since this page was shown: nothing was removed. Look again."),
+            )?),
+        )
+            .into_response());
+    }
+    rules.remove(index);
+    st.store.set_theme_rules(&rules, ACTOR)?;
+    Ok(Redirect::to("/settings").into_response())
+}
+
 /// The calendars new events can go to: each calendar of a calendar binding whose provider adds
 /// events (its manifest lets it carry out calendar.add_event), as (binding, calendar, label).
 fn event_calendars(
@@ -504,6 +654,14 @@ async fn time_zone_submit(
 }
 
 fn settings_html(st: &AppState, time_zone_error: Option<&str>) -> Result<String, StoreError> {
+    settings_html_with(st, time_zone_error, None)
+}
+
+fn settings_html_with(
+    st: &AppState,
+    time_zone_error: Option<&str>,
+    theme_error: Option<&str>,
+) -> Result<String, StoreError> {
     let reg = st.registry()?;
     let bindings = st.store.bindings()?;
     let mut body = String::from(
@@ -511,6 +669,7 @@ fn settings_html(st: &AppState, time_zone_error: Option<&str>) -> Result<String,
          <form method=\"post\" action=\"/admin/sign-out\"><button>Sign out</button></form>",
     );
     body.push_str(&time_zone_section(st, time_zone_error)?);
+    body.push_str(&theme_section(st, &reg, theme_error)?);
     body.push_str(&event_calendar_section(st, &reg, &bindings)?);
     body.push_str(
         "<h2>Capabilities</h2><p class=\"muted\">A card asks for a capability, such as a calendar. \

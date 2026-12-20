@@ -9,14 +9,14 @@ code](#getting-an-admin-code)). Every way
 below keeps Den Dash on the machine (or cluster) it runs on until you choose otherwise; open it to your network only
 if you trust everyone on it.
 
-> **Pre-releases.** The releases so far are pre-releases; the newest is `v0.1.0-beta.24`. GitHub never counts a pre-release
+> **Pre-releases.** The releases so far are pre-releases; the newest is `v0.1.0-beta.25`. GitHub never counts a pre-release
 > as the "latest" release, so the `releases/latest/...` links below, the installer's default version and the image's
 > `latest` tag don't find it yet. Name the version instead:
 >
 > ```sh
-> curl -fsSL https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.24/install.sh | sh -s -- --version v0.1.0-beta.24
-> docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr.io/robotden/den-dash:0.1.0-beta.24
-> helm install den-dash https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.24/den-dash-0.1.0-beta.24.tgz
+> curl -fsSL https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.25/install.sh | sh -s -- --version v0.1.0-beta.25
+> docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr.io/robotden/den-dash:0.1.0-beta.25
+> helm install den-dash https://github.com/RobotDen/den-dash/releases/download/v0.1.0-beta.25/den-dash-0.1.0-beta.25.tgz
 > ```
 >
 > The same pattern works for any version: `releases/download/vX.Y.Z/` for files, `--version vX.Y.Z` for the
@@ -77,6 +77,29 @@ binary and settings. Give the same `--listen` each time: without it the service 
 can reach that address then sees the display pages, which have no sign-in yet, so do it only on a network you trust.
 To reach it over HTTPS, put it [behind a reverse proxy](reverse-proxy.md).
 
+**Displays for your own network only (optional).** `--display-networks` (`DEN_DASH_DISPLAY_NETWORKS`) takes a
+comma-separated list of networks, such as `192.0.2.0/24,2001:db8::/32`. With it, a display's page (where a new screen
+shows its pairing code), the display API and the pictures screens show answer only connections from those networks and
+from the machine itself; anyone else gets `403`. Off by default.
+- **What it holds:** screens and pairing, and anyone else who isn't signed in. The signed-in admin's preview and agents
+  with a token (each already authenticated) aren't held to it. A paired screen is, on every route: its cookie, taken
+  elsewhere, reads nothing.
+- **What it reads:** the connection's own address, never a header such as `X-Forwarded-For`. Behind a
+  [reverse proxy](reverse-proxy.md) every request comes from the proxy, so it can't tell screens apart:
+  - **a proxy on this machine** connects from this machine, which is always allowed, so every screen is let through.
+    Limit which networks reach the displays at the proxy instead;
+  - **a proxy on another machine:** list its address, and limit screens at the proxy too.
+- **A bad list** (a typo, an empty list) stops Den Dash from starting, rather than leaving displays open.
+- **On the one-line install,** add it to the service with `sudo systemctl edit den-dash`:
+
+  ```ini
+  [Service]
+  Environment=DEN_DASH_DISPLAY_NETWORKS=192.0.2.0/24
+  ```
+
+  then `sudo systemctl restart den-dash`. Reinstalling keeps the drop-in. In the container, pass it with
+  `-e DEN_DASH_DISPLAY_NETWORKS=...`.
+
 For the settings pages, get an admin code with `sudo den-dash-admin code` ([getting an admin
 code](#getting-an-admin-code)). Then connect your services: [Home Assistant, calendars, Immich and Music
 Assistant, step by step](integrations/README.md).
@@ -96,7 +119,7 @@ docker run -d --name den-dash -p 127.0.0.1:8080:8080 -v den-dash-data:/data ghcr
 docker logs den-dash | grep 'setup code'
 ```
 
-`<version>` is a release version without the `v`, such as `0.1.0-beta.24`; `latest` names the newest full release once
+`<version>` is a release version without the `v`, such as `0.1.0-beta.25`; `latest` names the newest full release once
 there is one.
 
 The image holds only the static binary on a distroless base. It runs as user 65532, keeps its database in `/data/den-dash` (mount a volume at `/data`),
