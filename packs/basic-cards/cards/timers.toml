@@ -6,12 +6,12 @@
 # From whichever timers binding the card is bound to (the default, or settings.binding), followed by
 # the timers Den Dash keeps itself (timers.start by duration), which need no binding.
 # With presets = true, buttons start one of 5, 10, 15 or 30 minutes (Den Dash's own; safe mode and the
-# display's grants apply); a card needs room for them (not a strip). settings: binding (optional);
+# display's grants apply); a card needs room for them (not a strip). settings: binding (optional); actions (optional, above);
 # presets (optional); hide_empty = true to show nothing at all while there are no timers (a strip of
 # timers under a picture show: the screen gives its row to the cards around it; never presets then).
-# Each timer has Pause (running), Resume (paused) and Cancel (Clear once it's done): timers.pause,
-# timers.resume and timers.cancel, on Den Dash's own timer or the provider's, as the display (safe mode
-# and the display's grants apply); not on a hide_empty strip, which has no room for them.
+# With actions = true, each timer has Pause (running), Resume (paused) and Cancel (Clear once it's done):
+# timers.pause, timers.resume and timers.cancel, on Den Dash's own timer or the provider's, as the display
+# (safe mode and the display's grants apply). For a card with room for them: not a one-row strip.
 [view]
 type = "stack"
 children = [
@@ -33,9 +33,9 @@ children = [
     { type = "badge", tone = "accent", when = "item.state == \"running\" && has(item.ends_at)", text = "ends {{ item.ends_at | time }}" },
     { type = "badge", when = "item.state == \"paused\" && has(item.remaining_seconds)", text = "paused, {{ item.remaining_seconds | duration }} left" },
     { type = "text", style = "caption", text = "{{ item.duration_seconds | duration }}" },
-    { type = "button", when = "item.state == \"running\" && !(has(settings.hide_empty) && settings.hide_empty)", text = "Pause", intent = "timers.pause", binding = "{{ source.binding }}", params = { timer = "{{ item.id }}" } },
-    { type = "button", when = "item.state == \"paused\" && !(has(settings.hide_empty) && settings.hide_empty)", text = "Resume", intent = "timers.resume", binding = "{{ source.binding }}", params = { timer = "{{ item.id }}" } },
-    { type = "button", when = "item.state != \"done\" && !(has(settings.hide_empty) && settings.hide_empty)", text = "Cancel", intent = "timers.cancel", binding = "{{ source.binding }}", params = { timer = "{{ item.id }}" } },
-    { type = "button", when = "item.state == \"done\" && !(has(settings.hide_empty) && settings.hide_empty)", text = "Clear", intent = "timers.cancel", binding = "{{ source.binding }}", params = { timer = "{{ item.id }}" } },
+    { type = "button", when = "item.state == \"running\" && has(settings.actions) && settings.actions", text = "Pause", intent = "timers.pause", binding = "{{ source.binding }}", params = { timer = "{{ item.id }}" } },
+    { type = "button", when = "item.state == \"paused\" && has(settings.actions) && settings.actions", text = "Resume", intent = "timers.resume", binding = "{{ source.binding }}", params = { timer = "{{ item.id }}" } },
+    { type = "button", when = "item.state != \"done\" && has(settings.actions) && settings.actions", text = "Cancel", intent = "timers.cancel", binding = "{{ source.binding }}", params = { timer = "{{ item.id }}" } },
+    { type = "button", when = "item.state == \"done\" && has(settings.actions) && settings.actions", text = "Clear", intent = "timers.cancel", binding = "{{ source.binding }}", params = { timer = "{{ item.id }}" } },
   ] } },
 ]

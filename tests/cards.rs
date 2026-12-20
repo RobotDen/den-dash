@@ -355,15 +355,20 @@ fn timers() {
     let rows = format!(
         "Pasta | [countdown {ends} chime timer:pasta] | ends 09:38 | 10:00 | Bread proving | paused, 20:00 left | 1:00:00"
     );
-    // Each timer can be paused or resumed, and cancelled, on the screen.
+    // With actions, each timer can be paused or resumed, and cancelled, on the screen (not by
+    // default: a one-row strip has no room for them).
     let rows_acting = format!(
         "Pasta | [countdown {ends} chime timer:pasta] | ends 09:38 | 10:00 | [Pause] | [Cancel] | Bread proving | paused, 20:00 left | 1:00:00 | [Resume] | [Cancel]"
     );
     assert_eq!(
         texts(&on("timers", "timers", json!({}))),
+        format!("Timers | {rows}")
+    );
+    assert_eq!(
+        texts(&on("timers", "timers", json!({ "actions": true }))),
         format!("Timers | {rows_acting}")
     );
-    let s = serde_json::to_value(on("timers", "timers", json!({})))
+    let s = serde_json::to_value(on("timers", "timers", json!({ "actions": true })))
         .unwrap()
         .to_string();
     for (intent, timer) in [
@@ -394,7 +399,7 @@ fn timers() {
     let v = on("timers", "timers", json!({ "presets": true }));
     assert_eq!(
         texts(&v),
-        format!("Timers | [5 min] | [10 min] | [15 min] | [30 min] | {rows_acting}")
+        format!("Timers | [5 min] | [10 min] | [15 min] | [30 min] | {rows}")
     );
     let first = &serde_json::to_value(&v).unwrap()["children"][1]["children"][0];
     assert_eq!(first["intent"], "timers.start");
