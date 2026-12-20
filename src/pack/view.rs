@@ -1470,6 +1470,10 @@ fn apply(f: &Formatter, v: Value, scope: &Scope) -> Value {
             Value::String(match args.first().and_then(|a| a.as_str()) {
                 Some("short") => d.strftime("%a %-d %b").to_string(),
                 Some("weekday") => d.strftime("%A").to_string(),
+                // For a week's and a month's days: "Sat", "5", and the month's name with its year.
+                Some("weekday-short") => d.strftime("%a").to_string(),
+                Some("day-number") => d.strftime("%-d").to_string(),
+                Some("month") => d.strftime("%B %Y").to_string(),
                 // The day itself, as an intent takes it (YYYY-MM-DD): that day, or the next.
                 Some("day") => d.to_string(),
                 Some("next-day") => match d.tomorrow() {
@@ -1719,6 +1723,20 @@ text = "{{ settings.d | date \"short\" }}; {{ settings.t | date \"weekday\" }}; 
             v,
             View::Text {
                 text: "Sat 5 Dec; Friday; Saturday, 5 December 2026; 1:15; 1:02:05; ".into(),
+                style: TextStyle::Body
+            }
+        );
+        // A week's and a month's days.
+        let tpl = t(r#"
+[view]
+type = "text"
+text = "{{ settings.d | date \"weekday-short\" }} {{ settings.d | date \"day-number\" }}; {{ settings.d | date \"month\" }}"
+"#);
+        let v = tpl.render(&json!({ "settings": { "d": "2026-12-05" } }));
+        assert_eq!(
+            v,
+            View::Text {
+                text: "Sat 5; December 2026".into(),
                 style: TextStyle::Body
             }
         );

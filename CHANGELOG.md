@@ -7,6 +7,15 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **A week and a month on the calendar.** The `week` card shows today and the six days after it side by side, each
+  with its events. The `month` card shows this month in weeks from Monday, each day with its number and the first of
+  its events, today marked. The day board has a new **Week** scene with both. A display started earlier gets it with
+  **Add the template's new scenes** on **Settings → Displays**. A calendar connection reads only so far ahead (Home
+  Assistant 14 days), so the month's later days can be empty. Templates' `date` formatter gains `"weekday-short"`,
+  `"day-number"` and `"month"` ([packs](docs/packs.md)).
+
 ### Changed
 
 - **Update a scene from its template asks before it adds.** The comparison lists the template's new cards, each to

@@ -517,6 +517,51 @@ fn agenda_adds_an_event_today_or_tomorrow() {
 }
 
 #[test]
+fn week_and_month() {
+    // The week from today, as the server draws it on the sample's Saturday: each day's events,
+    // all-day ones first, then by time; days with none are empty.
+    let week = on_saturday("week", "calendar", json!({}));
+    assert!(
+        week.starts_with(
+            "This week | Today | Grandpa Teo visits | Lasagne | Tomorrow | Fish pie | 10:00 | Bike repair | Mon 7 Dec |  |"
+        ),
+        "{week}"
+    );
+    assert!(week.ends_with("Fri 11 Dec | "), "{week}");
+    // A calendar left out, as on the agenda card.
+    let no_dinners = on_saturday("week", "calendar", json!({ "skip_calendar": "dinners" }));
+    assert!(!no_dinners.contains("Lasagne") && no_dinners.contains("Grandpa Teo"));
+    // At most so many a day.
+    let one = on_saturday("week", "calendar", json!({ "max_items": 1 }));
+    assert!(
+        one.contains("Today | Grandpa Teo visits | Tomorrow |"),
+        "{one}"
+    );
+
+    // The month: its name, the weekdays from Monday, then whole weeks (30 November to 3 January),
+    // each day with the first of its events.
+    let month = on_saturday("month", "calendar", json!({ "max_items": 2 }));
+    assert!(
+        month.starts_with("December 2026 | Mon | Tue | Wed | Thu | Fri | Sat | Sun | 30 |  | 1 |"),
+        "{month}"
+    );
+    assert!(
+        month.contains("| 5 | Grandpa Teo visits | Lasagne | 6 | Fish pie | Bike repair | 7 |"),
+        "{month}"
+    );
+    assert!(month.contains("| 19 | the winter holidays |"), "{month}");
+    assert!(month.ends_with("| 3 | "), "{month}");
+    assert_eq!(
+        unbound("month", "calendar", json!({})),
+        "Month | No calendar is connected."
+    );
+    assert_eq!(
+        unbound("week", "calendar", json!({})),
+        "This week | No calendar is connected."
+    );
+}
+
+#[test]
 fn now_playing() {
     let t = texts(&on("now-playing", "media_player", json!({})));
     assert_eq!(

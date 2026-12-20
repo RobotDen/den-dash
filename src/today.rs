@@ -41,6 +41,7 @@ pub fn annotate(
             for e in items(d, "events") {
                 event(e, tz, now, today);
             }
+            calendar_days(d, tz, today);
         }
         Capability::Weather => {
             for f in items(d, "forecast") {
@@ -158,6 +159,102 @@ fn task(t: &mut Value, now: Timestamp, today: Date, names: &HashMap<String, Stri
     if let Some(name) = name {
         set(t, "assignee_name", name);
     }
+}
+
+/// The days of an event, first and last (inclusive), in the household's zone: an all-day event's end
+/// date is exclusive, and a timed one that ends at midnight ends the day before.
+fn event_days(e: &Value, tz: &TimeZone) -> Option<(Date, Date)> {
+    let first = parse(e.get("start"))?.date(tz);
+    let last = match parse(e.get("end")) {
+        Some(When::On(d)) => d.yesterday().ok().filter(|d| *d >= first).unwrap_or(first),
+        Some(When::At(t)) => {
+            let z = t.to_zoned(tz.clone());
+            let d = if z.time() == jiff::civil::Time::midnight() {
+                z.date().yesterday().ok().unwrap_or(z.date())
+            } else {
+                z.date()
+            };
+            d.max(first)
+        }
+        None => first,
+    };
+    Some((first, last))
+}
+
+/// How many weeks a month grid has at most (a month across six weeks).
+const MONTH_WEEKS: i64 = 6;
+
+/// A calendar's days, for the week and month cards: `week`, the seven days from today, and
+/// `month`, this month as whole weeks from Monday. Each day has its `day` (YYYY-MM-DD), `today`,
+/// `tomorrow` and `past`, and the `events` on it (an event over several days is on each, with
+/// `continues` on the days after its first); a month's days say whether they are `in_month`.
+fn calendar_days(d: &mut Value, tz: &TimeZone, today: Date) {
+    let spans: Vec<(Date, Date, Value)> = d
+        .get("events")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| event_days(e, tz).map(|(a, b)| (a, b, e.clone())))
+        .collect();
+    let tomorrow = today.tomorrow().ok();
+    let day_of = |day: Date| {
+        let mut events: Vec<Value> = spans
+            .iter()
+            .filter(|(a, b, _)| *a <= day && day <= *b)
+            .map(|(a, _, e)| {
+                let mut e = e.clone();
+                if *a < day {
+                    set(&mut e, "continues", true);
+                }
+                e
+            })
+            .collect();
+        // All-day ones first, then by start.
+        events.sort_by_key(|e| {
+            (
+                e.get("all_day").and_then(Value::as_bool) != Some(true),
+                e.get("start")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            )
+        });
+        serde_json::json!({
+            "day": day.to_string(),
+            "today": day == today,
+            "tomorrow": Some(day) == tomorrow,
+            "past": day < today,
+            "events": events,
+        })
+    };
+    let week: Vec<Value> = (0..7)
+        .filter_map(|i| today.checked_add(jiff::Span::new().days(i)).ok())
+        .map(day_of)
+        .collect();
+    let first = today.first_of_month();
+    let back = i64::from(first.weekday().to_monday_zero_offset());
+    let start = first
+        .checked_sub(jiff::Span::new().days(back))
+        .unwrap_or(first);
+    let mut days = Vec::new();
+    for i in 0..MONTH_WEEKS * 7 {
+        let Ok(day) = start.checked_add(jiff::Span::new().days(i)) else {
+            break;
+        };
+        // Whole weeks: stop at the first Monday after the month.
+        if i % 7 == 0 && day > today.last_of_month() {
+            break;
+        }
+        let mut v = day_of(day);
+        set(&mut v, "in_month", day.month() == today.month());
+        days.push(v);
+    }
+    set(d, "week", week);
+    set(
+        d,
+        "month",
+        serde_json::json!({ "day": first.to_string(), "days": days }),
+    );
 }
 
 /// A moment (any offset), or a plain date (YYYY-MM-DD).
@@ -365,5 +462,95 @@ mod tests {
         // 22:15 UTC on the 4th is already the 5th in Tokyo: since today there.
         let p = people("2026-12-05T09:30:00Z", "Asia/Tokyo");
         assert_eq!(p[1]["since_today"], json!(true));
+    }
+
+    #[test]
+    fn a_calendar_s_week_and_month_are_its_days_with_their_events() {
+        // Saturday 5 December 2026, in UTC.
+        let d = calendar("2026-12-05T09:30:00Z", "UTC");
+        let week = d["calendar"]["week"].as_array().unwrap();
+        let days: Vec<&str> = week.iter().map(|w| w["day"].as_str().unwrap()).collect();
+        assert_eq!(
+            days,
+            [
+                "2026-12-05",
+                "2026-12-06",
+                "2026-12-07",
+                "2026-12-08",
+                "2026-12-09",
+                "2026-12-10",
+                "2026-12-11"
+            ]
+        );
+        assert_eq!(week[0]["today"], json!(true));
+        assert_eq!(week[1]["tomorrow"], json!(true));
+        let ids = |day: &Value| -> Vec<String> {
+            day["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        // Today: the all-day ones first (b, and d, which started on the 3rd and goes on), then by time.
+        assert_eq!(ids(&week[0]), ["d", "b"]);
+        assert_eq!(week[0]["events"][0]["continues"], json!(true));
+        assert!(week[0]["events"][1].get("continues").is_none());
+        // Sunday: the bike repair, and the five-day event still (it ends before the 8th).
+        assert_eq!(ids(&week[1]), ["d", "c"]);
+        assert_eq!(ids(&week[2]), ["d"]);
+        assert!(ids(&week[3]).is_empty());
+
+        // December 2026 from Monday 30 November to Sunday 3 January: five whole weeks.
+        let month = &d["calendar"]["month"];
+        assert_eq!(month["day"], "2026-12-01");
+        let m = month["days"].as_array().unwrap();
+        assert_eq!(m.len(), 35);
+        assert_eq!(m[0]["day"], "2026-11-30");
+        assert_eq!(m[0]["in_month"], json!(false));
+        assert_eq!(m[0]["past"], json!(true));
+        assert_eq!(m[34]["day"], "2027-01-03");
+        assert_eq!(m[5]["day"], "2026-12-05");
+        assert_eq!(m[5]["today"], json!(true));
+        assert_eq!(m[5]["in_month"], json!(true));
+        assert_eq!(ids(&m[3]), ["d"]);
+        assert_eq!(ids(&m[4]), ["d", "a"]);
+
+        // A day starts and ends in the household's zone: in Tokyo it's already Sunday the 6th.
+        let d = calendar("2026-12-05T23:30:00Z", "Asia/Tokyo");
+        assert_eq!(d["calendar"]["week"][0]["day"], "2026-12-06");
+    }
+
+    #[test]
+    fn an_event_s_days_end_where_it_does() {
+        let tz = TimeZone::UTC;
+        let days = |e: Value| {
+            let (a, b) = event_days(&e, &tz).unwrap();
+            (a.to_string(), b.to_string())
+        };
+        // All day: the end date is the day after.
+        assert_eq!(
+            days(json!({ "start": "2026-12-05", "end": "2026-12-06" })),
+            ("2026-12-05".into(), "2026-12-05".into())
+        );
+        // Timed: to midnight is the same day; past it, the next.
+        assert_eq!(
+            days(json!({ "start": "2026-12-05T20:00:00Z", "end": "2026-12-06T00:00:00Z" })),
+            ("2026-12-05".into(), "2026-12-05".into())
+        );
+        assert_eq!(
+            days(json!({ "start": "2026-12-05T20:00:00Z", "end": "2026-12-06T01:00:00Z" })),
+            ("2026-12-05".into(), "2026-12-06".into())
+        );
+        // No end, or one before the start: the one day.
+        assert_eq!(
+            days(json!({ "start": "2026-12-05" })),
+            ("2026-12-05".into(), "2026-12-05".into())
+        );
+        assert_eq!(
+            days(json!({ "start": "2026-12-05", "end": "2026-12-01" })),
+            ("2026-12-05".into(), "2026-12-05".into())
+        );
+        assert!(event_days(&json!({ "start": "soon" }), &tz).is_none());
     }
 }

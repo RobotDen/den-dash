@@ -1,0 +1,31 @@
+# This month from whichever calendar the card is bound to (the default calendar binding, or the one
+# settings.binding names): its weeks from Monday, each day with its number and the first of its
+# events (all-day ones first; one over several days is on each). Today stands out; days before it
+# and outside the month are quieter. The server works out the days in the household's time zone
+# (calendar.month). A calendar connection reads ahead a limited number of days, so days past that
+# show no events.
+# settings: binding (optional); max_items = events shown a day (all that fit, by default); skip_calendar /
+# skip_calendars = calendars to leave out, as on the agenda card.
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ calendar.month.day | date \"month\" }}", when = "source.connected" },
+  { type = "text", style = "title", when = "!source.connected", text = "Month" },
+  { type = "text", style = "caption", when = "!source.connected && !has(source.problem)", text = "No calendar is connected." },
+  { type = "text", style = "caption", when = "has(source.problem)", text = "{{ source.problem }}" },
+  { type = "stack", direction = "row", when = "source.connected", children = [
+    { type = "text", style = "caption", text = "Mon" },
+    { type = "text", style = "caption", text = "Tue" },
+    { type = "text", style = "caption", text = "Wed" },
+    { type = "text", style = "caption", text = "Thu" },
+    { type = "text", style = "caption", text = "Fri" },
+    { type = "text", style = "caption", text = "Sat" },
+    { type = "text", style = "caption", text = "Sun" },
+  ] },
+  { type = "list", when = "source.connected", each = "calendar.month.days", plain = true, item = { type = "stack", children = [
+    { type = "badge", tone = "accent", when = "item.today", text = "{{ item.day | date \"day-number\" }}" },
+    { type = "text", style = "caption", when = "!item.today && (item.past || !item.in_month)", text = "{{ item.day | date \"day-number\" }}" },
+    { type = "text", when = "!item.today && !item.past && item.in_month", text = "{{ item.day | date \"day-number\" }}" },
+    { type = "list", each = "item.events", plain = true, limit = "settings.max_items", empty = "", item = { type = "text", style = "caption", when = "(!has(settings.skip_calendar) || item.calendar != settings.skip_calendar) && (!has(settings.skip_calendars) || type(settings.skip_calendars) != list || !(item.calendar in settings.skip_calendars))", text = "{{ item.title }}" } },
+  ] } },
+]
