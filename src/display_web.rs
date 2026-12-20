@@ -264,6 +264,10 @@ pub fn routes() -> Router<Arc<AppState>> {
             "/settings/displays/{id}/scenes/{scene}/dim",
             post(scene_dim_submit),
         )
+        .route(
+            "/settings/displays/{id}/scenes/{scene}/name",
+            post(scene_name_submit),
+        )
         .route("/settings/displays/{id}/assistant", post(assistant_submit))
         .route("/settings/displays/{id}/speakers", post(speakers_submit))
         .route("/settings/displays/{id}/lights", post(lights_submit))
@@ -1161,6 +1165,29 @@ fn displays_html_with(
         body.push_str(&card_settings_html(st, &reg, &d)?);
         // Each scene drawn dark and dim, or as the theme has it: a night scene on a wall in a dark
         // room (a display started from an older template has its scenes as they were then).
+        // Each scene's name, as the household calls it (D63): it wins over the theme's word and
+        // stays through a template's update. Empty gives back the template's name.
+        body.push_str(
+            "<p class=\"muted\">Each scene's name, as the household calls it (empty: the template's \
+             name):</p><ul>",
+        );
+        for s in &d.scenes {
+            let _ = write!(
+                body,
+                "<li><form method=\"post\" action=\"/settings/displays/{id}/scenes/{sid}/name\">\
+                 <label>{sid} <input name=\"name\" value=\"{name}\" maxlength=\"{max}\"></label> \
+                 <button type=\"submit\">Rename</button>{own}</form></li>",
+                sid = esc(&s.id),
+                name = esc(&s.name),
+                max = crate::theme_web::OWN_WORD_MAX,
+                own = if s.named {
+                    " <span class=\"muted\">(the household's name)</span>"
+                } else {
+                    ""
+                },
+            );
+        }
+        body.push_str("</ul>");
         body.push_str("<p class=\"muted\">Dark and dim, for a scene shown at night:</p><ul>");
         for s in &d.scenes {
             let _ = write!(
@@ -1377,6 +1404,10 @@ fn scene_update(
         .map(|o| o.card.id.clone())
         .collect();
     let mut new = crate::fixture::merge_template_scene_leaving_out(&now, tpl, &cards, &leave_out);
+    // A name the household gave the scene (D63) isn't the template's to change.
+    if d.scenes.iter().any(|s| s.id == scene && s.named) {
+        new.name = now.name.clone();
+    }
     apply_choices_to(
         std::slice::from_mut(&mut new),
         &ch.dinner,
@@ -2771,6 +2802,59 @@ async fn scene_dim_submit(
         _ => return Ok((StatusCode::BAD_REQUEST, "dim is on or off\n").into_response()),
     };
     if !st.store.set_scene_dim(&id, &scene, dim, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such scene\n").into_response());
+    }
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
+#[derive(Deserialize)]
+struct SceneNameForm {
+    #[serde(default)]
+    name: String,
+}
+
+/// POST /settings/displays/{id}/scenes/{scene}/name: the scene's name, as the household calls it
+/// (D63). Empty gives back its template's name.
+async fn scene_name_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, scene)): Path<(String, String)>,
+    Form(f): Form<SceneNameForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let name = match crate::theme_web::own_word(&f.name) {
+        Ok(n) => n,
+        Err(e) => return Ok((StatusCode::BAD_REQUEST, format!("{e}\n")).into_response()),
+    };
+    let reg = st.registry()?;
+    let default = st
+        .store
+        .display_template(&id)?
+        .and_then(|t| reg.display_template(&t))
+        .and_then(|t| {
+            t.template
+                .scenes
+                .iter()
+                .find(|s| s.id == scene)
+                .map(|s| s.name.clone())
+        });
+    let default = match (&name, default) {
+        (_, Some(d)) => d,
+        (Some(n), None) => n.clone(),
+        (None, None) => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                "this scene has no template's name to go back to: give it a name\n",
+            )
+                .into_response());
+        }
+    };
+    if !st
+        .store
+        .rename_scene(&id, &scene, name.as_deref(), &default, "admin")?
+    {
         return Ok((StatusCode::NOT_FOUND, "no such scene\n").into_response());
     }
     Ok(Redirect::to("/settings/displays").into_response())

@@ -245,6 +245,15 @@ changed meanwhile, look at it again. A scene already as its template has it has 
 card unticked.
 The update is written to the event log (`display.scene_updated`).
 
+### Naming a scene
+
+Each scene has the name its template gave it. **Settings → Displays** lists every scene of a display with its name: type
+the household's own (1 to 60 characters, one line) and **Rename**. The name is the household's: the theme's word for
+the scene doesn't replace it ([ADR 0002](adr/0002-theme-pack-format-1.md)), and **Update** keeps it. An empty name
+gives back the template's name, and with it the theme's word; a display not started from a template has none to go
+back to, so its scenes always need a name. The name is in the database, so an export carries it and a restore brings it
+back. A rename is written to the event log (`display.scene_renamed`), with the display and scene ids, not the name.
+
 ## Pairing a screen
 
 A display shows only to the screens paired with it, and to the signed-in admin (as a preview).
