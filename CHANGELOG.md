@@ -12,11 +12,21 @@ the household's own names for scenes and ledger units (27).
 
 ### Added
 
+- **The chores card shows a row per person** when its list has two or more people's chores: their name, how many of
+  theirs are done ("3 of 7 done"), and their open chores, each with a ✓ that ticks it off and "late" beside one that is.
+  Chores nobody is down for come last, as "Anyone". On a small card (`compact = true`, set on the day board's Chores
+  card), each person's open chores are one line of text, so two children's seven daily chores each fit, where it
+  listed the first few and stopped; a tap on a person's line opens a sheet with their chores to tick off, which closes
+  after a tick or 30 seconds. One person's list, and a card with an `assignee`, stay a list as before
+  ([displays](docs/displays.md)). Templates' stacks gain `sheet = true` ([packs](docs/packs.md)).
 - **Show birthdays here.** Each display has **Show birthdays here** on **Settings → Displays**: *as its audience says*
   (as before: none where guests see the display), *on* or *off*. On a family kitchen board whose guests are family,
   *on* brings its countdowns and birthday days back, with only the birthdays of the people its audience sees; *off*
   hides them on a household-only display. Agents still never read birthdays. The choice is logged and goes with an
   export ([household](docs/household.md)).
+- **Unlock as a person on a display not in safe mode, too.** A small **Unlock as…** button in the bar opens the pad
+  for someone's own PIN, so what they tap is theirs (a chore's coins, for one) and held to their grants as well
+  ([displays](docs/displays.md#safe-mode)).
 - **The household's own words: rename a scene and a ledger unit** (D63). **Settings → Displays** renames each of a
   display's scenes, and the Ledger page's **Unit names** gives a unit the household's word (Coins can be Acorns). The
   names are kept in the database, so an export carries them; the household's scene name wins over the theme's word and

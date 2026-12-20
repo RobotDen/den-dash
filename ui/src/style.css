@@ -331,6 +331,67 @@ html.dd-app .card-month > .v-stack > .v-stack.v-column:last-child .v-caption {
   font-size: clamp(0.7rem, 3cqmin, 0.95rem);
 }
 
+/* The tasks card's row per person (two children's chores, D64): their open chores as buttons in one
+   wrapping row under their name and count, so a week's worth fits a small card. */
+html.dd-app .card-tasks .v-row > .v-list {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  gap: 0.25rem 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A stack that opens a sheet (D64): its line is one large target, and the sheet sits over the
+   screen, above everything, its rows the size of any card's, until a tick, Close or 30 seconds. */
+html.dd-app .v-sheet-opener {
+  min-height: 48px;
+  cursor: pointer;
+  border-radius: var(--dd-radius);
+}
+html.dd-app .v-sheet-opener:focus-visible {
+  outline: 2px solid var(--dd-accent);
+}
+html.dd-app .v-sheet-opener .v-caption {
+  white-space: normal;
+}
+html.dd-app .dd-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 0.45);
+}
+html.dd-app .dd-sheet {
+  gap: var(--dd-gap);
+  padding: calc(var(--dd-gap) * 2);
+  min-width: min(28rem, 90vw);
+  max-width: 90vw;
+  max-height: 90vh;
+  overflow-y: auto;
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+  background: var(--dd-surface);
+  color: var(--dd-text);
+}
+html.dd-app .dd-sheet .v-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dd-gap);
+}
+html.dd-app .dd-sheet-close {
+  align-self: flex-end;
+  min-height: 48px;
+  min-width: 48px;
+}
+
 /* The lights card's scenes: one row of buttons under the lights, wrapping when they don't fit. */
 html.dd-app .card-lights > .v-stack > .v-stack.v-column:last-child {
   flex-direction: row;

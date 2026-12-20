@@ -9,7 +9,12 @@
 //! - forecast days: `past` (a day before today), `today` and `tomorrow`;
 //! - tasks: `overdue` (not done, and due before today, or before now for a due time),
 //!   `assignee_name` (the person's name, when the assignee is one of the household's people) and
-//!   `list` (the id of the list it is on, for a button that ticks it off);
+//!   `list` (the id of the list it is on, for a button that ticks it off); and on a list whose
+//!   items are two or more people's, `groups`: one per person, in the order the list first names
+//!   them, then "Anyone" for items nobody is down for, each with the person's `name`, how many of
+//!   their items are `done` of the `total`, their `open` items, and `open_text`, the open ones
+//!   as one line with "(late)" after a late one (the chores card shows a row
+//!   per person; a list with one person's items, or nobody's, has no `groups`);
 //! - presence: `since_today` (the person has been home or away since a time today, so the time
 //!   alone says when).
 //!
@@ -61,6 +66,7 @@ pub fn annotate(
                         set(t, "list", id.clone());
                     }
                 }
+                group_by_person(list, names);
             }
         }
         Capability::Presence => {
@@ -383,6 +389,73 @@ fn parse(v: Option<&Value>) -> Option<When> {
         .map(When::On)
 }
 
+/// A list's items grouped by who does them, as `groups`, when they are two or more people's (the
+/// module says how). Nothing when the items are one person's, or nobody's.
+fn group_by_person(list: &mut Value, names: &HashMap<String, String>) {
+    let Some(all) = list.get("items").and_then(Value::as_array) else {
+        return;
+    };
+    let who = |t: &Value| {
+        t.get("assignee")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .map(str::to_string)
+    };
+    let mut people: Vec<String> = Vec::new();
+    for t in all {
+        if let Some(p) = who(t)
+            && !people.contains(&p)
+        {
+            people.push(p);
+        }
+    }
+    if people.len() < 2 {
+        return;
+    }
+    let anyone = all.iter().any(|t| who(t).is_none());
+    let keys = people.into_iter().map(Some).chain(anyone.then_some(None));
+    let groups: Vec<Value> = keys
+        .map(|key| {
+            let theirs: Vec<&Value> = all.iter().filter(|t| who(t) == key).collect();
+            let is_done = |t: &Value| t.get("done").and_then(Value::as_bool) == Some(true);
+            let name = match &key {
+                Some(p) => names.get(p).cloned().unwrap_or_else(|| p.clone()),
+                None => "Anyone".to_string(),
+            };
+            let mut g = serde_json::json!({
+                "name": name,
+                "done": theirs.iter().filter(|t| is_done(t)).count(),
+                "total": theirs.len(),
+                "open": theirs
+                    .iter()
+                    .filter(|t| !is_done(t))
+                    .map(|t| (*t).clone())
+                    .collect::<Vec<Value>>(),
+            });
+            // The open ones as one line, for a card with no room for a row each: "Feed the cat
+            // (late) · Make the bed".
+            let line: Vec<String> = theirs
+                .iter()
+                .filter(|t| !is_done(t))
+                .map(|t| {
+                    let text = t.get("text").and_then(Value::as_str).unwrap_or_default();
+                    match t.get("overdue").and_then(Value::as_bool) {
+                        Some(true) => format!("{text} (late)"),
+                        _ => text.to_string(),
+                    }
+                })
+                .collect();
+            g["open_text"] = line.join(" · ").into();
+            if let Some(p) = key {
+                g["person"] = p.into();
+            }
+            g
+        })
+        .collect();
+    set(list, "groups", groups);
+}
+
 fn items<'a>(d: &'a mut Value, key: &str) -> impl Iterator<Item = &'a mut Value> {
     d.get_mut(key)
         .and_then(Value::as_array_mut)
@@ -534,6 +607,99 @@ mod tests {
         // Someone who isn't one of the household's people keeps their label as it is.
         assert!(i[2].get("assignee_name").is_none());
         assert_eq!(i[3]["overdue"], json!(false));
+    }
+
+    #[test]
+    fn two_peoples_chores_are_grouped_by_person_with_how_many_are_done() {
+        let now: Timestamp = "2026-12-05T09:30:00Z".parse().unwrap();
+        let names = HashMap::from([
+            ("juniper".to_string(), "Juniper".to_string()),
+            ("pip".to_string(), "Pip".to_string()),
+        ]);
+        let grouped = |items: Value| {
+            let mut t = json!({ "tasks": { "lists": [{ "id": "chores", "items": items }] } });
+            annotate(Capability::Tasks, &mut t, &TimeZone::UTC, now, &names);
+            t["tasks"]["lists"][0].get("groups").cloned()
+        };
+        let g = grouped(json!([
+            { "id": "1", "text": "Feed the cat", "assignee": "pip", "due": "2026-12-03" },
+            { "id": "2", "text": "Make the bed", "assignee": "juniper", "done": true },
+            { "id": "3", "text": "Sweep", "assignee": " " },
+            { "id": "4", "text": "Brush teeth", "assignee": "juniper" },
+            { "id": "5", "text": "Tidy up", "assignee": "pip", "done": true },
+            { "id": "6", "text": "Read", "assignee": "pip" },
+            { "id": "7", "text": "Call", "assignee": "someone" },
+        ]))
+        .expect("groups");
+        let open = |g: &Value| -> Vec<String> {
+            g["open"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["text"].as_str().unwrap().to_string())
+                .collect()
+        };
+        // In the order the list first names each person; nobody's last, as "Anyone".
+        let rows: Vec<_> = g
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| {
+                (
+                    g["name"].clone(),
+                    g["done"].clone(),
+                    g["total"].clone(),
+                    open(g),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    json!("Pip"),
+                    json!(1),
+                    json!(3),
+                    vec!["Feed the cat".into(), "Read".into()]
+                ),
+                (
+                    json!("Juniper"),
+                    json!(1),
+                    json!(2),
+                    vec!["Brush teeth".to_string()]
+                ),
+                (
+                    json!("someone"),
+                    json!(0),
+                    json!(1),
+                    vec!["Call".to_string()]
+                ),
+                (
+                    json!("Anyone"),
+                    json!(0),
+                    json!(1),
+                    vec!["Sweep".to_string()]
+                ),
+            ]
+        );
+        assert_eq!(g[0]["person"], "pip");
+        assert_eq!(g[0]["open_text"], "Feed the cat (late) · Read");
+        assert_eq!(g[3]["open_text"], "Sweep");
+        assert!(g[3].get("person").is_none());
+        // An open item keeps what its Done button needs.
+        assert_eq!(g[0]["open"][0]["list"], "chores");
+        assert_eq!(g[0]["open"][0]["id"], "1");
+
+        // One person's chores, with or without some for anyone, or nobody's: no groups.
+        assert_eq!(
+            grouped(json!([
+                { "id": "1", "text": "Feed the cat", "assignee": "pip" },
+                { "id": "2", "text": "Sweep" },
+            ])),
+            None
+        );
+        assert_eq!(grouped(json!([{ "id": "1", "text": "Oats" }])), None);
+        assert_eq!(grouped(json!([])), None);
     }
 
     #[test]

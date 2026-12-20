@@ -7,6 +7,8 @@
 # preview (which shows the cards a screen leaves out). The cards are drawn at a fixed moment (DEN_DASH_NOW, a Saturday morning of the sample
 # household's week unless set), so the pictures show the same day whenever they are taken.
 # SHOT_THEME names the theme pack every display uses (den-dash theme use), the sample theme if unset.
+# SHOT_CHORES adds daily chores on Settings → Chores before the pictures: "person:Chore,Chore;person:Chore"
+# (person ids of the household's people), as CI does for the chores card's row per person.
 # usage: display-shots.sh BINARY OUTDIR   (CHROME names a Chrome or Chromium binary)
 set -e
 B=$1
@@ -43,6 +45,16 @@ if [ -n "$SHOT_UNBOUND" ]; then
     curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" -X POST "http://127.0.0.1:$PORT/settings/bindings/$id/delete"
   done
   ! curl -fsS -H "Cookie: dd_admin=$COOKIE" http://127.0.0.1:$PORT/settings | grep -q '/settings/bindings/[^/"]*/delete' || { echo "bindings left after SHOT_UNBOUND" >&2; exit 1; }
+fi
+if [ -n "${SHOT_CHORES:-}" ]; then
+  IFS=';' read -ra WHO <<< "$SHOT_CHORES"
+  for w in "${WHO[@]}"; do
+    IFS=',' read -ra NAMES <<< "${w#*:}"
+    for n in "${NAMES[@]}"; do
+      curl -fsS -o /dev/null -H "Cookie: dd_admin=$COOKIE" --data-urlencode "name=$n" --data "repeats=daily" \
+        --data-urlencode "who=person:${w%%:*}" http://127.0.0.1:$PORT/settings/chores
+    done
+  done
 fi
 # SHOT_DIM: scenes to draw dark and dim first (Settings → Displays), to see a scene in the dark palette.
 for sc in ${SHOT_DIM:-}; do

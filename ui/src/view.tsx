@@ -11,6 +11,7 @@ import { Slides } from "./slides";
 export function ViewNode({ view }: { view: View }) {
   switch (view.type) {
     case "stack":
+      if (view.sheet) return <SheetStack view={view} />;
       return (
         <div class={`v-stack v-${view.direction === "row" ? "row" : "column"}`}>
           {view.children.map((child, i) => (
@@ -60,6 +61,83 @@ export function ViewNode({ view }: { view: View }) {
       // rather than fail the whole card.
       return null;
   }
+}
+
+/** How long an open sheet stays up untouched. */
+export const SHEET_MS = 30_000;
+
+/** Whether a tap in a sheet closes it: one that worked does; a refusal stays, saying why. */
+export function closesSheet(note: ActNote): boolean {
+  return !note || note.tone !== "warning";
+}
+
+/** Where a sheet opens: the display keeps one, over its grid, so a card's size and clipping don't
+ * cut it short. Null where nothing can open one (a string render, a test). */
+export const SheetHost = createContext<((views: View[] | null) => void) | null>(null);
+
+/** A stack with `sheet` (a person's chores on a small chores card, D64): its first child shows, as one
+ * large target; a tap opens the others in the display's sheet ([`SheetLayer`]). */
+function SheetStack({ view }: { view: Extract<View, { type: "stack" }> }) {
+  const host = useContext(SheetHost);
+  const [summary, ...rest] = view.children;
+  if (!summary) return null;
+  const open = () => host?.(rest);
+  return (
+    <div
+      class="v-stack v-column v-sheet-opener"
+      role="button"
+      tabIndex={0}
+      aria-haspopup="dialog"
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          open();
+        }
+      }}
+    >
+      <ViewNode view={summary} />
+    </div>
+  );
+}
+
+/** The display's sheet, when a stack has opened one: its rows over the screen, with Close. It closes
+ * after a tap in it that worked (a tick, whose Undo shows on the screen as for any tick), after 30
+ * seconds, or on Close or a tap beside it; a refused tap keeps it open, saying why, as any button does. */
+export function SheetLayer({ views, onClose }: { views: View[] | null; onClose: () => void }) {
+  const outer = useContext(Act);
+  useEffect(() => {
+    if (!views) return;
+    const t = setTimeout(onClose, SHEET_MS);
+    return () => clearTimeout(t);
+  }, [views]);
+  const inSheet = useMemo(
+    () =>
+      outer && {
+        enabled: outer.enabled,
+        tap: async (req: ActRequest) => {
+          const note = await outer.tap(req);
+          if (closesSheet(note)) onClose();
+          return note;
+        },
+      },
+    [outer, onClose],
+  );
+  if (!views) return null;
+  return (
+    <div class="dd-sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div class="dd-sheet v-stack v-column" role="dialog" aria-modal="true">
+        <Act.Provider value={inSheet}>
+          {views.map((child, i) => (
+            <ViewNode key={i} view={child} />
+          ))}
+        </Act.Provider>
+        <button type="button" class="v-button dd-sheet-close" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /** How a button asks, and whether it can now: `enabled` is false in the admin's preview. A locked
