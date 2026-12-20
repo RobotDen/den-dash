@@ -267,7 +267,7 @@ fn the_cards_know_what_day_it_is() {
     assert!(odd.contains("Grandpa Teo visits"), "{odd}");
     assert_eq!(
         a,
-        "Sample | Today | Grandpa Teo visits | Tomorrow | 10:00 | Bike repair"
+        "Calendar | Today | Grandpa Teo visits | Tomorrow | 10:00 | Bike repair"
     );
     // Without skip_calendar the calendar card shows the dinners too; the day board leaves them to
     // the dinner card, which says tonight's and tomorrow's.
@@ -304,6 +304,20 @@ fn agenda() {
         "Calendar | No calendar is connected."
     );
     assert!(stale("agenda", "calendar", json!({})).contains("not updated since 17:30"));
+}
+
+#[test]
+fn the_calendar_card_is_titled_calendar_or_its_title_setting() {
+    // Not the binding's name ("Sample" here, "iCal feeds" for a feed binding).
+    let t = texts(&on("agenda", "calendar", json!({})));
+    assert!(t.starts_with("Calendar | "), "{t}");
+    assert!(!t.contains("Sample"), "{t}");
+    let t = texts(&on("agenda", "calendar", json!({ "title": "Family" })));
+    assert!(t.starts_with("Family | "), "{t}");
+    assert_eq!(
+        unbound("agenda", "calendar", json!({ "title": "Family" })),
+        "Family | No calendar is connected."
+    );
 }
 
 #[test]
@@ -406,11 +420,28 @@ fn timers() {
     );
 }
 
+/// The card as the server draws it on a display in `place` (den_dash::here): the speaker and the
+/// lights of the display's place first, as the card's settings allow.
+fn in_place(kind: &str, cap: &str, settings: Value, place: Option<(&str, &str)>) -> View {
+    let mut data = json!({ cap: sample(cap), "source": connected() });
+    let capability = den_dash::capability::Capability::ALL
+        .iter()
+        .copied()
+        .find(|c| c.id() == cap)
+        .unwrap();
+    let place = place.map(|(id, name)| den_dash::here::Place {
+        id: id.into(),
+        name: name.into(),
+    });
+    den_dash::here::arrange(capability, &mut data, &settings, place.as_ref());
+    render(kind, settings, data)
+}
+
 #[test]
 fn lights() {
     // By area; each light a button that turns it the other way, with a slider for one that dims,
     // then the scenes.
-    let v = on("lights", "lights", json!({}));
+    let v = in_place("lights", "lights", json!({}), None);
     assert_eq!(
         texts(&v),
         "Lights | [Hallway lamp] | off | [Kitchen ceiling] | on | [Kitchen ceiling brightness: 80] | [Sofa lamp] | on | [Sofa lamp brightness: 35] | [Dinner] | [Movie night] | [All off]"
@@ -442,6 +473,26 @@ fn lights() {
     );
     assert_eq!(asks[5]["intent"], "lights.activate_scene");
     assert!(json.to_string().contains("\"binding\":\"sample\""));
+    // On a display in the Kitchen, the kitchen's light and scene first.
+    assert_eq!(
+        texts(&in_place(
+            "lights",
+            "lights",
+            json!({}),
+            Some(("kitchen", "Kitchen"))
+        )),
+        "Lights | [Kitchen ceiling] | on | [Kitchen ceiling brightness: 80] | [Hallway lamp] | off | [Sofa lamp] | on | [Sofa lamp brightness: 35] | [Dinner] | [Movie night] | [All off]"
+    );
+    // The lights the admin picked, in that order.
+    assert_eq!(
+        texts(&in_place(
+            "lights",
+            "lights",
+            json!({ "lights": ["sofa-lamp", "kitchen-ceiling"] }),
+            Some(("kitchen", "Kitchen"))
+        )),
+        "Lights | [Sofa lamp] | on | [Sofa lamp brightness: 35] | [Kitchen ceiling] | on | [Kitchen ceiling brightness: 80] | [Dinner] | [Movie night] | [All off]"
+    );
     // One area.
     assert_eq!(
         texts(&on(
@@ -626,6 +677,112 @@ fn music() {
     assert_eq!(
         unbound("music", "media_player", json!({})),
         "Music | No music is connected."
+    );
+}
+
+/// The sample's speakers and a few more a Music Assistant lists: a laptop, a group, a TV.
+fn many_speakers() -> Value {
+    let mut m = sample("media_player");
+    let players = m["players"].as_array_mut().unwrap();
+    players.insert(
+        0,
+        json!({ "id": "laptop", "name": "Study laptop", "state": "idle" }),
+    );
+    players.insert(
+        1,
+        json!({ "id": "downstairs", "name": "Downstairs group", "state": "idle" }),
+    );
+    m
+}
+
+fn music_in(settings: Value, place: Option<(&str, &str)>) -> String {
+    let mut data = json!({ "media_player": many_speakers(), "source": connected() });
+    let place = place.map(|(id, name)| den_dash::here::Place {
+        id: id.into(),
+        name: name.into(),
+    });
+    den_dash::here::arrange(
+        den_dash::capability::Capability::MediaPlayer,
+        &mut data,
+        &settings,
+        place.as_ref(),
+    );
+    texts(&render("music", settings, data))
+}
+
+#[test]
+fn music_plays_on_the_display_s_own_speaker() {
+    const TILES: &str = "[Sunday morning] | [Harbour FM] | [Indoor Weather]";
+    // In the Kitchen: "Kitchen speaker" has the place's name in it, so it is chosen to start with.
+    assert_eq!(
+        music_in(json!({}), Some(("kitchen", "Kitchen"))),
+        format!(
+            "Music | Play on | [Study laptop] | [Downstairs group] | (Kitchen speaker) | [Living room] | {TILES}"
+        )
+    );
+    // The card's player setting comes first.
+    assert_eq!(
+        music_in(
+            json!({ "player": "living-room-tv" }),
+            Some(("kitchen", "Kitchen"))
+        ),
+        format!(
+            "Music | Play on | [Study laptop] | [Downstairs group] | [Kitchen speaker] | (Living room) | {TILES}"
+        )
+    );
+    // No speaker named for the place: the one in the place's area (the sample's TV is in the
+    // living room, by its area's id).
+    assert_eq!(
+        music_in(json!({}), Some(("living-room", "Lounge"))),
+        format!(
+            "Music | Play on | [Study laptop] | [Downstairs group] | [Kitchen speaker] | (Living room) | {TILES}"
+        )
+    );
+    // Neither: the first listed.
+    assert_eq!(
+        music_in(json!({}), Some(("garage", "Garage"))),
+        format!(
+            "Music | Play on | (Study laptop) | [Downstairs group] | [Kitchen speaker] | [Living room] | {TILES}"
+        )
+    );
+    // The tiles play on the one chosen, until someone picks another.
+    let mut data = json!({ "media_player": many_speakers(), "source": connected() });
+    let kitchen = den_dash::here::Place {
+        id: "kitchen".into(),
+        name: "Kitchen".into(),
+    };
+    den_dash::here::arrange(
+        den_dash::capability::Capability::MediaPlayer,
+        &mut data,
+        &json!({}),
+        Some(&kitchen),
+    );
+    let v = serde_json::to_value(render("music", json!({}), data)).unwrap();
+    let tile = &v["children"][3]["items"][0]["children"][0];
+    assert_eq!(tile["params"]["player"], "kitchen-speaker", "{v}");
+}
+
+#[test]
+fn music_offers_only_the_speakers_the_admin_picked() {
+    // By id or by name, in any case; the place's own still chosen to start with.
+    assert_eq!(
+        music_in(
+            json!({ "players": ["kitchen-speaker", "living room"] }),
+            Some(("kitchen", "Kitchen"))
+        ),
+        "Music | Play on | (Kitchen speaker) | [Living room] | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
+    );
+    // One left: no choice to make.
+    assert_eq!(
+        music_in(
+            json!({ "players": ["laptop"] }),
+            Some(("kitchen", "Kitchen"))
+        ),
+        "Music | On Study laptop | [Sunday morning] | [Harbour FM] | [Indoor Weather]"
+    );
+    // Empty: every speaker.
+    assert!(
+        music_in(json!({ "players": [] }), None).contains("(Study laptop) | [Downstairs group]")
     );
 }
 

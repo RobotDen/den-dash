@@ -42,7 +42,7 @@ and Den Dash reads its calendars with `calendar.get_events`, again after an even
 | Capability | From |
 |---|---|
 | Weather | `weather.*` entities: the current condition, temperature and humidity, and the daily forecast. Home Assistant's conditions map to the capability's (`partlycloudy` to `partly_cloudy`, `rainy` and `pouring` to `rain`, and so on). |
-| Lights | `light.*` entities (on or off, brightness as a percentage) and `scene.*` entities. Unavailable lights are left out. |
+| Lights | `light.*` entities (on or off, brightness as a percentage: Home Assistant's 0 to 255, so a light that is on is at least 1%) and `scene.*` entities. Unavailable lights are left out, and so are lights and scenes the entity registry files as `config` or `diagnostic` (a camera's status LED or infrared light: settings of a device, not lights of the house). |
 | Sensors | `sensor.*` entities with a known device class: temperature, humidity, power, energy, battery, carbon dioxide and illuminance. `binary_sensor.*` for motion, occupancy or presence, and doors, windows, openings and garage doors (as contacts). |
 | Presence | `person.*` entities: home, away (with the zone's name when in one other than home) or unknown. |
 | Tasks | `todo.*` lists and their items, with due dates; completed items are done. |
@@ -50,7 +50,10 @@ and Den Dash reads its calendars with `calendar.get_events`, again after an even
 | Timers | `timer.*` entities: running (with when it ends), paused (with the time left), or done when idle. |
 | Voice satellites | `assist_satellite.*` entities: idle, listening, processing or responding, as Home Assistant says; anything else (unavailable, unknown) is unavailable. Changes arrive as they happen, over the same connection. |
 
-Each item carries its area when Home Assistant knows it, from the entity or its device.
+Each item carries its area when Home Assistant knows it, from the entity or its device. The areas, the entity
+registry (with each entity's category) and the device registry are read once per connection, with the states; a
+change to them shows after the next reconnect. A Lights card on a display shows the lights in the area named like the
+display's place first, and an adult can pick which lights it shows ([displays](displays.md#starting-a-display)).
 
 ## What it does
 

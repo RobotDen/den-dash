@@ -21,6 +21,15 @@ connection was copied from.
 
 ### Changed
 
+- **The Music card plays on the display's own speaker.** "Play on" starts on the card's `player` if it is set, else
+  on the speaker whose name has the display's place in it as a word ("Kitchen speaker" for the kitchen), else on one
+  in the place's area, else the first; a new `players` setting limits which speakers a display offers (Music and Now
+  playing). **Settings → Displays** has a Speakers form for both ([music](docs/music-assistant.md)).
+- **The Lights card shows the room's lights first,** and leaves out Home Assistant's config and diagnostic entities
+  (a camera's status LED or floodlight switch): the lights in the display's place's area come first, then the rest
+  by area. A new `lights` setting, chosen on **Settings → Displays**, picks which lights a display shows and in what
+  order ([Home Assistant](docs/home-assistant.md)). Templates can read the display's place as `display.place`.
+- **The Calendar card is titled "Calendar"**, or its `title` setting, not the calendar binding's name.
 - **Update a scene from its template asks before it adds.** The comparison lists the template's new cards, each to
   untick. A card whose data isn't there starts unticked, with a line saying why: nothing bound for its capability, or
   no coins given yet for the coins card. A new dinner, countdown or groceries card asks for its calendar or list, as
@@ -32,6 +41,7 @@ connection was copied from.
 
 - **Saving a binding keeps who may see it.** Editing a binding, or making it the default, reset who may see it to the
   capability's default.
+- **A light that is on at its lowest brightness shows at least 1%** on its slider, not 0%.
 
 ### Security
 
