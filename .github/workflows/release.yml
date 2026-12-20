@@ -380,6 +380,23 @@ jobs:
           suid=$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")
           others=$(sudo find /var/lib/private/den-dash ! -uid "$suid")
           test -z "$others" || { echo "not the service's after kiosk-key: $others" >&2; exit 1; }
+          # Stopping the service stops its kiosk socket too, so no connection starts it again while it is
+          # stopped (a restore, an upgrade); starting it starts both, and a ticket works again.
+          sudo systemctl stop den-dash 2> stop.txt
+          if grep -q 'triggering units' stop.txt; then cat stop.txt >&2; exit 1; fi
+          if systemctl is-active --quiet den-dash-kiosk.socket; then echo "the kiosk socket outlived the service" >&2; exit 1; fi
+          if curl -s --max-time 3 --unix-socket "$sock" -X POST -H @"$hdr" http://kiosk/d/kitchen-wall/kiosk-ticket >/dev/null 2>&1; then
+            echo "a connection reached a stopped service" >&2; exit 1
+          fi
+          if systemctl is-active --quiet den-dash; then echo "a connection started the service again" >&2; exit 1; fi
+          sudo systemctl start den-dash
+          systemctl is-active --quiet den-dash-kiosk.socket
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          ticket kitchen-wall >/dev/null
+          # A restart (an upgrade) takes the socket along, and a ticket works after it.
+          sudo systemctl restart den-dash
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+          ticket kitchen-wall >/dev/null
       - name: kiosk-setup.sh makes and uses a kiosk key, as the desktop user (ADR 0003)
         run: |
           set -eu
@@ -457,6 +474,11 @@ jobs:
           if grep -q 'made /var/lib/den-dash private' "$RUNNER_TEMP/journal.txt"; then
             echo "a start had to make the data directory private" >&2; exit 1
           fi
+      - name: The service's state, after a failure
+        if: failure()
+        run: |
+          sudo systemctl status den-dash den-dash-kiosk.socket --no-pager || true
+          sudo journalctl -u den-dash -u den-dash-kiosk.socket --no-pager -n 80 || true
 
   # A component integration on the one-line install, under the systemd unit exactly as the installer
   # writes it, on amd64 and arm64: bound on the settings page to a fake feed on the runner, and its
