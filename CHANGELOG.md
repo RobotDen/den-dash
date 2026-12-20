@@ -20,6 +20,9 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
 
 ### Added
 
+- **Unlock as a person on a display not in safe mode, too.** A small **Unlock as…** button in the bar opens the pad
+  for someone's own PIN, so what they tap is theirs (a chore's coins, for one) and held to their grants as well
+  ([displays](docs/displays.md#safe-mode)).
 - **The day board's picture show remembers this day.** When the photos include some taken on today's date in earlier
   years, the picture show shows those large, with how long ago ("3 years ago") and the caption, and the day's first
   calendar event as one line; otherwise it is the plain picture show. A board made before is offered it by

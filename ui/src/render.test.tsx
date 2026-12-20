@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
-import { Display, UnlockPad, WaitingNotice, choosePerson, cssIdent, minutesLeft, positive, safeModeLabel, unlockBody } from "./display";
+import { Display, UnlockPad, WaitingNotice, canSubmit, choosePerson, cssIdent, minutesLeft, positive, safeModeLabel, unlockBody } from "./display";
 import { visibleCount } from "./fit";
 import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Scene, UndoOffer, View } from "./types";
 import {
@@ -1296,5 +1296,55 @@ describe("unlocking as a person (D49)", () => {
     expect(minutesLeft(0)).toBe(null);
     expect(minutesLeft(1)).toBe(1);
     expect(minutesLeft(300)).toBe(5);
+  });
+
+  // ADR 0004: a display not in safe mode offers Unlock as… too, with a person's own PIN only.
+  it("offers Unlock as… on a display not in safe mode, only when someone may", () => {
+    const people = [{ id: "pip", name: "Pip" }];
+    const open = renderToString(
+      <Display
+        display={{ ...display, safe_mode: false, locked: false, acts: true, unlock_as: people }}
+        scene={scene}
+        stale={false}
+        onScene={noop}
+      />,
+    );
+    expect(open).toContain('aria-label="Unlock as… a person, with their own PIN"');
+    const nobody = renderToString(
+      <Display
+        display={{ ...display, safe_mode: false, locked: false, acts: true, unlock_as: [] }}
+        scene={scene}
+        stale={false}
+        onScene={noop}
+      />,
+    );
+    expect(nobody).not.toContain("Unlock as");
+    // In safe mode the padlock's pad has the row instead: no second control.
+    const safe = renderToString(
+      <Display display={{ ...display, unlock_as: people }} scene={scene} stale={false} onScene={noop} />,
+    );
+    expect(safe).not.toContain("a person, with their own PIN");
+    const as = renderToString(
+      <Display
+        display={{ ...display, safe_mode: false, locked: false, acts: true, unlock_as: people, unlocked_as: { id: "pip", name: "Pip", seconds_left: 60 } }}
+        scene={scene}
+        stale={false}
+        onScene={noop}
+      />,
+    );
+    expect(as).toContain("Unlocked as Pip");
+    expect(as).toContain("tap to end it");
+  });
+
+  it("needs a person chosen where only a person's own PIN unlocks", () => {
+    expect(canSubmit("1234", null, true)).toBe(false);
+    expect(canSubmit("1234", "pip", true)).toBe(true);
+    expect(canSubmit("123", "pip", true)).toBe(false);
+    expect(canSubmit("1234", null, false)).toBe(true);
+    const out = renderToString(
+      <UnlockPad pin="" error={null} onKey={noop} onBack={noop} onEnter={noop} onCancel={noop} people={[{ id: "pip", name: "Pip" }]} requirePerson />,
+    );
+    expect(out).toContain("Choose who you are, then enter your own PIN.");
+    expect(out).not.toContain("display's PIN");
   });
 });

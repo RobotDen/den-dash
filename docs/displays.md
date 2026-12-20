@@ -337,6 +337,10 @@ audience; see **An assistant on a display** under [Starting a display](#starting
   - **On the screen:** the padlock's pad has an **Unlock as…** row above the digits, one button per person who may.
     Tap a name, then enter that person's own PIN; tap it again (or none) for the display's PIN. While it lasts, the
     bar says "Unlocked as <name> · 4 min left" beside the open padlock, which locks it again when tapped.
+  - **On a display not in safe mode:** nothing is locked there, so the bar has a small person button, **Unlock as…**,
+    instead of a padlock. It opens the same pad, where a person must be chosen (only their own PIN unlocks there).
+    Unlocked, what's tapped is theirs (for credit) and held to their grants as well; tapping "Unlocked as <name>"
+    ends it.
   - It lasts the same 5 minutes. The screen then acts as the display, held to that person's grants as well (both
     must allow an action), and every action is logged as them at the display.
   - A chore ticked that way pays its coins to whoever ticked it; naming who did it on **Settings → Chores** still
