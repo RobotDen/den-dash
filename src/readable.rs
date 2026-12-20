@@ -136,6 +136,7 @@ fn write_all(db: &Connection, dir: &Path) -> Result<Written, String> {
         screens: left["screens"].as_i64().unwrap_or(0),
         agent_tokens: left["agent_tokens"].as_i64().unwrap_or(0),
         kiosk_keys: left["kiosk_keys"].as_i64().unwrap_or(0),
+        person_pins: left["person_pins"].as_i64().unwrap_or(0),
         // What a later version leaves out too (unknown here) reads as nothing.
         ..Default::default()
     }
