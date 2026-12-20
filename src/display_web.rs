@@ -1098,14 +1098,104 @@ fn scenes_of(d: &DisplayView) -> (Vec<crate::fixture::Scene>, Vec<crate::fixture
     (scenes, cards)
 }
 
-/// Display `d`'s scene `scene` as it is and as its template's version would make it, when they
-/// differ: (now, updated, template id).
+/// What the admin chose for a scene's update: which of the template's new cards to add (`None`:
+/// not chosen yet, so every one whose data is there), and the calendars and list for new dinner,
+/// countdown and groceries cards (empty: as the display's own cards of the kind have them, or
+/// choose later).
+#[derive(Debug, Default)]
+struct UpdateChoices {
+    add: Option<std::collections::BTreeSet<String>>,
+    dinner: String,
+    countdown: String,
+    groceries: String,
+}
+
+impl UpdateChoices {
+    /// From the comparison's form: `chosen` says the ticks were shown, `add.<card id>` is each
+    /// card ticked.
+    fn from_form(f: &std::collections::HashMap<String, String>) -> Self {
+        let get = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
+        Self {
+            add: f.contains_key("chosen").then(|| {
+                f.keys()
+                    .filter_map(|k| k.strip_prefix("add."))
+                    .map(str::to_string)
+                    .collect()
+            }),
+            dinner: get("dinner_calendar"),
+            countdown: get("countdown_calendar"),
+            groceries: get("groceries_list"),
+        }
+    }
+}
+
+/// A card the template has and the display's scene doesn't: whether it is added, and why it is
+/// left out unless the admin asks for it (its data isn't there).
+struct Offer {
+    card: crate::fixture::Card,
+    added: bool,
+    missing: Option<String>,
+}
+
+/// A scene's update: the scene as it is, as the update makes it, the template's id, and the new
+/// cards on offer.
+struct SceneUpdate {
+    now: crate::fixture::Scene,
+    new: crate::fixture::Scene,
+    tid: String,
+    offers: Vec<Offer>,
+}
+
+/// Why a template's card would show nothing on this install, if it would: no binding for its
+/// capability, nobody with coins yet, no such list, or no pack for its kind.
+fn card_missing(
+    st: &AppState,
+    reg: &crate::pack::Registry,
+    c: &crate::fixture::Card,
+) -> Result<Option<String>, StoreError> {
+    use crate::pack::DataSource;
+    let Some(entry) = reg.card(&c.kind) else {
+        return Ok(Some("no installed pack has this kind of card".into()));
+    };
+    Ok(match entry.entry.data {
+        DataSource::Capability(cap) => {
+            let bound = match c.settings.get("binding").and_then(|v| v.as_str()) {
+                Some(b) => st.store.binding(b)?.is_some_and(|b| b.capability == cap),
+                None => st.store.default_binding(cap)?.is_some(),
+            };
+            (!bound).then(|| {
+                format!(
+                    "nothing gives it {} yet: bind one on Settings → Bindings",
+                    cap.label().to_lowercase()
+                )
+            })
+        }
+        DataSource::Ledger => {
+            let r = crate::ledger::report(&st.store, reg, 1)?;
+            let none = |k: &str| r[k].as_array().is_none_or(|a| a.is_empty());
+            (none("balances") && none("recent"))
+                .then(|| "nobody has coins yet: no ledger rule or posting has given any".into())
+        }
+        DataSource::List => {
+            let list = c.settings.get("list").and_then(|v| v.as_str());
+            match list {
+                Some(l) if st.store.list(l)?.is_some() => None,
+                _ => Some("the list it shows isn't there".into()),
+            }
+        }
+        DataSource::Time => None,
+    })
+}
+
+/// Display `d`'s scene `scene` as it is and as its template's version would make it, with what the
+/// admin chose (`ch`): when they differ, or the template has cards the scene doesn't.
 fn scene_update(
     st: &AppState,
     reg: &crate::pack::Registry,
     d: &DisplayView,
     scene: &str,
-) -> Result<Option<(crate::fixture::Scene, crate::fixture::Scene, String)>, StoreError> {
+    ch: &UpdateChoices,
+) -> Result<Option<SceneUpdate>, StoreError> {
     let Some((tid, t)) = known_template(st, reg, d)? else {
         return Ok(None);
     };
@@ -1116,9 +1206,51 @@ fn scene_update(
     let Some(now) = scenes.into_iter().find(|s| s.id == scene) else {
         return Ok(None);
     };
-    let updated = crate::fixture::merge_template_scene(&now, tpl, &cards);
-    let same = serde_json::to_value(&updated).ok() == serde_json::to_value(&now).ok();
-    Ok((!same).then_some((now, updated, tid)))
+    // The template's cards this scene lacks (a chat card in a card's place counts as that card).
+    let replaced: Vec<&str> = now
+        .cards
+        .iter()
+        .filter(|c| c.kind == "chat")
+        .filter_map(|c| c.settings["replaces"]["id"].as_str())
+        .collect();
+    let mut offers = Vec::new();
+    for c in &tpl.cards {
+        let has = now.cards.iter().any(|o| o.id == c.id && o.kind == c.kind)
+            || replaced.contains(&c.id.as_str());
+        if !has {
+            let missing = card_missing(st, reg, c)?;
+            let added = match &ch.add {
+                Some(add) => add.contains(&c.id),
+                None => missing.is_none(),
+            };
+            offers.push(Offer {
+                card: c.clone(),
+                added,
+                missing,
+            });
+        }
+    }
+    let leave_out = offers
+        .iter()
+        .filter(|o| !o.added)
+        .map(|o| o.card.id.clone())
+        .collect();
+    let mut new = crate::fixture::merge_template_scene_leaving_out(&now, tpl, &cards, &leave_out);
+    apply_choices_to(
+        std::slice::from_mut(&mut new),
+        &ch.dinner,
+        &ch.groceries,
+        &ch.countdown,
+        "",
+        "",
+    );
+    let same = serde_json::to_value(&new).ok() == serde_json::to_value(&now).ok();
+    Ok((!same || !offers.is_empty()).then_some(SceneUpdate {
+        now,
+        new,
+        tid,
+        offers,
+    }))
 }
 
 /// A display's scenes that differ from its template's version, each with a link to compare and
@@ -1130,7 +1262,7 @@ fn scene_updates_html(
 ) -> Result<String, StoreError> {
     let mut links = Vec::new();
     for s in &d.scenes {
-        if scene_update(st, reg, d, &s.id)?.is_some() {
+        if scene_update(st, reg, d, &s.id, &UpdateChoices::default())?.is_some() {
             links.push(format!(
                 "<a href=\"/settings/displays/{}/scenes/{}/update\">{}</a>",
                 esc(&d.id),
@@ -1147,6 +1279,30 @@ fn scene_updates_html(
             links.join(", ")
         )
     })
+}
+
+/// A scene's grid as a small picture: each card a box with its kind, where it is.
+fn scene_map_html(s: &crate::fixture::Scene) -> String {
+    let mut out = format!(
+        "<div class=\"scene-map\" style=\"display:grid;grid-template-columns:repeat({},1fr);\
+         grid-template-rows:repeat({},1.5rem);gap:2px;max-width:24rem;margin:.5rem 0\">",
+        s.grid.columns.max(1),
+        s.grid.rows.max(1)
+    );
+    for c in &s.cards {
+        let _ = write!(
+            out,
+            "<div style=\"grid-column:{}/span {};grid-row:{}/span {};border:1px solid currentColor;\
+             border-radius:3px;font-size:.7rem;padding:0 .2rem;overflow:hidden\">{}</div>",
+            c.x + 1,
+            c.w.max(1),
+            c.y + 1,
+            c.h.max(1),
+            esc(&c.kind)
+        );
+    }
+    out.push_str("</div>");
+    out
 }
 
 /// One scene, said for a comparison: its name, grid, darkness and cards.
@@ -1214,17 +1370,14 @@ fn scene_changes(now: &crate::fixture::Scene, new: &crate::fixture::Scene) -> Ve
     out
 }
 
-#[derive(Deserialize)]
-struct SceneUpdateForm {
-    /// The scene as it was shown (store::scene_digest).
-    shown: String,
-}
-
-/// Compare a display's scene with its template's version, and confirm the update.
+/// Compare a display's scene with its template's version, let the admin choose the new cards and
+/// their calendars and list, show the result, and confirm the update. The choices come back here
+/// (Show the result) until the admin updates.
 async fn scene_update_page(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((id, scene)): Path<(String, String)>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response, AppError> {
     if let Err(r) = admin(&st, &headers, false) {
         return Ok(r);
@@ -1233,7 +1386,14 @@ async fn scene_update_page(
         return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
     };
     let reg = st.registry()?;
-    let Some((now, new, tid)) = scene_update(&st, &reg, &d, &scene)? else {
+    let ch = UpdateChoices::from_form(&q);
+    let Some(SceneUpdate {
+        now,
+        new,
+        tid,
+        offers,
+    }) = scene_update(&st, &reg, &d, &scene, &ch)?
+    else {
         return Ok(Html(displays_html(
             &st,
             Some((
@@ -1269,34 +1429,158 @@ async fn scene_update_page(
         }
         _ => "",
     };
+    // The template's new cards, each to tick or untick; one whose data isn't there starts unticked.
+    let mut cards_html = String::new();
+    if !offers.is_empty() {
+        cards_html.push_str(
+            "<fieldset><legend>The template's new cards</legend><p class=\"muted\">Untick a card to \
+             leave it out. Cards left out stay offered here.</p>",
+        );
+        for o in &offers {
+            let _ = write!(
+                cards_html,
+                "<p><label><input type=\"checkbox\" name=\"add.{id}\"{checked}> {kind} <code>{id}</code>\
+                 </label>{why}</p>",
+                id = esc(&o.card.id),
+                kind = esc(&o.card.kind),
+                checked = if o.added { " checked" } else { "" },
+                why = o
+                    .missing
+                    .as_deref()
+                    .map(|m| format!(
+                        " <span class=\"muted\">Left out unless you tick it: {}.</span>",
+                        esc(m)
+                    ))
+                    .unwrap_or_default(),
+            );
+        }
+        cards_html.push_str("</fieldset>");
+    }
+    // The same choices as New display, for a new dinner, countdown or groceries card that doesn't
+    // get one from the display's own cards of its kind.
+    // Asked for a new card that is added, while the admin's choice names its calendar or list, or
+    // it has none.
+    let needs = |kind: &str, key: &str| {
+        offers
+            .iter()
+            .filter(|o| o.added && o.card.kind == kind)
+            .any(|o| {
+                offers_chose(&ch, kind)
+                    || new
+                        .cards
+                        .iter()
+                        .find(|c| c.id == o.card.id)
+                        .is_none_or(|c| c.settings.get(key).is_none())
+            })
+    };
+    let mut choice_html = String::new();
+    let calendars = if needs("dinner", "calendar") || needs("countdown", "calendar") {
+        choices(
+            &st,
+            &reg,
+            crate::capability::Capability::Calendar,
+            "calendar",
+            "calendars",
+        )?
+    } else {
+        Vec::new()
+    };
+    let cur = |v: &str| (!v.is_empty() || q.contains_key("chosen")).then(|| v.to_string());
+    if needs("dinner", "calendar") {
+        choice_html.push_str(&pick_html(
+            "Dinner calendar",
+            "dinner_calendar",
+            &calendars,
+            &["dinner", "meal"],
+            "Choose later",
+            cur(&ch.dinner).as_deref(),
+        ));
+    }
+    if needs("countdown", "calendar") {
+        choice_html.push_str(&pick_html(
+            "Countdown calendar",
+            "countdown_calendar",
+            &calendars,
+            &["countdown"],
+            "Choose later",
+            cur(&ch.countdown).as_deref(),
+        ));
+    }
+    if needs("groceries", "list") {
+        let lists = choices(
+            &st,
+            &reg,
+            crate::capability::Capability::Tasks,
+            "tasks",
+            "lists",
+        )?;
+        choice_html.push_str(&pick_html(
+            "Groceries list",
+            "groceries_list",
+            &lists,
+            &["grocer", "shopping"],
+            "Choose later",
+            cur(&ch.groceries).as_deref(),
+        ));
+    }
+    if !choice_html.is_empty() {
+        choice_html = format!(
+            "<fieldset><legend>For the new cards</legend>{choice_html}<p class=\"muted\">As on New \
+             display: the dinner card shows that calendar, and the calendar cards leave it out. \
+             Without a choice, the card says to choose one.</p></fieldset>"
+        );
+    }
+    let action = format!(
+        "/settings/displays/{}/scenes/{}/update",
+        esc(&d.id),
+        esc(&now.id)
+    );
     let body = format!(
         "<h1>Update {scene_name} on {display}</h1><p><a href=\"/settings/displays\">Displays</a></p>\
          <p>From the {tname} template: {changes}. The display's own settings stay: its paired screens, \
-         voice keys, PIN, ear, assistant, dark and dim, and the settings it gave its cards.{dim_note}</p>\
-         <div style=\"display:flex;gap:2rem;flex-wrap:wrap\"><section><h2>Now</h2>{before}</section>\
-         <section><h2>After the update</h2>{after}</section></div>\
-         <form method=\"post\" action=\"/settings/displays/{id}/scenes/{sid}/update\">\
-         <input type=\"hidden\" name=\"shown\" value=\"{shown}\">\
-         <button type=\"submit\">Update {scene_name}</button> <a href=\"/settings/displays\">Cancel</a></form>",
+         voice keys, PIN, ear, assistant, dark and dim, and the settings it gave its cards. Its cards \
+         stay where they are unless a new card needs the room.{dim_note}</p>\
+         <form method=\"post\" action=\"{action}\">\
+         <input type=\"hidden\" name=\"shown\" value=\"{shown}\"><input type=\"hidden\" name=\"chosen\" value=\"1\">\
+         {cards_html}{choice_html}\
+         <p><button type=\"submit\" formmethod=\"get\" formaction=\"{action}\">Show the result</button></p>\
+         <div style=\"display:flex;gap:2rem;flex-wrap:wrap\"><section><h2>Now</h2>{map_now}{before}</section>\
+         <section><h2>After the update</h2>{map_new}{after}</section></div>\
+         <p><button type=\"submit\">Update {scene_name}</button> <a href=\"/settings/displays\">Cancel</a></p></form>",
         scene_name = esc(&now.name),
         display = esc(&d.name),
         tname = esc(&tname),
-        changes = esc(&changes.join("; ")),
+        changes = esc(&if changes.is_empty() {
+            "nothing, as chosen".to_string()
+        } else {
+            changes.join("; ")
+        }),
+        map_now = scene_map_html(&now),
+        map_new = scene_map_html(&new),
         before = scene_html(&now),
         after = scene_html(&new),
-        id = esc(&d.id),
-        sid = esc(&now.id),
         shown = esc(&shown),
     );
     Ok(Html(page(&reg, "Update a scene", &body)).into_response())
 }
 
-/// Update a display's scene from its template, as the comparison showed it.
+/// Whether the admin's choices name the calendar or list for a new card of `kind`.
+fn offers_chose(ch: &UpdateChoices, kind: &str) -> bool {
+    match kind {
+        "dinner" => !ch.dinner.is_empty(),
+        "countdown" => !ch.countdown.is_empty(),
+        "groceries" => !ch.groceries.is_empty(),
+        _ => false,
+    }
+}
+
+/// Update a display's scene from its template, as the comparison showed it, with the cards and
+/// choices made there.
 async fn scene_update_submit(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((id, scene)): Path<(String, String)>,
-    Form(form): Form<SceneUpdateForm>,
+    Form(form): Form<std::collections::HashMap<String, String>>,
 ) -> Result<Response, AppError> {
     if let Err(r) = admin(&st, &headers, true) {
         return Ok(r);
@@ -1305,19 +1589,22 @@ async fn scene_update_submit(
         return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
     };
     let reg = st.registry()?;
-    let Some((_, new, tid)) = scene_update(&st, &reg, &d, &scene)? else {
-        return Ok(Html(displays_html(
-            &st,
-            Some((
-                "muted",
-                &format!("{}: that scene is as its template has it already.", d.name),
-            )),
-        )?)
-        .into_response());
+    let ch = UpdateChoices::from_form(&form);
+    let shown = form.get("shown").cloned().unwrap_or_default();
+    let new = match scene_update(&st, &reg, &d, &scene, &ch)? {
+        Some(u) if serde_json::to_value(&u.new).ok() != serde_json::to_value(&u.now).ok() => u,
+        found => {
+            let msg = if found.is_some() {
+                format!("{}: nothing to change in that scene, as chosen.", d.name)
+            } else {
+                format!("{}: that scene is as its template has it already.", d.name)
+            };
+            return Ok(Html(displays_html(&st, Some(("muted", &msg)))?).into_response());
+        }
     };
     match st
         .store
-        .update_scene_from_template(&id, &new, &form.shown, &tid, "admin")
+        .update_scene_from_template(&id, &new.new, &shown, &new.tid, "admin")
     {
         Ok(()) => {}
         Err(StoreError::Invalid(e)) => {
@@ -1329,12 +1616,12 @@ async fn scene_update_submit(
         }
         Err(e) => return Err(e.into()),
     }
-    tracing::info!("display {id}: scene {scene} updated from {tid}");
+    tracing::info!("display {id}: scene {scene} updated from {}", new.tid);
     Ok(Html(displays_html(
         &st,
         Some((
             "muted",
-            &format!("{}: {} is updated from its template.", d.name, new.name),
+            &format!("{}: {} is updated from its template.", d.name, new.new.name),
         )),
     )?)
     .into_response())
@@ -1589,6 +1876,43 @@ fn choices_for(
         .collect())
 }
 
+/// A select of `options` (id, name) named `name`: `current` chosen when given (an empty one is the
+/// empty choice), else the first whose id or name has one of `hint` in it. `empty` names the
+/// empty choice: "Choose later", or what nothing chosen means.
+fn pick_html(
+    label: &str,
+    name: &str,
+    options: &[(String, String)],
+    hint: &[&str],
+    empty: &str,
+    current: Option<&str>,
+) -> String {
+    let chosen = match current {
+        Some(c) => options.iter().position(|(id, _)| id == c),
+        None => options.iter().position(|(id, n)| {
+            let (id, n) = (id.to_lowercase(), n.to_lowercase());
+            hint.iter().any(|h| id.contains(h) || n.contains(h))
+        }),
+    };
+    let mut s = format!(
+        "<p><label>{} <select name=\"{}\"><option value=\"\">{}</option>",
+        esc(label),
+        name,
+        esc(empty)
+    );
+    for (i, (id, n)) in options.iter().enumerate() {
+        let _ = write!(
+            s,
+            "<option value=\"{}\"{}>{}</option>",
+            esc(id),
+            if Some(i) == chosen { " selected" } else { "" },
+            esc(n)
+        );
+    }
+    s.push_str("</select></label></p>");
+    s
+}
+
 /// The new display form's choices for a template with a dinner, groceries or countdown card: which
 /// calendar is dinner, which list is groceries, and which calendar is counted down to. A calendar or list whose name says so is chosen to start
 /// with; "later" leaves the card asking for one.
@@ -1596,30 +1920,9 @@ fn card_choices(st: &AppState, reg: &crate::pack::Registry) -> Result<String, St
     let mut out = String::from(
         "<fieldset><legend>For a template with a dinner, groceries or countdown card</legend>",
     );
-    // `empty` names the select's empty choice: "Choose later", or what nothing chosen means.
     let pick =
         |label: &str, name: &str, options: &[(String, String)], hint: &[&str], empty: &str| {
-            let chosen = options.iter().position(|(id, n)| {
-                let (id, n) = (id.to_lowercase(), n.to_lowercase());
-                hint.iter().any(|h| id.contains(h) || n.contains(h))
-            });
-            let mut s = format!(
-                "<p><label>{} <select name=\"{}\"><option value=\"\">{}</option>",
-                esc(label),
-                name,
-                esc(empty)
-            );
-            for (i, (id, n)) in options.iter().enumerate() {
-                let _ = write!(
-                    s,
-                    "<option value=\"{}\"{}>{}</option>",
-                    esc(id),
-                    if Some(i) == chosen { " selected" } else { "" },
-                    esc(n)
-                );
-            }
-            s.push_str("</select></label></p>");
-            s
+            pick_html(label, name, options, hint, empty, None)
         };
     let calendars = choices(
         st,
@@ -1706,19 +2009,36 @@ fn apply_choices(
     hour_cycle: &str,
     album: &str,
 ) {
+    apply_choices_to(
+        &mut d.scenes,
+        dinner,
+        groceries,
+        countdown,
+        hour_cycle,
+        album,
+    );
+}
+
+/// [`apply_choices`] on some scenes: a new display's, or a scene a template update brings.
+fn apply_choices_to(
+    scenes: &mut [crate::fixture::Scene],
+    dinner: &str,
+    groceries: &str,
+    countdown: &str,
+    hour_cycle: &str,
+    album: &str,
+) {
     let ok = |s: &str| !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control);
     // The dinner calendar shows once: on the dinner card, not on any of the display's calendar
     // cards (the night scene's "next" too).
-    let has_dinner = d
-        .scenes
+    let has_dinner = scenes
         .iter()
         .any(|s| s.cards.iter().any(|c| c.kind == "dinner"));
     // So is the countdown calendar: on the countdown card, not in the calendar cards' lists.
-    let has_countdown = d
-        .scenes
+    let has_countdown = scenes
         .iter()
         .any(|s| s.cards.iter().any(|c| c.kind == "countdown"));
-    for scene in &mut d.scenes {
+    for scene in scenes.iter_mut() {
         for c in &mut scene.cards {
             if !c.settings.is_object() {
                 c.settings = serde_json::json!({});

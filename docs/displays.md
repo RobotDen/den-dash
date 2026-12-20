@@ -184,14 +184,25 @@ records it from then on. The change is written to the event log (`display.templa
 
 **A template's newer version of a scene.** When a template changes a scene a display already has (the day board's
 night scene gained what's next), **Settings → Displays** links that scene under **Update a scene from its template**.
-The link opens a comparison: the scene now, the scene after the update, and what changes (cards added, moved, changed
-or taken away; the grid). **Update** then replaces just that scene with the template's version and keeps what the
-display set: the settings its cards were given (a calendar, a list, the clock's 12 or 24 hours; settings a card already
-has stay as they are, and a new card takes the display's choices from a card of the same kind), the Assistant's chat
-card in its place, whether the scene is drawn dark and dim, and everything outside the scene (paired screens, voice
-keys, PIN, ear). Dark and dim is the display's own choice: when the template draws the scene dark and the display
+The link opens a comparison: the scene now, the scene after the update (a small drawing of each grid, and its cards),
+and what changes (cards added, moved, changed or taken away; the grid).
+
+- **The template's new cards** are listed, each with a box to untick. A card whose data isn't there (nothing bound
+  for its capability, or no coins given yet for the coins card) starts unticked, with a line saying why; tick it to
+  add it anyway. Cards left out stay offered on the comparison.
+- **A new dinner, countdown or groceries card** that doesn't get its calendar or list from one of the display's own
+  cards asks for it, as New display does; the calendar cards then leave the dinner calendar out.
+- **The layout stays the display's**: its cards stay where they are, and one moves to the template's place only when a
+  new card needs the room (or it no longer fits the grid). **Show the result** draws the scene as chosen before
+  anything changes.
+
+**Update** then replaces just that scene with the result and keeps what the display set: the settings its cards were
+given (a calendar, a list, the clock's 12 or 24 hours; settings a card already has stay as they are, and a new card
+takes the display's choices from a card of the same kind), the Assistant's chat card, whether the scene is drawn dark
+and dim, and everything outside the scene (paired screens, voice keys, PIN, ear). Dark and dim is the display's own choice: when the template draws the scene dark and the display
 doesn't, the comparison says so, and **Draw dark and dim** changes it. It updates only the scene as it was shown: if it
-changed meanwhile, look at it again. A scene already as its template has it has no link, and updating it changes nothing.
+changed meanwhile, look at it again. A scene already as its template has it has no link, and updating it changes nothing; neither does one with every new
+card unticked.
 The update is written to the event log (`display.scene_updated`).
 
 ## Pairing a screen
