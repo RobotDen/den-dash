@@ -78,6 +78,12 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   `birthday = "12-12"` on a person. **The database schema goes from version 22 to 23** (the birthday)
   ([household](docs/household.md)).
 
+### Fixed
+
+- **A saved token never follows a new address.** Editing a binding's address with its token left empty kept the token
+  and sent it to the new address. Now an edit that changes the address asks for the token again
+  ([capabilities](docs/capabilities.md#binding-on-the-settings-page)).
+
 ## [0.1.0-beta.23] - 2026-12-20
 
 A security update for the components' sandbox (wasmtime), reusing a binding's connection for another capability,
