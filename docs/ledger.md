@@ -136,11 +136,12 @@ screen of that display and the same site:
 
 - **`POST /api/v0/displays/{id}/rewards/ask`** with `{"person", "reward", "pin"}`. The PIN is checked as an unlock as a
   person is ([displays](displays.md)): on the display's count and then the person's, a wrong one logged as
-  `display.unlock_refused` with ids only. Someone who can't ask (nobody by that id, no PIN of their own, an agent or a
-  robot) is refused before any PIN is checked (403). The ask is then `rewards.request`, made as that person at the
+  `display.unlock_refused` with ids only. Someone who can't ask here (nobody by that id, no PIN of their own, an agent
+  or a robot, or a role the display's `audience.act` doesn't let act there) is refused before any PIN is checked
+  (403), in the same words, counted at the display only, as an unlock is: a screen where they can't act learns
+  nothing of their PIN and never counts against it. The ask is then `rewards.request`, made as that person at the
   display. It is refused (409, with the words for the screen) when the reward is removed or its unit no longer
-  declared, the person's role isn't in the display's `audience.act`, the price is more than they have free, or they
-  have three requests waiting. Safe mode is no bar: the PIN typed for the ask lifts it for that ask, and the screen
+  declared, the price is more than they have free, or they have three requests waiting. Safe mode is no bar: the PIN typed for the ask lifts it for that ask, and the screen
   stays locked. A right ask answers `{"status": "executed", "request", "state": "waiting"}`.
 - **`POST /api/v0/displays/{id}/rewards/withdraw`** with `{"person", "request", "pin"}`: the same PIN check, then
   `rewards.withdraw`. Only the person's own waiting request; anyone else's is refused as not waiting (409).

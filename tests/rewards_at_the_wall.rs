@@ -317,11 +317,38 @@ async fn each_refusal_of_an_ask_at_the_wall_is_its_code_in_the_log_and_words_on_
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
     last_refusal_is(&st, intent::REWARDS_REQUEST, "unit_gone", "juniper");
 
-    // A role the panel doesn't let act (a guest), with their right PIN: `role`.
+    // A role the panel doesn't let act (a guest): refused before any PIN, as an unlock is (ADR
+    // 0004). Their right PIN and a wrong one get the same answer, counted at the display only: the
+    // screen learns nothing of their PIN, and never counts against their own.
+    // (One try: the display's count allows only so many in this test.) The answer is exactly the
+    // one someone unknown gets (below), and the log doesn't name them.
     give(&st, "teo", 100);
-    let r = ask(&app, &device, "teo", kite, TEO_PIN).await;
-    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
-    assert!(r.json()["reason"].as_str().unwrap().contains("can't ask"));
+    let before = events(&st).len();
+    let guest = ask(&app, &device, "teo", kite, TEO_PIN).await;
+    assert_eq!(guest.status, StatusCode::FORBIDDEN, "{}", guest.body);
+    assert!(guest.body.contains("can't ask here"), "{}", guest.body);
+    let logged: Vec<_> = events(&st).into_iter().skip(before).collect();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(
+        (logged[0].1.as_str(), logged[0].2.as_str(), &logged[0].3),
+        ("display.unlock_refused", PANEL, &json!({}))
+    );
+    assert!(st.store.held().unwrap().iter().all(|h| h.person != "teo"));
+    // Behind that, the intent path refuses the role too (`role`), should anything reach it.
+    let reg = st.registry().unwrap();
+    let mut params = serde_json::Map::new();
+    params.insert("reward".into(), kite.to_string().into());
+    let o = intent::request_at_wall(
+        &st.store,
+        &reg,
+        st.executor.as_ref(),
+        PANEL,
+        "teo",
+        intent::REWARDS_REQUEST,
+        params,
+    )
+    .unwrap();
+    assert!(matches!(o, intent::Outcome::Denied { .. }), "{o:?}");
     last_refusal_is(&st, intent::REWARDS_REQUEST, "role", "teo");
 
     // A wrong PIN: refused as an unlock is, with ids only, and nothing is held.
@@ -336,6 +363,7 @@ async fn each_refusal_of_an_ask_at_the_wall_is_its_code_in_the_log_and_words_on_
     // Someone who can't ask here at all (nobody, no PIN, an agent): refused before any PIN.
     for who in ["nobody", "ada", "house-helper"] {
         let r = ask(&app, &device, who, kite, PIP_PIN).await;
+        assert_eq!(r.body, guest.body, "{who}: the same as a guest's right PIN");
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{who}: {}", r.body);
         assert!(r.body.contains("can't ask here"), "{who}: {}", r.body);
         let last = events(&st).pop().unwrap();

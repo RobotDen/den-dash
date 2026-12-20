@@ -3885,8 +3885,10 @@ async fn unlock(
 enum PinFor {
     /// To unlock the screen as them: their role must act there.
     Unlock,
-    /// For one ask at the wall (ADR 0005): any person but a service actor. Whether their role acts
-    /// there is the intent path's check (`role`), after the PIN.
+    /// For one ask at the wall (ADR 0005). Who may is the same as for an unlock: a person whose role
+    /// acts at that display, checked before any PIN (ADR 0004), so a screen where they can't act
+    /// learns nothing of their PIN and never counts against it. The intent path checks the role
+    /// again (`role`), as a backstop.
     Ask,
 }
 
@@ -3909,11 +3911,10 @@ async fn person_pin(
         Ok(a) => a,
         Err(busy) => return Ok(Err(busy_answer(busy))),
     };
-    let known = match pin_for {
-        _ if !crate::pack::is_id(person) => None,
-        PinFor::Unlock => person_at(st, id, person)?,
-        PinFor::Ask => st.store.person(person)?.filter(|p| p.role != "service"),
-    };
+    let known = crate::pack::is_id(person)
+        .then(|| person_at(st, id, person))
+        .transpose()?
+        .flatten();
     let phc = match &known {
         Some(p) => st.store.person_pin(&p.id)?,
         None => None,
