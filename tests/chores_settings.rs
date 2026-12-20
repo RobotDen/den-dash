@@ -14,7 +14,7 @@ use den_dash::fixture;
 use den_dash::intent::{self, Actor, Executor, Intent, Outcome};
 use den_dash::pack::Registry;
 use den_dash::store::Store;
-use den_dash::store::chores::{DayState, NewChore, Repeats};
+use den_dash::store::chores::{DayState, MonthDay, NewChore, Repeats};
 use den_dash::{samples, settings, web};
 use http_body_util::BodyExt;
 use jiff::civil::Date;
@@ -1135,6 +1135,8 @@ async fn text_that_isn_t_ascii_never_panics() {
             format!("name=X&repeats=daily&who=person%3A{e}"),
             format!("name=X&repeats=daily&coins={e}&unit={e}"),
             format!("name=X&repeats=once&day={e}"),
+            format!("name=X&repeats=monthly&day_of_month={e}"),
+            format!("name=X&repeats={e}&day_of_month={e}"),
         ] {
             let r = send(&app, form("/settings/chores", &body)).await;
             assert!(
@@ -1164,6 +1166,14 @@ async fn text_that_isn_t_ascii_never_panics() {
             (
                 "chores.add",
                 json!({ "name": v, "repeats": "daily", "by": v }),
+            ),
+            (
+                "chores.add",
+                json!({ "name": v, "repeats": "monthly", "day_of_month": v }),
+            ),
+            (
+                "chores.change",
+                json!({ "chore": "dishes", "day_of_month": v }),
             ),
             ("chores.change", json!({ "chore": v, "name": v })),
             (
@@ -1205,5 +1215,285 @@ async fn text_that_isn_t_ascii_never_panics() {
     assert_eq!(
         send(&app, get("/settings/chores", true)).await.status,
         StatusCode::OK
+    );
+}
+
+// --- monthly chores (D57) -----------------------------------------------------------------------
+
+#[tokio::test]
+async fn monthly_chores_are_added_and_changed_through_the_form() {
+    let (st, app) = app(store());
+    // The form offers monthly, with a day of the month from 1st to 31st or the last day.
+    let page = send(&app, get("/settings/chores", true)).await.body;
+    assert!(page.contains("<option value=\"monthly\""), "{page}");
+    assert!(page.contains("name=\"day_of_month\""));
+    assert!(page.contains("<option value=\"31\">31st</option>"));
+    assert!(page.contains("<option value=\"last\">last day</option>"));
+    assert!(page.contains("falls on that month's last day"));
+
+    let add = format!(
+        "name={}&repeats=monthly&day_of_month=31&who=person%3Ajuniper",
+        enc(ODD)
+    );
+    let r = send(&app, form("/settings/chores", &add)).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let c = st.store.chore(ODD_ID).unwrap().expect("added");
+    assert_eq!(c.repeats, Repeats::Monthly(MonthDay::Day(31)));
+    assert_eq!(c.repeats_text(), "monthly: 31");
+    let page = send(&app, get("/settings/chores", true)).await.body;
+    assert!(page.contains("monthly: 31st"), "{page}");
+    // Its form shows its day chosen.
+    assert!(page.contains("<option value=\"31\" selected>31st</option>"));
+
+    // Changed to the month's last day, then to the 15th.
+    let change = format!(
+        "name={}&repeats=monthly&day_of_month=last&who=person%3Ajuniper",
+        enc(ODD)
+    );
+    let r = send(&app, form(&format!("/settings/chores/{ODD_ID}"), &change)).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let c = st.store.chore(ODD_ID).unwrap().unwrap();
+    assert_eq!(c.repeats, Repeats::Monthly(MonthDay::Last));
+    let page = send(&app, get("/settings/chores", true)).await.body;
+    assert!(page.contains("monthly: last day"), "{page}");
+    let change = format!(
+        "name={}&repeats=monthly&day_of_month=15&who=person%3Ajuniper",
+        enc(ODD)
+    );
+    send(&app, form(&format!("/settings/chores/{ODD_ID}"), &change)).await;
+    assert_eq!(
+        st.store.chore(ODD_ID).unwrap().unwrap().repeats,
+        Repeats::Monthly(MonthDay::Day(15))
+    );
+    // Another repeat ignores the day the form always sends.
+    let change = format!(
+        "name={}&repeats=daily&day_of_month=15&who=person%3Ajuniper",
+        enc(ODD)
+    );
+    let r = send(&app, form(&format!("/settings/chores/{ODD_ID}"), &change)).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(
+        st.store.chore(ODD_ID).unwrap().unwrap().repeats,
+        Repeats::Daily
+    );
+
+    // A day that isn't one is refused in fixed words, without the text.
+    for (day, want) in [
+        ("0", "1 to 31, or last"),
+        ("32", "1 to 31, or last"),
+        ("first", "1 to 31, or last"),
+        ("15.5", "1 to 31, or last"),
+        ("quixotic", "1 to 31, or last"),
+        ("", "needs its day of the month"),
+    ] {
+        let body = format!("name=X&repeats=monthly&day_of_month={}", enc(day));
+        let r = send(&app, form("/settings/chores", &body)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{day:?}");
+        assert!(r.body.contains(want), "{day:?}: {}", r.body);
+        assert!(!r.body.contains("quixotic"), "{}", r.body);
+    }
+    let r = send(&app, form("/settings/chores", "name=X&repeats=monthly")).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("needs its day of the month"), "{}", r.body);
+
+    // Logged with ids and numbers: the day, or "last".
+    let changed: Vec<Value> = log(&st.store)
+        .into_iter()
+        .filter(|e| e.action == "chores.changed" && e.subject == ODD_ID)
+        .map(|e| e.detail)
+        .collect();
+    assert_eq!(changed[0]["repeats"], "monthly");
+    assert_eq!(changed[0]["day_of_month"], "last");
+    assert_eq!(changed[1]["day_of_month"], "15");
+    assert_log_has_no_names(&st.store, &[ODD, "Juniper"]);
+}
+
+#[tokio::test]
+async fn an_agent_s_monthly_chore_is_checked_before_it_is_proposed() {
+    let (st, app) = app(store());
+    st.store
+        .set_grants("person:house-helper", &["chores.*".into()], "test")
+        .unwrap();
+    let token = agent(&app).await;
+    // The tool says what the day of the month is.
+    let tools = rpc(&app, &token, "tools/list", json!({})).await;
+    let add = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "chores_add")
+        .unwrap();
+    let p = &add["inputSchema"]["properties"]["day_of_month"];
+    assert!(
+        p["description"]
+            .as_str()
+            .unwrap()
+            .contains("falls on that month's last day"),
+        "{p}"
+    );
+    assert_eq!(p["oneOf"][0]["maximum"], 31, "{p}");
+
+    // Added on the 31st (a number), then changed to the last day (text), then to the 10th with
+    // the day alone.
+    let p = call(
+        &app,
+        &token,
+        "chores_add",
+        json!({ "name": ODD, "repeats": "monthly", "day_of_month": 31, "person": "juniper" }),
+    )
+    .await;
+    assert_eq!(p["status"], "proposed", "{p}");
+    confirm(&app, &p).await;
+    let c = st.store.chore(ODD_ID).unwrap().expect("added on confirm");
+    assert_eq!(c.repeats, Repeats::Monthly(MonthDay::Day(31)));
+    let p = call(
+        &app,
+        &token,
+        "chores_change",
+        json!({ "chore": ODD_ID, "repeats": "monthly", "day_of_month": "last" }),
+    )
+    .await;
+    confirm(&app, &p).await;
+    assert_eq!(
+        st.store.chore(ODD_ID).unwrap().unwrap().repeats,
+        Repeats::Monthly(MonthDay::Last)
+    );
+    let p = call(
+        &app,
+        &token,
+        "chores_change",
+        json!({ "chore": ODD_ID, "day_of_month": 10 }),
+    )
+    .await;
+    confirm(&app, &p).await;
+    assert_eq!(
+        st.store.chore(ODD_ID).unwrap().unwrap().repeats,
+        Repeats::Monthly(MonthDay::Day(10))
+    );
+    // Monthly again without a day keeps its day; a read says it.
+    let p = call(
+        &app,
+        &token,
+        "chores_change",
+        json!({ "chore": ODD_ID, "repeats": "monthly", "name": ODD }),
+    )
+    .await;
+    assert_eq!(p["status"], "proposed", "{p}");
+    confirm(&app, &p).await;
+    assert_eq!(
+        st.store.chore(ODD_ID).unwrap().unwrap().repeats_text(),
+        "monthly: 10"
+    );
+
+    // Refused before proposing, in fixed words, never echoing what was given.
+    for (tool, args, want) in [
+        (
+            "chores_add",
+            json!({ "name": ODD, "repeats": "monthly" }),
+            "needs its day of the month",
+        ),
+        (
+            "chores_add",
+            json!({ "name": ODD, "repeats": "monthly", "day_of_month": 0 }),
+            "1 to 31, or last",
+        ),
+        (
+            "chores_add",
+            json!({ "name": ODD, "repeats": "monthly", "day_of_month": 32 }),
+            "1 to 31, or last",
+        ),
+        (
+            "chores_add",
+            json!({ "name": ODD, "repeats": "monthly", "day_of_month": 15.5 }),
+            "1 to 31, or last",
+        ),
+        (
+            "chores_add",
+            json!({ "name": ODD, "repeats": "monthly", "day_of_month": "first" }),
+            "1 to 31, or last",
+        ),
+        (
+            "chores_add",
+            json!({ "name": ODD, "repeats": "monthly", "day_of_month": "quixotic" }),
+            "1 to 31, or last",
+        ),
+        (
+            "chores_add",
+            json!({ "name": ODD, "repeats": "daily", "day_of_month": 15 }),
+            "only a monthly chore",
+        ),
+        (
+            "chores_add",
+            json!({ "name": ODD, "repeats": "monthly", "day_of_month": 15, "days": "tue" }),
+            "only a weekly chore has days",
+        ),
+        (
+            "chores_change",
+            json!({ "chore": "tidy", "repeats": "monthly" }),
+            "needs its day of the month",
+        ),
+        (
+            "chores_change",
+            json!({ "chore": "tidy", "repeats": "weekly", "days": "tue", "day_of_month": 3 }),
+            "only a monthly chore",
+        ),
+    ] {
+        let r = call(&app, &token, tool, args.clone()).await;
+        assert_eq!(r["status"], "denied", "{tool} {args}: {r}");
+        let reason = r["reason"].as_str().unwrap();
+        assert!(reason.contains(want), "{tool} {args}: {reason}");
+        assert!(!reason.to_lowercase().contains("zanzibar"), "{reason}");
+        assert!(!reason.contains("quixotic"), "{reason}");
+        assert!(!reason.contains("first"), "{reason}");
+    }
+    assert!(st.store.waiting_proposals().unwrap().is_empty());
+    assert_log_has_no_names(&st.store, &[ODD, "Juniper", "quixotic"]);
+}
+
+#[test]
+fn a_household_file_s_monthly_chores_are_checked() {
+    let with = |extra: &str| {
+        format!(
+            "{}\n[[chores]]\nid = \"rent\"\nname = \"Rent\"\nrepeats = \"monthly\"\n{extra}\n",
+            samples::SAMPLE_HOUSEHOLD
+        )
+    };
+    for (extra, want) in [
+        ("day_of_month = 15", Repeats::Monthly(MonthDay::Day(15))),
+        ("day_of_month = 31", Repeats::Monthly(MonthDay::Day(31))),
+        ("day_of_month = 1", Repeats::Monthly(MonthDay::Day(1))),
+        ("day_of_month = \"last\"", Repeats::Monthly(MonthDay::Last)),
+    ] {
+        let f = fixture::parse(&with(extra)).unwrap_or_else(|e| panic!("{extra}: {e}"));
+        let s = Store::open_in_memory().unwrap();
+        s.install_fixture(&f, "test").unwrap();
+        assert_eq!(s.chore("rent").unwrap().unwrap().repeats, want, "{extra}");
+    }
+    for (extra, want) in [
+        ("day_of_month = 0", "1 to 31, or last"),
+        ("day_of_month = 32", "1 to 31, or last"),
+        ("day_of_month = -1", "1 to 31, or last"),
+        ("day_of_month = 15.0", "1 to 31, or last"),
+        ("day_of_month = \"first\"", "1 to 31, or last"),
+        ("day_of_month = \"15\"", "1 to 31, or last"),
+        ("day_of_month = true", "1 to 31, or last"),
+        ("", "needs its day of the month"),
+        (
+            "day_of_month = 15\ndays = [\"tue\"]",
+            "only a weekly chore has days",
+        ),
+    ] {
+        let e = fixture::parse(&with(extra)).unwrap_err();
+        assert!(e.contains(want), "{extra}: {e}");
+    }
+    // Only a monthly chore has a day of the month.
+    let daily = format!(
+        "{}\n[[chores]]\nid = \"rent\"\nname = \"Rent\"\nrepeats = \"daily\"\nday_of_month = 3\n",
+        samples::SAMPLE_HOUSEHOLD
+    );
+    let e = fixture::parse(&daily).unwrap_err();
+    assert!(
+        e.contains("only a monthly chore has a day of the month"),
+        "{e}"
     );
 }
