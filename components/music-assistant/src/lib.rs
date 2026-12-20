@@ -482,8 +482,8 @@ fn player(p: &Value) -> Option<(Value, Option<String>)> {
     out.insert("id".into(), json!(id));
     out.insert("name".into(), json!(name));
     out.insert("state".into(), json!(state));
-    // Playing along with another player (Music Assistant's sync group): that player's id. The
-    // host adds nothing; the name is filled in once every player is known (`joined_names`).
+    // Playing along with another player (Music Assistant's sync group): that player's id. Its name
+    // is added once every player is known (State::shown_players).
     if let Some(leader) = p["synced_to"].as_str().filter(|s| valid_id(s) && *s != id) {
         out.insert("joined_to".into(), json!(leader));
     }

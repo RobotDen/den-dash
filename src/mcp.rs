@@ -303,7 +303,9 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
         // only one (resolve_task_list).
         let task_list = |p: &str| i.capability == Some(Capability::Tasks) && p == "list";
         // A media player is named by id or by its name as `read` shows it (resolve_player).
-        let player = |p: &str| i.capability == Some(Capability::MediaPlayer) && p == "player";
+        let player = |p: &str| {
+            i.capability == Some(Capability::MediaPlayer) && (p == "player" || p == "leader")
+        };
         let mut props = Map::new();
         for (p, kind) in &i.params {
             // A new event's calendar is the one the household picked: Den Dash fills it.
@@ -1017,7 +1019,7 @@ fn match_item(items: &[(String, String)], given: &str) -> Result<String, String>
     }
 }
 
-/// Make a media intent's `player` the player's id: an id as it is, else a name as `read` shows
+/// Make a media intent's `player` (and `join`'s `leader`) the player's id: an id as it is, else a name as `read` shows
 /// it, matched without regard to case or surrounding spaces. An agent sees players by name, and an
 /// id can look like a placeholder (a player that reports no hardware address has one of zeros).
 /// A name more than one player has, or none, is refused with the players there are, so the agent
@@ -1028,11 +1030,15 @@ fn resolve_player(
     binding: Option<&str>,
     args: &mut Map<String, Value>,
 ) -> Result<Result<(), String>, StoreError> {
-    let Some(Value::String(given)) = args.get("player") else {
+    // The player, and for `join` the player it plays along with (`leader`): each named alike.
+    let keys: Vec<&str> = ["player", "leader"]
+        .into_iter()
+        .filter(|k| matches!(args.get(*k), Some(Value::String(_))))
+        .collect();
+    if keys.is_empty() {
         // Missing, or not a string: check_params says what is wrong.
         return Ok(Ok(()));
-    };
-    let given = given.trim().to_string();
+    }
     let reg = st.registry()?;
     let players: Vec<(String, String)> =
         match read_capability(st, &reg, actor, Capability::MediaPlayer, binding)? {
@@ -1051,13 +1057,20 @@ fn resolve_player(
                 .unwrap_or_default(),
             Err(_) => Vec::new(),
         };
-    if players.is_empty() {
-        args.insert("player".into(), given.into());
-        return Ok(Ok(()));
+    for key in keys {
+        let given = args[key].as_str().unwrap_or_default().trim().to_string();
+        if players.is_empty() {
+            args.insert(key.into(), given.into());
+            continue;
+        }
+        match match_player(&players, &given) {
+            Ok(id) => {
+                args.insert(key.into(), id.into());
+            }
+            Err(e) => return Ok(Err(e)),
+        }
     }
-    Ok(match_player(&players, &given).map(|id| {
-        args.insert("player".into(), id.into());
-    }))
+    Ok(Ok(()))
 }
 
 /// The id of the player `given` names among `players` (id, name): its id as it is, else its name
