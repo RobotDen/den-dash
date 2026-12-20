@@ -131,6 +131,7 @@ pub async fn serve_socket(listener: tokio::net::UnixListener, state: Arc<AppStat
 /// if it did.
 pub fn activated_socket() -> Option<std::os::unix::net::UnixListener> {
     use std::os::fd::FromRawFd;
+    use std::os::unix::fs::FileTypeExt;
     let pid: u32 = std::env::var("LISTEN_PID").ok()?.parse().ok()?;
     if pid != std::process::id() {
         return None;
@@ -141,10 +142,23 @@ pub fn activated_socket() -> Option<std::os::unix::net::UnixListener> {
     if at >= n {
         return None;
     }
-    // SAFETY: systemd passes its sockets as fds 3.. (sd_listen_fds); LISTEN_PID names this process,
-    // and the one named "kiosk" is the Unix stream socket den-dash-kiosk.socket declares. Nothing
-    // else in this process owns it.
-    let l = unsafe { std::os::unix::net::UnixListener::from_raw_fd(3 + at) };
+    let fd = 3 + at;
+    // Only a socket is ours to take: look at the fd before owning it (owning it closes it on drop).
+    // SAFETY: systemd passes its sockets as fds 3.. (sd_listen_fds) and LISTEN_PID names this
+    // process. ManuallyDrop: this File never closes the fd.
+    let peek = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd) });
+    if !peek.metadata().ok()?.file_type().is_socket() {
+        return None;
+    }
+    // SAFETY: as above; the one named "kiosk" is the Unix stream socket den-dash-kiosk.socket
+    // declares, a socket as just checked, and nothing else in this process owns it.
+    let passed = unsafe { std::os::unix::net::UnixListener::from_raw_fd(fd) };
+    // systemd passes its fds without FD_CLOEXEC. Serve a copy that has it (try_clone duplicates
+    // with F_DUPFD_CLOEXEC) and close the one passed, so nothing Den Dash starts inherits the
+    // socket. (The one process it starts, the component compiler, also starts with an empty
+    // environment, so LISTEN_* don't reach it either.)
+    let l = passed.try_clone().ok()?;
+    drop(passed);
     l.set_nonblocking(true).ok()?;
     // A socket bound to a path, as the unit declares; anything else is not ours to serve.
     l.local_addr().ok()?.as_pathname()?;
@@ -162,6 +176,10 @@ async fn ticket(
     Path(display): Path<String>,
     req: axum::extract::Request,
 ) -> Result<Response, AppError> {
+    // A display's id has one shape; nothing else gets as far as a log line.
+    if !crate::pack::is_id(&display) {
+        return Ok(refuse(StatusCode::NOT_FOUND, "no such display"));
+    }
     let uid = req
         .extensions()
         .get::<axum::extract::ConnectInfo<Peer>>()
@@ -250,6 +268,7 @@ pub fn local(peer: Option<SocketAddr>, headers: &HeaderMap) -> bool {
     } else {
         host.rsplit_once(':').map_or(host, |(h, _)| h)
     };
+    // The port isn't checked: the request reached this listener, so it is Den Dash's port.
     matches!(name, "127.0.0.1" | "localhost" | "::1")
 }
 
@@ -275,6 +294,10 @@ pub(crate) async fn attach(
         .map(|c| c.0);
     if !local(peer, &headers) {
         return Ok((StatusCode::FORBIDDEN, "only from this machine itself\n").into_response());
+    }
+    // A display's id has one shape; nothing else gets as far as a log line.
+    if !crate::pack::is_id(&display) {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
     }
     let mut res =
         axum::response::Redirect::to(&format!("/d/{}", urlencode(&display))).into_response();

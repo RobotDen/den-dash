@@ -289,10 +289,16 @@ case "\${1:-}" in
     case "\$2" in ''|*[!a-z0-9-]*) die "DISPLAY is a display's id (Settings > Displays)" ;; esac
     gid=\$(getent passwd "\$3" | cut -d: -f4)
     [ -n "\$gid" ] || die "no user with uid \$3 on this machine"
+    # One kiosk user per machine (ADR 0003): the socket opens to one group. Another user's key
+    # would take it from the kiosk already set up, which would stop re-attaching without a word.
+    unit=/etc/systemd/system/den-dash-kiosk.socket
+    was=\$(sed -n 's/^SocketGroup=//p' "\$unit" 2>/dev/null || true)
+    [ -z "\$was" ] || [ "\$was" = "\$gid" ] ||
+      die "the kiosk socket is for another desktop user's group (gid \$was): one kiosk user per machine; to move it to this user, remove \$unit first"
     # The socket the kiosk trades its key on: only root and that user's group may open it, and Den
     # Dash checks the caller's uid as well. systemd hands it to the service (Sockets=).
     umask 022
-    cat > /etc/systemd/system/den-dash-kiosk.socket <<UNIT
+    cat > "\$unit" <<UNIT
 # Den Dash's kiosk socket (ADR 0003), written by den-dash-admin kiosk-key.
 [Unit]
 Description=Den Dash kiosk socket

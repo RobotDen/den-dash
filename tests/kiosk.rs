@@ -186,6 +186,13 @@ async fn the_socket_refuses_another_uid_a_revoked_key_and_another_display_s() {
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{why}: {}", r.body);
         assert!(r.body.contains(why), "{why}: {}", r.body);
     }
+    // A path that isn't a display's id gets no further than a 404, and isn't logged.
+    let before = st.store.recent_events(1000).unwrap().len();
+    for bad in ["bad%0Aid", "Kitchen", "a%20b"] {
+        let r = ticket(&socket(&st, Some(UID)), bad, &key).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{bad}: {}", r.body);
+    }
+    assert_eq!(st.store.recent_events(1000).unwrap().len(), before);
     // A new key revokes the old one; Revoke on Settings stops it too.
     let newer = kiosk::make_key(&st.store, DISPLAY, UID).unwrap();
     let r = ticket(&socket(&st, Some(UID)), DISPLAY, &key).await;
@@ -307,6 +314,16 @@ async fn the_attach_answers_only_this_machine_itself() {
         let r = send(&web_at(&st, "[::1]:5000"), req).await;
         assert!(device_cookie(&r).is_some(), "Host {host:?}");
     }
+    // A path that isn't a display's id: 404, and the ticket is still good.
+    let t = ticket_of(&ticket(&socket(&st, Some(UID)), DISPLAY, &key).await);
+    let req = Request::get(format!("/d/bad%0Aid/attach?ticket={t}"))
+        .header(header::HOST, "127.0.0.1:8080")
+        .body(Body::empty())
+        .unwrap();
+    let r = send(&web_at(&st, "127.0.0.1:5000"), req).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = send(&web_at(&st, "127.0.0.1:5000"), attach_req(&t, None)).await;
+    assert!(device_cookie(&r).is_some());
     // No address at all (a server not started with it): not local.
     let t = ticket_of(&ticket(&socket(&st, Some(UID)), DISPLAY, &key).await);
     let r = send(&web::router(st.clone()), attach_req(&t, None)).await;
@@ -460,4 +477,27 @@ async fn settings_lists_a_display_s_kiosk_key_with_its_last_use_and_revokes_it()
         actions.contains(&"kiosk_key.revoked".to_string()),
         "{actions:?}"
     );
+}
+
+#[tokio::test]
+async fn an_export_leaves_kiosk_keys_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let st = state(&tmp.path().join(den_dash::store::DB_FILE));
+    kiosk::make_key(&st.store, DISPLAY, UID).unwrap();
+    let to = tmp.path().join("export.ddx");
+    let e = den_dash::ops::export(tmp.path(), &to).unwrap();
+    assert_eq!(e.left_out.kiosk_keys, 1);
+    assert!(
+        e.left_out
+            .to_do()
+            .iter()
+            .any(|l| l.contains("kiosk-setup.sh")),
+        "{:?}",
+        e.left_out.to_do()
+    );
+    let n: i64 = rusqlite::Connection::open(&to)
+        .unwrap()
+        .query_row("SELECT count(*) FROM kiosk_keys", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0);
 }

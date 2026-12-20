@@ -368,6 +368,12 @@ jobs:
           # Refused: a display that isn't there, a uid that isn't a number.
           if sudo den-dash-admin kiosk-key no-such-display "$uid" 2>/dev/null; then echo "a key for no display" >&2; exit 1; fi
           if sudo den-dash-admin kiosk-key kitchen-wall me 2>/dev/null; then echo "took a uid that isn't a number" >&2; exit 1; fi
+          # One kiosk user per machine: root's group would take the socket from this user's kiosk.
+          if sudo den-dash-admin kiosk-key kitchen-wall 0 2>err.txt; then echo "moved the socket to another user's group" >&2; exit 1; fi
+          grep -q "one kiosk user per machine" err.txt
+          (umask 077; printf 'Authorization: Bearer %s\n' "$newer" > "$hdr")
+          ticket kitchen-wall >/dev/null
+          [ "$(stat -c '%g' "$sock")" = "$(id -g)" ]
           # Never in the service's log, and every file still the service's.
           if sudo journalctl -u den-dash --no-pager | grep -qF "$key"; then echo "the key is in the log" >&2; exit 1; fi
           pid=$(systemctl show -p MainPID --value den-dash)
