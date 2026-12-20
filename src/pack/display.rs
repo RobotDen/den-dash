@@ -11,7 +11,8 @@
 //! template = "displays/day-board.toml"
 //! ```
 //!
-//! The template file has a display's other fields: `purpose`, `home_scene`, `safe_mode`,
+//! The template file has a display's other fields: `purpose`, `home_scene`, `safe_mode` (and
+//! `while_locked`, D59),
 //! `profile`, `audience`, `scenes` and, optionally, scene `rules` (D34). Its cards may be any
 //! pack's: a card whose pack isn't installed shows as not available.
 
@@ -37,6 +38,10 @@ pub struct DisplayTemplate {
     pub purpose: String,
     pub home_scene: String,
     pub safe_mode: bool,
+    /// What its locked screens may do (D59); a template sets the default for displays started
+    /// from it: nothing until the PIN unless it says so.
+    #[serde(default)]
+    pub while_locked: fixture::WhileLocked,
     pub profile: Profile,
     pub audience: Audience,
     pub scenes: Vec<Scene>,
@@ -96,6 +101,7 @@ impl DisplayTemplate {
             purpose: self.purpose.clone(),
             home_scene: self.home_scene.clone(),
             safe_mode: self.safe_mode,
+            while_locked: self.while_locked,
             profile: self.profile.clone(),
             audience: self.audience.clone(),
             scenes: self.scenes.clone(),

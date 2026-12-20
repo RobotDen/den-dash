@@ -64,6 +64,18 @@ export interface UndoOffer {
   seconds: number;
 }
 
+/** A sensitive tap's proposal, waiting for an adult, that this screen may confirm with the PIN
+ * (D59): in Den Dash's own words, bound to exactly this proposal by its digest. */
+export interface ConfirmOffer {
+  id: string;
+  words: string;
+  digest: string;
+  /** When it stops waiting (Unix seconds). */
+  expires_at: number;
+  /** The display has a PIN, so it can be confirmed here. */
+  pin: boolean;
+}
+
 /** What a tap came to, to show beside the button: null when it was done. A sensitive intent
  * waiting for an adult is news (accent); a refusal or failure is a warning. */
 export type ActNote = { text: string; tone: "accent" | "warning" } | null;
@@ -74,8 +86,11 @@ export interface DisplayInfo {
   name: string;
   home_scene: string;
   safe_mode: boolean;
-  /** Safe mode, and this screen is not unlocked: every action is refused (D37). */
+  /** Safe mode, and this screen is not unlocked (D37). What still works then is `while_locked`. */
   locked: boolean;
+  /** What a locked screen may do (D59): everyday taps (a sensitive one asks for the PIN), or
+   * nothing until the PIN (a tap opens the pad, and runs once unlocked). */
+  while_locked?: "everyday" | "pin";
   /** A paired screen, which acts as the display; false for the admin's preview. */
   acts?: boolean;
   /** On the admin's preview only: why this browser can't be one of the display's screens. */

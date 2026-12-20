@@ -66,6 +66,7 @@ place = "kitchen"
 purpose = "The family's day: the time, the weather, the calendar, dinner, the groceries, who does which chore and their coins, the timers and pictures."
 home_scene = "day-board"
 safe_mode = true        # unattended: read-only until a person unlocks it (D37)
+# while_locked = "everyday"   # optional (D59): locked, everyday taps still work; "pin" (the default): nothing until the PIN
 
 # A 1920x860 wall panel, as the day board template makes it (packs/day-board), with the sample's
 # dinners calendar, countdowns calendar and groceries list chosen.

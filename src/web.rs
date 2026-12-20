@@ -734,10 +734,14 @@ fn render_scene(
         out,
         "<nav><strong>{}</strong>{}",
         esc(&d.name),
-        if d.safe_mode {
-            " <span class=\"badge\">safe mode: read-only</span>"
-        } else {
-            ""
+        match (d.safe_mode, d.while_locked) {
+            (false, _) => "",
+            // D59: what the PIN is for, on this display.
+            (true, crate::fixture::WhileLocked::Everyday) => {
+                " <span class=\"badge\">safe mode: the PIN is for changes that need an adult</span>"
+            }
+            (true, crate::fixture::WhileLocked::Pin) =>
+                " <span class=\"badge\">safe mode: read-only</span>",
         }
     );
     for s in &d.scenes {

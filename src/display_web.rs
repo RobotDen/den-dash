@@ -247,6 +247,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         )
         .route("/settings/displays/{id}/pin", post(pin_submit))
         .route(
+            "/settings/displays/{id}/while-locked",
+            post(while_locked_submit),
+        )
+        .route(
             "/settings/displays/{id}/scenes/{scene}/update",
             get(scene_update_page).post(scene_update_submit),
         )
@@ -996,14 +1000,19 @@ fn displays_html_with(
             purpose = esc(&d.purpose),
             s = if paired == 1 { "" } else { "s" },
             pin = if has_pin { "PIN set" } else { "no PIN" },
-            safe = if d.safe_mode {
-                if has_pin {
-                    " · safe mode"
-                } else {
+            safe = match (d.safe_mode, has_pin, d.while_locked) {
+                (false, _, _) => "",
+                (true, true, crate::fixture::WhileLocked::Everyday) => {
+                    " · safe mode: everyday taps work, the PIN is for the rest"
+                }
+                (true, true, crate::fixture::WhileLocked::Pin) =>
+                    " · safe mode: nothing until the PIN",
+                (true, false, crate::fixture::WhileLocked::Everyday) => {
+                    " · safe mode, and no PIN: everyday taps work, nothing else can be confirmed here"
+                }
+                (true, false, crate::fixture::WhileLocked::Pin) => {
                     " · safe mode, and no PIN: nobody can unlock it"
                 }
-            } else {
-                ""
             },
         );
         body.push_str(&screens_html(&d.id, &screens, &tz));
@@ -1060,6 +1069,18 @@ fn displays_html_with(
             } else {
                 ""
             },
+        );
+        // What its locked screens may do in safe mode (D59).
+        let every = d.while_locked == crate::fixture::WhileLocked::Everyday;
+        let _ = write!(
+            body,
+            "<form method=\"post\" action=\"/settings/displays/{id}/while-locked\"><label>While locked \
+             (in safe mode) <select name=\"while_locked\">\
+             <option value=\"everyday\"{e}>everyday taps work; ones that need an adult ask for the PIN</option>\
+             <option value=\"pin\"{p}>nothing until the PIN</option></select></label> \
+             <button type=\"submit\">Save</button></form>",
+            e = if every { " selected" } else { "" },
+            p = if every { "" } else { " selected" },
         );
         body.push_str(&template_scenes_html(st, &reg, &d)?);
         body.push_str(&scene_updates_html(st, &reg, &d)?);
@@ -3153,6 +3174,44 @@ async fn pin_submit(
     Ok(Html(displays_html(&st, Some(("muted", "PIN set.")))?).into_response())
 }
 
+#[derive(Deserialize)]
+struct WhileLockedForm {
+    while_locked: String,
+}
+
+/// What a display's locked screens may do in safe mode (D59): everyday taps, or nothing until the
+/// PIN. Logged with what it was.
+async fn while_locked_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<WhileLockedForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let Some(to) = crate::fixture::WhileLocked::parse(&form.while_locked) else {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            Html(displays_html(
+                &st,
+                Some(("error", "Choose what works while locked.")),
+            )?),
+        )
+            .into_response());
+    };
+    if !st.store.set_while_locked(&id, to, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    let msg = match to {
+        crate::fixture::WhileLocked::Everyday => {
+            "Saved: while locked, everyday taps work; the rest asks for the PIN."
+        }
+        crate::fixture::WhileLocked::Pin => "Saved: while locked, nothing works until the PIN.",
+    };
+    Ok(Html(displays_html(&st, Some(("muted", msg)))?).into_response())
+}
+
 /// Make a voice key for a display (D46). The page that shows it once may not be cached.
 async fn voice_key_make(
     State(st): State<Arc<AppState>>,
@@ -3442,8 +3501,8 @@ struct ConfirmBody {
     digest: String,
 }
 
-/// Confirm one sensitive proposal the assistant made while it answered this display's question,
-/// with the display's PIN (ruling 2026-12-07; D44 as revised): the PIN stands in for an adult at
+/// Confirm one sensitive proposal asked for on this display (one the assistant made while it
+/// answered here, or a tap of the screen's own, D59), with the display's PIN (ruling 2026-12-07; D44 as revised): the PIN stands in for an adult at
 /// the screen. One proposal, by its id and digest, asked for on this display and still waiting;
 /// the same per-display limiter as unlocking (one count for both), so a pad here gives no extra
 /// guesses. A display with no PIN set can't confirm: Settings only. Locked or not, the PIN is the
@@ -3710,8 +3769,24 @@ async fn display_intent(
         )
             .into_response())
     };
-    if acc.locked(&d) {
-        return deny("this display is in safe mode: unlock it with its PIN first");
+    // Safe mode (D37) and what a locked screen may do (D59). A display that lets everyday taps
+    // work acts as itself while locked (never as a person: nobody unlocked it), and a sensitive tap
+    // becomes a proposal this screen may confirm with the PIN (below). Otherwise nothing until the
+    // PIN: the answer says so (`unlock`), and the screen opens its pad and taps again once unlocked.
+    if acc.locked(&d) && d.while_locked == crate::fixture::WhileLocked::Pin {
+        let reason = "this display is in safe mode: unlock it with its PIN first";
+        st.store.log(
+            &actor.log_name(),
+            "intent.denied",
+            &body.intent.chars().take(100).collect::<String>(),
+            &serde_json::json!({ "reason": reason }),
+        )?;
+        let mut v = serde_json::to_value(Outcome::Denied {
+            reason: reason.into(),
+        })
+        .map_err(|e| AppError(e.into()))?;
+        v["unlock"] = true.into();
+        return Ok((StatusCode::FORBIDDEN, Json(v)).into_response());
     }
     // The Undo of an event this display just added: found on the calendar by what was added, and
     // removed at once (crate::intent::undo_added_event).
@@ -3832,7 +3907,9 @@ async fn display_intent(
     let added = (body.intent == crate::intent::ADD_EVENT)
         .then(|| text("title").zip(text("start")))
         .flatten();
-    let o = intent::request(
+    // Asked on this display: a sensitive tap's proposal is this display's, and may be confirmed
+    // here with its PIN (the 2026-12-07 path, D59), or by an adult in Settings.
+    let o = intent::request_on(
         &st.store,
         &reg,
         st.executor.as_ref(),
@@ -3842,6 +3919,7 @@ async fn display_intent(
             binding: body.binding.as_deref(),
             params: body.params,
         },
+        Some(&id),
     )?;
     let status = match &o {
         Outcome::Executed { .. } => StatusCode::OK,
@@ -3850,6 +3928,24 @@ async fn display_intent(
         Outcome::Denied { .. } => StatusCode::FORBIDDEN,
     };
     let mut answer = serde_json::to_value(&o).map_err(|e| AppError(e.into()))?;
+    // Waiting for an adult, and this display's: what the screen shows to confirm it with the PIN,
+    // in Den Dash's own words, and the digest that binds the confirmation to exactly this proposal.
+    if let Outcome::Proposed { id: pid, .. } = &o
+        && st.store.proposal_display(pid)?.as_deref() == Some(id.as_str())
+        && let Some(p) = st
+            .store
+            .waiting_proposals()?
+            .into_iter()
+            .find(|p| &p.id == pid)
+    {
+        answer["confirm"] = serde_json::json!({
+            "id": p.id,
+            "words": intent::proposal_words(&st.store, &p)?,
+            "digest": intent::proposal_digest(&p),
+            "expires_at": p.expires_at,
+            "pin": st.store.display_pin(&id)?.is_some(),
+        });
+    }
     if let Outcome::Executed { .. } = &o {
         // Undone: the coins the tick proposed are withdrawn while they still wait for an adult.
         if let Some(seq) = undoing {
