@@ -37,6 +37,11 @@ the household's own names for scenes and ledger units (27).
   chosen with `den-dash theme use`. Displays switch at once when a rule changes, and within a minute when the date
   moves a rule on, without a reload
   ([packs](docs/packs.md#seasonal-themes-theme-rules)).
+- **Displays for your own network only (optional).** `--display-networks` (`DEN_DASH_DISPLAY_NETWORKS`), such as
+  `192.0.2.0/24`: a display's page and its pairing code, the display API and the pictures screens show then answer only
+  connections from those networks and this machine. It reads the connection's address, never a forwarded header; the
+  signed-in admin and agents aren't held to it, a paired screen is (on every route). Behind a reverse proxy on the same
+  machine it lets every screen through: limit screens at the proxy. Off by default ([install](docs/install.md)).
 
 ### Fixed
 

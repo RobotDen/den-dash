@@ -77,6 +77,29 @@ binary and settings. Give the same `--listen` each time: without it the service 
 can reach that address then sees the display pages, which have no sign-in yet, so do it only on a network you trust.
 To reach it over HTTPS, put it [behind a reverse proxy](reverse-proxy.md).
 
+**Displays for your own network only (optional).** `--display-networks` (`DEN_DASH_DISPLAY_NETWORKS`) takes a
+comma-separated list of networks, such as `192.0.2.0/24,2001:db8::/32`. With it, a display's page (where a new screen
+shows its pairing code), the display API and the pictures screens show answer only connections from those networks and
+from the machine itself; anyone else gets `403`. Off by default.
+- **What it holds:** screens and pairing, and anyone else who isn't signed in. The signed-in admin's preview and agents
+  with a token (each already authenticated) aren't held to it. A paired screen is, on every route: its cookie, taken
+  elsewhere, reads nothing.
+- **What it reads:** the connection's own address, never a header such as `X-Forwarded-For`. Behind a
+  [reverse proxy](reverse-proxy.md) every request comes from the proxy, so it can't tell screens apart:
+  - **a proxy on this machine** connects from this machine, which is always allowed, so every screen is let through.
+    Limit which networks reach the displays at the proxy instead;
+  - **a proxy on another machine:** list its address, and limit screens at the proxy too.
+- **A bad list** (a typo, an empty list) stops Den Dash from starting, rather than leaving displays open.
+- **On the one-line install,** add it to the service with `sudo systemctl edit den-dash`:
+
+  ```ini
+  [Service]
+  Environment=DEN_DASH_DISPLAY_NETWORKS=192.0.2.0/24
+  ```
+
+  then `sudo systemctl restart den-dash`. Reinstalling keeps the drop-in. In the container, pass it with
+  `-e DEN_DASH_DISPLAY_NETWORKS=...`.
+
 For the settings pages, get an admin code with `sudo den-dash-admin code` ([getting an admin
 code](#getting-an-admin-code)). Then connect your services: [Home Assistant, calendars, Immich and Music
 Assistant, step by step](integrations/README.md).

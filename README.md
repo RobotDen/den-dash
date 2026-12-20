@@ -35,6 +35,7 @@ own page at `/d/<display>`, with its scenes one click apart.
 | Setting | Flag | Environment |
 |---|---|---|
 | Address to listen on; use `0.0.0.0:8080` to reach it from other screens | `--listen` | `DEN_DASH_LISTEN` |
+| Show displays only to screens on these networks, such as `192.0.2.0/24` (off by default) | `--display-networks` | `DEN_DASH_DISPLAY_NETWORKS` |
 | Directory for the database and installed packs | `--data-dir` | `DEN_DASH_DATA_DIR` |
 | Set up a fresh install without the setup page, from a fixture file or `sample-household` / `sample-lab` | `--fixture` | `DEN_DASH_FIXTURE` |
 
