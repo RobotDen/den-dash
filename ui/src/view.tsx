@@ -1,6 +1,6 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { ActNote, ActRequest, UndoOffer, View } from "./types";
+import type { ActNote, ActRequest, PlanRoom, UndoOffer, View } from "./types";
 import { FitList } from "./fit";
 import { Chat } from "./chat";
 import { Slides } from "./slides";
@@ -53,6 +53,8 @@ export function ViewNode({ view }: { view: View }) {
       );
     case "slides":
       return <Slides every={view.every_secs} items={view.items} />;
+    case "plan":
+      return <FloorPlan view={view} />;
     default:
       // A widget this build doesn't know yet (from a newer server or pack): draw nothing
       // rather than fail the whole card.
@@ -225,6 +227,115 @@ function ActButton({ view }: { view: Extract<View, { type: "button" }> }) {
       </button>
       {note && <span class={`v-badge v-${tone(note.tone)}`}>{note.text}</span>}
     </span>
+  );
+}
+
+/** A room's shape in plan units, and the point its name sits at: a rectangle's centre, a polygon's
+ * centroid (its vertices' mean when it has no area). Null when the server sent no usable shape. */
+export function roomShape(room: PlanRoom): { rect?: [number, number, number, number]; points?: string; centre: [number, number] } | null {
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+  if (room.rect && room.rect.length === 4 && room.rect.every(ok)) {
+    const [x, y, w, h] = room.rect;
+    return { rect: room.rect, centre: [x + w / 2, y + h / 2] };
+  }
+  const pts = (room.points ?? []).filter((p) => Array.isArray(p) && ok(p[0]) && ok(p[1]));
+  if (pts.length < 3) return null;
+  let a = 0;
+  let cx = 0;
+  let cy = 0;
+  pts.forEach(([x0, y0], i) => {
+    const [x1, y1] = pts[(i + 1) % pts.length];
+    const c = x0 * y1 - x1 * y0;
+    a += c;
+    cx += (x0 + x1) * c;
+    cy += (y0 + y1) * c;
+  });
+  const centre: [number, number] =
+    Math.abs(a) > 1e-9
+      ? [cx / (3 * a), cy / (3 * a)]
+      : [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
+  return { points: pts.map((p) => `${p[0]},${p[1]}`).join(" "), centre };
+}
+
+/** A floor plan (D58): each room to scale, filled when a light in it is on, a dot where there is
+ * motion (never who), the display's own room outlined. A room with lights is a button: a tap asks
+ * for its intent once per light (on, or the lit ones off), as the display; disabled while the screen
+ * is locked, and not a button at all without a screen or where the display may not act. */
+function FloorPlan({ view }: { view: Extract<View, { type: "plan" }> }) {
+  const act = useContext(Act);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<ActNote>(null);
+  const { width: w, height: h } = view;
+  if (!(w > 0 && h > 0) || !Array.isArray(view.rooms)) return null;
+  const size = Math.round(Math.min(w, h) * 6) / 100;
+  const tap = async (room: PlanRoom) => {
+    if (!act || !act.enabled || busy || !room.intent || !room.lights?.length) return;
+    setBusy(true);
+    try {
+      let n: ActNote = null;
+      for (const light of room.lights) {
+        n = await act.tap({ intent: room.intent, binding: view.binding, params: { light } });
+        if (n?.tone === "warning") break;
+      }
+      setNote(n);
+    } catch {
+      setNote({ text: "that didn't work", tone: "warning" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div class="v-plan">
+      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="xMidYMid meet" role="group" aria-label="Floor plan">
+        {view.rooms.map((room, i) => {
+          const shape = roomShape(room);
+          if (!shape) return null;
+          const button = !!(act && room.intent && room.lights?.length);
+          const disabled = button && (busy || !act?.enabled);
+          const state = [room.lit ? "lights on" : "lights off", room.motion ? "motion" : "", room.here ? "this display's room" : ""]
+            .filter(Boolean)
+            .join(", ");
+          const cls = ["v-plan-room", room.lit && "v-plan-lit", room.here && "v-plan-here", button && "v-plan-button"]
+            .filter(Boolean)
+            .join(" ");
+          const body = shape.rect ? (
+            <rect x={shape.rect[0]} y={shape.rect[1]} width={shape.rect[2]} height={shape.rect[3]} />
+          ) : (
+            <polygon points={shape.points} />
+          );
+          const [x, y] = shape.centre;
+          return (
+            <g
+              key={i}
+              class={cls}
+              role={button ? "button" : "img"}
+              tabIndex={button && !disabled ? 0 : undefined}
+              aria-label={`${room.name}: ${state}`}
+              aria-pressed={button ? room.lit : undefined}
+              aria-disabled={disabled ? true : undefined}
+              onClick={button ? () => void tap(room) : undefined}
+              onKeyDown={
+                button
+                  ? (e: KeyboardEvent) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        void tap(room);
+                      }
+                    }
+                  : undefined
+              }
+            >
+              {body}
+              <text x={x} y={y} font-size={size} text-anchor="middle" dominant-baseline="middle">
+                {room.name}
+              </text>
+              {room.motion && <circle class="v-plan-motion" cx={x} cy={y + size * 1.3} r={size * 0.4} />}
+            </g>
+          );
+        })}
+      </svg>
+      {note && <span class={`v-badge v-${tone(note.tone)}`}>{note.text}</span>}
+    </div>
   );
 }
 

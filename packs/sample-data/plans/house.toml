@@ -1,0 +1,12 @@
+# The sample household's house (D58), invented: a ground floor of five rooms, to scale in its own
+# units (here about 10 cm each). Each room names the household's place it is, and the area its
+# lights and sensors give (as the sample data names them). The living room is an L.
+width = 160
+height = 90
+rooms = [
+  { id = "kitchen", name = "Kitchen", place = "kitchen", area = "kitchen", rect = [0, 0, 60, 45] },
+  { id = "hallway", name = "Hallway", place = "hallway", area = "hallway", rect = [60, 0, 30, 90] },
+  { id = "living-room", name = "Living room", place = "living-room", area = "living-room", points = [[90, 0], [160, 0], [160, 90], [120, 90], [120, 50], [90, 50]] },
+  { id = "bathroom", name = "Bathroom", area = "bathroom", rect = [0, 45, 30, 45] },
+  { id = "study", name = "Study", area = "study", rect = [30, 45, 30, 45] },
+]
