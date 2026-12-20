@@ -83,6 +83,12 @@ export interface UndoOffer {
  * waiting for an adult is news (accent); a refusal or failure is a warning. */
 export type ActNote = { text: string; tone: "accent" | "warning" } | null;
 
+/** A person of the household, as a display names them: by id and name only. */
+export interface Person {
+  id: string;
+  name: string;
+}
+
 /** GET /api/v0/displays/{display} */
 export interface DisplayInfo {
   id: string;
@@ -93,6 +99,11 @@ export interface DisplayInfo {
   locked: boolean;
   /** A paired screen, which acts as the display; false for the admin's preview. */
   acts?: boolean;
+  /** Who may unlock this display as themselves, with their own PIN (D49): by id and name. */
+  unlock_as?: Person[];
+  /** Who this screen is unlocked as right now, when a person's own PIN unlocked it (D49), with the
+   * seconds its unlock has left on the server's clock. */
+  unlocked_as?: (Person & { seconds_left?: number }) | null;
   /** On the admin's preview only: why this browser can't be one of the display's screens. */
   preview_note?: string;
   /** Scene rules (D34): the server evaluates them; the screen moves itself. */

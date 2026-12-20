@@ -338,7 +338,11 @@ async fn a_screen_unlocks_as_a_person_who_may_act_there_with_their_own_pin() {
     assert_eq!(r.json()["as"], json!({ "id": "pip", "name": "Pip" }));
     let i = info(&app, &device).await;
     assert_eq!(i["locked"], false);
-    assert_eq!(i["unlocked_as"], json!({ "id": "pip", "name": "Pip" }));
+    assert_eq!(i["unlocked_as"]["id"], "pip");
+    assert_eq!(i["unlocked_as"]["name"], "Pip");
+    // How long it stays unlocked, on the server's clock: five minutes, give or take the test.
+    let left = i["unlocked_as"]["seconds_left"].as_i64().unwrap();
+    assert!((290..=300).contains(&left), "{left}");
     let log = log_text(&st);
     assert!(
         log.contains(r#""display.unlocked","kitchen-panel",{"as":"pip"}"#),

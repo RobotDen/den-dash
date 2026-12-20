@@ -1,6 +1,6 @@
 import { render } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { Display } from "./display";
+import { Display, unlockBody } from "./display";
 import { showingReporter, showingSend } from "./slides";
 import { OnScreenKeyboard } from "./keyboard";
 import {
@@ -247,8 +247,8 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       body: JSON.stringify(body),
     });
 
-  const onUnlock = async (pin: string): Promise<string | null> => {
-    const r = await post("unlock", { pin });
+  const onUnlock = async (pin: string, person?: string): Promise<string | null> => {
+    const r = await post("unlock", unlockBody(pin, person));
     if (r.ok) {
       await refresh();
       return null;

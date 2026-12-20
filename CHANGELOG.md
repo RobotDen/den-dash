@@ -40,6 +40,9 @@ That gives the screen its kiosk key; until then it pairs by hand as before.
   ticked that way pays them. It never confirms a sensitive intent: the display's PIN stays the adult key. A person's
   PIN is never a display's, wrong tries count at the display and for the person, and an export leaves the PINs out
   ([displays](docs/displays.md#safe-mode), [household](docs/household.md#editing-it-on-settings--household)).
+- **Unlock as a person on the screen.** The safe-mode pad offers **Unlock as…** with the people who may unlock that
+  display as themselves; choose one, then enter their own PIN. The bar then says who the screen is unlocked as and
+  how many minutes are left ([displays](docs/displays.md#safe-mode)).
 - **A week and a month on the calendar.** The `week` card shows today and the six days after it side by side, each
   with its events. The `month` card shows this month in weeks from Monday, each day with its number and the first of
   its events, today marked. The day board has a new **Week** scene with both. A display started earlier gets it with

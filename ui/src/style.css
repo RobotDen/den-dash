@@ -527,6 +527,43 @@ html.dd-app .v-countdown {
   box-shadow: 0 0 1.5rem rgb(0 0 0 / 35%);
 }
 
+/* Unlock as a person (D49): who, chosen first, each a large target; the one chosen marked. */
+.dd-unlock-as {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+  max-width: 22rem;
+}
+.dd-unlock-as-label {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: center;
+  font-size: 0.95rem;
+}
+.dd-unlock-person {
+  min-height: 48px;
+  min-width: 48px;
+  font: inherit;
+  color: var(--dd-text);
+  background: var(--dd-background);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+  padding: 0 0.9em;
+}
+.dd-unlock-person-on {
+  background: var(--dd-accent);
+  color: var(--dd-on-accent);
+  border-color: var(--dd-accent);
+}
+/* The bar while unlocked as a person: the open padlock and their name. */
+.dd-lock-as {
+  gap: 0.4em;
+}
+.dd-unlocked-as {
+  white-space: nowrap;
+}
+
 .dd-unlock-dots {
   margin: 0;
   font-size: 1.6rem;

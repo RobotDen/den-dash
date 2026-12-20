@@ -304,7 +304,10 @@ audience; see **An assistant on a display** under [Starting a display](#starting
 - **Unlocking as a person** (D49, [ADR 0004](adr/0004-a-persons-own-pin-at-the-wall.md)). Someone with a PIN of
   their own (set on **Settings → Household**) whose role the display lets act (`audience.act`) can unlock it as
   themselves: `POST /api/v0/displays/<id>/unlock` with `{"pin", "person"}`. The display's state lists who may
-  (`unlock_as`, ids and names) and who it is unlocked as (`unlocked_as`).
+  (`unlock_as`, ids and names) and who it is unlocked as (`unlocked_as`, with the `seconds_left` of its unlock).
+  - **On the screen:** the padlock's pad has an **Unlock as…** row above the digits, one button per person who may.
+    Tap a name, then enter that person's own PIN; tap it again (or none) for the display's PIN. While it lasts, the
+    bar says "Unlocked as <name> · 4 min left" beside the open padlock, which locks it again when tapped.
   - It lasts the same 5 minutes. The screen then acts as the display, held to that person's grants as well (both
     must allow an action), and every action is logged as them at the display.
   - A chore ticked that way pays its coins to whoever ticked it; naming who did it on **Settings → Chores** still

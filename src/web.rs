@@ -1704,8 +1704,15 @@ async fn api_display(
         .collect::<Vec<_>>()
         .into();
     // Who this screen is unlocked as right now, if a person's own PIN unlocked it.
+    // With the seconds its unlock has left, on the server's clock, for the bar's "minutes left".
     if let Some(p) = crate::display_web::unlocked_as(&st, &headers, &id)? {
-        v["unlocked_as"] = serde_json::json!({ "id": p.id, "name": p.name });
+        let left = match &access {
+            crate::display_web::Access::Device { token, .. } => {
+                st.store.device(token)?.map_or(0, |d| d.unlocked_secs_left)
+            }
+            crate::display_web::Access::Admin => 0,
+        };
+        v["unlocked_as"] = serde_json::json!({ "id": p.id, "name": p.name, "seconds_left": left });
     }
     // Only a paired screen acts as the display; the admin's browser previews it.
     v["acts"] = matches!(access, crate::display_web::Access::Device { .. }).into();
