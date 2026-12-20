@@ -150,7 +150,8 @@ sudo den-dash-admin code
 `den-dash-admin` is a small root-only script the installer puts next to the binary (`/usr/local/sbin`). It runs
 Den Dash's admin commands as the service's own user, so the database keeps its owner and the service can still
 write it, and nothing it prints goes to the system log. It also does `setup-code`, `export` and `restore`
-(see [operations](operations.md)), `household-replace` (see [household](household.md)), and `theme use ID` and
+(see [operations](operations.md)), `household-replace` (see [household](household.md)), `kiosk-key DISPLAY UID` (see
+[ADR 0003](adr/0003-kiosk-reattaches-by-itself.md)), and `theme use ID` and
 `pack list` (see [packs](packs.md#installing-from-a-git-url)).
 
 **In the container image:** `docker exec den-dash /usr/local/bin/den-dash admin code`.

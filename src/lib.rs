@@ -19,6 +19,7 @@ pub mod integration_mqtt;
 pub mod integration_socket;
 pub mod intent;
 pub mod intent_web;
+pub mod kiosk;
 pub mod ledger;
 pub mod ledger_web;
 pub mod mcp;

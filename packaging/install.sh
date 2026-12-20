@@ -197,6 +197,9 @@ as_root tee "$ADMIN" >/dev/null <<EOF
 #                                  replace the household with a household file's (docs/household.md)
 #   den-dash-admin theme use ID    use the theme from pack ID (casita, say; den-dash-admin pack list)
 #   den-dash-admin pack list       the packs, built in and installed, and which have a theme
+#   den-dash-admin kiosk-key DISPLAY UID
+#                                  a display's kiosk key for desktop user UID, printed once; sets up
+#                                  the kiosk socket for that user (docs/adr/0003-kiosk-reattaches-by-itself.md)
 set -eu
 BIN="$PREFIX/bin/den-dash"
 STATE=/var/lib/private/den-dash
@@ -280,7 +283,47 @@ case "\${1:-}" in
       *) die "usage: den-dash-admin pack list" ;;
     esac
     run pack list ;;
-  *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE | household-replace FILE [--dry-run] | theme use ID | pack list" ;;
+  kiosk-key)
+    [ \$# -eq 3 ] || die "usage: den-dash-admin kiosk-key DISPLAY UID"
+    case "\$3" in ''|*[!0-9]*) die "UID is the desktop user's number (id -u)" ;; esac
+    case "\$2" in ''|*[!a-z0-9-]*) die "DISPLAY is a display's id (Settings > Displays)" ;; esac
+    gid=\$(getent passwd "\$3" | cut -d: -f4)
+    [ -n "\$gid" ] || die "no user with uid \$3 on this machine"
+    # The socket the kiosk trades its key on: only root and that user's group may open it, and Den
+    # Dash checks the caller's uid as well. systemd hands it to the service (Sockets=).
+    umask 022
+    cat > /etc/systemd/system/den-dash-kiosk.socket <<UNIT
+# Den Dash's kiosk socket (ADR 0003), written by den-dash-admin kiosk-key.
+[Unit]
+Description=Den Dash kiosk socket
+
+[Socket]
+ListenStream=/run/den-dash-kiosk/kiosk.sock
+SocketUser=root
+SocketGroup=\$gid
+SocketMode=0660
+DirectoryMode=0755
+FileDescriptorName=kiosk
+Service=den-dash.service
+
+[Install]
+WantedBy=sockets.target
+UNIT
+    mkdir -p /etc/systemd/system/den-dash.service.d
+    printf '%s\n' '# Den Dash takes the kiosk socket (den-dash-admin kiosk-key).' '[Unit]' \
+      'Wants=den-dash-kiosk.socket' 'After=den-dash-kiosk.socket' '[Service]' 'Sockets=den-dash-kiosk.socket' \
+      > /etc/systemd/system/den-dash.service.d/kiosk.conf
+    systemctl daemon-reload
+    systemctl enable den-dash-kiosk.socket >/dev/null 2>&1 || die "couldn't enable den-dash-kiosk.socket"
+    # The service takes the socket when it starts: stopped for the few seconds this takes.
+    systemctl stop den-dash
+    systemctl restart den-dash-kiosk.socket || die "couldn't start den-dash-kiosk.socket"
+    # Only the key on standard output; the rest goes to standard error.
+    status=0
+    run admin kiosk-key create --display "\$2" --uid "\$3" || status=\$?
+    systemctl start den-dash || die "couldn't start den-dash again: systemctl status den-dash"
+    [ "\$status" = 0 ] || die "couldn't make the kiosk key" ;;
+  *) die "usage: den-dash-admin code | setup-code | export FILE | restore FILE | household-replace FILE [--dry-run] | theme use ID | pack list | kiosk-key DISPLAY UID" ;;
 esac
 EOF
 as_root chmod 0755 "$ADMIN"

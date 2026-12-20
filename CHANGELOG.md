@@ -7,6 +7,18 @@ checks all three.
 
 ## [Unreleased]
 
+**The database schema goes from version 19 to 20** on the first start: kiosk keys.
+
+### Added
+
+- **A kiosk key, for a kiosk that re-attaches to its display by itself** ([ADR 0003](docs/adr/0003-kiosk-reattaches-by-itself.md)).
+  `sudo den-dash-admin kiosk-key DISPLAY UID` makes a display's kiosk key for one desktop user on the Den Dash machine,
+  prints it once, and sets up the kiosk socket for that user's group (`den-dash-kiosk.socket`). Den Dash trades the key
+  for a ticket that lasts 30 seconds and works once, over that socket only, after checking the caller's uid. The ticket
+  then attaches a browser on this machine to the display, at `/d/<display>/attach?ticket=…`, with no admin step.
+  **Settings → Displays** lists the key with its last use, and **Revoke** unpairs the screens it attached. Making a new
+  key revokes the old one. `kiosk-setup.sh` uses it in the next release; until then, nothing changes for a kiosk.
+
 ### Changed
 
 - **Update a scene from its template asks before it adds.** The comparison lists the template's new cards, each to
