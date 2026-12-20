@@ -129,7 +129,8 @@ pairing attaches again by itself, with no one at **Settings**. This uses a **kio
 
 - **Made once, by the script.** It runs `sudo den-dash-admin kiosk-key <display> <your uid>` (sudo may ask for your
   password). That makes the display's key for you, and sets up the kiosk socket (`/run/den-dash-kiosk/kiosk.sock`),
-  which only root and your group can open. Den Dash restarts for a few seconds while it does.
+  which only root and your group can open. The first time, Den Dash restarts once to take the socket; a later key
+  restarts nothing.
 - **Kept outside the browser.** The key is in `~/.local/share/den-dash-kiosk/key`, readable by you only (the file is
   0600, its directory 0700), as the one line `curl` sends: `Authorization: Bearer ddk_…`. A browser profile reset
   doesn't touch it. It is never printed, and never on a command line.

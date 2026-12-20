@@ -246,7 +246,7 @@ if [ -n "$KEY_FILE" ]; then
     if [ "$DRY" = 1 ]; then
       say "would make a kiosk key for display $DISPLAY_ID ($why) with: sudo $ADMIN kiosk-key $DISPLAY_ID $(id -u)"
     else
-      say "making a kiosk key for display $DISPLAY_ID ($why), with sudo; Den Dash restarts for a few seconds"
+      say "making a kiosk key for display $DISPLAY_ID ($why), with sudo"
       if key=$(sudo "$ADMIN" kiosk-key "$DISPLAY_ID" "$(id -u)") &&
          printf '%s\n' "$key" | grep -Eqx 'ddk_[0-9a-f]{64}'; then
         mkdir -p "${KEY_FILE%/*}"

@@ -360,8 +360,11 @@ jobs:
           curl -s -D spent.txt -o /dev/null "http://127.0.0.1:8080$url"
           if grep -qi '^set-cookie: dd_display=' spent.txt; then echo "a spent ticket attached" >&2; exit 1; fi
           # A new key revokes the old one, and unpairs what it attached.
+          # A second key restarts nothing: the socket is set up, and Den Dash reads keys per request.
+          pid=$(systemctl show -p MainPID --value den-dash)
           newer=$(sudo den-dash-admin kiosk-key kitchen-wall "$uid")
           [ "$newer" != "$key" ]
+          [ "$(systemctl show -p MainPID --value den-dash)" = "$pid" ] || { echo "a second key restarted the service" >&2; exit 1; }
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
           if ticket kitchen-wall 2>/dev/null; then echo "the old key still works" >&2; exit 1; fi
           [ "$(curl -s -o /dev/null -w '%{http_code}' -b "dd_display=$cookie" http://127.0.0.1:8080/api/v0/displays/kitchen-wall)" = 401 ]
@@ -393,10 +396,6 @@ jobs:
           systemctl is-active --quiet den-dash-kiosk.socket
           for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
           ticket kitchen-wall >/dev/null
-          # A restart (an upgrade) takes the socket along, and a ticket works after it.
-          sudo systemctl restart den-dash
-          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break; sleep 0.2; done
-          ticket kitchen-wall >/dev/null
       - name: kiosk-setup.sh makes and uses a kiosk key, as the desktop user (ADR 0003)
         run: |
           set -eu
@@ -408,12 +407,14 @@ jobs:
           chmod +x "$bin/chromium"
           run() { HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$RUNNER_TEMP/kiosk-policies" sh packaging/kiosk-setup.sh --display kitchen-wall --no-systemd; }
           keyf="$home/.local/share/den-dash-kiosk/key"
+          pid=$(systemctl show -p MainPID --value den-dash)
           run > out.txt; cat out.txt
           grep -q 'wrote the kiosk key' out.txt
           test "$(stat -c %a "$keyf")" = 600
+          # The socket is set up already: making the key restarted nothing.
+          [ "$(systemctl show -p MainPID --value den-dash)" = "$pid" ] || { echo "kiosk-setup.sh restarted the service" >&2; exit 1; }
           key=$(sed -n 's/^Authorization: Bearer //p' "$keyf")
-          # The launcher trades it for a ticket (Den Dash is restarting: it asks again), and the address
-          # attaches a browser with no cookie.
+          # The launcher trades it for a ticket, and the address attaches a browser with no cookie.
           HOME="$home" PATH="$bin:$PATH" timeout 90 sh "$home/.local/share/den-dash-kiosk/kiosk" browser || true
           url=$(cat "$home/chromium-url")
           case "$url" in
