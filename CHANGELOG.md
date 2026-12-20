@@ -16,6 +16,13 @@ checks all three.
   updated without the new cards keeps its agenda as tall as it was. **Show the result** draws the scene as chosen
   before **Update** ([displays](docs/displays.md#starting-a-display)).
 
+### Security
+
+- **wasmtime 36.0.25**, for the components' sandbox: it fixes RUSTSEC-2026-0693 (garbage collection on another thread
+  could miss a component's stack roots and corrupt its heap, panicking the host) and RUSTSEC-2026-0691 (a nested
+  call into a component on an async fiber got a fresh stack limit, so a component could abort the host). Only the
+  lock file changes; nothing else does.
+
 ## [0.1.0-beta.22] - 2026-12-16
 
 Chores Den Dash keeps (D48): repeats, turns and streaks, coins per chore and Settings → Chores; a kiosk that keeps its
