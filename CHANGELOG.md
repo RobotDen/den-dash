@@ -7,6 +7,16 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Pause, resume and cancel a timer on the Timers card.** Each running timer has **Pause** and **Cancel**, a paused
+  one **Resume** and **Cancel**, and a done one **Clear**, for Den Dash's own timers and Home Assistant's alike, as the
+  display (safe mode and its grants apply); not on a strip that hides when empty. The new `timers.resume` intent runs a
+  paused timer on with what it had left (on Home Assistant, `timer.start` with no duration), so agents can resume one
+  too ([capabilities](docs/capabilities.md#timers-den-dash-keeps)).
+- **Tick off a grocery on the Groceries card.** Each item has **Got it** (`tasks.complete_item`), and the screen
+  offers Undo for 10 seconds after, as a chore's **Done** does ([packs](docs/packs.md)).
+
 ### Changed
 
 - **Update a scene from its template asks before it adds.** The comparison lists the template's new cards, each to

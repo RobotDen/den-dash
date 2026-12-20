@@ -150,6 +150,33 @@ impl Store {
         }
     }
 
+    /// Resume a paused timer at `now`: it ends what it had left from now. A running one stays as it
+    /// is; a done one can't be resumed.
+    pub fn resume_timer(&self, id: &str, now: i64) -> Result<Timer> {
+        let t = self
+            .timer(id)?
+            .ok_or_else(|| StoreError::Invalid("no such timer".into()))?;
+        match (t.ends_at, t.remaining_seconds) {
+            (None, Some(left)) => {
+                let ends = now + left;
+                self.conn().execute(
+                    "UPDATE timers SET ends_at = ?2, remaining_seconds = NULL WHERE id = ?1",
+                    params![id, ends],
+                )?;
+                Ok(Timer {
+                    ends_at: Some(ends),
+                    remaining_seconds: None,
+                    ..t
+                })
+            }
+            (Some(ends), _) if ends <= now => Err(StoreError::Invalid(format!(
+                "the timer {} is already done",
+                t.name
+            ))),
+            _ => Ok(t),
+        }
+    }
+
     /// Cancel a timer (running, paused or done): it is gone. Whether there was one.
     pub fn cancel_timer(&self, id: &str) -> Result<bool> {
         Ok(self
@@ -183,12 +210,20 @@ mod tests {
         let p = s.timer(&paused_id).unwrap().unwrap();
         assert_eq!(p.state(now + 100_000), TimerState::Paused);
         assert_eq!(p.remaining_seconds, Some(3000));
+        // Resumed later, it ends what it had left from then; resuming a running one changes nothing.
+        let r = s.resume_timer(&paused_id, now + 5000).unwrap();
+        assert_eq!((r.ends_at, r.remaining_seconds), (Some(now + 8000), None));
+        assert_eq!(s.timer(&paused_id).unwrap().unwrap(), r);
+        assert_eq!(s.resume_timer(&paused_id, now + 6000).unwrap(), r);
+        s.pause_timer(&paused_id, now + 5000).unwrap();
         // Done timers stay a while (shown as done, chimed), then go.
         assert_eq!(s.timers(now + 900 + DONE_KEPT_SECS - 1).unwrap().len(), 2);
         assert_eq!(s.timers(now + 900 + DONE_KEPT_SECS).unwrap().len(), 1);
         // A done timer can't be paused; any can be cancelled.
         let again = s.start_timer("Eggs", 60, now, "person:ada").unwrap();
         assert!(s.pause_timer(&again.id, now + 60).is_err());
+        assert!(s.resume_timer(&again.id, now + 60).is_err());
+        assert!(s.resume_timer("den-dash-timer-none", now).is_err());
         assert!(s.cancel_timer(&again.id).unwrap());
         assert!(!s.cancel_timer(&again.id).unwrap());
     }

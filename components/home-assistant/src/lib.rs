@@ -1185,6 +1185,8 @@ impl State {
                 ("timer", "start", id, json!({ "duration": seconds }))
             }
             "timers.pause" => ("timer", "pause", known(need("timer")?, "timer")?, json!({})),
+            // Home Assistant's timer.start, on a paused timer, runs it on with what it had left.
+            "timers.resume" => ("timer", "start", known(need("timer")?, "timer")?, json!({})),
             "timers.cancel" => (
                 "timer",
                 "cancel",
