@@ -1,7 +1,7 @@
-import { useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useState } from "preact/hooks";
 import { Keys } from "./keyboard";
 import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Person, Scene, UndoOffer, View } from "./types";
-import { Act, CardChoices, ViewNode } from "./view";
+import { Act, CardChoices, SheetHost, SheetLayer, ViewNode } from "./view";
 import { PreviewNote, ProposalPin } from "./chat";
 import { type ShownPhoto, Showing } from "./slides";
 import { type VoiceInfo, VoiceIndicator } from "./voice";
@@ -67,8 +67,13 @@ export function Display({
   // A card with nothing to show (a timers strip with no timers) isn't drawn, and the rows only it
   // used go to the cards around it.
   const shown = scene.cards.filter((c) => c.unbound || !c.view || !emptyView(c.view));
+  // A sheet a card opened (a person's chores, D64): one at a time, gone with the scene.
+  const [sheet, setSheet] = useState<View[] | null>(null);
+  const closeSheet = useCallback(() => setSheet(null), []);
+  useEffect(() => setSheet(null), [scene.scene]);
   return (
     <Act.Provider value={act}>
+      <SheetHost.Provider value={setSheet}>
       <Showing.Provider value={display.acts === true ? (onShowing ?? null) : null}>
       <PreviewNote.Provider value={display.preview_note ?? null}>
       <div class={scene.dim ? "dd-display dd-dim" : "dd-display"}>
@@ -150,9 +155,11 @@ export function Display({
             </section>
           ))}
         </main>
+        <SheetLayer views={sheet} onClose={closeSheet} />
       </div>
       </PreviewNote.Provider>
       </Showing.Provider>
+      </SheetHost.Provider>
     </Act.Provider>
   );
 }

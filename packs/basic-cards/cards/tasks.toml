@@ -11,6 +11,8 @@
 # name, how many of theirs are done ("3 of 7 done"), and each open one with a ✓ that ticks it off (and
 # "late" when it is);
 # "Anyone" last for those nobody is down for. One person's list, or a card with an assignee, stays a list.
+# compact = true (a small card): each person's open chores as one line of text instead, so a full day fits;
+# a tap on a person's line opens a sheet with their open chores to tick off, as above.
 [view]
 type = "stack"
 children = [
@@ -32,9 +34,23 @@ children = [
       { type = "badge", when = "has(item.due) && !(has(item.overdue) && item.overdue) && item.due.contains(\"T\")", text = "{{ item.due | date \"short\" }}, {{ item.due | time settings.hour_cycle }}" },
       { type = "button", when = "has(item.list)", text = "Done", intent = "tasks.complete_item", binding = "{{ source.binding }}", params = { list = "{{ item.list }}", item = "{{ item.id }}" } },
     ] } },
-    { type = "list", when = "has(item.groups) && !has(settings.assignee)", each = "item.groups", plain = true, item = { type = "stack", direction = "row", children = [
+    { type = "list", when = "has(item.groups) && !has(settings.assignee) && !(has(settings.compact) && settings.compact)", each = "item.groups", plain = true, item = { type = "stack", direction = "row", children = [
       { type = "text", text = "{{ item.name }}" },
       { type = "badge", tone = "accent", text = "{{ item.done }} of {{ item.total }} done" },
+      { type = "list", each = "item.open", empty = "All done.", item = { type = "stack", direction = "row", children = [
+        { type = "text", text = "{{ item.text }}" },
+        { type = "badge", tone = "warning", when = "has(item.overdue) && item.overdue", text = "late" },
+        { type = "button", when = "has(item.list)", text = "✓", intent = "tasks.complete_item", binding = "{{ source.binding }}", params = { list = "{{ item.list }}", item = "{{ item.id }}" } },
+      ] } },
+    ] } },
+    { type = "list", when = "has(item.groups) && !has(settings.assignee) && has(settings.compact) && settings.compact", each = "item.groups", plain = true, item = { type = "stack", sheet = true, children = [
+      { type = "stack", direction = "row", children = [
+        { type = "text", text = "{{ item.name }}" },
+        { type = "badge", tone = "accent", text = "{{ item.done }} of {{ item.total }} done" },
+        { type = "text", style = "caption", when = "size(item.open) > 0", text = "{{ item.open_text }}" },
+        { type = "text", style = "caption", when = "size(item.open) == 0", text = "All done." },
+      ] },
+      { type = "text", style = "title", text = "{{ item.name }}" },
       { type = "list", each = "item.open", empty = "All done.", item = { type = "stack", direction = "row", children = [
         { type = "text", text = "{{ item.text }}" },
         { type = "badge", tone = "warning", when = "has(item.overdue) && item.overdue", text = "late" },

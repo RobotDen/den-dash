@@ -1434,6 +1434,54 @@ fn two_peoples_chores_show_a_row_per_person() {
         "Chores | Juniper | 1 of 2 done | Brush teeth | [✓] | Pip | 0 of 2 done | Feed the cat | [✓] \
          | Tidy up | [✓] | Anyone | 0 of 1 done | Sweep | [✓]"
     );
+    // A small card: a line each, the open ones as text, and the same rows in a sheet a tap opens.
+    let mut data = json!({ "tasks": { "lists": [{ "id": "chores", "name": "Chores", "items": items.clone() }] },
+                           "source": connected() });
+    den_dash::today::annotate(
+        den_dash::capability::Capability::Tasks,
+        &mut data,
+        &jiff::tz::TimeZone::UTC,
+        now,
+        &names,
+    );
+    let view = render("tasks", json!({ "list": "chores", "compact": true }), data);
+    let mut sheets = vec![];
+    fn find_sheets(v: &View, out: &mut Vec<(String, String)>) {
+        if let View::Stack {
+            sheet, children, ..
+        } = v
+        {
+            if *sheet {
+                out.push((
+                    texts(&children[0]),
+                    children[1..]
+                        .iter()
+                        .map(texts)
+                        .collect::<Vec<_>>()
+                        .join(" | "),
+                ));
+            }
+            children.iter().for_each(|c| find_sheets(c, out));
+        }
+    }
+    find_sheets(&view, &mut sheets);
+    assert_eq!(
+        sheets,
+        [
+            (
+                "Juniper | 1 of 2 done | Brush teeth".to_string(),
+                "Juniper | Brush teeth | [✓]".to_string()
+            ),
+            (
+                "Pip | 0 of 2 done | Feed the cat · Tidy up".to_string(),
+                "Pip | Feed the cat | [✓] | Tidy up | [✓]".to_string()
+            ),
+            (
+                "Anyone | 0 of 1 done | Sweep".to_string(),
+                "Anyone | Sweep | [✓]".to_string()
+            ),
+        ]
+    );
     // Everyone's done: the row says so.
     let all_done: Vec<Value> = items
         .iter()
@@ -1443,8 +1491,13 @@ fn two_peoples_chores_show_a_row_per_person() {
             c
         })
         .collect();
-    let t = drawn(all_done, json!({ "list": "chores" }));
+    let t = drawn(all_done.clone(), json!({ "list": "chores" }));
     assert!(t.contains("Juniper | 2 of 2 done | All done."), "{t}");
+    let t = drawn(all_done, json!({ "list": "chores", "compact": true }));
+    assert!(
+        t.starts_with("To do | Juniper | 2 of 2 done | All done. | Juniper | All done."),
+        "{t}"
+    );
     // A card for one person: their chores as a list, as before.
     assert_eq!(
         drawn(

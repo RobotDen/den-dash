@@ -269,6 +269,7 @@ mod tests {
         let rename = |settings: serde_json::Value| {
             let mut view = View::Stack {
                 direction: crate::pack::view::Direction::Column,
+                sheet: false,
                 children: vec![
                     text("Timers", TextStyle::Title),
                     text("Kitchen", TextStyle::Title),

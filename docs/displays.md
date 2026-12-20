@@ -194,8 +194,12 @@ a proposal an adult confirms, which shows the event's title and start.
 
 **Chores per person.** When the chores card's list has two or more people's chores, it shows a row per person: their
 name, how many of theirs are done today ("3 of 7 done"), and each open chore with a ✓ that ticks it off, "late" beside
-one that is. Chores nobody is down for come last, as "Anyone". So two children's seven chores each fit a small card,
-where a list of them, a line each, stopped after the first few. A list with one person's chores (or nobody's) stays a
+one that is. Chores nobody is down for come last, as "Anyone". On a small card (`compact = true`, as the day board's
+Chores card has), each person's open chores are one line of text ("Feed the cat (late) · Make the bed · …"), so two
+children's seven chores each fit, where a list of them, a line each, stopped after the first few. A tap on a person's
+line opens a sheet with their open chores, each with a ✓ (Undo shows after a tick, as for any); it closes after a
+tick, after 30 seconds, or on **Close**. The day board's Chores card stays 3 columns by 2 rows: the board is four
+columns of 3, and a wider card would push the Timers off the row. A list with one person's chores (or nobody's) stays a
 list, a line each, with who does it, when it's due and the coins it earns. For one card per person, add a to-do card
 with `list` and `assignee` set (and `title` to the person's name); it is always a list.
 

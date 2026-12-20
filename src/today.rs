@@ -12,7 +12,8 @@
 //!   `list` (the id of the list it is on, for a button that ticks it off); and on a list whose
 //!   items are two or more people's, `groups`: one per person, in the order the list first names
 //!   them, then "Anyone" for items nobody is down for, each with the person's `name`, how many of
-//!   their items are `done` of the `total`, and their `open` items (the chores card shows a row
+//!   their items are `done` of the `total`, their `open` items, and `open_text`, the open ones
+//!   as one line with "(late)" after a late one (the chores card shows a row
 //!   per person; a list with one person's items, or nobody's, has no `groups`);
 //! - presence: `since_today` (the person has been home or away since a time today, so the time
 //!   alone says when).
@@ -432,6 +433,20 @@ fn group_by_person(list: &mut Value, names: &HashMap<String, String>) {
                     .map(|t| (*t).clone())
                     .collect::<Vec<Value>>(),
             });
+            // The open ones as one line, for a card with no room for a row each: "Feed the cat
+            // (late) · Make the bed".
+            let line: Vec<String> = theirs
+                .iter()
+                .filter(|t| !is_done(t))
+                .map(|t| {
+                    let text = t.get("text").and_then(Value::as_str).unwrap_or_default();
+                    match t.get("overdue").and_then(Value::as_bool) {
+                        Some(true) => format!("{text} (late)"),
+                        _ => text.to_string(),
+                    }
+                })
+                .collect();
+            g["open_text"] = line.join(" · ").into();
             if let Some(p) = key {
                 g["person"] = p.into();
             }
@@ -607,7 +622,7 @@ mod tests {
             t["tasks"]["lists"][0].get("groups").cloned()
         };
         let g = grouped(json!([
-            { "id": "1", "text": "Feed the cat", "assignee": "pip" },
+            { "id": "1", "text": "Feed the cat", "assignee": "pip", "due": "2026-12-03" },
             { "id": "2", "text": "Make the bed", "assignee": "juniper", "done": true },
             { "id": "3", "text": "Sweep", "assignee": " " },
             { "id": "4", "text": "Brush teeth", "assignee": "juniper" },
@@ -668,6 +683,8 @@ mod tests {
             ]
         );
         assert_eq!(g[0]["person"], "pip");
+        assert_eq!(g[0]["open_text"], "Feed the cat (late) · Read");
+        assert_eq!(g[3]["open_text"], "Sweep");
         assert!(g[3].get("person").is_none());
         // An open item keeps what its Done button needs.
         assert_eq!(g[0]["open"][0]["list"], "chores");
