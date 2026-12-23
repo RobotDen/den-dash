@@ -4749,11 +4749,15 @@ async fn the_day_boards_picture_show_is_a_this_day_show() {
         "the on-this-day photo: {}",
         r.body
     );
-    assert!(
-        !r.body.contains("The sandcastle"),
-        "only on this day: {}",
+    // First the memory, then the other photos, so it isn't the only picture all day.
+    let (memory, other) = (
+        r.body.find("The first snowman").unwrap(),
         r.body
+            .find("The sandcastle")
+            .expect("another photo follows"),
     );
+    assert!(memory < other, "the memory first: {}", r.body);
+    assert_eq!(r.body.matches("years ago").count(), 1, "{}", r.body);
     assert!(
         r.body.contains("Today: Grandpa Teo visits"),
         "the day's first event: {}",

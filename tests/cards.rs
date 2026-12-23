@@ -1065,8 +1065,8 @@ fn photo() {
         texts(&v),
         "[img /media/photos/p2] | First tomatoes | [Hide photo]"
     );
-    // "Hide photo" asks for photos.hide of that photo, on the card's binding. A picture show has
-    // none: a touch there only brings the board back.
+    // "Hide photo" asks for photos.hide of that photo, on the card's binding. A picture show
+    // has it too: the screen shows it on the enlarged picture.
     let mut hide = None;
     fn find(v: &Value, out: &mut Option<Value>) {
         if v["type"] == "button" {
@@ -1091,7 +1091,10 @@ fn photo() {
         json!({ "show": "slideshow" }),
         json!({ "photos": photos.clone(), "source": connected() }),
     );
-    assert_eq!(texts(&show), "[img /media/photos/p2] | First tomatoes");
+    assert_eq!(
+        texts(&show),
+        "[img /media/photos/p2] | First tomatoes | [Hide photo]"
+    );
     let v = render(
         "photo",
         json!({ "album": "summer" }),
@@ -1530,6 +1533,16 @@ fn a_this_day_show_shows_the_years_and_the_days_first_event() {
     }
     let mut data = json!({ "photos": photos.clone(), "source": connected() });
     den_dash::this_day::add_photos(&mut data, &utc, now);
+    // Other photos follow the memory (this_day.rs tests them); here, the memory alone.
+    let all = data["photos"]["this_day"].as_array_mut().unwrap();
+    assert_eq!(all.len(), 4, "the memory, then the sample's other three");
+    let t = texts(&render(
+        "photo",
+        json!({ "show": "this-day" }),
+        json!({ "photos": { "photos": [], "this_day": [all[1].clone()] }, "source": connected() }),
+    ));
+    assert!(!t.contains("ago"), "another photo says no years: {t}");
+    all.truncate(1);
     data["photos"]["first_event"] =
         json!({ "title": "Market", "start": "2026-12-05T10:00:00Z", "all_day": false });
     let t = texts(&render(
@@ -1538,7 +1551,7 @@ fn a_this_day_show_shows_the_years_and_the_days_first_event() {
         data.clone(),
     ));
     assert_eq!(
-        t, "[img /media/photos/p4] | 3 years ago | The first snowman | 10:00 Market",
+        t, "[img /media/photos/p4] | 3 years ago | The first snowman | [Hide photo] | 10:00 Market",
         "only the on-this-day photo, then the event"
     );
     // One year ago, and an all-day event.
@@ -1560,7 +1573,7 @@ fn a_this_day_show_shows_the_years_and_the_days_first_event() {
         .unwrap()
         .remove("first_event");
     let t = texts(&render("photo", json!({ "show": "this-day" }), data));
-    assert!(t.ends_with("The first snowman"), "{t}");
+    assert!(t.ends_with("The first snowman | [Hide photo]"), "{t}");
 
     // No on-this-day photos: the plain picture show, as "slideshow" draws it.
     photos["photos"]

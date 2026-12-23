@@ -31,19 +31,27 @@ the default tasks binding's lists, with one whose name says "dinner" or "groceri
 start with. The calendar card then leaves the dinner calendar out, so dinners show once. Choose later, and the card
 says to choose one.
 
-**Pictures show whole.** A photo card and the picture show draw the whole picture, so a portrait on the wide
-1920x860 panel, or a panorama, is never cut down to a strip: where the picture doesn't fill its space, a plain dark
-backdrop shows, by day and at night (no blurred copy, which is heavy for a small board's GPU). The picture fills its
-card's space exactly, and its caption sits over the foot of it on a dark band. A card that would rather
+**Pictures fill the space, whole.** A photo card and the picture show draw every picture whole, never cropped.
+Where one would leave much of the card empty (a 4:3 photo on the wide 1920x860 panel covers less than half of it), the
+next ones join it, side by side or one above another, up to four: as many as cover the space best. The show then moves on
+past all of them. The card itself shows around the pictures, with no black bars and no blurred copy (heavy for a small
+board's GPU). Each picture has its caption over the foot of it on a dark band. A card that would rather
 fill its space and crop takes `fit = "cover"` in its settings. **New display** offers a **Picture album**: every
 album to start with, or one, for the display's photo cards and its picture show. The sample household has four
 invented pictures (a landscape, a portrait, a panorama and, on this day, a snowman), so its picture show has
 something to show.
 
+**Tap a picture to enlarge it.** Any picture (a photo, an album's cover) fills the screen when tapped. Pinch, double-tap
+or **+** and **−** zoom, up to six times; drag to look around; swipe, or the arrows, for the next picture and the one
+before; **Close**, or a swipe down, puts it away, as do two minutes without a touch. In the idle picture show a tap on a
+picture enlarges it, and closing it brings the board back; a touch anywhere else brings the board back at once. A photo
+is enlarged from the size its source serves Den Dash (Immich's *preview*), so far in, it is soft.
+
 **On this day.** The day board's picture show is a *this-day* show (a photo card's `show = "this-day"`): when the
 photo source has photos taken on today's date in earlier years (Immich's *on this day*), it shows those, large, each
 with how long ago ("3 years ago") and its caption, and under them the day's first calendar event that hasn't ended,
 as one line ("Today: Grandpa Teo visits", or "10:00 Market"). With no such photos it is the plain picture show.
+With fewer than twelve, other photos follow them (other ones each hour), so one memory isn't the only picture all day.
 - **The event:** it comes from the calendars the display shows (its **Calendars** choice on **Settings → Displays**,
   or the default calendar binding and all its calendars), and only when the display's audience may see that
   calendar; otherwise the line isn't there and nothing of the calendar is read for it.
@@ -415,11 +423,10 @@ display, until an adult unhides it on **Settings → Photos** (which lists each 
 was hidden). Den Dash keeps the list; nothing changes in the photo service.
 
 - **By asking.** Said to a display's assistant (typed or spoken), "this picture" is the one that display's screen
-  showed when the question was asked. Each screen tells Den Dash which photo it shows as it changes
+  showed when the question was asked (with several showing together, enlarge the one you mean first). Each screen tells Den Dash which photo it shows as it changes
   (`POST /api/v0/displays/<id>/showing` with `{binding, photo}`, or `{}` for none; a paired screen only, kept in memory).
   The assistant's service actor needs the grant `photos.hide` (on **Settings → Intents**).
-- **By a tap**, on a photo card's **Hide photo** button (in the picture's corner; the picture show has none, since a
-  touch there only brings the board back): the intent `photos.hide`, like any tap, so safe mode and the display's
+- **By a tap**: tap the picture to enlarge it, then **Hide photo** (in the picture show too): the intent `photos.hide`, like any tap, so safe mode and the display's
   grants apply. The photo leaves the card at once, and the card moves on to the next one. Adults have it by default; give it to children on **Settings → Intents** if they should too.
 
 ## What a display may show

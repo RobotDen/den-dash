@@ -6,11 +6,12 @@
 # show every 30 by default, a photo card on a board every 120; 0 stays on the first): the next picture
 # is loaded before it shows, so the screen is never blank. settings: binding (optional); album = an
 # album id (optional); fit (optional); every_secs (optional); caption =
-# false to hide the caption. A photo card (not a picture show, where a touch only brings the board
-# back) has a "Hide photo" button: that photo never shows again on any card (photos.hide).
+# false to hide the caption. Pictures that leave much of the card empty are shown a few at a time, as
+# many as fill it best, each whole. A tap enlarges a picture (zoom, swipe, Close), and there is its
+# "Hide photo" button: that photo never shows again on any card (photos.hide).
 # show = "this-day" for a this-day picture show (D52): the photos taken on today's date in earlier
 # years (photos.this_day, worked out by the server), large, each with how many years ago and its
-# caption, and the day's first calendar event as one line (photos.first_event, from the default
+# caption, followed by other photos when there are only a few, and the day's first calendar event as one line (photos.first_event, from the default
 # calendar, when the display may see it); with no such photos it is the plain picture show below.
 # show = "slideshow" for a picture show, which shows the time and the
 # date, calmly, while there is no picture to show (no photo source, or one without pictures),
@@ -32,9 +33,10 @@ children = [
     { type = "list", each = "photos.this_day", rotate = "{{ settings.every_secs | default 30 }}", empty = "No pictures yet.", item = { type = "stack", children = [
       { type = "image", when = "!has(settings.fit) || settings.fit != \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "contain" },
       { type = "image", when = "has(settings.fit) && settings.fit == \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "cover" },
-      { type = "text", style = "title", when = "item.years_ago == 1", text = "1 year ago" },
-      { type = "text", style = "title", when = "item.years_ago > 1", text = "{{ item.years_ago }} years ago" },
+      { type = "text", style = "title", when = "has(item.years_ago) && item.years_ago == 1", text = "1 year ago" },
+      { type = "text", style = "title", when = "has(item.years_ago) && item.years_ago > 1", text = "{{ item.years_ago }} years ago" },
       { type = "text", style = "caption", when = "has(item.caption) && (!has(settings.caption) || settings.caption)", text = "{{ item.caption }}" },
+      { type = "button", when = "has(item.id)", text = "Hide photo", intent = "photos.hide", binding = "{{ source.binding }}", params = { photo = "{{ item.id }}" } },
     ] } },
     { type = "text", style = "caption", when = "has(photos.first_event) && photos.first_event.all_day", text = "Today: {{ photos.first_event.title }}" },
     { type = "text", style = "caption", when = "has(photos.first_event) && !photos.first_event.all_day", text = "{{ photos.first_event.start | time settings.hour_cycle }} {{ photos.first_event.title }}" },
@@ -43,6 +45,7 @@ children = [
     { type = "image", when = "!has(settings.fit) || settings.fit != \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "contain" },
     { type = "image", when = "has(settings.fit) && settings.fit == \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "cover" },
     { type = "text", style = "caption", when = "has(item.caption) && (!has(settings.caption) || settings.caption)", text = "{{ item.caption }}" },
+    { type = "button", when = "has(item.id)", text = "Hide photo", intent = "photos.hide", binding = "{{ source.binding }}", params = { photo = "{{ item.id }}" } },
   ] } },
   { type = "list", when = "source.connected && !(has(settings.show) && (settings.show == \"slideshow\" || settings.show == \"this-day\"))", each = "photos.photos", rotate = "{{ settings.every_secs | default 120 }}", empty = "No pictures yet.", item = { type = "stack", when = "has(item.url) && (!has(settings.album) || (has(item.album) && item.album == settings.album))", children = [
     { type = "image", when = "!has(settings.fit) || settings.fit != \"cover\"", src = "{{ item.url }}", alt = "{{ item.caption | default \"A photo\" }}", fit = "contain" },

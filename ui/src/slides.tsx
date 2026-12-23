@@ -1,13 +1,17 @@
 import { createContext } from "preact";
-import { useContext, useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { View } from "./types";
-import { ViewNode, mediaPath, pictureMisses } from "./view";
+import { InTile, PhotoHost, ViewNode, enlarges, mediaPath, pictureMisses } from "./view";
+import { MAX_TOGETHER, type Room, arrange, together } from "./arrange";
 
 // A picture show (a list the server sends as "slides"): one item at a time, the next every few
 // seconds, in order, wrapping. The next picture is loaded before it shows, so the screen is never
 // blank, and it fades in over the last one (not where the screen asks for less motion). A list
 // that comes again (the scene is read every few seconds, the photos change on every poll) carries
 // on from the picture showing, not from the first.
+//
+// On a photo card, a picture that leaves much of the card empty is joined by the next ones, as many
+// as fill it best (arrange.ts), each whole; the show then moves on by as many. A tap enlarges one.
 
 /** How long the next picture fades in over the last. Keep in step with `.v-slide-in` in style.css. */
 export const FADE_MS = 600;
@@ -110,6 +114,29 @@ export function showingReporter(send: (body: ShownPhoto | Record<string, never>)
   };
 }
 
+/** Each picture's shape (width / height), by its address, once it has loaded on this screen. */
+const shapes = new Map<string, number>();
+
+/** Remembers a loaded picture's shape. */
+export function noteShape(src: string, width: number, height: number) {
+  if (width > 0 && height > 0) shapes.set(src, width / height);
+}
+
+/** A slide's shape, when it is a picture shown whole whose shape is known: only those are put together
+ * with others. One that fills its space by cropping (`fit = "cover"`) needs no company. */
+export function slideShape(view: View): number | undefined {
+  const crops = (v: View): boolean =>
+    v.type === "image" ? v.fit === "cover" : v.type === "stack" && v.children.some(crops);
+  const src = slideSrc(view);
+  return src === undefined || crops(view) ? undefined : shapes.get(src);
+}
+
+/** A slide without its buttons (Hide photo): on a screen that enlarges pictures, they are there. */
+export function withoutButtons(view: View): View {
+  if (view.type !== "stack") return view;
+  return { ...view, children: view.children.filter((c) => c.type !== "button").map(withoutButtons) };
+}
+
 /** What a slide is known by across refreshes: its picture, else what it shows. */
 export function slideKey(view: View): string {
   return slideSrc(view) ?? JSON.stringify(view);
@@ -123,6 +150,7 @@ export function preloadImage(src: string, timeoutMs = PRELOAD_TIMEOUT_MS): Retur
     const timer = setTimeout(() => resolve("slow"), timeoutMs);
     img.onload = () => {
       clearTimeout(timer);
+      noteShape(src, img.naturalWidth, img.naturalHeight);
       resolve("loaded");
     };
     img.onerror = () => {
@@ -140,6 +168,7 @@ const lastShown = new Map<number, string>();
 /** Forgets where every picture show was (for tests). */
 export function forgetShows() {
   lastShown.clear();
+  shapes.clear();
 }
 
 /** The picture show's state and its clock, apart from drawing it. */
@@ -149,6 +178,12 @@ export class SlideShow {
   private current: string | undefined;
   private index = 0;
   private previous: string | undefined;
+  /** The pictures beside the one showing, and those that were beside the last. */
+  private beside: string[] = [];
+  private besideWas: string[] = [];
+  private room: Room | undefined;
+  /** Counts what the show turned to, so a slow answer about an earlier turn is dropped. */
+  private turn = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
 
@@ -178,6 +213,74 @@ export class SlideShow {
     return view && slideKey(view) !== this.shown()?.key ? { view, key: this.previous } : undefined;
   }
 
+  /** The slides showing now: the one the show is at, and any beside it. */
+  together(): { view: View; key: string }[] {
+    const now = this.shown();
+    return now ? this.withBeside(now, this.beside) : [];
+  }
+
+  /** The slides they fade in over, while they do. */
+  togetherWas(): { view: View; key: string }[] {
+    const was = this.fading();
+    return was ? this.withBeside(was, this.besideWas) : [];
+  }
+
+  private withBeside(lead: { view: View; key: string }, keys: string[]) {
+    const found = keys
+      .filter((k) => k !== lead.key)
+      .flatMap((key) => {
+        const view = this.items.find((v) => slideKey(v) === key);
+        return view ? [{ view, key }] : [];
+      });
+    return [{ view: lead.view, key: lead.key }, ...found];
+  }
+
+  /** The space the show has (undefined: one picture at a time, wherever it is). */
+  setRoom(room: Room | undefined) {
+    const same = room?.w === this.room?.w && room?.h === this.room?.h && room?.gap === this.room?.gap;
+    if (same) return;
+    this.room = room;
+    void this.fill();
+  }
+
+  /** Finds the pictures to go beside the one showing (the room, the list or the picture changed). */
+  private async fill() {
+    const now = this.shown();
+    if (!now) return;
+    const turn = ++this.turn;
+    const src = slideSrc(now.view);
+    if (!this.room || src === undefined || (await this.preload(src)) !== "loaded") return;
+    if (turn !== this.turn) return;
+    const beside = await this.company(now.view, now.index);
+    if (turn !== this.turn) return;
+    this.beside = beside;
+    this.changed();
+  }
+
+  /** The next pictures that fill the room best beside `lead`, loaded: none when it fills it alone. */
+  private async company(lead: View, at: number): Promise<string[]> {
+    const room = this.room;
+    const first = slideShape(lead);
+    if (!room || first === undefined) return [];
+    // Would even the best company help? A picture that nearly fills the room asks for no others.
+    if (together(room, [first, first]) === 1 && together(room, [first, 0.75, 0.75]) === 1) return [];
+    const items = this.items;
+    const ratios = [first];
+    const keys = [slideKey(lead)];
+    for (let step = 1; step < items.length && ratios.length < MAX_TOGETHER; step++) {
+      const next = items[(at + step) % items.length];
+      const src = slideSrc(next);
+      if (src === undefined || keys.includes(slideKey(next))) continue;
+      const ready = await this.preload(src);
+      if (ready === "slow") break;
+      const shape = ready === "loaded" ? slideShape(next) : undefined;
+      if (shape === undefined) continue;
+      ratios.push(shape);
+      keys.push(slideKey(next));
+    }
+    return keys.slice(1, together(room, ratios));
+  }
+
   /** The fade is over: only the slide showing is drawn. */
   settle() {
     if (this.previous === undefined) return;
@@ -189,6 +292,15 @@ export class SlideShow {
   update(items: View[], every: number) {
     if (items.length > 0) this.index = this.position();
     this.items = items;
+    // One of the pictures showing is gone (hidden, say): others may take its place.
+    const keys = this.room ? items.map(slideKey) : [];
+    if (this.room && [this.current, ...this.beside].some((k) => k !== undefined && !keys.includes(k))) {
+      this.beside = this.beside.filter((k) => keys.includes(k));
+      if (this.current !== undefined && !keys.includes(this.current)) {
+        this.current = items.length > 0 ? slideKey(items[this.position()]) : undefined;
+      }
+      void this.fill();
+    }
     if (every !== this.every) {
       this.every = every;
       if (this.running) this.schedule();
@@ -226,8 +338,12 @@ export class SlideShow {
   private async advance() {
     const n = this.items.length;
     const from = this.shown();
-    for (let step = 1; from && n > 1 && step < n && this.running; step++) {
-      const next = this.items[(from.index + step) % this.items.length];
+    const showing = this.together().map((t) => t.key);
+    // Past the pictures showing together, not only the first of them.
+    const last = Math.max(0, ...showing.map((k) => this.items.findIndex((v) => slideKey(v) === k)).map((i) => (i - (from?.index ?? 0) + n) % n));
+    const turn = ++this.turn;
+    for (let step = 1; from && n > showing.length && step < n && this.running; step++) {
+      const next = this.items[(from.index + last + step) % this.items.length];
       if (!next) break;
       const key = slideKey(next);
       const src = slideSrc(next);
@@ -238,9 +354,15 @@ export class SlideShow {
         pictureMisses.dispatchEvent(new Event("missed"));
         continue;
       }
+      const found = this.items.findIndex((v) => slideKey(v) === key);
+      const beside = found < 0 ? [] : await this.company(this.items[found], found);
+      if (!this.running) return;
+      if (turn !== this.turn) break; // the list or the room changed meanwhile: next turn
       const at = this.items.findIndex((v) => slideKey(v) === key);
       if (at < 0) break; // gone from the list while it loaded: try again next turn
       this.previous = this.shown()?.key;
+      this.besideWas = this.beside;
+      this.beside = beside;
       this.current = key;
       this.index = at;
       lastShown.set(this.every, key);
@@ -262,12 +384,32 @@ export function Slides({ every, items }: { every: number; items: View[] }) {
     s.start();
     return () => s.stop();
   }, [s]);
+  // A photo card's room, measured: only there are pictures put together and drawn as tiles.
+  const box = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState<Room | undefined>(undefined);
+  const none = items.length === 0;
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !el.closest(".card-photo")) return;
+    const measure = () => {
+      const next = { w: el.clientWidth, h: el.clientHeight, gap: parseFloat(getComputedStyle(el).columnGap) || 0 };
+      const ok = next.w > 0 && next.h > 0 ? next : undefined;
+      s.setRoom(ok);
+      setRoom((r) => (r?.w === ok?.w && r?.h === ok?.h && r?.gap === ok?.gap ? r : ok));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [s, none]);
   const now = s.shown();
   const was = s.fading();
   // What this screen shows, for "this picture" (photos.hide): on every change, and none once the
-  // show is gone (another scene).
+  // show is gone (another scene). Several at once: none, as "this picture" could be any of them,
+  // until one is enlarged.
   const report = useContext(Showing);
-  const showingSrc = now ? slideSrc(now.view) : undefined;
+  const shownNow = s.together();
+  const showingSrc = now && shownNow.length === 1 ? slideSrc(now.view) : undefined;
   useEffect(() => {
     report?.(mediaPhoto(showingSrc));
   }, [showingSrc, report]);
@@ -278,16 +420,56 @@ export function Slides({ every, items }: { every: number; items: View[] }) {
     return () => clearTimeout(timer);
   }, [now?.key, was?.key]);
   if (!now) return null;
+  const draw = (slides: { view: View; key: string }[]) =>
+    room ? <Tiles room={room} slides={slides} all={items} /> : <ViewNode view={slides[0].view} />;
   return (
-    <div class="v-slides">
+    <div class="v-slides" ref={box}>
       {was && (
         <div key={was.key} class="v-slide v-slide-was">
-          <ViewNode view={was.view} />
+          {draw(s.togetherWas())}
         </div>
       )}
       <div key={now.key} class={`v-slide${was ? " v-slide-in" : ""}`}>
-        <ViewNode view={now.view} />
+        {draw(shownNow)}
       </div>
     </div>
   );
+}
+
+/** The pictures showing together, each in its place, whole; a tap on one enlarges it, with the rest
+ * of the show to swipe through. */
+function Tiles({ room, slides, all }: { room: Room; slides: { view: View; key: string }[]; all: View[] }) {
+  const host = useContext(PhotoHost);
+  const ratios = slides.map((t) => slideShape(t.view));
+  // Shapes not known yet (the first picture still loading), or a cropped one: it has all the room.
+  const places = ratios.every((r) => r !== undefined) ? arrange(room, ratios as number[]) : null;
+  return (
+    <InTile.Provider value={true}>
+      {(places ? slides : slides.slice(0, 1)).map((t, i) => {
+        const p = places?.[i];
+        const alt = pictureAlt(t.view);
+        const open = () => {
+          const pictures = all.filter((v) => slideSrc(v) !== undefined);
+          host?.({ items: pictures, first: Math.max(0, pictures.findIndex((v) => slideKey(v) === t.key)) });
+        };
+        return (
+          <div
+            key={t.key}
+            class="v-tile"
+            style={p ? { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` } : undefined}
+            {...(host && slideSrc(t.view) !== undefined ? enlarges(alt, open) : {})}
+          >
+            <ViewNode view={host ? withoutButtons(t.view) : t.view} />
+          </div>
+        );
+      })}
+    </InTile.Provider>
+  );
+}
+
+/** What a slide's picture is called. */
+function pictureAlt(view: View): string {
+  if (view.type === "image") return view.alt;
+  if (view.type === "stack") return view.children.map(pictureAlt).find(Boolean) ?? "";
+  return "";
 }

@@ -88,9 +88,10 @@ export function afterAnswer(
  * still holds moves the screen there again once the screen is no longer in use (IN_USE_MS): a
  * touch on the night clock shows the board for a minute. But a touch on a control of a back =
  * "clear" scene (`onControl`: a timer's Pause on the night clock) is for that control: it acts, and
- * the screen stays. The picture show (back = "touch") has nothing to press: any touch comes back. */
-export function afterTouch(ruled: Ruled | null, onControl = false): Move | null {
-  if (!ruled) return null;
+ * the screen stays. In the picture show (back = "touch") a touch on a picture enlarges it
+ * (`onPicture`), and closing it comes back; any other touch comes back at once. */
+export function afterTouch(ruled: Ruled | null, onControl = false, onPicture = false): Move | null {
+  if (!ruled || onPicture) return null;
   if (ruled.back === "clear" && onControl) return null;
   return { scene: ruled.from, ruled: null };
 }
@@ -114,6 +115,12 @@ const CONTROLS = [
 export function isControl(target: EventTarget | null): boolean {
   const t = target as { closest?: (s: string) => unknown } | null;
   return typeof t?.closest === "function" && t.closest(CONTROLS) != null;
+}
+
+/** Whether an event is for a picture: on one that a tap enlarges, or while one is enlarged. */
+export function isPicture(target: EventTarget | null, enlarged: boolean): boolean {
+  const t = target as { closest?: (s: string) => unknown } | null;
+  return enlarged || (typeof t?.closest === "function" && t.closest("[data-dd-photo]") != null);
 }
 
 /** How long after the finger lifts (pointerup) the click of a touch that changed the scene may

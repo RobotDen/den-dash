@@ -7,8 +7,24 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Tap a picture to enlarge it.** Any picture on a card (a photo, an album's cover) fills the screen when tapped: pinch,
+  double-tap or **+** and **−** to zoom, drag to look around, swipe for the next, **Close** or a swipe down to put it
+  away. In the idle picture show a tap on a picture enlarges it, and closing it brings the board back; a touch
+  anywhere else still brings the board back at once ([displays](docs/displays.md)).
+
 ### Changed
 
+- **Pictures fill the space.** A picture that would leave much of its card empty is joined by the next ones, up to four, as
+  many as cover it best, each whole: on a 1920x860 panel two 4:3 photos cover about 90% of the picture show, where one
+  covered 45%. The black bars are gone.
+- **A this-day show with only a few memories goes on to other photos**, up to twelve in all, other ones each hour.
+- **Hide photo is on the enlarged picture**, no longer over the picture on the card, and the picture show has it too. With
+  several pictures showing together, "hide this picture" said to the assistant needs one enlarged first.
+- **Cards are easier to read from across the room.** Text, badges and buttons are larger, lists have no bullets, a wide
+  Lights card has two columns with its sliders in line and lamps that are off outlined, the Music card's tiles are
+  larger on a large card, and a one-row timers card puts its timers side by side.
 - **The Rewards card says why it shows nothing.** Where an adult turned **Show rewards here** off, the card (and the
   offer of the day board's Rewards scene on **Settings → Displays**) says rewards are turned off there, not that guests
   see the display. The Rewards scene's coins and timers take half its height each, so three timers fit
