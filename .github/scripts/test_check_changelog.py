@@ -37,6 +37,11 @@ def git(repo: Path, *args: str) -> None:
             "user.name=t",
             "-c",
             "user.email=t@example.com",
+            # A developer who signs by default would otherwise get an editor for each tag, and the tests would hang.
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
             *args,
         ],
         check=True,
