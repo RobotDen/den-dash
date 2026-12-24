@@ -1,0 +1,40 @@
+# Something to learn by heart (D55, ADR 0008): the next of today's items for the person this screen is
+# unlocked as, from the decks on Settings → Practice. A tap on the question opens the answer, with
+# whether they knew it. To anyone else it says only to unlock. settings: deck (a deck's number; all of
+# the person's decks if unset), title (optional).
+[view]
+type = "stack"
+children = [
+  { type = "stack", direction = "row", children = [
+    { type = "text", style = "title", text = "{{ settings.title | default \"Practice\" }}" },
+    { type = "badge", when = "practice.state == \"ask\"", text = "{{ practice.done }} of {{ practice.of }} today" },
+    { type = "text", style = "caption", when = "practice.state == \"ask\"", text = "{{ practice.deck.name }}" },
+  ] },
+  { type = "text", when = "practice.state == \"locked\"", text = "Unlock as yourself to practise." },
+  { type = "text", when = "practice.state == \"none\"", text = "No deck is yours yet. An adult adds one on Settings → Practice." },
+  { type = "text", style = "display", when = "practice.state == \"done\"", text = "Done for today" },
+  { type = "stack", sheet = true, when = "practice.state == \"ask\" && has(practice.item.prompt)", children = [
+    { type = "stack", children = [
+      { type = "text", style = "display", when = "size(practice.item.prompt) <= 60", text = "{{ practice.item.prompt }}" },
+      { type = "text", style = "title", when = "size(practice.item.prompt) > 60", text = "{{ practice.item.prompt }}" },
+      { type = "text", style = "caption", text = "Say it, then tap to see." },
+    ] },
+    { type = "text", style = "title", text = "{{ practice.item.prompt }}" },
+    { type = "text", style = "display", when = "size(practice.item.text) <= 60", text = "{{ practice.item.text }}" },
+      { type = "text", style = "title", when = "size(practice.item.text) > 60", text = "{{ practice.item.text }}" },
+    { type = "text", style = "caption", when = "has(practice.item.source)", text = "{{ practice.item.source }}" },
+    { type = "stack", direction = "row", children = [
+      { type = "button", text = "Knew it", intent = "practice.review", params = { deck = "{{ practice.deck.id }}", item = "{{ practice.item.id }}", knew = "yes" } },
+      { type = "button", text = "Again", intent = "practice.review", params = { deck = "{{ practice.deck.id }}", item = "{{ practice.item.id }}", knew = "no" } },
+    ] },
+  ] },
+  { type = "stack", when = "practice.state == \"ask\" && !has(practice.item.prompt)", children = [
+    { type = "text", style = "display", when = "size(practice.item.text) <= 60", text = "{{ practice.item.text }}" },
+      { type = "text", style = "title", when = "size(practice.item.text) > 60", text = "{{ practice.item.text }}" },
+    { type = "text", style = "caption", when = "has(practice.item.source)", text = "{{ practice.item.source }}" },
+    { type = "stack", direction = "row", children = [
+      { type = "button", text = "Knew it", intent = "practice.review", params = { deck = "{{ practice.deck.id }}", item = "{{ practice.item.id }}", knew = "yes" } },
+      { type = "button", text = "Again", intent = "practice.review", params = { deck = "{{ practice.deck.id }}", item = "{{ practice.item.id }}", knew = "no" } },
+    ] },
+  ] },
+]

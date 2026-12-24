@@ -3,8 +3,8 @@
 A sketch pad to draw on with a finger, and short notes to one person. Den Dash keeps both itself, so there is nothing to
 connect. The design is [ADR 0006](adr/0006-notes-a-sketch-and-typed-notes.md).
 
-A new day board has a **Notes** scene with both. A board made before gets it with **Add the template's new scenes** on its
-page in Settings. Both cards, **Sketch** and **Notes**, can go on any scene ([displays](displays.md)).
+A new day board has a **Notes** scene with both. A board made before gets it with **Add the template's new scenes** on
+**Settings → Displays**. Both cards, **Sketch** and **Notes**, can go on any scene ([displays](displays.md)).
 
 ## The sketch pad
 

@@ -9,6 +9,7 @@
 //! Others are installed from a Git URL pinned to a commit ([`install`]).
 
 pub mod assets;
+pub mod deck;
 pub mod display;
 pub mod install;
 pub mod integration;
@@ -62,6 +63,9 @@ pub struct Manifest {
     /// Floor plans (D58), each in a file of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plans: Vec<plan::PlanEntry>,
+    /// Practice decks (D55), each in a file of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decks: Vec<deck::DeckEntry>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -173,6 +177,8 @@ pub enum DataSource {
     Sketch,
     /// `sprint`: the clean-up sprint, and each person's chores in it (D54, ADR 0007).
     Sprint,
+    /// `practice`: what the person at the screen has to learn today (D55, ADR 0008).
+    Practice,
 }
 
 impl TryFrom<String> for DataSource {
@@ -186,11 +192,12 @@ impl TryFrom<String> for DataSource {
             "notes" => Ok(DataSource::Notes),
             "sketch" => Ok(DataSource::Sketch),
             "sprint" => Ok(DataSource::Sprint),
+            "practice" => Ok(DataSource::Practice),
             other => crate::capability::Capability::from_id(other)
                 .map(DataSource::Capability)
                 .ok_or_else(|| {
                     format!(
-                        "unknown data {other:?}: time, list, ledger, rewards, notes, sketch, sprint or a capability ({})",
+                        "unknown data {other:?}: time, list, ledger, rewards, notes, sketch, sprint, practice or a capability ({})",
                         crate::capability::Capability::ALL
                             .iter()
                             .map(|c| c.id())
@@ -212,6 +219,7 @@ impl From<DataSource> for String {
             DataSource::Notes => "notes".into(),
             DataSource::Sketch => "sketch".into(),
             DataSource::Sprint => "sprint".into(),
+            DataSource::Practice => "practice".into(),
             DataSource::Capability(c) => c.id().into(),
         }
     }
@@ -258,9 +266,10 @@ impl Manifest {
             && self.displays.is_empty()
             && self.ledger.is_none()
             && self.plans.is_empty()
+            && self.decks.is_empty()
         {
             return Err(
-                "a pack provides a theme, cards, integrations, display templates, ledger rules, floor plans, or a mix"
+                "a pack provides a theme, cards, integrations, display templates, ledger rules, floor plans, practice decks, or a mix"
                     .into(),
             );
         }
@@ -282,6 +291,25 @@ impl Manifest {
                 ));
             }
             check_file_path(&p.plan).map_err(|e| format!("plan {}: plan: {e}", p.id))?;
+        }
+        let mut deck_ids = std::collections::HashSet::new();
+        for d in &self.decks {
+            if !is_id(&d.id) {
+                return Err(format!("deck id {:?}: a-z, 0-9 and -", d.id));
+            }
+            if !deck_ids.insert(d.id.as_str()) {
+                return Err(format!("deck id {} appears twice", d.id));
+            }
+            if d.name.trim().is_empty()
+                || d.name.chars().count() > 80
+                || d.name.contains(char::is_control)
+            {
+                return Err(format!(
+                    "deck {}: name must be 1 to 80 characters of plain text",
+                    d.id
+                ));
+            }
+            check_file_path(&d.deck).map_err(|e| format!("deck {}: deck: {e}", d.id))?;
         }
         let mut display_ids = std::collections::HashSet::new();
         for d in &self.displays {
@@ -371,6 +399,11 @@ impl Manifest {
                 out.push(&p.plan);
             }
         }
+        for d in &self.decks {
+            if !out.contains(&d.deck.as_str()) {
+                out.push(&d.deck);
+            }
+        }
         out
     }
 }
@@ -458,8 +491,17 @@ pub struct Pack {
     pub ledger_rules: Vec<ledger::Rule>,
     /// Floor plans (D58), by id.
     pub plans: BTreeMap<String, PlanLoaded>,
+    /// Practice decks (D55), by id.
+    pub decks: BTreeMap<String, DeckLoaded>,
     /// A theme's fonts, art, sounds and words (format 1), each checked.
     pub assets: assets::ThemeAssets,
+}
+
+/// A loaded practice deck.
+#[derive(Debug, Clone)]
+pub struct DeckLoaded {
+    pub entry: deck::DeckEntry,
+    pub deck: deck::Deck,
 }
 
 /// A loaded floor plan.
@@ -562,6 +604,18 @@ impl Pack {
                 },
             );
         }
+        let mut decks = BTreeMap::new();
+        for d in &manifest.decks {
+            let deck =
+                deck::Deck::parse(&file(&d.deck)?).map_err(|e| format!("{}: {e}", d.deck))?;
+            decks.insert(
+                d.id.clone(),
+                DeckLoaded {
+                    entry: d.clone(),
+                    deck,
+                },
+            );
+        }
         Ok(Self {
             manifest,
             source,
@@ -571,6 +625,7 @@ impl Pack {
             displays,
             ledger_rules,
             plans,
+            decks,
             assets,
         })
     }
@@ -639,6 +694,9 @@ const BUILTIN: &[(&str, BuiltinFiles)] = &[
             "cards/notes.toml",
             "cards/sketch.toml",
             "cards/sprint.toml",
+            "cards/practice.toml",
+            "decks/times-tables.toml",
+            "decks/capitals.toml",
             "cards/photo.toml",
             "cards/chat.toml"
         ]
@@ -932,6 +990,18 @@ impl Registry {
                 p.plans
                     .iter()
                     .map(move |(id, pl)| (format!("{}/{id}", p.manifest.id), pl))
+            })
+            .collect()
+    }
+
+    /// Every practice deck the packs in use offer: (`pack-id/deck-id`, deck), in order.
+    pub fn decks(&self) -> Vec<(String, &DeckLoaded)> {
+        self.packs
+            .values()
+            .flat_map(|p| {
+                p.decks
+                    .iter()
+                    .map(move |(id, d)| (format!("{}/{id}", p.manifest.id), d))
             })
             .collect()
     }

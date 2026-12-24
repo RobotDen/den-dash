@@ -124,7 +124,10 @@ pub fn all() -> Vec<Intent> {
             default_sensitive: *sensitive,
         }
     }));
-    let everyday = crate::notes::INTENTS.iter().chain(crate::sprint::INTENTS);
+    let everyday = crate::notes::INTENTS
+        .iter()
+        .chain(crate::sprint::INTENTS)
+        .chain(crate::practice::INTENTS);
     out.extend(everyday.map(|(name, params)| {
         Intent {
             name: name.to_string(),
@@ -284,6 +287,7 @@ pub fn default_grants(role: &str) -> &'static [&'static str] {
             "notes.*",
             crate::sprint::START,
             crate::sprint::STOP,
+            "practice.*",
         ],
         "guest" => &["lights.*", "media_player.*", "timers.*"],
         _ => &[],
@@ -861,7 +865,7 @@ fn request_as(
     // nothing carries them out through this path yet, so they are refused here rather than
     // proposed and then failing. The ledger's intents are carried out by the core itself.
     let from_screen = matches!(r.actor, Actor::Display(_) | Actor::AtDisplay { .. });
-    if crate::notes::screen_only(&i.name) {
+    if crate::notes::screen_only(&i.name) || crate::practice::is_intent(&i.name) {
         if !from_screen {
             return deny("only a paired screen does that".into());
         }
@@ -1440,6 +1444,19 @@ fn run(
                 return Ok(Outcome::Denied { reason });
             }
         }
+    } else if crate::practice::is_intent(&i.name) {
+        match crate::practice::run(store, &i.name, params, at)? {
+            Ok(v) => Ok(v),
+            Err(reason) => {
+                store.log(
+                    who,
+                    "intent.denied",
+                    &i.name,
+                    &serde_json::json!({ "reason": reason }),
+                )?;
+                return Ok(Outcome::Denied { reason });
+            }
+        }
     } else if at_the_wall(&i.name) {
         // A store refusal is logged by its code only, and its words go back (ADR 0005).
         match reward_intent(store, reg, &i.name, params, who, at) {
@@ -1888,7 +1905,8 @@ mod tests {
             // A sprint is everyday, and so are notes: an agent's alone waits for an adult (ADR 0006).
             let everyday = at_the_wall(&i.name)
                 || crate::notes::is_intent(&i.name)
-                || crate::sprint::is_intent(&i.name);
+                || crate::sprint::is_intent(&i.name)
+                || crate::practice::is_intent(&i.name);
             assert_eq!(i.default_sensitive, !everyday, "{}", i.name);
         }
         let mut sorted = names.clone();

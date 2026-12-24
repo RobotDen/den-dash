@@ -413,6 +413,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::ledger_web::routes())
         .merge(crate::rewards_web::routes())
         .merge(crate::notes_web::routes())
+        .merge(crate::practice_web::routes())
         .merge(crate::mcp::routes())
         .merge(crate::assistant::routes())
         .merge(crate::display_events::routes())
@@ -1090,6 +1091,15 @@ fn card_view(
             serde_json::json!({ "notes": store.notes_board(see, viewer)? })
         }
         DataSource::Sprint => serde_json::json!({ "sprint": crate::sprint::shown(store)? }),
+        // Only for the person this screen is unlocked as: anyone else is told to unlock it.
+        DataSource::Practice => {
+            let viewer = display.and_then(|d| d.viewer.as_deref());
+            let deck = card.settings.get("deck").and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+            });
+            serde_json::json!({ "practice": crate::practice::shown(store, deck, viewer)? })
+        }
         // What is drawn on this card, on this display (D53).
         DataSource::Sketch => {
             let strokes = match display {

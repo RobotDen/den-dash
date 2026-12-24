@@ -1420,6 +1420,11 @@ fn card_missing(
             .into(),
         ),
         DataSource::Notes | DataSource::Sketch => None,
+        DataSource::Practice => st
+            .store
+            .decks()?
+            .is_empty()
+            .then(|| "no decks yet: an adult adds one on Settings → Practice".into()),
         DataSource::Sprint => (!st.store.has_chores()?)
             .then(|| "Den Dash keeps no chores yet: add some on Settings → Chores".into()),
         DataSource::Rewards if !crate::web::shows_rewards(d) => Some(
@@ -4762,7 +4767,8 @@ async fn display_intent(
     // work acts as itself while locked (never as a person: nobody unlocked it), and a sensitive tap
     // becomes a proposal this screen may confirm with the PIN (below). Otherwise nothing until the
     // PIN: the answer says so (`unlock`), and the screen opens its pad and taps again once unlocked.
-    let own_pin = crate::notes::needs_unlock(&body.intent);
+    let own_pin =
+        crate::notes::needs_unlock(&body.intent) || crate::practice::is_intent(&body.intent);
     if acc.locked(&d) && (d.while_locked == crate::fixture::WhileLocked::Pin || own_pin) {
         let reason = "this display is in safe mode: unlock it with its PIN first";
         st.store.log(
@@ -4909,6 +4915,7 @@ async fn display_intent(
     // here with its PIN (the 2026-12-07 path, D59), or by an adult in Settings.
     let named_calendar = text("calendar");
     let named_note = text("sketch").or_else(|| text("note"));
+    let reviewed = text("deck").zip(text("item"));
     let o = intent::request_on(
         &st.store,
         &reg,
@@ -4968,6 +4975,16 @@ async fn display_intent(
                 "params": { param: named_note },
                 "label": what,
                 "seconds": crate::store::notes::UNDO_SECS,
+            });
+        }
+        if intent_name == crate::practice::REVIEW
+            && let Some((deck, item)) = reviewed
+        {
+            answer["undo"] = serde_json::json!({
+                "intent": crate::practice::UNDO,
+                "params": { "deck": deck, "item": item },
+                "label": "answer noted",
+                "seconds": crate::store::practice::UNDO_SECS,
             });
         }
         // An event added here: once its calendar shows it, so the screen's next read of its

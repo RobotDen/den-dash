@@ -173,7 +173,8 @@ Rewards are not on it either: asking for one is a person's own, at the wall with
 Settings or at the panel ([ledger](ledger.md#asking-at-the-wall)).
 
 An agent may only propose a note ([notes](notes.md)), with `notes_write`: an adult confirms it first, and it then shows as
-from that agent. It can't read notes, draw or dismiss.
+from that agent. It can't read notes, draw or dismiss. Nor can it read practice decks or anyone's
+progress, or answer for them ([practice](practice.md)).
 
 ### Chores
 

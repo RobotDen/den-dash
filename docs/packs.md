@@ -48,9 +48,14 @@ name = "Coins"
 id = "house"
 name = "The house"
 plan = "plans/house.toml"
+
+[[decks]]                    # optional, repeatable: a practice deck to copy (see docs/practice.md)
+id = "capitals"
+name = "Capitals"
+deck = "decks/capitals.toml"
 ```
 
-- A pack provides a theme, cards, integrations, display templates, ledger units and rules, floor plans, or a mix.
+- A pack provides a theme, cards, integrations, display templates, ledger units and rules, floor plans, practice decks, or a mix.
 - File paths are relative and made of plain names, and they end in `.toml`.
 - Unknown fields are refused. So is a `[permissions]` table, because packs have no permissions to ask for.
 - Format `den-dash/pack@0` is a draft. It will change while the project is in milestone 0.

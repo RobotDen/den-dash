@@ -402,6 +402,8 @@ pub struct Restored {
     /// Sketches and notes in the export that failed the checks a live write gets, left out.
     pub dropped_sketches: usize,
     pub dropped_notes: usize,
+    /// Practice decks, places and reviews left out the same way.
+    pub dropped_practice: usize,
 }
 
 /// Restore the export file `from` into `data_dir`, which must not hold an install.
@@ -488,17 +490,19 @@ pub fn restore(from: &Path, data_dir: &Path) -> Result<Restored, String> {
         // Opening applies the migrations newer than the export, in one transaction.
         let s = store::Store::open(&db).map_err(|e| e.to_string())?;
         let dropped = s.check_restored_notes().map_err(|e| e.to_string())?;
+        let practice = s.check_restored_practice().map_err(|e| e.to_string())?;
         s.end_restored_sprint().map_err(|e| e.to_string())?;
         drop(s);
-        Ok((files.len(), dropped))
+        Ok((files.len(), dropped, practice))
     })();
     match result {
-        Ok((pack_files, (dropped_sketches, dropped_notes))) => Ok(Restored {
+        Ok((pack_files, (dropped_sketches, dropped_notes), dropped_practice)) => Ok(Restored {
             left_out,
             from: from_version,
             pack_files,
             dropped_sketches,
             dropped_notes,
+            dropped_practice,
         }),
         Err(e) => {
             // Leave the directory as empty as it was found.

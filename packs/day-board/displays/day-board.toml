@@ -64,14 +64,16 @@ cards = [
   { id = "home-timers", kind = "timers", x = 8, y = 3, w = 4, h = 3, settings = { presets = true, actions = true } },
 ]
 
-# Week: the week ahead, day by day (dinner included), beside this month, and a strip of timers (empty,
+# Week: the week ahead, day by day (dinner included), over a strip of pictures,
+# beside this month, and a strip of timers (empty,
 # the month takes its row).
 [[scenes]]
 id = "week"
 name = "Week"
 grid = { columns = 12, rows = 6 }
 cards = [
-  { id = "week-days", kind = "week", x = 0, y = 0, w = 8, h = 6 },
+  { id = "week-days", kind = "week", x = 0, y = 0, w = 8, h = 4 },
+  { id = "week-photos", kind = "photo", x = 0, y = 4, w = 8, h = 2 },
   { id = "week-month", kind = "month", x = 8, y = 0, w = 4, h = 5, settings = { max_items = 1 } },
   { id = "week-timers", kind = "timers", x = 8, y = 5, w = 4, h = 1, settings = { hide_empty = true } },
 ]
@@ -122,6 +124,16 @@ grid = { columns = 12, rows = 6 }
 cards = [
   { id = "sprint", kind = "sprint", x = 0, y = 0, w = 12, h = 5 },
   { id = "sprint-timers", kind = "timers", x = 0, y = 5, w = 12, h = 1, settings = { hide_empty = true } },
+]
+
+# Practice (D55, ADR 0008): what the person who unlocked the screen as themselves learns today.
+[[scenes]]
+id = "practice"
+name = "Practice"
+grid = { columns = 12, rows = 6 }
+cards = [
+  { id = "practice", kind = "practice", x = 0, y = 0, w = 12, h = 5 },
+  { id = "practice-timers", kind = "timers", x = 0, y = 5, w = 12, h = 1, settings = { hide_empty = true } },
 ]
 
 # The picture show keeps a strip of timers, so a timer that finishes while it shows still chimes. With

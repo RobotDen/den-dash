@@ -541,6 +541,7 @@ fn a_readable_export_matches_the_export_and_leaves_out_what_it_does() {
             "notes.md",
             "people.md",
             "places.md",
+            "practice.md",
             "proposals.md"
         ]
     );

@@ -366,6 +366,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if let Err(e) = st.store.tidy_notes() {
                         tracing::warn!("notes: {e}");
                     }
+                    if let Err(e) = st.store.tidy_practice() {
+                        tracing::warn!("practice: {e}");
+                    }
                     if let Err(e) = st.store.end_due_sprint() {
                         tracing::warn!("sprint: {e}");
                     }
@@ -545,10 +548,10 @@ fn restore_cmd(file: &Path, data_dir: &Path) -> CliResult {
 
 /// Say what of the export was left out because it failed its checks.
 fn dropped(r: &den_dash::ops::Restored) {
-    if r.dropped_sketches + r.dropped_notes > 0 {
+    if r.dropped_sketches + r.dropped_notes + r.dropped_practice > 0 {
         println!(
-            "Left out, as they failed their checks: {} sketches and {} notes.",
-            r.dropped_sketches, r.dropped_notes
+            "Left out, as they failed their checks: {} sketches, {} notes and {} rows of practice.",
+            r.dropped_sketches, r.dropped_notes, r.dropped_practice
         );
     }
 }

@@ -33,6 +33,8 @@ pub mod ops;
 pub mod pack;
 pub mod photos_web;
 pub mod plain;
+pub mod practice;
+pub mod practice_web;
 pub mod push;
 pub mod readable;
 pub mod rewards_web;

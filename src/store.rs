@@ -18,6 +18,7 @@ pub mod household;
 pub mod ledger;
 pub mod notes;
 pub mod pins;
+pub mod practice;
 pub mod rewards;
 pub mod sprints;
 pub mod timers;
@@ -651,11 +652,46 @@ CREATE TABLE sprints (
 );
 "#;
 
-const MIGRATIONS: [&str; 31] = [
+/// Version 32 (D55, ADR 0008): practice decks, which box each person has each item in and when it is
+/// due, and their reviews.
+const SCHEMA_V32: &str = r#"
+CREATE TABLE practice_decks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    people      TEXT,
+    per_day     INTEGER NOT NULL,
+    new_per_day INTEGER NOT NULL,
+    items       TEXT NOT NULL,
+    next_item   INTEGER NOT NULL
+);
+CREATE TABLE practice_state (
+    person TEXT NOT NULL,
+    deck   INTEGER NOT NULL,
+    item   INTEGER NOT NULL,
+    box    INTEGER NOT NULL,
+    due    TEXT NOT NULL,
+    PRIMARY KEY (person, deck, item)
+);
+CREATE TABLE practice_reviews (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    person     TEXT NOT NULL,
+    deck       INTEGER NOT NULL,
+    item       INTEGER NOT NULL,
+    day        TEXT NOT NULL,
+    at         INTEGER NOT NULL,
+    display    TEXT NOT NULL,
+    knew       INTEGER NOT NULL,
+    box_before INTEGER,
+    due_before TEXT
+);
+CREATE INDEX practice_reviews_day ON practice_reviews (person, deck, day);
+"#;
+
+const MIGRATIONS: [&str; 32] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
     SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
-    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27, SCHEMA_V28, SCHEMA_V29, SCHEMA_V30, SCHEMA_V31,
+    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27, SCHEMA_V28, SCHEMA_V29, SCHEMA_V30, SCHEMA_V31, SCHEMA_V32,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
