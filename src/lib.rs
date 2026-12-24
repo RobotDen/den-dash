@@ -27,6 +27,8 @@ pub mod ledger;
 pub mod ledger_web;
 pub mod mcp;
 pub mod media;
+pub mod notes;
+pub mod notes_web;
 pub mod ops;
 pub mod pack;
 pub mod photos_web;

@@ -26,6 +26,8 @@ pub const CARD_KINDS: &[&str] = &[
     "now-playing",
     "photo",
     "chat",
+    "notes",
+    "sketch",
     // The ledger pack's balances card (D16) and rewards card (D50).
     "ledger/balances",
     "ledger/rewards",
@@ -168,6 +170,10 @@ pub struct Display {
     /// its audience (not when guests are in `see`), `Some` is an adult's choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_rewards: Option<bool>,
+    /// Whether its notes card shows typed notes (D53): `None` follows its audience (not when
+    /// guests are in `see`), `Some` is an adult's choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_notes: Option<bool>,
     pub profile: Profile,
     pub audience: Audience,
     pub scenes: Vec<Scene>,

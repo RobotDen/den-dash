@@ -18,11 +18,16 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path as FsPath;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
 
 const KEY: &str = "invented-key";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n-invented-picture";
+
+/// How many bytes the fake Immich adds to a picture's full size; 0 when it has none. Only the test
+/// about zooming asks for that size.
+static FULL_SIZE: AtomicUsize = AtomicUsize::new(0);
 
 /// Every name resolves to this machine, where the fake Immich listens.
 struct Here;
@@ -198,6 +203,13 @@ async fn immich_with(sizes: Arc<Mutex<Vec<String>>>, memories: Memories) -> u16 
                                 b"<svg xmlns='http://www.w3.org/2000/svg'><script>x</script></svg>"
                                     .to_vec(),
                             ),
+                            // Immich has a full size of some pictures only.
+                            (true, _) if q.get("size").is_some_and(|s| s == "fullsize") => {
+                                match FULL_SIZE.load(Ordering::SeqCst) {
+                                    0 => (StatusCode::NOT_FOUND, Vec::new()),
+                                    n => (StatusCode::OK, [PNG, &vec![0; n][..]].concat()),
+                                }
+                            }
                             (true, _) => (StatusCode::OK, PNG.to_vec()),
                         }
                     }
@@ -378,6 +390,52 @@ async fn photos_are_listed_and_served_through_the_bound_address_only() {
         before,
         "nothing was fetched for them"
     );
+}
+
+#[tokio::test]
+async fn a_zoomed_picture_is_served_larger_when_immich_has_it_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sizes = Arc::new(Mutex::new(Vec::new()));
+    let port = immich(sizes.clone()).await;
+    let ints = Arc::new(host(tmp.path()));
+    let b = binding(port, KEY);
+    ints.poll(&Registry::builtin_only(), &b).await.unwrap();
+    let store = Store::open_in_memory().unwrap();
+    store.save_binding(&b, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let app = web::router(AppState::with_integrations(
+        store,
+        None,
+        None,
+        Box::new(den_dash::intent::Providers::new(ints.clone())),
+        ints,
+    ));
+    let large = "/media/family-photos/p-1?size=large";
+
+    // Immich has no full size: not found, and the picture itself still shows, unlike a missed one.
+    FULL_SIZE.store(0, Ordering::SeqCst);
+    assert_eq!(get_media(&app, large).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(*sizes.lock().unwrap(), ["fullsize"]);
+    assert_eq!(
+        get_media(&app, "/media/family-photos/p-1").await.0,
+        StatusCode::OK
+    );
+    // It has one, larger than a card's picture may be.
+    let n = den_dash::art::MAX_ART + 1;
+    FULL_SIZE.store(n, Ordering::SeqCst);
+    let (status, headers, body) = get_media(&app, large).await;
+    assert_eq!((status, body.len()), (StatusCode::OK, PNG.len() + n));
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    // Too large even for that.
+    FULL_SIZE.store(den_dash::art::MAX_LARGE_ART, Ordering::SeqCst);
+    assert_eq!(get_media(&app, large).await.0, StatusCode::NOT_FOUND);
+    // Only for whoever may see the picture.
+    let before = sizes.lock().unwrap().len();
+    assert_eq!(
+        get_media_as(&app, large, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(sizes.lock().unwrap().len(), before);
 }
 
 #[tokio::test]

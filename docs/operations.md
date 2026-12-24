@@ -84,6 +84,8 @@ new, private to whoever runs it (0700, each file 0600), and holds:
 | `chores.md` | the chores Den Dash keeps, each day of them (open, done or missed, and by whom), and swapped turns |
 | `ledger.md` | the ledger's postings |
 | `proposals.md` | the proposals, waiting and decided |
+| `notes.md` | the open notes, private ones too: who each is for and from, and its words |
+| `sketch-N-DISPLAY-CARD.svg` | each sketch, as a picture |
 | `events.csv` | the event log, as CSV: `seq`, `at`, `actor`, `action`, `subject`, `detail` (JSON) |
 
 It is made from an export, so it leaves out what an export leaves out: secrets, PINs and their hashes, paired

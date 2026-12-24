@@ -412,6 +412,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::intent_web::routes())
         .merge(crate::ledger_web::routes())
         .merge(crate::rewards_web::routes())
+        .merge(crate::notes_web::routes())
         .merge(crate::mcp::routes())
         .merge(crate::assistant::routes())
         .merge(crate::display_events::routes())
@@ -1068,6 +1069,34 @@ fn card_view(
             let since = now.as_second() - 24 * 60 * 60;
             serde_json::json!({ "rewards": store.rewards_board(viewer, since)? })
         }
+        // The typed notes (D53, ADR 0006): household-facing, as rewards are; a private one's text
+        // only for the person this screen is unlocked as.
+        DataSource::Notes => {
+            if let Some(d) = display.filter(|d| !crate::notes::shown_on(d)) {
+                let text = if d.show_notes == Some(false) {
+                    "Notes are turned off on this display. An adult can turn on Show notes here on \
+                     Settings → Displays."
+                } else {
+                    "Not shown on a display guests see: notes are the household's. An adult can \
+                     turn on Show notes here on Settings → Displays."
+                };
+                return Ok(Some(View::Text {
+                    text: text.into(),
+                    style: crate::pack::view::TextStyle::Caption,
+                }));
+            }
+            let see = display.map(|d| d.audience.see.as_slice());
+            let viewer = display.and_then(|d| d.viewer.as_deref());
+            serde_json::json!({ "notes": store.notes_board(see, viewer)? })
+        }
+        // What is drawn on this card, on this display (D53).
+        DataSource::Sketch => {
+            let strokes = match display {
+                Some(d) => store.sketch(&d.id, &card.id)?,
+                None => Vec::new(),
+            };
+            serde_json::json!({ "sketch": { "id": card.id, "strokes": strokes } })
+        }
         DataSource::List => {
             let id = card.settings.get("list").and_then(|v| v.as_str());
             let list = match id {
@@ -1369,6 +1398,11 @@ fn keep_usable(
                 }
             }
             *vs = kept;
+            Ok(true)
+        }
+        // A sketch stays; a display that may not draw shows it without its pad.
+        View::Sketch { draw, .. } => {
+            *draw = crate::intent::allowed(store, actor, crate::notes::STROKE)?;
             Ok(true)
         }
         // A floor plan stays; a room the display may not switch is drawn without its tap.
@@ -1678,6 +1712,9 @@ fn draw(v: &View, out: &mut String) {
         View::Countdown { .. } => {}
         // The server-drawn page is read-only: a button needs the browser renderer.
         View::Button { .. } | View::Slider { .. } | View::Entry { .. } | View::Choose { .. } => {}
+        View::Sketch { .. } => {
+            out.push_str("<p class=\"v-text v-caption\">A sketch</p>");
+        }
         // A still page can't draw the plan: its rooms as a list, which lit and where there is motion.
         View::Plan { rooms, .. } => {
             out.push_str("<ul class=\"v-list\">");

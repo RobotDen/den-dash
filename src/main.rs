@@ -363,6 +363,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 // costly pack's rules can't stall polling or requests.
                 let (st, r) = (state.clone(), reg.clone());
                 match tokio::task::spawn_blocking(move || {
+                    if let Err(e) = st.store.tidy_notes() {
+                        tracing::warn!("notes: {e}");
+                    }
                     den_dash::ledger::scan(&st.store, &r, &st.integrations)
                 })
                 .await
@@ -521,6 +524,7 @@ fn restore_cmd(file: &Path, data_dir: &Path) -> CliResult {
             r.from,
             data_dir.display()
         );
+        dropped(&r);
         left_out(&r.left_out.to_do(), "To do now:");
         return Ok(());
     }
@@ -531,8 +535,19 @@ fn restore_cmd(file: &Path, data_dir: &Path) -> CliResult {
         r.from,
         data_dir.display()
     );
+    dropped(&r);
     left_out(&r.left_out.to_do(), "To do now:");
     Ok(())
+}
+
+/// Say what of the export was left out because it failed its checks.
+fn dropped(r: &den_dash::ops::Restored) {
+    if r.dropped_sketches + r.dropped_notes > 0 {
+        println!(
+            "Left out, as they failed their checks: {} sketches and {} notes.",
+            r.dropped_sketches, r.dropped_notes
+        );
+    }
 }
 
 fn left_out(lines: &[String], heading: &str) {

@@ -51,6 +51,9 @@ export function zoomAbout(z: Zoom, by: number, px: number, py: number): Zoom {
   return { scale, x: px - (px - z.x) * k, y: py - (py - z.y) * k };
 }
 
+/** The larger size of a picture, for zooming into (the /media route's `?size=large`). */
+export const largeOf = (src: string): string => `${src.split("?")[0]}?size=large`;
+
 /** What a finger's move on a whole picture asks for, once it lifts. */
 export function swipe(dx: number, dy: number): "next" | "previous" | "close" | null {
   if (Math.abs(dx) >= SWIPE && Math.abs(dx) > Math.abs(dy)) return dx < 0 ? "next" : "previous";
@@ -92,6 +95,8 @@ export function PhotoViewer({
   const zoom = useRef<Zoom>(WHOLE);
   const [zoomed, setZoomed] = useState(false);
   const [used, setUsed] = useState(0);
+  // The larger size, once it has loaded: a zoomed picture asks for it, and one without it stays as it is.
+  const [large, setLarge] = useState<{ of: string; src: string } | null>(null);
 
   const draw = (z: Zoom, held = false) => {
     const box = root.current;
@@ -111,6 +116,16 @@ export function PhotoViewer({
     draw(WHOLE);
     if (src) onShow?.(src);
   }, [src]);
+  useEffect(() => {
+    if (!zoomed || !src || large?.of === src) return;
+    const next = new Image();
+    let gone = false;
+    next.onload = () => !gone && setLarge({ of: src, src: next.src });
+    next.src = largeOf(src);
+    return () => {
+      gone = true;
+    };
+  }, [zoomed, src]);
   useEffect(() => {
     root.current?.focus();
     noteUse();
@@ -242,7 +257,7 @@ export function PhotoViewer({
           draw(zoomAbout(zoom.current, e.deltaY < 0 ? 1.2 : 1 / 1.2, c.x, c.y));
         }}
       >
-        <img key={src} ref={img} src={src} alt={image!.alt} draggable={false} />
+        <img key={src} ref={img} src={large?.of === src ? large.src : src} alt={image!.alt} draggable={false} />
       </div>
       {n > 1 && !zoomed && (
         <>

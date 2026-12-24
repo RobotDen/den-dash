@@ -172,6 +172,9 @@ Rewards are not on it either: asking for one is a person's own, at the wall with
 `rewards_withdraw` are refused to any agent whatever it is granted, and an adult decides `rewards.decide` on
 Settings or at the panel ([ledger](ledger.md#asking-at-the-wall)).
 
+An agent may only propose a note ([notes](notes.md)), with `notes_write`: an adult confirms it first, and it then shows as
+from that agent. It can't read notes, draw or dismiss.
+
 ### Chores
 
 The chores Den Dash keeps ([capabilities](capabilities.md#chores-den-dash-keeps)) are read with `read` of `tasks`, and

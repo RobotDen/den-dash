@@ -167,6 +167,10 @@ pub enum DataSource {
     /// `rewards`: the household's rewards and their requests, and the unlocked person's own
     /// coins (D50, ADR 0005).
     Rewards,
+    /// `notes`: the typed notes this display may show, and who one can be written to (D53, ADR 0006).
+    Notes,
+    /// `sketch`: what is drawn on this sketch card (D53, ADR 0006).
+    Sketch,
 }
 
 impl TryFrom<String> for DataSource {
@@ -177,11 +181,13 @@ impl TryFrom<String> for DataSource {
             "list" => Ok(DataSource::List),
             "ledger" => Ok(DataSource::Ledger),
             "rewards" => Ok(DataSource::Rewards),
+            "notes" => Ok(DataSource::Notes),
+            "sketch" => Ok(DataSource::Sketch),
             other => crate::capability::Capability::from_id(other)
                 .map(DataSource::Capability)
                 .ok_or_else(|| {
                     format!(
-                        "unknown data {other:?}: time, list, ledger, rewards or a capability ({})",
+                        "unknown data {other:?}: time, list, ledger, rewards, notes, sketch or a capability ({})",
                         crate::capability::Capability::ALL
                             .iter()
                             .map(|c| c.id())
@@ -200,6 +206,8 @@ impl From<DataSource> for String {
             DataSource::List => "list".into(),
             DataSource::Ledger => "ledger".into(),
             DataSource::Rewards => "rewards".into(),
+            DataSource::Notes => "notes".into(),
+            DataSource::Sketch => "sketch".into(),
             DataSource::Capability(c) => c.id().into(),
         }
     }
@@ -624,6 +632,8 @@ const BUILTIN: &[(&str, BuiltinFiles)] = &[
             "cards/presence.toml",
             "cards/now-playing.toml",
             "cards/music.toml",
+            "cards/notes.toml",
+            "cards/sketch.toml",
             "cards/photo.toml",
             "cards/chat.toml"
         ]

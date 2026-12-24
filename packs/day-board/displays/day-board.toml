@@ -101,6 +101,18 @@ cards = [
   { id = "rewards-timers", kind = "timers", x = 9, y = 3, w = 3, h = 3, settings = { actions = true } },
 ]
 
+# Notes (D53, ADR 0006): a pad to draw on, beside short notes to one person. The typed notes are the
+# household's: a display guests see shows the card's reason instead, until an adult allows them.
+[[scenes]]
+id = "notes"
+name = "Notes"
+grid = { columns = 12, rows = 6 }
+cards = [
+  { id = "sketch", kind = "sketch", x = 0, y = 0, w = 8, h = 6 },
+  { id = "notes", kind = "notes", x = 8, y = 0, w = 4, h = 5 },
+  { id = "notes-timers", kind = "timers", x = 8, y = 5, w = 4, h = 1, settings = { hide_empty = true } },
+]
+
 # The picture show keeps a strip of timers, so a timer that finishes while it shows still chimes. With
 # no timers the strip shows nothing, and the picture takes its row. It's a this-day show (D52): the
 # photos taken on today's date in earlier years, with how long ago and the day's first event, when

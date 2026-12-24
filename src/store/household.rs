@@ -480,6 +480,7 @@ impl Store {
                 // An agent or a robot asks for nothing: what they held is released, as for a
                 // person removed (ADR 0005).
                 super::rewards::release_person_in(&tx, id, actor, now)?;
+                super::notes::forget_person(&tx, id)?;
             }
         }
         log_event(
@@ -521,6 +522,7 @@ impl Store {
         let revoked = revoke_tokens_of(&tx, id, Tokens::All, "people.removed", actor)?;
         // Their requests for rewards release what they held (ADR 0005).
         let released = super::rewards::release_person_in(&tx, id, actor, now)?;
+        super::notes::forget_person(&tx, id)?;
         // Their screens lock at once (D49); their PIN goes with them (ON DELETE CASCADE).
         super::pins::end_unlocks_as(&tx, id)?;
         tx.execute("DELETE FROM people WHERE id = ?1", [id])?;
@@ -711,6 +713,7 @@ impl Store {
             expire_proposals_by(&tx, id)?;
             revoke_tokens_of(&tx, id, Tokens::All, "people.removed", actor)?;
             super::rewards::release_person_in(&tx, id, actor, now)?;
+            super::notes::forget_person(&tx, id)?;
         }
         // People kept whose role changes to or from service lose the tokens that no longer fit.
         for person in &f.people {
@@ -724,6 +727,7 @@ impl Store {
                 // Now an agent or a robot: what they held for rewards is released (ADR 0005).
                 if person.role == Role::Service && old != Role::Service.as_str() {
                     super::rewards::release_person_in(&tx, &person.id, actor, now)?;
+                    super::notes::forget_person(&tx, &person.id)?;
                 }
             }
         }

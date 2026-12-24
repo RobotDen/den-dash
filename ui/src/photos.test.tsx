@@ -3,7 +3,7 @@ import { renderToString } from "preact-render-to-string";
 import type { View } from "./types";
 import { arrange, covered, together } from "./arrange";
 import { SlideShow, forgetShows, noteShape, slideSrc, withoutButtons } from "./slides";
-import { MAX_ZOOM, PhotoViewer, WHOLE, bounded, nodes, swipe, wholeSize, zoomAbout } from "./viewer";
+import { MAX_ZOOM, PhotoViewer, WHOLE, bounded, largeOf, nodes, swipe, wholeSize, zoomAbout } from "./viewer";
 import { PhotoHost, ViewNode } from "./view";
 import { afterTouch, isPicture } from "./rules";
 
@@ -167,5 +167,12 @@ describe("an enlarged picture", () => {
     expect(isPicture(off, false)).toBe(false);
     expect(isPicture(off, true)).toBe(true); // one is enlarged: every touch is for it
     expect(isPicture(null, false)).toBe(false);
+  });
+});
+
+describe("a zoomed picture's larger size", () => {
+  it("is asked for by the same picture's address", () => {
+    expect(largeOf("/media/photos/p1")).toBe("/media/photos/p1?size=large");
+    expect(largeOf("/media/photos/p1?size=thumbnail")).toBe("/media/photos/p1?size=large");
   });
 });

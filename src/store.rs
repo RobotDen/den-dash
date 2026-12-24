@@ -16,6 +16,7 @@ use std::sync::{Mutex, MutexGuard};
 pub mod chores;
 pub mod household;
 pub mod ledger;
+pub mod notes;
 pub mod pins;
 pub mod rewards;
 pub mod timers;
@@ -609,11 +610,38 @@ const SCHEMA_V29: &str = r#"
 ALTER TABLE displays ADD COLUMN show_rewards INTEGER CHECK (show_rewards IN (0, 1));
 "#;
 
-const MIGRATIONS: [&str; 29] = [
+/// Version 30 (D53, ADR 0006): the notes Den Dash keeps. A sketch for each sketch card, as strokes
+/// (JSON), with what its last Clear took while Undo lasts; typed notes to one person, `private` or
+/// not, and where one was dismissed (whose Undo that is); and whether a display shows typed notes
+/// (`NULL`: as its audience says, not where guests see it).
+const SCHEMA_V30: &str = r#"
+CREATE TABLE sketches (
+    display    TEXT NOT NULL REFERENCES displays (id) ON DELETE CASCADE,
+    card       TEXT NOT NULL,
+    strokes    TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    cleared    TEXT,
+    cleared_at INTEGER,
+    PRIMARY KEY (display, card)
+);
+CREATE TABLE notes (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    person       TEXT NOT NULL,
+    written_by   TEXT NOT NULL,
+    text         TEXT NOT NULL,
+    written_at   INTEGER NOT NULL,
+    private      INTEGER NOT NULL CHECK (private IN (0, 1)),
+    dismissed_at INTEGER,
+    dismissed_on TEXT
+);
+ALTER TABLE displays ADD COLUMN show_notes INTEGER CHECK (show_notes IN (0, 1));
+"#;
+
+const MIGRATIONS: [&str; 30] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
     SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
-    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27, SCHEMA_V28, SCHEMA_V29,
+    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27, SCHEMA_V28, SCHEMA_V29, SCHEMA_V30,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one
@@ -750,6 +778,8 @@ pub struct DisplayView {
     pub show_birthdays: Option<bool>,
     /// Whether its rewards card shows the rewards (D50); `None` follows its audience.
     pub show_rewards: Option<bool>,
+    /// Whether its notes card shows typed notes (D53); `None` follows its audience.
+    pub show_notes: Option<bool>,
     pub profile: fixture::Profile,
     pub audience: fixture::Audience,
     pub scenes: Vec<SceneView>,
@@ -1477,7 +1507,7 @@ impl Store {
         let head = conn
             .query_row(
                 "SELECT id, name, place, purpose, home_scene, safe_mode, profile, audience, \
-                 while_locked, show_birthdays, show_rewards FROM displays WHERE id = ?1",
+                 while_locked, show_birthdays, show_rewards, show_notes FROM displays WHERE id = ?1",
                 [id],
                 |r| {
                     Ok((
@@ -1494,6 +1524,7 @@ impl Store {
                         r.get::<_, String>(8)?,
                         r.get::<_, Option<bool>>(9)?,
                         r.get::<_, Option<bool>>(10)?,
+                        r.get::<_, Option<bool>>(11)?,
                     ))
                 },
             )
@@ -1506,6 +1537,7 @@ impl Store {
             while_locked,
             show_birthdays,
             show_rewards,
+            show_notes,
         )) = head
         else {
             return Ok(None);
@@ -1537,6 +1569,7 @@ impl Store {
             while_locked,
             show_birthdays,
             show_rewards,
+            show_notes,
             profile: serde_json::from_str(&profile)?,
             audience: serde_json::from_str(&audience)?,
             scenes,
@@ -2510,6 +2543,7 @@ impl Store {
             while_locked: view.while_locked,
             show_birthdays: view.show_birthdays,
             show_rewards: view.show_rewards,
+            show_notes: view.show_notes,
             profile: view.profile.clone(),
             audience: view.audience.clone(),
             scenes: all,
@@ -2626,6 +2660,7 @@ impl Store {
             while_locked: view.while_locked,
             show_birthdays: view.show_birthdays,
             show_rewards: view.show_rewards,
+            show_notes: view.show_notes,
             profile: view.profile.clone(),
             audience: view.audience.clone(),
             scenes: view
@@ -2690,6 +2725,7 @@ impl Store {
              WHERE display = ?1 AND id = ?2",
             params![id, new.id, new.name, serde_json::to_string(&layout)?],
         )?;
+        notes::prune_sketches(&tx, id)?;
         tx.execute(
             "UPDATE displays SET template = ?2 WHERE id = ?1",
             params![id, template],
@@ -3232,6 +3268,44 @@ impl Store {
         Ok(true)
     }
 
+    /// Set whether display `display`'s notes card shows typed notes (D53): `None` follows its
+    /// audience (not where guests see it). Logged with what it was ("on", "off" or "audience").
+    /// False when there is no such display; nothing is logged when it doesn't change.
+    pub fn set_show_notes(&self, display: &str, to: Option<bool>, actor: &str) -> Result<bool> {
+        let word = |v: Option<bool>| match v {
+            Some(true) => "on",
+            Some(false) => "off",
+            None => "audience",
+        };
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let was: Option<Option<bool>> = tx
+            .query_row(
+                "SELECT show_notes FROM displays WHERE id = ?1",
+                [display],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(was) = was else {
+            return Ok(false);
+        };
+        if was != to {
+            tx.execute(
+                "UPDATE displays SET show_notes = ?2 WHERE id = ?1",
+                params![display, to],
+            )?;
+            log_event(
+                &tx,
+                actor,
+                "display.show_notes",
+                display,
+                &serde_json::json!({ "from": word(was), "to": word(to) }),
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Store a display's PIN, already hashed (an Argon2id PHC string); `None` removes it.
     pub fn set_display_pin(&self, display: &str, phc: Option<&str>, actor: &str) -> Result<bool> {
         let mut conn = self.conn();
@@ -3514,6 +3588,7 @@ impl Store {
             "UPDATE scenes SET layout = ?1 WHERE display = ?2 AND id = ?3",
             params![serde_json::to_string(&layout)?, display, scene],
         )?;
+        notes::prune_sketches(&tx, display)?;
         log_event(
             &tx,
             actor,
@@ -3793,8 +3868,8 @@ fn proposal_row(r: &rusqlite::Row) -> rusqlite::Result<Result<Proposal>> {
 fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
     tx.execute(
         "INSERT INTO displays (id, name, place, purpose, home_scene, safe_mode, profile, audience, rules, \
-         while_locked, show_birthdays, show_rewards) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+         while_locked, show_birthdays, show_rewards, show_notes) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             d.id,
             d.name,
@@ -3808,6 +3883,7 @@ fn insert_display(tx: &Connection, d: &fixture::Display) -> Result<()> {
             d.while_locked.as_str(),
             d.show_birthdays,
             d.show_rewards,
+            d.show_notes,
         ],
     )?;
     for (pos, s) in d.scenes.iter().enumerate() {

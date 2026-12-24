@@ -7,6 +7,21 @@ checks all three.
 
 ## [Unreleased]
 
+**Upgrading.** The database schema goes to version 30 on the first start. Take an export first
+(`sudo den-dash-admin export FILE` on the one-line install, `den-dash export` elsewhere): an older version refuses the
+upgraded database, and going back means restoring that export.
+
+### Added
+
+- **Notes: a sketch pad and short notes to a person** (schema version 30). Draw on the wall with a finger, in six
+  colours, and leave someone a note that anyone at the display can read, or a private one that shows its words only once
+  they unlock the screen with their own PIN. New day boards have a **Notes** scene; **Add the template's new scenes** gives
+  it to one made before. Notes don't show where guests see the display unless an adult turns on **Show notes here**. Agents
+  can only propose a note ([notes](docs/notes.md)).
+- **A zoomed photo is sharper, when Immich keeps a full-size copy of it.** Zooming into an enlarged photo loads that copy.
+  Immich makes one of photos it has to convert (HEIC, raw) when its **Full-size image** setting is on; a photo without
+  one stays as it was, as Den Dash never serves an original ([Immich](docs/immich.md)).
+
 ## [0.1.0-beta.27] - 2026-12-24
 
 Pictures fill the screen, a tapped picture enlarges, and cards are easier to read from across the room.

@@ -1,0 +1,9 @@
+# A pad to draw on with a finger (D53, ADR 0006): each sketch card on each display keeps its own
+# drawing. Six colours, three widths, and Clear, which the screen offers to undo for 10 seconds.
+# Den Dash keeps it itself, so there is nothing to bind. settings: title (optional).
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", when = "has(settings.title)", text = "{{ settings.title }}" },
+  { type = "sketch", sketch = "sketch" },
+]

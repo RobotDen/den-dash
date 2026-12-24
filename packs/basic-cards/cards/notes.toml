@@ -1,0 +1,30 @@
+# Short notes to one person (D53, ADR 0006): the ones this display may show, newest first, each with
+# who it is for and from, and Dismiss. A private one shows only who it is for until that person
+# unlocks the screen with their own PIN. "Write a note" opens a sheet: who it is for, private or not,
+# and the words. Writing and dismissing ask for a PIN on a locked screen. Not shown on a display
+# guests see, unless an adult turns on Show notes here. settings: title (optional).
+[view]
+type = "stack"
+children = [
+  { type = "text", style = "title", text = "{{ settings.title | default \"Notes\" }}" },
+  { type = "stack", sheet = true, children = [
+    { type = "text", style = "body", text = "Write a note" },
+    { type = "text", style = "title", text = "Who is it for?" },
+    { type = "stack", direction = "row", children = [
+      { type = "list", each = "notes.people", plain = true, item = { type = "choose", name = "to", value = "{{ item.id }}", text = "{{ item.name }}", initial = "" } },
+    ] },
+    { type = "stack", direction = "row", children = [
+      { type = "choose", name = "private", value = "no", text = "Anyone here can read it", initial = "no" },
+      { type = "choose", name = "private", value = "yes", text = "Private", initial = "no" },
+    ] },
+    { type = "entry", label = "Your note", placeholder = "Your note", button = "Leave it", intent = "notes.write", param = "text", params = { to = "", private = "no" }, choose = { to = "to", private = "private" } },
+  ] },
+  { type = "list", each = "notes.notes", empty = "No notes.", item = { type = "stack", direction = "row", children = [
+    { type = "stack", children = [
+      { type = "text", style = "body", when = "!item.hidden", text = "{{ item.to_name }}: {{ item.text }}" },
+      { type = "text", style = "body", when = "item.hidden", text = "A note for {{ item.to_name }}" },
+      { type = "text", style = "caption", text = "from {{ item.from_name }}, {{ item.written | date \"weekday\" }} {{ item.written | time }}" },
+    ] },
+    { type = "button", when = "item.can_dismiss", text = "Dismiss", intent = "notes.dismiss", params = { note = "{{ item.id }}" } },
+  ] } },
+]

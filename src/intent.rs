@@ -124,6 +124,17 @@ pub fn all() -> Vec<Intent> {
             default_sensitive: *sensitive,
         }
     }));
+    out.extend(crate::notes::INTENTS.iter().map(|(name, params)| {
+        Intent {
+            name: name.to_string(),
+            capability: None,
+            params: params
+                .iter()
+                .map(|(p, k)| (p.to_string(), k.to_string()))
+                .collect(),
+            default_sensitive: false,
+        }
+    }));
     out
 }
 
@@ -150,9 +161,9 @@ fn core_runs(name: &str) -> bool {
 /// action, or one the core carries out itself (the ledger's, `chores.*`, a reward's ask). The
 /// settings-page core changes are not, and nor is `rewards.decide`: an adult decides on Settings
 /// or with the display's PIN, so an agent can't even propose it. The agent surface lists these,
-/// less those only a person at the wall may make.
+/// less those only a person at the wall may make. Of the notes', only writing one (as a proposal).
 pub fn agent_callable(i: &Intent) -> bool {
-    i.capability.is_some() || core_runs(&i.name)
+    i.capability.is_some() || core_runs(&i.name) || i.name == crate::notes::WRITE
 }
 
 /// Whether only a person at a paired screen, with their PIN typed for it, may make this intent
@@ -176,6 +187,15 @@ pub fn is_sensitive(store: &Store, i: &Intent) -> Result<bool, StoreError> {
     Ok(store
         .intent_sensitivity(&i.name)?
         .unwrap_or(i.default_sensitive))
+}
+
+/// [`is_sensitive`] for this actor: a note an agent or a robot writes waits for an adult unless an
+/// admin set it otherwise (D53), where a person's at the wall is written at once.
+pub fn is_sensitive_for(store: &Store, i: &Intent, actor: &Actor) -> Result<bool, StoreError> {
+    if i.name == crate::notes::WRITE && matches!(actor, Actor::Service { .. }) {
+        return Ok(store.intent_sensitivity(&i.name)?.unwrap_or(true));
+    }
+    is_sensitive(store, i)
 }
 
 /// Who is asking.
@@ -257,6 +277,7 @@ pub fn default_grants(role: &str) -> &'static [&'static str] {
             "tasks.reopen_item",
             REWARDS_REQUEST,
             REWARDS_WITHDRAW,
+            "notes.*",
         ],
         "guest" => &["lights.*", "media_player.*", "timers.*"],
         _ => &[],
@@ -609,6 +630,8 @@ fn check_params(
             "item" => v.as_str().is_some_and(crate::capability::model::is_item_id),
             // A monthly chore's day: 1 to 31, or "last".
             "monthday" => crate::chores::month_day_param(v).is_some(),
+            "yes or no" => v.as_str().is_some_and(|s| s == "yes" || s == "no"),
+            "stroke" => v.is_object(),
             _ => false,
         };
         if !ok && kind == "monthday" {
@@ -831,7 +854,12 @@ fn request_as(
     // The core's own changes are made on the settings pages, by an adult on their own device;
     // nothing carries them out through this path yet, so they are refused here rather than
     // proposed and then failing. The ledger's intents are carried out by the core itself.
-    if !agent_callable(&i) {
+    let from_screen = matches!(r.actor, Actor::Display(_) | Actor::AtDisplay { .. });
+    if crate::notes::screen_only(&i.name) {
+        if !from_screen {
+            return deny("only a paired screen does that".into());
+        }
+    } else if !agent_callable(&i) {
         return deny(format!("{} is made on the settings pages", i.name));
     }
     if !allowed(store, r.actor, &i.name)? {
@@ -873,6 +901,9 @@ fn request_as(
     {
         return deny(e);
     }
+    if let Err(e) = crate::notes::check(store, &i.name, &params)? {
+        return deny(e);
+    }
     if i.name == REMOVE_EVENT
         && let Err(e) = complete_removal(store, &mut params)?
     {
@@ -899,7 +930,7 @@ fn request_as(
     {
         return deny(e);
     }
-    if is_sensitive(store, &i)? {
+    if is_sensitive_for(store, &i, r.actor)? {
         // The same one already waiting (an assistant retrying): that one, not a copy.
         let (id, expires_at, already) = store.add_proposal_once(
             &crate::settings::new_token()[..32],
@@ -1386,7 +1417,24 @@ fn run(
     } else {
         binding
     };
-    let result = if at_the_wall(&i.name) {
+    let result = if crate::notes::is_intent(&i.name) {
+        match crate::notes::run(store, &i.name, params, who, at, proposal)? {
+            // A stroke isn't logged: a drawing would fill the log and say nothing (ADR 0006).
+            Ok(v) if i.name == crate::notes::STROKE => return Ok(Outcome::Executed { result: v }),
+            Ok(v) => Ok(v),
+            Err(reason) => {
+                if i.name != crate::notes::STROKE {
+                    store.log(
+                        who,
+                        "intent.denied",
+                        &i.name,
+                        &serde_json::json!({ "reason": reason }),
+                    )?;
+                }
+                return Ok(Outcome::Denied { reason });
+            }
+        }
+    } else if at_the_wall(&i.name) {
         // A store refusal is logged by its code only, and its words go back (ADR 0005).
         match reward_intent(store, reg, &i.name, params, who, at) {
             Ok(v) => Ok(v),
@@ -1820,7 +1868,9 @@ mod tests {
         assert!(!find("lights.turn_on").unwrap().default_sensitive);
         // An ask for a reward, or its withdrawal, only holds or releases coins (ADR 0005).
         for i in all().into_iter().filter(|i| i.capability.is_none()) {
-            assert_eq!(i.default_sensitive, !at_the_wall(&i.name), "{}", i.name);
+            // Notes are everyday too: an agent's alone waits for an adult (ADR 0006).
+            let everyday = at_the_wall(&i.name) || crate::notes::is_intent(&i.name);
+            assert_eq!(i.default_sensitive, !everyday, "{}", i.name);
         }
         let mut sorted = names.clone();
         sorted.sort();

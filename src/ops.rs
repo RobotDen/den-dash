@@ -284,6 +284,12 @@ fn scrub(tx: &rusqlite::Transaction, packs_dir: &Path) -> rusqlite::Result<LeftO
         left.person_pins = tx.query_row("SELECT count(*) FROM person_pins", [], |r| r.get(0))?;
         tx.execute("DELETE FROM person_pins", [])?;
     }
+    // Notes (D53): only what is current. Not what a Clear took, nor notes already dismissed.
+    if has_table("sketches")? {
+        tx.execute("UPDATE sketches SET cleared = NULL, cleared_at = NULL", [])?;
+        tx.execute("DELETE FROM sketches WHERE strokes = '[]'", [])?;
+        tx.execute("DELETE FROM notes WHERE dismissed_at IS NOT NULL", [])?;
+    }
     if !has_table("bindings")? {
         return Ok(left);
     }
@@ -393,6 +399,9 @@ pub struct Restored {
     /// The Den Dash version that wrote the export.
     pub from: String,
     pub pack_files: usize,
+    /// Sketches and notes in the export that failed the checks a live write gets, left out.
+    pub dropped_sketches: usize,
+    pub dropped_notes: usize,
 }
 
 /// Restore the export file `from` into `data_dir`, which must not hold an install.
@@ -477,14 +486,18 @@ pub fn restore(from: &Path, data_dir: &Path) -> Result<Restored, String> {
         drop(c);
         fs::rename(&partial, &db).map_err(|e| format!("{}: {e}", db.display()))?;
         // Opening applies the migrations newer than the export, in one transaction.
-        drop(store::Store::open(&db).map_err(|e| e.to_string())?);
-        Ok(files.len())
+        let s = store::Store::open(&db).map_err(|e| e.to_string())?;
+        let dropped = s.check_restored_notes().map_err(|e| e.to_string())?;
+        drop(s);
+        Ok((files.len(), dropped))
     })();
     match result {
-        Ok(pack_files) => Ok(Restored {
+        Ok((pack_files, (dropped_sketches, dropped_notes))) => Ok(Restored {
             left_out,
             from: from_version,
             pack_files,
+            dropped_sketches,
+            dropped_notes,
         }),
         Err(e) => {
             // Leave the directory as empty as it was found.

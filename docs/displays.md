@@ -44,8 +44,9 @@ something to show.
 **Tap a picture to enlarge it.** Any picture (a photo, an album's cover) fills the screen when tapped. Pinch, double-tap
 or **+** and **−** zoom, up to six times; drag to look around; swipe, or the arrows, for the next picture and the one
 before; **Close**, or a swipe down, puts it away, as do two minutes without a touch. In the idle picture show a tap on a
-picture enlarges it, and closing it brings the board back; a touch anywhere else brings the board back at once. A photo
-is enlarged from the size its source serves Den Dash (Immich's *preview*), so far in, it is soft.
+picture enlarges it, and closing it brings the board back; a touch anywhere else brings the board back at once. Zoomed in,
+a photo is loaded again in its source's full size when it has one ([Immich](immich.md)); one without stays at the size
+the card shows, so far in, it is soft.
 
 **On this day.** The day board's picture show is a *this-day* show (a photo card's `show = "this-day"`): when the
 photo source has photos taken on today's date in earlier years (Immich's *on this day*), it shows those, large, each
@@ -141,6 +142,11 @@ an export. The day board's **Rewards** scene has the Rewards card beside the cho
 everyone's coins and the timers ([ledger](ledger.md#rewards)). **Add the template's new scenes** offers it to a board
 made before, and says when its Rewards card would show nothing there, and why (guests see the display; no rewards
 yet).
+
+**Show notes here** (D53) does the same for the Notes card: *as its audience says* (the default: not where guests see the
+display), *on* (the notes to the people its audience sees, even with guests in its audience) or *off*. It is logged as
+`display.show_notes`, and goes with an export. The day board's **Notes** scene has a sketch pad, the notes and the
+timers ([notes](notes.md)). The sketch pad shows on any display.
 
 These narrow what the cards show, not what the display may do: its audience and grants stay as they are, and a
 calendar the display may not see is never shown, whatever is ticked.

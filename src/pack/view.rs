@@ -40,6 +40,9 @@ pub const ROOTS: &[&str] = &[
     "display",
     // A floor-plan card's plan (D58, crate::floor_plan).
     "plan",
+    // Notes Den Dash keeps (D53): the notes card's, and a sketch card's.
+    "notes",
+    "sketch",
     "item",
     // A card on a capability (D14) reads its data under the capability's id, and where it came
     // from under `source`.
@@ -148,6 +151,14 @@ enum RawNode {
         plan: String,
         #[serde(default)]
         binding: Option<String>,
+    },
+    /// A pad to draw on with a finger (D53): the sketch at `sketch` (a path to data the server
+    /// worked out: the card's id and its strokes). A stroke asks for `notes.sketch_stroke`, as the
+    /// display; the server says whether it may draw there.
+    Sketch {
+        #[serde(default)]
+        when: Option<String>,
+        sketch: String,
     },
     /// A slider for an intent's 0-100 parameter (a light's brightness, a speaker's volume), as the
     /// display: `param` is that parameter, `value` (a binding) where the slider stands now, and
@@ -382,6 +393,12 @@ pub enum View {
         binding: Option<String>,
         rooms: Vec<PlanRoom>,
     },
+    /// A pad to draw on, `id` the sketch's; `draw` whether this display may.
+    Sketch {
+        id: String,
+        draw: bool,
+        strokes: Vec<crate::store::notes::Stroke>,
+    },
     /// Set `param` (0 to 100, now `value`) by asking for `intent` with it and `params`, on
     /// `binding`, when let go.
     Slider {
@@ -481,6 +498,10 @@ enum Node {
         when: Option<Cond>,
         plan: Path,
         binding: Option<Interp>,
+    },
+    Sketch {
+        when: Option<Cond>,
+        sketch: Path,
     },
     Slider {
         when: Option<Cond>,
@@ -684,7 +705,11 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             choose,
         } => {
             let i = crate::intent::find(intent)
-                .filter(|i| i.capability.is_some() || i.name.starts_with("rewards."))
+                .filter(|i| {
+                    i.capability.is_some()
+                        || i.name.starts_with("rewards.")
+                        || crate::notes::is_intent(&i.name)
+                })
                 .ok_or_else(|| {
                     format!(
                         "button intent \"{intent}\": not a capability's intent (a device or a list)"
@@ -728,7 +753,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             choose,
         } => {
             let i = crate::intent::find(intent)
-                .filter(|i| i.capability.is_some())
+                .filter(|i| i.capability.is_some() || i.name == crate::notes::WRITE)
                 .ok_or_else(|| {
                     format!(
                         "entry intent \"{intent}\": not a capability's intent (a device or a list)"
@@ -808,6 +833,10 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
                 .as_deref()
                 .map(|b| parse_interp(b, in_each))
                 .transpose()?,
+        },
+        RawNode::Sketch { when, sketch } => Node::Sketch {
+            when: cond(when)?,
+            sketch: parse_path(sketch, in_each).map_err(|e| format!("sketch \"{sketch}\": {e}"))?,
         },
         RawNode::Slider {
             when,
@@ -1208,6 +1237,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         | Node::Choose { when, .. }
         | Node::Slider { when, .. }
         | Node::Plan { when, .. }
+        | Node::Sketch { when, .. }
         | Node::List { when, .. } => when,
     };
     if !holds(when, scope) {
@@ -1345,6 +1375,14 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                 .map(|b| interp(b, scope))
                 .filter(|b| !b.is_empty());
             plan_view(scope.get(plan), binding)?
+        }
+        Node::Sketch { sketch, .. } => {
+            let s = scope.get(sketch);
+            View::Sketch {
+                id: s["id"].as_str()?.to_string(),
+                draw: true,
+                strokes: serde_json::from_value(s["strokes"].clone()).unwrap_or_default(),
+            }
         }
         Node::Slider {
             label,

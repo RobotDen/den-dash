@@ -103,6 +103,10 @@ pub struct Media {
     /// The sizes a card may ask for (`?size=`); the first is the default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sizes: Vec<String>,
+    /// The size an enlarged picture asks for once it is zoomed (`?size=large`). A service may not
+    /// have it for every picture: the enlarged picture then stays at the size it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub large: Option<String>,
 }
 
 /// A path under an admin-bound address that a pack may name: starts with one `/`, at most 200
@@ -717,6 +721,7 @@ impl IntegrationEntry {
                     && m.path.len() > 1
                     && !m.path.contains(['{', '}', '?', '%', '.'])
                     && m.sizes.is_empty()
+                    && m.large.is_none()
                     && m.setting == c.setting
                     && c.kind == ConnectionKind::Websocket;
                 if !ok {
@@ -776,7 +781,7 @@ impl IntegrationEntry {
     /// A polled integration's media path: a template with `{id}` once and `{size}` with sizes.
     fn validate_media_template(id: &str, m: &Media) -> Result<(), String> {
         let sizes_ok = m.sizes.len() <= 8
-            && m.sizes.iter().all(|s| {
+            && m.sizes.iter().chain(&m.large).all(|s| {
                 !s.is_empty()
                     && s.len() <= 32
                     && s.chars().all(|c| {
@@ -788,6 +793,7 @@ impl IntegrationEntry {
             || m.path.matches("{id}").count() != 1
             || uses_size > 1
             || (uses_size == 1) == m.sizes.is_empty()
+            || (m.large.is_some() && uses_size == 0)
             || !sizes_ok
         {
             return Err(format!(
