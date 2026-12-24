@@ -111,6 +111,28 @@ html.dd-app .card {
   padding: var(--dd-padding);
 }
 
+/* A card with only a notice (why it isn't shown here, say), or Practice with nothing to ask: in the
+ * middle of the card and as large as reads well there, not one small line in the corner. */
+html.dd-app .card:not(:has(:not(.v-caption, .v-stack))) {
+  display: grid;
+  place-content: center;
+  text-align: center;
+}
+html.dd-app .card:not(:has(:not(.v-caption, .v-stack))) .v-caption {
+  max-width: 32em;
+  font-size: clamp(1rem, 6cqmin, 1.75rem);
+  white-space: normal;
+}
+html.dd-app .card-practice > .v-stack:not(:has(.v-act, .v-badge)) {
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+html.dd-app .card-practice > .v-stack:not(:has(.v-act, .v-badge)) > .v-body {
+  font-size: clamp(1.25rem, 8cqmin, 2.5rem);
+}
+
 /* Read from across the kitchen (about 3 m): the time as large as its card allows by height and by
  * width (a 12-hour time's AM/PM sits beside its digits, smaller: see the clock card), and the next
  * event, the calendar's first, larger than the rest and free to wrap. CI measures both on the day

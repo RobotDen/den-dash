@@ -47,6 +47,8 @@ older version refuses the upgraded database, and going back means restoring that
 
 - **The day board's Week scene has a strip of pictures** under the week, where it was mostly empty. **Update a scene from its
   template** offers it to a board made before.
+- **A card with only a notice shows it in the middle, larger:** why rewards or who's home aren't shown on a display, or that
+  Practice waits for someone to unlock the screen. It was one small line in the corner.
 - **The first scene rule that holds decides,** even when its scene shows already. Before, the picture show could take a
   scene away that an earlier rule holds.
 
