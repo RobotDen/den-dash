@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 /// The largest picture passed on.
 pub const MAX_ART: usize = 2 * 1024 * 1024;
+/// The largest picture passed on when a person zooms into an enlarged one.
+pub const MAX_LARGE_ART: usize = 12 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Art {
@@ -46,8 +48,19 @@ pub async fn fetch(
     url: &str,
     headers: &[(hyper::header::HeaderName, hyper::header::HeaderValue)],
 ) -> Result<Art, ArtError> {
+    fetch_up_to(endpoint, resolver, url, headers, MAX_ART).await
+}
+
+/// [`fetch`], for a picture of at most `max` bytes.
+pub async fn fetch_up_to(
+    endpoint: &LocalEndpoint,
+    resolver: Arc<dyn Resolve>,
+    url: &str,
+    headers: &[(hyper::header::HeaderName, hyper::header::HeaderValue)],
+    max: usize,
+) -> Result<Art, ArtError> {
     let res = endpoint
-        .get_url(resolver, url, headers, MAX_ART)
+        .get_url(resolver, url, headers, max)
         .await
         .map_err(ArtError::Refused)?;
     if res.status != 200 {

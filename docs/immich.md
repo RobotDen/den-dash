@@ -32,6 +32,10 @@ On `/settings`, choose **Immich** for the photos capability and fill in:
   endpoint (`?size=preview` by default, or `?size=thumbnail`) and passes it on only if its bytes are a PNG, JPEG,
   GIF or WebP image of at most 2 MiB. SVG and everything else are refused, so a picture can't carry script. A
   display's Content-Security-Policy stays `img-src 'self'`.
+- **Never an original.** A photo someone zooms into is asked for once more as `?size=fullsize` (at most 12 MiB). Immich
+  keeps such a copy of photos it has to convert (HEIC, raw), when **Administration → Settings → Image Settings →
+  Full-size image** is on. For the others it points to the original file, which can carry where it was taken: Den Dash
+  doesn't follow that, and the photo stays at its preview size.
 - **Only listed photos, only to who may see them.** `/media` serves the photos the binding currently lists and
   nothing else, so it can't be used to read other assets from Immich. And it serves them only to the signed-in admin
   or a paired screen whose display's audience may see photos; anyone else gets a 404 and nothing is fetched.

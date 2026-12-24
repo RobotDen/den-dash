@@ -44,8 +44,9 @@ something to show.
 **Tap a picture to enlarge it.** Any picture (a photo, an album's cover) fills the screen when tapped. Pinch, double-tap
 or **+** and **−** zoom, up to six times; drag to look around; swipe, or the arrows, for the next picture and the one
 before; **Close**, or a swipe down, puts it away, as do two minutes without a touch. In the idle picture show a tap on a
-picture enlarges it, and closing it brings the board back; a touch anywhere else brings the board back at once. A photo
-is enlarged from the size its source serves Den Dash (Immich's *preview*), so far in, it is soft.
+picture enlarges it, and closing it brings the board back; a touch anywhere else brings the board back at once. Zoomed in,
+a photo is loaded again in its source's full size when it has one ([Immich](immich.md)); one without stays at the size
+the card shows, so far in, it is soft.
 
 **On this day.** The day board's picture show is a *this-day* show (a photo card's `show = "this-day"`): when the
 photo source has photos taken on today's date in earlier years (Immich's *on this day*), it shows those, large, each

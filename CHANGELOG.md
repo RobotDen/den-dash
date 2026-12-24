@@ -7,6 +7,12 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **A zoomed photo is sharper, when Immich keeps a full-size copy of it.** Zooming into an enlarged photo loads that copy.
+  Immich makes one of photos it has to convert (HEIC, raw) when its **Full-size image** setting is on; a photo without
+  one stays as it was, as Den Dash never serves an original ([Immich](docs/immich.md)).
+
 ## [0.1.0-beta.27] - 2026-12-24
 
 Pictures fill the screen, a tapped picture enlarges, and cards are easier to read from across the room.

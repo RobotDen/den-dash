@@ -276,7 +276,8 @@ auth = { setting = "token", header = "Authorization", prefix = "Bearer " }   # o
   whoever may see the binding (the signed-in admin, or a paired screen whose audience may). Pictures fetched are kept
   in memory for 15 minutes (16 MiB at most, least recently used dropped first), at most 4 are fetched at once, and a
   request that can't get a turn within 10 seconds gets `503` with `Retry-After`, so a wall of displays can't
-  stampede the service.
+  stampede the service. An optional `large` names the size an enlarged picture is loaded in once a person zooms into it
+  (`?size=large`): at most 12 MiB, not kept in memory, and a picture the service has no such size of stays as it is.
 - **Pictures over a connection** (`media = { setting, path }` with a `connection`). Here `path` is a plain, named prefix
   (no `{id}`, sizes, `?` or dots), and `setting` is the connection's address. The component answers with `media`: for
   each item (a player's id), the picture's path or address. The host keeps only those on the connection's own scheme,

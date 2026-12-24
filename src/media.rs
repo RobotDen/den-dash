@@ -38,6 +38,8 @@ pub const MAX_PICTURE_FETCHES: usize = 4;
 pub const FETCH_WAIT: Duration = Duration::from_secs(10);
 /// The most picture bytes kept in memory.
 pub const CACHE_BYTES: usize = 16 * 1024 * 1024;
+/// The size a screen asks for when a person zooms into a picture (`Media::large`).
+pub const LARGE: &str = "large";
 /// How long a kept picture is served before it is fetched again.
 pub const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 
@@ -159,7 +161,15 @@ pub(crate) async fn media(
         }
         None
     };
+    // A zoomed picture's larger size is asked for as "large", whatever the service calls it.
+    let large = q
+        .get("size")
+        .is_some_and(|s| s == LARGE && !media.sizes.contains(s));
     let size = match q.get("size") {
+        Some(_) if large => match &media.large {
+            Some(s) => s.clone(),
+            None => return not_found(),
+        },
         Some(s) if media.sizes.contains(s) => s.clone(),
         Some(_) => return Ok((StatusCode::BAD_REQUEST, "unknown size\n").into_response()),
         None => media.sizes.first().cloned().unwrap_or_default(),
@@ -181,7 +191,7 @@ pub(crate) async fn media(
     }
     // A picture the service didn't give a moment ago isn't asked for again until its wait is over
     // (the binding's photos leave it out meanwhile, so a card shows the next one).
-    if st.integrations.picture_missed(&b, &id) {
+    if !large && st.integrations.picture_missed(&b, &id) {
         return Ok(not_fetched());
     }
     let Ok(Ok(_turn)) = tokio::time::timeout(FETCH_WAIT, st.pictures.turns.acquire()).await else {
@@ -205,11 +215,20 @@ pub(crate) async fn media(
         match LocalEndpoint::parse(address).and_then(|ep| ep.http_url(&path).map(|u| (ep, u))) {
             Ok((ep, url)) => {
                 let headers = header_pairs(&crate::integration_host::auth_headers_for(&entry, &b));
-                art::fetch(&ep, st.integrations.resolver(), &url, &headers).await
+                let max = if large {
+                    art::MAX_LARGE_ART
+                } else {
+                    art::MAX_ART
+                };
+                art::fetch_up_to(&ep, st.integrations.resolver(), &url, &headers, max).await
             }
             Err(e) => Err(ArtError::Refused(e)),
         };
     match fetched {
+        // Too big to keep in memory beside the others; the screen's browser keeps it. A picture the
+        // service has no larger size of still shows, so it isn't one the cards should pass over.
+        Ok(a) if large => Ok(picture(a)),
+        Err(_) if large => not_found(),
         Ok(a) => {
             st.integrations.note_picture_ok(&b, &id);
             st.pictures.put(key, &a);
