@@ -7,6 +7,21 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.27] - 2026-12-24
+
+Pictures fill the screen, a tapped picture enlarges, and cards are easier to read from across the room.
+
+**Steps for whoever runs Den Dash:** none required, on a kiosk or in Home Assistant.
+
+**Upgrading from 0.1.0-beta.26.** Run the installer again with `--version v0.1.0-beta.27` and the same `--listen` (it
+restarts the service), or move to the `0.1.0-beta.27` image or chart. The database schema is unchanged (version 29).
+Screens reload by themselves after the upgrade.
+
+**Upgrading from 0.1.0-beta.25 or older** takes the steps of the versions between, too: 0.1.0-beta.25 and 0.1.0-beta.26
+were not published on their own, so this is the first release with what their sections below describe. Take an export first
+(`sudo den-dash-admin export FILE` on the one-line install, `den-dash export` elsewhere). The schema goes to version 29 on
+the first start, an older version refuses the upgraded database, and going back means restoring that export.
+
 ### Added
 
 - **Tap a picture to enlarge it.** Any picture on a card (a photo, an album's cover) fills the screen when tapped: pinch,
