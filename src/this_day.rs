@@ -6,7 +6,9 @@
 //!
 //! - `photos.this_day`: the photos of the album "on-this-day" that the portal can serve (`url`),
 //!   each with `years_ago` (1 or more, from `taken_at` in the household's time zone). Left out
-//!   when there are none, so `has(photos.this_day)` says whether to show them.
+//!   when there are none, so `has(photos.this_day)` says whether to show them. Fewer than
+//!   [`ENOUGH`] are followed by other photos the portal can serve, without `years_ago`, up to that
+//!   many, so one memory isn't the only picture all day; which others changes every hour.
 //! - `photos.first_event`: the day's first calendar event that hasn't ended, from the default
 //!   calendar binding, as `{ title, start, all_day }`; left out when there is none, or when the
 //!   display's audience may not see that calendar (D37): nothing of it is read then.
@@ -16,6 +18,9 @@ use serde_json::{Value, json};
 /// The album the photo providers put on-this-day photos in (the Immich component's
 /// `ON_THIS_DAY`).
 pub const ALBUM: &str = "on-this-day";
+
+/// The fewest pictures a this-day show goes round, while the source has that many.
+pub const ENOUGH: usize = 12;
 
 /// Whether a card's settings ask for the this-day show. A card narrowed to one album (`album`)
 /// shows that album, as the admin chose: no this-day photos are picked out for it.
@@ -29,11 +34,12 @@ pub fn wanted(settings: &Value) -> bool {
 
 /// Add `this_day` to a photos card's data, as the module says.
 pub fn add_photos(data: &mut Value, tz: &jiff::tz::TimeZone, now: jiff::Timestamp) {
-    let today = now.to_zoned(tz.clone()).date();
+    let local = now.to_zoned(tz.clone());
+    let today = local.date();
     let Some(p) = data.get_mut("photos").filter(|p| p.is_object()) else {
         return;
     };
-    let list: Vec<Value> = p
+    let mut list: Vec<Value> = p
         .get("photos")
         .and_then(Value::as_array)
         .into_iter()
@@ -48,6 +54,24 @@ pub fn add_photos(data: &mut Value, tz: &jiff::tz::TimeZone, now: jiff::Timestam
         })
         .collect();
     if !list.is_empty() {
+        let missing = ENOUGH.saturating_sub(list.len());
+        let others: Vec<Value> = p
+            .get("photos")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|ph| ph.get("album").and_then(Value::as_str) != Some(ALBUM))
+            .filter(|ph| ph.get("url").and_then(Value::as_str).is_some())
+            // The same photo may be in an album too.
+            .filter(|ph| !list.iter().any(|l| l.get("id") == ph.get("id")))
+            .cloned()
+            .collect();
+        if !others.is_empty() {
+            let hour = today.day_of_year() as usize * 24 + local.hour() as usize;
+            let start = hour * ENOUGH % others.len();
+            let take = missing.min(others.len());
+            list.extend(others.iter().cycle().skip(start).take(take).cloned());
+        }
         p["this_day"] = Value::Array(list);
     }
 }
@@ -148,9 +172,12 @@ mod tests {
         ] } });
         add_photos(&mut d, &utc(), now);
         let kept = d["photos"]["this_day"].as_array().unwrap();
-        assert_eq!(kept.len(), 1);
+        // The memory first, then another photo, which doesn't say how long ago it was.
+        assert_eq!(kept.len(), 2);
         assert_eq!(kept[0]["id"], "a");
         assert_eq!(kept[0]["years_ago"], 5);
+        assert_eq!(kept[1]["id"], "c");
+        assert!(kept[1].get("years_ago").is_none());
 
         let mut none = json!({ "photos": { "photos": [
             { "id": "c", "album": "garden", "url": "/media/x/c", "taken_at": "2021-12-20T09:00:00Z" },
@@ -161,6 +188,35 @@ mod tests {
         let mut null = json!({ "photos": null });
         add_photos(&mut null, &utc(), now);
         assert!(null["photos"].is_null());
+    }
+
+    #[test]
+    fn a_few_memories_are_followed_by_other_photos_up_to_enough() {
+        let now: jiff::Timestamp = "2026-12-20T12:00:00Z".parse().unwrap();
+        let with = |memories: usize, others: usize| {
+            let mut all: Vec<Value> = (0..memories)
+                .map(|i| json!({ "id": format!("m{i}"), "album": ALBUM, "url": format!("/media/x/m{i}"), "taken_at": "2021-12-20T09:00:00Z" }))
+                .collect();
+            all.extend((0..others).map(
+                |i| json!({ "id": format!("o{i}"), "album": "garden", "url": format!("/media/x/o{i}") }),
+            ));
+            let mut d = json!({ "photos": { "photos": all } });
+            add_photos(&mut d, &utc(), now);
+            d["photos"]["this_day"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["id"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let ids = with(2, 50);
+        assert_eq!(ids.len(), ENOUGH);
+        assert_eq!(&ids[..2], ["m0", "m1"]);
+        let distinct: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(distinct.len(), ENOUGH);
+        // Fewer others than asked for: each once. Enough memories: only those.
+        assert_eq!(with(1, 3).len(), 4);
+        assert_eq!(with(ENOUGH + 3, 50).len(), ENOUGH + 3);
     }
 
     #[test]

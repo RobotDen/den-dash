@@ -18,6 +18,7 @@ import {
   afterAnswer,
   afterTouch,
   isControl,
+  isPicture,
   swallowNextClick,
   holding,
   stillPicked,
@@ -186,6 +187,17 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   const pickedByHand = useRef(false);
   const current = useRef(sceneId);
   current.current = sceneId;
+  // A picture is enlarged: touches are for it. Closing it by hand, where the idle picture show had
+  // brought the screen, comes back to the board, as a touch there does.
+  const enlarged = useRef(false);
+  const onEnlarged = (open: boolean, byHand: boolean) => {
+    enlarged.current = open;
+    if (open || !byHand || ruled.current?.back !== "touch") return;
+    const back = afterTouch(ruled.current);
+    if (!back) return;
+    ruled.current = back.ruled;
+    go(back.scene);
+  };
   const hasRules = data.display.rules.length > 0;
   // Read when the rules are asked, so a zone changed in Settings applies at the next refresh
   // without restarting the timer.
@@ -195,7 +207,7 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   useEffect(() => {
     const onTouch = (e: Event) => {
       lastTouch.current = Date.now();
-      const back = afterTouch(ruled.current, isControl(e.target));
+      const back = afterTouch(ruled.current, isControl(e.target), isPicture(e.target, enlarged.current));
       if (back) {
         // The touch that brings the board back does nothing else: not this event, nor the click the
         // same touch sends next, which would land on the board's control under the finger.
@@ -466,6 +478,7 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
       onUndo={onUndo}
       voice={voice}
       onShowing={onShowing}
+      onEnlarged={onEnlarged}
       unlockAsk={unlockAsk}
       onUnlockAsked={onUnlockAsked}
       confirm={confirm}

@@ -63,6 +63,36 @@ export function ViewNode({ view }: { view: View }) {
   }
 }
 
+/** Pictures to enlarge: what each card showed of them (a slide, or the picture alone), and which first. */
+export interface OpenPhotos {
+  items: View[];
+  first: number;
+}
+
+/** Where a tapped picture opens, over the screen ([`PhotoViewer`]). Null where nothing can enlarge one
+ * (a string render, a test): pictures aren't buttons there. */
+export const PhotoHost = createContext<((photos: OpenPhotos) => void) | null>(null);
+
+/** Set inside a photo card's tile, which is itself the button that enlarges its picture. */
+export const InTile = createContext(false);
+
+/** What makes an element enlarge a picture when tapped: a button, marked so that a touch on it isn't
+ * taken as a touch that only brings the board back (rules.ts). */
+export function enlarges(alt: string, open: () => void) {
+  return {
+    role: "button" as const,
+    tabIndex: 0,
+    "aria-label": `Enlarge: ${alt}`,
+    "data-dd-photo": "",
+    onClick: open,
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      open();
+    },
+  };
+}
+
 /** How long an open sheet stays up untouched. */
 export const SHEET_MS = 30_000;
 
@@ -701,6 +731,8 @@ export function retryDue(missedAt: number | undefined, now: number): boolean {
  * still lists it, it is tried again after `MISS_RETRY_MS`. */
 function Picture({ src, alt, fit }: { src: string; alt: string; fit?: string }) {
   const [missedAt, setMissedAt] = useState<number | undefined>(undefined);
+  const host = useContext(PhotoHost);
+  const inTile = useContext(InTile);
   useEffect(() => {
     if (missedAt === undefined) return;
     const timer = setTimeout(() => setMissedAt(undefined), MISS_RETRY_MS);
@@ -712,6 +744,9 @@ function Picture({ src, alt, fit }: { src: string; alt: string; fit?: string }) 
       class={`v-image v-${fit === "contain" ? "contain" : "cover"}`}
       src={src}
       alt={alt}
+      {...(host && !inTile
+        ? enlarges(alt, () => host({ items: [{ type: "image", src, alt, fit: "contain" }], first: 0 }))
+        : {})}
       loading="lazy"
       draggable={false}
       onError={() => {

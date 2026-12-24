@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Keys } from "./keyboard";
 import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Person, Scene, UndoOffer, View } from "./types";
-import { Act, CardChoices, SheetHost, SheetLayer, ViewNode } from "./view";
+import { Act, CardChoices, type OpenPhotos, PhotoHost, SheetHost, SheetLayer, ViewNode } from "./view";
 import { PreviewNote, ProposalPin } from "./chat";
-import { type ShownPhoto, Showing } from "./slides";
+import { type ShownPhoto, Showing, mediaPhoto } from "./slides";
+import { PhotoViewer } from "./viewer";
 import { type VoiceInfo, VoiceIndicator } from "./voice";
 import { type RewardsCall, rewardsCall, rewardsWords, takesOwnPin } from "./rewards";
 
@@ -32,6 +33,8 @@ export interface DisplayProps {
   voice?: VoiceInfo | null;
   /** The photo on screen changed (null: none); a paired screen tells the server. */
   onShowing?: (s: ShownPhoto | null) => void;
+  /** A picture was enlarged, or closed again, and whether a person closed it. */
+  onEnlarged?: (open: boolean, byHand: boolean) => void;
   /** A tap asked for the PIN first (D59): the pad opens, and says whether the screen was unlocked. */
   unlockAsk?: boolean;
   onUnlockAsked?: (unlocked: boolean) => void;
@@ -54,6 +57,7 @@ export function Display({
   onUndo,
   voice,
   onShowing,
+  onEnlarged,
   unlockAsk,
   onUnlockAsked,
   confirm,
@@ -72,10 +76,50 @@ export function Display({
   const [sheet, setSheet] = useState<View[] | null>(null);
   const closeSheet = useCallback(() => setSheet(null), []);
   useEffect(() => setSheet(null), [scene.scene]);
+  // An enlarged picture, over the screen; gone with the scene. While it is up it is the picture the
+  // screen shows ("this picture"), whatever the show behind it moves on to.
+  const [photos, setPhotos] = useState<OpenPhotos | null>(null);
+  const behind = useRef<ShownPhoto | null>(null);
+  const front = useRef<ShownPhoto | null>(null);
+  const reports = display.acts === true ? onShowing : undefined;
+  const showing = useMemo(
+    () =>
+      reports
+        ? (s: ShownPhoto | null) => {
+            behind.current = s;
+            if (!front.current) reports(s);
+          }
+        : null,
+    [reports],
+  );
+  const enlarge = useCallback(
+    (p: OpenPhotos) => {
+      setPhotos(p);
+      onEnlarged?.(true, true);
+    },
+    [onEnlarged],
+  );
+  const closePhotos = useCallback(
+    (byHand: boolean) => {
+      setPhotos(null);
+      front.current = null;
+      reports?.(behind.current);
+      onEnlarged?.(false, byHand);
+    },
+    [onEnlarged, reports],
+  );
+  useEffect(
+    () => () => {
+      if (front.current) closePhotos(false);
+      else setPhotos(null);
+    },
+    [scene.scene],
+  );
   return (
     <Act.Provider value={act}>
       <SheetHost.Provider value={setSheet}>
-      <Showing.Provider value={display.acts === true ? (onShowing ?? null) : null}>
+      <PhotoHost.Provider value={enlarge}>
+      <Showing.Provider value={showing}>
       <PreviewNote.Provider value={display.preview_note ?? null}>
       <div class={scene.dim ? "dd-display dd-dim" : "dd-display"}>
         <nav class="dd-bar">
@@ -165,9 +209,20 @@ export function Display({
           ))}
         </main>
         <SheetLayer views={sheet} onClose={closeSheet} />
+        {photos && (
+          <PhotoViewer
+            photos={photos}
+            onClose={closePhotos}
+            onShow={(src) => {
+              front.current = mediaPhoto(src);
+              reports?.(front.current);
+            }}
+          />
+        )}
       </div>
       </PreviewNote.Provider>
       </Showing.Provider>
+      </PhotoHost.Provider>
       </SheetHost.Provider>
     </Act.Provider>
   );
