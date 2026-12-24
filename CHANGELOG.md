@@ -12,7 +12,7 @@ checks all three.
 Notes on the wall, a clean-up sprint, and something to learn by heart each day.
 
 **Steps for whoever runs Den Dash:** none required, on a kiosk or in Home Assistant. A day board made before gets the new
-Notes, Sprint and Practice scenes with **Add the template's new scenes** on its page in Settings.
+Notes, Sprint and Practice scenes with **Add the template's new scenes** on Settings → Displays.
 
 **Upgrading from 0.1.0-beta.27.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
 `den-dash export` elsewhere). Run the installer again with `--version v0.1.0-beta.28` and the same `--listen` (it restarts
@@ -42,6 +42,18 @@ older version refuses the upgraded database, and going back means restoring that
 - **A zoomed photo is sharper, when Immich keeps a full-size copy of it.** Zooming into an enlarged photo loads that copy.
   Immich makes one of photos it has to convert (HEIC, raw) when its **Full-size image** setting is on; a photo without
   one stays as it was, as Den Dash never serves an original ([Immich](docs/immich.md)).
+
+### Changed
+
+- **The day board's Week scene has a strip of pictures** under the week, where it was mostly empty. **Update a scene from its
+  template** offers it to a board made before.
+- **The first scene rule that holds decides,** even when its scene shows already. Before, the picture show could take a
+  scene away that an earlier rule holds.
+
+### Fixed
+
+- **A rule added with a template's new scenes goes where the template has it,** not after the display's own, where the
+  picture show's would win over it.
 
 ## [0.1.0-beta.27] - 2026-12-24
 

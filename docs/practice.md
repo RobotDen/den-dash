@@ -3,8 +3,8 @@
 Things to learn by heart, a few a day at the wall: times tables, capitals, a poem, words in another language. Den Dash
 keeps the decks itself, so there is nothing to connect. The design is [ADR 0008](adr/0008-a-practice-deck.md).
 
-A new day board has a **Practice** scene. A board made before gets it with **Add the template's new scenes** on its page in
-Settings. The **Practice** card can go on any scene ([displays](displays.md)).
+A new day board has a **Practice** scene. A board made before gets it with **Add the template's new scenes** on
+**Settings → Displays**. The **Practice** card can go on any scene ([displays](displays.md)).
 
 ## Setting it up
 

@@ -805,7 +805,8 @@ pub struct TemplatePlan {
     pub order: Vec<String>,
     /// The template's scenes the display lacks, as the template has them.
     pub added: Vec<Scene>,
-    /// The display's scene rules, then the template's rules for the added scenes that it lacks.
+    /// The display's scene rules, with the template's for the added scenes that it lacks, each before
+    /// the rules it comes before in the template.
     pub rules: Vec<SceneRule>,
 }
 
@@ -839,9 +840,16 @@ pub fn plan_template_scenes(
         added.push(t.clone());
     }
     let mut out = rules.to_vec();
-    for r in template_rules {
+    // The first rule that holds decides, so an added one goes before the rules it comes before in the
+    // template (a sprint's before the picture show's), found by the scene they show: the household may
+    // have changed when they do.
+    for (i, r) in template_rules.iter().enumerate() {
         if added.iter().any(|s| s.id == r.show) && !out.contains(r) {
-            out.push(r.clone());
+            let at = out
+                .iter()
+                .position(|o| template_rules[i + 1..].iter().any(|t| t.show == o.show))
+                .unwrap_or(out.len());
+            out.insert(at, r.clone());
         }
     }
     TemplatePlan {
@@ -1302,9 +1310,16 @@ mod tests {
             p.added.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
             ["music", "late"]
         );
-        // The display's rules first and unchanged; then the template's for the scenes added.
+        // The display's rules unchanged; then the template's for the scenes added.
         assert_eq!(p.rules[..2], own[..]);
         assert_eq!(p.rules[2..], [t_rules[1].clone(), t_rules[2].clone()]);
+        // One the template has before a rule of the display's goes before it, whenever that holds.
+        let first = [
+            rule("scene == 'x'", "late"),
+            rule("idle_seconds >= 9", "pictures"),
+        ];
+        let q = plan_template_scenes(&have, &own, &t, &first);
+        assert_eq!(q.rules, [own[0].clone(), first[0].clone(), own[1].clone()]);
 
         // Done once, there is nothing more to add.
         let again = plan_template_scenes(&p.order, &p.rules, &t, &t_rules);
