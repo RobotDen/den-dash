@@ -538,6 +538,7 @@ fn a_readable_export_matches_the_export_and_leaves_out_what_it_does() {
             "events.csv",
             "ledger.md",
             "lists.md",
+            "notes.md",
             "people.md",
             "places.md",
             "proposals.md"

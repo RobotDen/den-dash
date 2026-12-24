@@ -252,6 +252,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         )
         .route("/settings/displays/{id}/birthdays", post(birthdays_submit))
         .route("/settings/displays/{id}/rewards", post(rewards_submit))
+        .route("/settings/displays/{id}/notes", post(notes_submit))
         .route(
             "/settings/displays/{id}/scenes/{scene}/update",
             get(scene_update_page).post(scene_update_submit),
@@ -1157,6 +1158,33 @@ fn displays_html_with(
                 ""
             },
         );
+        // Whether its notes card shows typed notes (D53): by its audience, or an adult's choice.
+        let nsel = |v: Option<bool>| {
+            if d.show_notes == v { " selected" } else { "" }
+        };
+        let _ = write!(
+            body,
+            "<form method=\"post\" action=\"/settings/displays/{id}/notes\"><label>Show notes here \
+             <select name=\"show_notes\">\
+             <option value=\"audience\"{a}>as its audience says: {now}</option>\
+             <option value=\"on\"{on}>on: the notes to people its audience sees</option>\
+             <option value=\"off\"{off}>off</option></select></label> \
+             <button type=\"submit\">Save</button>{warn}</form>",
+            a = nsel(None),
+            on = nsel(Some(true)),
+            off = nsel(Some(false)),
+            now = if guests {
+                "off, as guests see it"
+            } else {
+                "on"
+            },
+            warn = if guests && d.show_notes == Some(true) {
+                " <span class=\"muted\">Guests see this display: they can read these notes too \
+                 (a private one only says who it is for).</span>"
+            } else {
+                ""
+            },
+        );
         body.push_str(&template_scenes_html(st, &reg, &d)?);
         body.push_str(&scene_updates_html(st, &reg, &d)?);
         body.push_str(&voice_html(st, &d.id, &voices)?);
@@ -1382,6 +1410,16 @@ fn card_missing(
             (none("balances") && none("recent"))
                 .then(|| "nobody has coins yet: no ledger rule or posting has given any".into())
         }
+        DataSource::Notes if !crate::notes::shown_on(d) => Some(
+            if d.show_notes == Some(false) {
+                "Show notes here is off for this display: turn it on first"
+            } else {
+                "guests see this display, and notes are the household's: turn on Show notes here \
+                 first, if they may"
+            }
+            .into(),
+        ),
+        DataSource::Notes | DataSource::Sketch => None,
         DataSource::Rewards if !crate::web::shows_rewards(d) => Some(
             if d.show_rewards == Some(false) {
                 "Show rewards here is off for this display: turn it on first"
@@ -3772,6 +3810,48 @@ async fn rewards_submit(
     Ok(Html(displays_html(&st, Some(("muted", msg)))?).into_response())
 }
 
+#[derive(Deserialize)]
+struct NotesShownForm {
+    show_notes: String,
+}
+
+/// Whether a display's notes card shows typed notes (D53): as its audience says (not where
+/// guests see it), on, or off. Logged with what it was.
+async fn notes_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<NotesShownForm>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let to = match form.show_notes.as_str() {
+        "audience" => None,
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Html(displays_html(
+                    &st,
+                    Some(("error", "Choose whether notes show here.")),
+                )?),
+            )
+                .into_response());
+        }
+    };
+    if !st.store.set_show_notes(&id, to, "admin")? {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    let msg = match to {
+        None => "Saved: notes show here as its audience says.",
+        Some(true) => "Saved: notes show here.",
+        Some(false) => "Saved: no notes here.",
+    };
+    Ok(Html(displays_html(&st, Some(("muted", msg)))?).into_response())
+}
+
 /// Make a voice key for a display (D46). The page that shows it once may not be cached.
 async fn voice_key_make(
     State(st): State<Arc<AppState>>,
@@ -4680,7 +4760,8 @@ async fn display_intent(
     // work acts as itself while locked (never as a person: nobody unlocked it), and a sensitive tap
     // becomes a proposal this screen may confirm with the PIN (below). Otherwise nothing until the
     // PIN: the answer says so (`unlock`), and the screen opens its pad and taps again once unlocked.
-    if acc.locked(&d) && d.while_locked == crate::fixture::WhileLocked::Pin {
+    let own_pin = crate::notes::needs_unlock(&body.intent);
+    if acc.locked(&d) && (d.while_locked == crate::fixture::WhileLocked::Pin || own_pin) {
         let reason = "this display is in safe mode: unlock it with its PIN first";
         st.store.log(
             &actor.log_name(),
@@ -4825,6 +4906,7 @@ async fn display_intent(
     // Asked on this display: a sensitive tap's proposal is this display's, and may be confirmed
     // here with its PIN (the 2026-12-07 path, D59), or by an adult in Settings.
     let named_calendar = text("calendar");
+    let named_note = text("sketch").or_else(|| text("note"));
     let o = intent::request_on(
         &st.store,
         &reg,
@@ -4871,6 +4953,20 @@ async fn display_intent(
                 .store
                 .undo_completion(seq, &format!("display:{id}"))?
                 .into();
+        }
+        // A sketch cleared or a note dismissed: the screen offers to put it back.
+        let (put_back, what) = match intent_name.as_str() {
+            crate::notes::CLEAR => (Some((crate::notes::UNDO_CLEAR, "sketch")), "sketch cleared"),
+            crate::notes::DISMISS => (Some((crate::notes::UNDISMISS, "note")), "note dismissed"),
+            _ => (None, ""),
+        };
+        if let Some((undo, param)) = put_back {
+            answer["undo"] = serde_json::json!({
+                "intent": undo,
+                "params": { param: named_note },
+                "label": what,
+                "seconds": crate::store::notes::UNDO_SECS,
+            });
         }
         // An event added here: once its calendar shows it, so the screen's next read of its
         // cards (right after this answer) has it.

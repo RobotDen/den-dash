@@ -98,6 +98,7 @@ fn texts(v: &View) -> String {
             View::Button { text, .. } => out.push(format!("[{text}]")),
             View::Slider { label, value, .. } => out.push(format!("[{label}: {value}]")),
             View::Entry { label, button, .. } => out.push(format!("[{label}: {button}]")),
+            View::Sketch { strokes, .. } => out.push(format!("[sketch {}]", strokes.len())),
             View::Plan { rooms, .. } => out.push(format!(
                 "[plan {}]",
                 rooms

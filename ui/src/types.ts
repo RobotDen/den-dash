@@ -45,6 +45,8 @@ export type View =
   | { type: "countdown"; until: string; left_ms?: number; chime?: string }
   /** One item at a time, the next every `every_secs` seconds (0: stays on the first). */
   | { type: "slides"; every_secs: number; items: View[] }
+  /** A pad to draw on (D53): the strokes on it, and whether this display may add one. */
+  | { type: "sketch"; id: string; draw: boolean; strokes: Stroke[] }
   /** A floor plan (D58): rooms drawn to scale in a `width` x `height` plan. */
   | { type: "plan"; width: number; height: number; binding?: string; rooms: PlanRoom[] };
 
@@ -61,12 +63,20 @@ export interface PlanRoom {
   lights?: string[];
 }
 
+/** One line drawn with a finger: its colour and width by index, and x0, y0, x1, y1, ... from 0 to 1000 on
+ * the pad's box. */
+export interface Stroke {
+  c: number;
+  w: number;
+  p: number[];
+}
+
 /** What a button asks for: POST /api/v0/displays/{display}/intents. */
 export interface ActRequest {
   intent: string;
   binding?: string;
   /** A parameter the intent takes as a number (a brightness, a volume) goes as one. */
-  params: Record<string, string | number>;
+  params: Record<string, string | number | Stroke>;
 }
 
 /** A tick's undo, offered for `seconds` after it (POST .../intents again, as the display). */

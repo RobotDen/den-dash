@@ -143,6 +143,11 @@ everyone's coins and the timers ([ledger](ledger.md#rewards)). **Add the templat
 made before, and says when its Rewards card would show nothing there, and why (guests see the display; no rewards
 yet).
 
+**Show notes here** (D53) does the same for the Notes card: *as its audience says* (the default: not where guests see the
+display), *on* (the notes to the people its audience sees, even with guests in its audience) or *off*. It is logged as
+`display.show_notes`, and goes with an export. The day board's **Notes** scene has a sketch pad, the notes and the
+timers ([notes](notes.md)). The sketch pad shows on any display.
+
 These narrow what the cards show, not what the display may do: its audience and grants stay as they are, and a
 calendar the display may not see is never shown, whatever is ticked.
 

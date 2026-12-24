@@ -1364,3 +1364,97 @@ html.dd-app .dd-voice-close {
     animation: none;
   }
 }
+
+/* The sketch pad (D53): all of the card it can have, with its pens under it. The first ink is the
+   theme's text colour, so it shows on any background, dimmed or not. */
+html.dd-app .v-sketch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dd-gap);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+html.dd-app .card-sketch > .v-stack {
+  box-sizing: border-box;
+  height: 100%;
+  flex-wrap: nowrap;
+}
+/* Its size is the card's, never the drawing's own square. */
+html.dd-app .v-pad {
+  flex: 1 1 0;
+  height: 0;
+  min-height: 0;
+  width: 100%;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  background: var(--dd-background);
+  border: 1px solid var(--dd-border);
+  border-radius: var(--dd-radius);
+}
+html.dd-app .v-pad-draw {
+  touch-action: none;
+  cursor: crosshair;
+}
+html.dd-app .v-ink-0 { color: var(--dd-text); }
+html.dd-app .v-ink-1 { color: #e0503f; }
+html.dd-app .v-ink-2 { color: #e08a1e; }
+html.dd-app .v-ink-3 { color: #2fa05c; }
+html.dd-app .v-ink-4 { color: #3d8fd1; }
+html.dd-app .v-ink-5 { color: #a463c4; }
+html.dd-app .v-pad polyline { stroke: currentColor; }
+html.dd-app .v-pad .v-pen-0 { stroke-width: 3px; }
+html.dd-app .v-pad .v-pen-1 { stroke-width: 7px; }
+html.dd-app .v-pad .v-pen-2 { stroke-width: 16px; }
+html.dd-dim .v-pad { opacity: 0.55; }
+html.dd-app .v-pens {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--dd-gap) / 2);
+}
+html.dd-app .v-pen {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  background: none;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+html.dd-app .v-pen-on { border-color: var(--dd-text); }
+html.dd-app .v-pen-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: currentColor;
+}
+html.dd-app .v-tip-0, html.dd-app .v-tip-1, html.dd-app .v-tip-2 { color: var(--dd-text); }
+html.dd-app .v-tip-0 .v-pen-dot { width: 6px; height: 6px; }
+html.dd-app .v-tip-1 .v-pen-dot { width: 12px; height: 12px; }
+html.dd-app .v-tip-2 .v-pen-dot { width: 22px; height: 22px; }
+html.dd-app .v-pen-clear { margin-left: auto; min-height: 48px; }
+
+/* The notes card: "Write a note" is a button, and its sheet asks one thing under another, with the
+   people side by side, so the keyboard leaves it all in sight. */
+html.dd-app .card-notes .v-sheet-opener {
+  align-self: flex-start;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 1em;
+  border-radius: var(--dd-radius);
+  background: var(--dd-accent);
+}
+html.dd-app .card-notes .v-sheet-opener > .v-text {
+  color: var(--dd-on-accent);
+}
+html.dd-app .dd-sheet.v-stack.v-column:has(> .v-stack > .v-choose) {
+  flex-direction: column;
+  flex-wrap: nowrap;
+}
+html.dd-app .dd-sheet .v-stack.v-column:has(> .v-choose) {
+  flex-direction: row;
+  flex-wrap: wrap;
+}

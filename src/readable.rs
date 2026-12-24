@@ -139,6 +139,39 @@ fn write_all(db: &Connection, dir: &Path) -> Result<Written, String> {
     put(&mut files, "proposals.md", t, n)?;
     let (t, n) = q.table_csv("events", "seq")?;
     put(&mut files, "events.csv", t, n)?;
+    if q.has("notes")? {
+        let (t, n) = q.table_md("Notes", "notes", "id")?;
+        put(&mut files, "notes.md", t, n)?;
+        let (cols, rows) = q.rows("sketches", "display, card")?;
+        let at = |name: &str| cols.iter().position(|c| c == name);
+        if let (Some(d), Some(c), Some(s)) = (at("display"), at("card"), at("strokes")) {
+            for (i, r) in rows.iter().enumerate() {
+                let Some(svg) = crate::store::notes::svg(&r[s].text) else {
+                    continue;
+                };
+                // The ids made safe for a file name, and numbered so no two are the same.
+                let safe = |t: &str| -> String {
+                    t.chars()
+                        .take(40)
+                        .map(|c| {
+                            if c.is_ascii_alphanumeric() || c == '-' {
+                                c
+                            } else {
+                                '_'
+                            }
+                        })
+                        .collect()
+                };
+                let name = format!(
+                    "sketch-{}-{}-{}.svg",
+                    i + 1,
+                    safe(&r[d].text),
+                    safe(&r[c].text)
+                );
+                put(&mut files, &name, svg, 1)?;
+            }
+        }
+    }
 
     let left: serde_json::Value = serde_json::from_str(&info("left_out")).unwrap_or_default();
     #[allow(clippy::needless_update)]
@@ -161,15 +194,20 @@ fn write_all(db: &Connection, dir: &Path) -> Result<Written, String> {
         cell(&info("created")),
         cell(&info("schema")),
     );
-    for (f, what) in files.iter().zip([
-        "the household's people: adults, children, guests, agents and robots",
-        "the household's places",
-        "the household's own lists and their items",
-        "the chores Den Dash keeps, each day of them, and swapped turns",
-        "the ledger's postings (coins, stars and other units), rewards and requests for them",
-        "proposals waiting for an adult, and decided ones",
-        "the event log: who did what, when (CSV)",
-    ]) {
+    for (f, what) in files.iter().zip(
+        [
+            "the household's people: adults, children, guests, agents and robots",
+            "the household's places",
+            "the household's own lists and their items",
+            "the chores Den Dash keeps, each day of them, and swapped turns",
+            "the ledger's postings (coins, stars and other units), rewards and requests for them",
+            "proposals waiting for an adult, and decided ones",
+            "the event log: who did what, when (CSV)",
+            "the notes people have left each other",
+        ]
+        .into_iter()
+        .chain(std::iter::repeat("a sketch, by its display and card")),
+    ) {
         let _ = writeln!(readme, "| {} | {what} | {} |", f.name, f.rows);
     }
     readme.push_str(

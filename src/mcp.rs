@@ -218,6 +218,7 @@ fn param_schema(kind: &str) -> Value {
         "item" => json!({ "type": "string", "minLength": 1, "maxLength": 500 }),
         "number" => json!({ "type": "number", "minimum": 0 }),
         "0-100" => json!({ "type": "integer", "minimum": 0, "maximum": 100 }),
+        "yes or no" => json!({ "type": "string", "enum": ["yes", "no"] }),
         "monthday" => json!({
             "oneOf": [
                 { "type": "integer", "minimum": 1, "maximum": 31 },
@@ -246,7 +247,7 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
         }
         if intent::allowed(store, actor, &i.name)? && held_by_ask(st, &displays, &i.name)?.is_none()
         {
-            let sensitive = intent::is_sensitive(store, &i)?;
+            let sensitive = intent::is_sensitive_for(store, &i, actor)?;
             granted.push((i, sensitive));
         }
     }

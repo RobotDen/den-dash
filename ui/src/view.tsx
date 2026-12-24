@@ -4,6 +4,7 @@ import type { ActNote, ActRequest, ConfirmOffer, PlanRoom, UndoOffer, View } fro
 import { FitList } from "./fit";
 import { Chat } from "./chat";
 import { Slides } from "./slides";
+import { Sketch } from "./sketch";
 
 // One widget per view-tree node (D13, D42). Every string is rendered as text, never as markup,
 // and class names come from this file only, so a card's data cannot inject anything.
@@ -56,6 +57,8 @@ export function ViewNode({ view }: { view: View }) {
       return <Slides every={view.every_secs} items={view.items} />;
     case "plan":
       return <FloorPlan view={view} />;
+    case "sketch":
+      return <Sketch view={view} />;
     default:
       // A widget this build doesn't know yet (from a newer server or pack): draw nothing
       // rather than fail the whole card.
@@ -136,11 +139,21 @@ function SheetStack({ view }: { view: Extract<View, { type: "stack" }> }) {
  * seconds, or on Close or a tap beside it; a refused tap keeps it open, saying why, as any button does. */
 export function SheetLayer({ views, onClose }: { views: View[] | null; onClose: () => void }) {
   const outer = useContext(Act);
+  // Each touch or letter typed starts its 30 seconds again.
+  const [used, setUsed] = useState(0);
+  const use = () => setUsed((n) => n + 1);
   useEffect(() => {
     if (!views) return;
     const t = setTimeout(onClose, SHEET_MS);
     return () => clearTimeout(t);
-  }, [views]);
+  }, [views, used]);
+  // A sheet's own choices (who a note is for), new each time it opens.
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  useEffect(() => setChosen({}), [views]);
+  const choices = {
+    get: (name: string) => chosen[name],
+    set: (name: string, value: string) => setChosen((c) => ({ ...c, [name]: value })),
+  };
   const inSheet = useMemo(
     () =>
       outer && {
@@ -156,12 +169,14 @@ export function SheetLayer({ views, onClose }: { views: View[] | null; onClose: 
   if (!views) return null;
   return (
     <div class="dd-sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class="dd-sheet v-stack v-column" role="dialog" aria-modal="true">
+      <div class="dd-sheet v-stack v-column" role="dialog" aria-modal="true" onPointerDown={use} onInput={use}>
+        <CardChoices.Provider value={choices}>
         <Act.Provider value={inSheet}>
           {views.map((child, i) => (
             <ViewNode key={i} view={child} />
           ))}
         </Act.Provider>
+        </CardChoices.Provider>
         <button type="button" class="v-button dd-sheet-close" onClick={onClose}>
           Close
         </button>
@@ -294,7 +309,7 @@ function ActEntry({ view }: { view: Extract<View, { type: "entry" }> }) {
     <form class="v-act v-entry" onSubmit={submit}>
       <input
         type="text"
-        maxLength={200}
+        maxLength={view.intent === "notes.write" ? 280 : 200}
         value={text}
         aria-label={view.label}
         placeholder={view.placeholder}

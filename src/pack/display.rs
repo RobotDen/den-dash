@@ -104,6 +104,7 @@ impl DisplayTemplate {
             while_locked: self.while_locked,
             show_birthdays: None,
             show_rewards: None,
+            show_notes: None,
             profile: self.profile.clone(),
             audience: self.audience.clone(),
             scenes: self.scenes.clone(),

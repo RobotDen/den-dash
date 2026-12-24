@@ -27,6 +27,9 @@ is written to the event log with the actor. Agents and robots reach the same int
   never requested here at all: an adult decides on **Settings → Rewards** or at the panel with the display's PIN, and
   agents can't even propose it. An admin can't change these three's sensitivity. A refusal of any of them is logged
   with a fixed reason code, never the words the screen shows.
+- The notes' ([notes](notes.md)): `notes.sketch_stroke`, `notes.sketch_clear`, `notes.sketch_undo`, `notes.write`,
+  `notes.dismiss` and `notes.undismiss`. They are everyday for a person at the wall. For an agent `notes.write` is always
+  sensitive, so its note waits for an adult, and the rest are refused: only a paired display draws, clears or dismisses.
 - Every intent that is carried out or fails is logged with its id and number parameters (ids cut to 100 characters),
   so ledger rules can tell which chore was done. Free text (an item's text, a timer's name, a memo) is not logged:
   the log is append-only and travels in exports.
@@ -56,7 +59,7 @@ a grant covers it. **Anything else is denied:** an unknown actor, an unknown int
 | Role | Default grants |
 |---|---|
 | adult | `*` |
-| child | `lights.*`, `media_player.*`, `timers.*`, `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item`, `rewards.request`, `rewards.withdraw` |
+| child | `lights.*`, `media_player.*`, `timers.*`, `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item`, `rewards.request`, `rewards.withdraw`, `notes.*` |
 | guest | `lights.*`, `media_player.*`, `timers.*` |
 | service (agents, robots) | none, until an admin grants them |
 
