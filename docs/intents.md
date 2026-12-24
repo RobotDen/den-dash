@@ -27,6 +27,8 @@ is written to the event log with the actor. Agents and robots reach the same int
   never requested here at all: an adult decides on **Settings → Rewards** or at the panel with the display's PIN, and
   agents can't even propose it. An admin can't change these three's sensitivity. A refusal of any of them is logged
   with a fixed reason code, never the words the screen shows.
+- Practice's ([practice](practice.md)): `practice.review` and `practice.undo`. They are everyday, and only for a person at a
+  screen they unlocked with their own PIN: no grant opens them to an agent.
 - The clean-up sprint's: `chores.start_sprint` (minutes, 5 to 60) and `chores.stop_sprint`
   ([displays](displays.md#a-clean-up-sprint)). They are everyday, unlike the other `chores.*`, as a sprint changes nothing
   lasting. An agent may start one when an adult granted it that.
@@ -62,7 +64,7 @@ a grant covers it. **Anything else is denied:** an unknown actor, an unknown int
 | Role | Default grants |
 |---|---|
 | adult | `*` |
-| child | `lights.*`, `media_player.*`, `timers.*`, `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item`, `rewards.request`, `rewards.withdraw`, `notes.*`, `chores.start_sprint`, `chores.stop_sprint` |
+| child | `lights.*`, `media_player.*`, `timers.*`, `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item`, `rewards.request`, `rewards.withdraw`, `notes.*`, `chores.start_sprint`, `chores.stop_sprint`, `practice.*` |
 | guest | `lights.*`, `media_player.*`, `timers.*` |
 | service (agents, robots) | none, until an admin grants them |
 

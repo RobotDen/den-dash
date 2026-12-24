@@ -779,8 +779,8 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
     assert_eq!(
         d.scenes.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
         [
-            "board", "music", "home", "week", "house", "rewards", "notes", "sprint", "pictures",
-            "night"
+            "board", "music", "home", "week", "house", "rewards", "notes", "sprint", "practice",
+            "pictures", "night"
         ]
     );
     for s in &d.scenes {
@@ -3058,8 +3058,8 @@ async fn a_display_gains_its_template_s_new_scenes_and_keeps_everything_else() {
     assert_eq!(
         ids,
         [
-            "board", "music", "home", "week", "house", "rewards", "notes", "sprint", "pictures",
-            "night"
+            "board", "music", "home", "week", "house", "rewards", "notes", "sprint", "practice",
+            "pictures", "night"
         ]
     );
     assert!(d.scenes[0].layout.dim, "the board stays dim");

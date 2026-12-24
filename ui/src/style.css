@@ -1481,3 +1481,25 @@ html.dd-app .card-sprint > .v-stack > .v-stack.v-row > .v-stack.v-column:only-ch
   gap: calc(var(--dd-gap) * 2);
   width: 100%;
 }
+
+/* The practice card: one question over the whole card, a tap opens its answer. */
+html.dd-app .card-practice > .v-stack {
+  box-sizing: border-box;
+  height: 100%;
+  flex-wrap: nowrap;
+}
+html.dd-app .card-practice > .v-stack > .v-stack.v-column {
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+html.dd-app .card-practice .v-display {
+  font-size: clamp(2rem, 18cqmin, 7rem);
+  line-height: 1.3;
+  text-wrap: balance;
+}
+html.dd-app .card-practice .v-button {
+  min-height: 64px;
+  font-size: 1.5rem;
+}

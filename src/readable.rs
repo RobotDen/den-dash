@@ -142,6 +142,18 @@ fn write_all(db: &Connection, dir: &Path) -> Result<Written, String> {
     if q.has("notes")? {
         let (t, n) = q.table_md("Notes", "notes", "id")?;
         put(&mut files, "notes.md", t, n)?;
+        if q.has("practice_decks")? {
+            let (mut t, n) = q.table_md("Practice decks", "practice_decks", "id")?;
+            for (title, table, order) in [
+                ("Where everyone is", "practice_state", "deck, person, item"),
+                ("Reviews", "practice_reviews", "id"),
+            ] {
+                let (more, _) = q.table_md(title, table, order)?;
+                t.push('\n');
+                t.push_str(&more.replacen("# ", "## ", 1));
+            }
+            put(&mut files, "practice.md", t, n)?;
+        }
         let (cols, rows) = q.rows("sketches", "display, card")?;
         let at = |name: &str| cols.iter().position(|c| c == name);
         if let (Some(d), Some(c), Some(s)) = (at("display"), at("card"), at("strokes")) {
@@ -208,6 +220,10 @@ fn write_all(db: &Connection, dir: &Path) -> Result<Written, String> {
         .into_iter()
         .chain(std::iter::repeat("a sketch, by its display and card")),
     ) {
+        let what = match f.name.as_str() {
+            "practice.md" => "practice decks, where everyone is in them, and their reviews",
+            _ => what,
+        };
         let _ = writeln!(readme, "| {} | {what} | {} |", f.name, f.rows);
     }
     readme.push_str(

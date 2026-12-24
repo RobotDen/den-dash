@@ -45,6 +45,8 @@ pub const ROOTS: &[&str] = &[
     "sketch",
     // The clean-up sprint (D54).
     "sprint",
+    // What the person at the screen has to learn today (D55).
+    "practice",
     "item",
     // A card on a capability (D14) reads its data under the capability's id, and where it came
     // from under `source`.
@@ -712,6 +714,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
                         || i.name.starts_with("rewards.")
                         || crate::notes::is_intent(&i.name)
                         || crate::sprint::is_intent(&i.name)
+                        || crate::practice::is_intent(&i.name)
                 })
                 .ok_or_else(|| {
                     format!(

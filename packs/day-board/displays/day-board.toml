@@ -124,6 +124,16 @@ cards = [
   { id = "sprint-timers", kind = "timers", x = 0, y = 5, w = 12, h = 1, settings = { hide_empty = true } },
 ]
 
+# Practice (D55, ADR 0008): what the person who unlocked the screen as themselves learns today.
+[[scenes]]
+id = "practice"
+name = "Practice"
+grid = { columns = 12, rows = 6 }
+cards = [
+  { id = "practice", kind = "practice", x = 0, y = 0, w = 12, h = 5 },
+  { id = "practice-timers", kind = "timers", x = 0, y = 5, w = 12, h = 1, settings = { hide_empty = true } },
+]
+
 # The picture show keeps a strip of timers, so a timer that finishes while it shows still chimes. With
 # no timers the strip shows nothing, and the picture takes its row. It's a this-day show (D52): the
 # photos taken on today's date in earlier years, with how long ago and the day's first event, when

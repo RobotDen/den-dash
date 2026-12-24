@@ -29,6 +29,7 @@ pub const CARD_KINDS: &[&str] = &[
     "notes",
     "sketch",
     "sprint",
+    "practice",
     // The ledger pack's balances card (D16) and rewards card (D50).
     "ledger/balances",
     "ledger/rewards",

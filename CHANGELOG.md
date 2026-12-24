@@ -7,12 +7,28 @@ checks all three.
 
 ## [Unreleased]
 
-**Upgrading.** The database schema goes to version 31 on the first start. Take an export first
-(`sudo den-dash-admin export FILE` on the one-line install, `den-dash export` elsewhere): an older version refuses the
-upgraded database, and going back means restoring that export.
+## [0.1.0-beta.28] - 2026-12-24
+
+Notes on the wall, a clean-up sprint, and something to learn by heart each day.
+
+**Steps for whoever runs Den Dash:** none required, on a kiosk or in Home Assistant. A day board made before gets the new
+Notes, Sprint and Practice scenes with **Add the template's new scenes** on its page in Settings.
+
+**Upgrading from 0.1.0-beta.27.** Take an export first (`sudo den-dash-admin export FILE` on the one-line install,
+`den-dash export` elsewhere). Run the installer again with `--version v0.1.0-beta.28` and the same `--listen` (it restarts
+the service), or move to the `0.1.0-beta.28` image or chart. The database schema goes to version 32 on the first start: an
+older version refuses the upgraded database, and going back means restoring that export.
+
+**Upgrading from 0.1.0-beta.26 or older** takes the steps of the versions between, too, as their sections below describe.
 
 ### Added
 
+- **Practice: things to learn by heart, a few a day** (schema version 32). Someone unlocks the screen with their own PIN,
+  and the new **Practice** card asks what is theirs for today. What they knew comes back later each time, and what they
+  didn't comes back tomorrow. Add the times tables or some capitals on **Settings → Practice**, or write a deck of your own,
+  one item a line. To anyone else the card shows nothing of a deck, and the log and agents never see its words. New day
+  boards have a **Practice** scene; **Add the template's new scenes** gives it to one made before
+  ([practice](docs/practice.md)).
 - **A clean-up sprint** (schema version 31): everyone at the chores at once, against the clock. Start one of 10 to 30
   minutes on the day board's new **Sprint** scene; the other screens go there by themselves. It shows each person's open
   chores to tick off, what they have done and the time left, then who did what. With the Chore coins pack, each chore done
