@@ -369,9 +369,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if let Err(e) = st.store.tidy_practice() {
                         tracing::warn!("practice: {e}");
                     }
-                    if let Err(e) = st.store.end_due_sprint() {
-                        tracing::warn!("sprint: {e}");
-                    }
                     den_dash::ledger::scan(&st.store, &r, &st.integrations)
                 })
                 .await
@@ -379,6 +376,27 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Ok(Err(e)) => tracing::warn!("ledger: {e}"),
                     Err(e) => tracing::warn!("ledger: {e}"),
                     Ok(Ok(_)) => {}
+                }
+            }
+        });
+    }
+    {
+        // A clean-up sprint's end, and what the house does in it (D54), to the second.
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let st = state.clone();
+                let done = tokio::task::spawn_blocking(move || {
+                    let reg = st.registry()?;
+                    den_dash::sprint::run_house(&st.store, &reg, st.executor.as_ref())
+                });
+                match done.await {
+                    Ok(Err(e)) => tracing::warn!("sprint: {e}"),
+                    Err(e) => tracing::warn!("sprint: {e}"),
+                    Ok(Ok(())) => {}
                 }
             }
         });

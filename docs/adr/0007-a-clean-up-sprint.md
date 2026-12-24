@@ -1,6 +1,6 @@
 # ADR 0007: A clean-up sprint
 
-- Status: accepted, 2026-12-24, steps 1 to 3, with the changes in "As built"; the house effects are not built
+- Status: accepted, 2026-12-24, with the changes in "As built"
 - Date: 2026-12-20
 - Builds on: D34 (scene rules), D16 (the ledger), D44 (sensitive intents wait for an adult), D48 (chores Den Dash
   keeps, ADR 0001), D49 (a person's own PIN at the wall, ADR 0004) and D59 (everyday taps while locked)
@@ -295,14 +295,21 @@ out of the readable export (D56), like bindings.
 
 ## As built (2026-12-24)
 
-Built: starting and stopping, the rule names, the card, the day board's scene and rule, and the bonus. Where the code
+Built: starting and stopping, the rule names, the card, the day board's scene and rule, the bonus, and the house effects. Where the code
 differs from the decision above, and why:
-- **No house effects yet** (step 4: `[[sprint.effects]]`, `voice.announce`, **Settings → Sprint** and the sprint pack). A
-  sprint shows on the screens and chimes at its end.
+- **The house effects are Den Dash's own, not a pack's.** **Settings → Clean-up sprint** picks the satellites, the music and its
+  player, and a scene for the start and the end; what is said and when is fixed. So there is no `[[sprint.effects]]`,
+  no `[[sprint.settings]]` and no `packs/sprint`: one household's choices needed no format, and a closed list in the
+  code can't name anything else. A pack format can come later on top of it.
+- **Announced where an adult picks,** not on each display's ear: a household may want it in a room with no screen.
+- **`voice.announce` isn't in the list of intents at all,** so no grant, screen or agent can name it.
+- **Each moment has a window** (a minute for the start and the end, half a minute for the time left) and is marked before it is
+  carried out: nothing is said twice, or late after a restart.
+- **A sensitive intent is skipped,** not proposed.
 - **On Den Dash's own chores only,** all of today's. `chores.start_sprint` takes `minutes` alone, no `list` or `chores`.
 - **No Den Dash timer.** The sprint card counts down and chimes by itself, so there is no timer whose Pause or Cancel would
   have to end the sprint as well.
-- **The table holds less:** who started a sprint is in the event log. Without effects nothing runs later as them.
+- **The table holds who started a sprint as one JSON field,** and which moments are marked.
 - **`sprint.ended` has the reason and how many were done,** not a count by person: each tick's event says who.
 - **The first scene rule that holds decides.** If its scene shows already, because someone chose it by hand, the screen
   stays. Before, a later rule (the idle picture show) could take it away.

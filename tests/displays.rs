@@ -845,7 +845,7 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
     assert_eq!(v["show"]["scene"], "pictures");
     assert_eq!(v["show"]["back"], "touch");
     // A clean-up sprint (D54) comes before it, and a screen already there stays there.
-    st.store.start_sprint(10, 3, "test").unwrap();
+    st.store.start_sprint(10, 3, None, "test").unwrap();
     for (scene, goes) in [
         ("board", serde_json::json!("sprint")),
         ("sprint", serde_json::Value::Null),

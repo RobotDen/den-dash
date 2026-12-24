@@ -4,12 +4,36 @@
 
 use super::{Result, Store, StoreError, log_event};
 use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 /// A sprint's length, in minutes.
 pub const MINUTES: std::ops::RangeInclusive<i64> = 5..=60;
 /// How long after its end the screens show what was done.
 pub const RESULT_SECS: i64 = 60;
+
+/// One thing in the house: a binding, and its provider's id for the thing there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Target {
+    pub binding: String,
+    pub id: String,
+    /// Its name when it was chosen, for the settings page while its provider doesn't answer.
+    #[serde(default)]
+    pub name: String,
+}
+
+/// What the house does in a sprint, as an adult chose it: where it is announced, the music and
+/// where it plays, and a scene for the start and one for the end.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct House {
+    pub speakers: Vec<Target>,
+    pub player: Option<Target>,
+    /// What plays: an item of the player's own library.
+    pub item: Option<Target>,
+    pub start_scene: Option<Target>,
+    pub end_scene: Option<Target>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sprint {
@@ -21,6 +45,10 @@ pub struct Sprint {
     pub end_reason: Option<String>,
     /// The last event before it, so only later ones are read for it.
     after_event: i64,
+    /// Who started it (crate::sprint::Starter, as JSON); none for one begun before version 33.
+    pub started_by: Option<String>,
+    /// The moments the house has marked (crate::sprint::Moment), as bits.
+    pub marked: i64,
 }
 
 impl Sprint {
@@ -44,10 +72,13 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Sprint> {
         ended_at: r.get(3)?,
         end_reason: r.get(4)?,
         after_event: r.get(5)?,
+        started_by: r.get(6)?,
+        marked: r.get(7)?,
     })
 }
 
-const LAST: &str = "SELECT id, started_at, ends_at, ended_at, end_reason, after_event \
+const LAST: &str = "SELECT id, started_at, ends_at, ended_at, end_reason, after_event, \
+                    started_by, marked \
                     FROM sprints ORDER BY id DESC LIMIT 1";
 
 impl Store {
@@ -62,9 +93,15 @@ impl Store {
         Ok(self.last_sprint()?.filter(|s| s.running(now)))
     }
 
-    /// Start a sprint of `minutes`; `items` is how many chores are open, for the log. Refused while
-    /// one runs.
-    pub fn start_sprint(&self, minutes: i64, items: usize, actor: &str) -> Result<Sprint> {
+    /// Start a sprint of `minutes`; `items` is how many chores are open, for the log, and `by` who
+    /// starts it, as fields. Refused while one runs.
+    pub fn start_sprint(
+        &self,
+        minutes: i64,
+        items: usize,
+        by: Option<&str>,
+        actor: &str,
+    ) -> Result<Sprint> {
         if !MINUTES.contains(&minutes) {
             return Err(StoreError::Invalid(format!(
                 "a sprint is {} to {} minutes",
@@ -83,9 +120,9 @@ impl Store {
             ));
         }
         tx.execute(
-            "INSERT INTO sprints (started_at, ends_at, after_event) \
-             VALUES (?1, ?2, (SELECT COALESCE(MAX(seq), 0) FROM events))",
-            params![now, now + minutes * 60],
+            "INSERT INTO sprints (started_at, ends_at, after_event, started_by) \
+             VALUES (?1, ?2, (SELECT COALESCE(MAX(seq), 0) FROM events), ?3)",
+            params![now, now + minutes * 60, by],
         )?;
         let s = tx.query_row(LAST, [], row)?;
         log_event(
@@ -148,6 +185,55 @@ impl Store {
         }
         tx.commit()?;
         Ok(ended)
+    }
+
+    /// Mark a moment of sprint `id` (a bit) as done. Whether it wasn't yet: marked before the house
+    /// does it, so nothing is said or switched twice.
+    pub fn mark_sprint(&self, id: i64, bit: i64) -> Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE sprints SET marked = marked | ?2 WHERE id = ?1 AND marked & ?2 = 0",
+            params![id, bit],
+        )? == 1)
+    }
+
+    /// What the house does in a sprint, as chosen on Settings → Sprint. Nothing until then.
+    pub fn sprint_house(&self) -> Result<House> {
+        let raw: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'sprint_house'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw
+            .and_then(|r| serde_json::from_str(&r).ok())
+            .unwrap_or_default())
+    }
+
+    /// Choose what the house does in a sprint (checked by the caller). The log says how much, not
+    /// which devices.
+    pub fn set_sprint_house(&self, h: &House, actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('sprint_house', ?1)",
+            [serde_json::to_string(h)?],
+        )?;
+        log_event(
+            &tx,
+            actor,
+            "settings.sprint",
+            "",
+            &json!({
+                "speakers": h.speakers.len(),
+                "music": h.player.is_some() && h.item.is_some(),
+                "start_scene": h.start_scene.is_some(),
+                "end_scene": h.end_scene.is_some(),
+            }),
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// What was ticked off in sprint `s` and not undone, oldest first and each item once: the item,

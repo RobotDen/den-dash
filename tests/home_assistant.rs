@@ -539,6 +539,7 @@ fn every_light_scene_list_and_timer_action_is_pinned_to_what_it_names() {
         ("lights.turn_off", "light"),
         ("lights.set_brightness", "light"),
         ("lights.activate_scene", "scene"),
+        ("voice.announce", "satellite"),
         ("tasks.add_item", "list"),
         ("tasks.complete_item", "list"),
         ("tasks.remove_item", "list"),

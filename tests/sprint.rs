@@ -295,7 +295,7 @@ fn a_restored_sprint_is_over() {
     let db = den_dash::store::prepare_data_dir(from.path()).unwrap();
     {
         let s = Store::open(&db).unwrap();
-        s.start_sprint(60, 3, "test").unwrap();
+        s.start_sprint(60, 3, None, "test").unwrap();
     }
     let out = tempfile::tempdir().unwrap();
     let file = out.path().join("den.export");

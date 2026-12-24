@@ -374,7 +374,7 @@ fn leaf_paths(v: &serde_json::Value, prefix: String, out: &mut Vec<String>) {
 
 /// The parameter names an intent declares.
 fn intent_params(intent: &str) -> Vec<String> {
-    crate::intent::find(intent)
+    crate::intent::carried_out(intent)
         .map(|i| i.params.into_iter().map(|(n, _)| n).collect())
         .unwrap_or_default()
 }
@@ -881,7 +881,7 @@ impl IntegrationEntry {
         check_patterns(&c.on_events, None)
             .map_err(|e| format!("integration {id}: connection on_events: {e}"))?;
         for (intent, patterns) in &c.on_act {
-            let known = crate::intent::find(intent)
+            let known = crate::intent::carried_out(intent)
                 .and_then(|i| i.capability)
                 .is_some_and(|cap| self.provides.contains(&cap));
             if !known {

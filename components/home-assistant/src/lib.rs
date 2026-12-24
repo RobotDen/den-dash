@@ -1164,6 +1164,13 @@ impl State {
                 known(need("scene")?, "scene")?,
                 json!({}),
             ),
+            // Said aloud on a satellite. The words are Den Dash's own fixed phrases (D54).
+            "voice.announce" => (
+                "assist_satellite",
+                "announce",
+                known(need("satellite")?, "assist_satellite")?,
+                json!({ "message": need("message")? }),
+            ),
             "tasks.add_item" => {
                 let mut data = json!({ "item": need("text")? });
                 // A due day, or a due time (Den Dash sends a time with the household's offset).

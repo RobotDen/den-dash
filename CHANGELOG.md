@@ -7,6 +7,27 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.29] - 2026-12-24
+
+The house joins in a clean-up sprint: said out loud, with music and lights.
+
+**Steps for whoever runs Den Dash:** none required. To have the house join in, pick what it does on **Settings → Clean-up
+sprint**.
+
+**Upgrading:** make an export first (`sudo den-dash-admin export` on a kiosk, `den-dash export` elsewhere). Run the installer
+again with `--version v0.1.0-beta.29` and the same `--listen` (it restarts the service), or move to the `0.1.0-beta.29`
+image or chart. The database schema goes to version 33 on the first start: an older release can't open it afterwards, so going back
+means restoring the export.
+
+### Added
+
+- **The house joins in a clean-up sprint** (schema version 33). On the new **Settings → Clean-up sprint** page an adult picks
+  the voice satellites that say when a sprint starts, has five minutes and one minute left, and ends; a playlist, album or
+  station to play and the player it plays on; and a light scene for the start and one for the end. Nothing happens in the
+  house until something is picked. The announcements are fixed phrases that nobody else can send: not a screen, an agent
+  or the assistant. Whatever the house does is held to what whoever started the sprint may do at that moment
+  ([displays](docs/displays.md#what-the-house-does)).
+
 ## [0.1.0-beta.28] - 2026-12-24
 
 Notes on the wall, a clean-up sprint, and something to learn by heart each day.

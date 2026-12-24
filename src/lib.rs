@@ -41,6 +41,7 @@ pub mod rewards_web;
 pub mod samples;
 pub mod settings;
 pub mod sprint;
+pub mod sprint_web;
 pub mod store;
 pub mod theme_rules;
 pub mod theme_web;

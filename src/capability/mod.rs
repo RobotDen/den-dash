@@ -116,16 +116,24 @@ impl Capability {
             Capability::Assistant => ASSISTANT_ACTIONS,
             Capability::Photos => PHOTO_ACTIONS,
             Capability::Calendar => CALENDAR_ACTIONS,
+            Capability::Voice => VOICE_ACTIONS,
             // Read-only in this milestone. Locks, doors and alarms are not sensors: they come as
             // their own capability, sensitive by default (D44).
             Capability::Weather
             | Capability::Sensors
             | Capability::Presence
-            | Capability::Status
-            | Capability::Voice => &[],
+            | Capability::Status => &[],
         }
     }
 }
+
+// Say something on a satellite. Only a clean-up sprint does, with its fixed phrases (D54): nobody
+// can ask for it (it isn't among `intent::all`).
+const VOICE_ACTIONS: &[Action] = &[Action::new(
+    "announce",
+    &[("satellite", "id"), ("message", "text")],
+    false,
+)];
 
 const LIGHT_ACTIONS: &[Action] = &[
     Action::new("turn_on", &[("light", "id")], false),

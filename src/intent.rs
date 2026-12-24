@@ -93,11 +93,41 @@ const REWARDS: &[(&str, Params, bool)] = &[
     (REWARDS_DECIDE, &[("request", "id"), ("answer", "id")], true),
 ];
 
-/// Every intent: the capabilities' actions, then the core's.
+/// Say a fixed phrase on a satellite (D54). Not among [`all`], so nobody can ask for it, be granted
+/// it or see it: only a clean-up sprint sends it ([`announce`]).
+const ANNOUNCE: &str = "voice.announce";
+
+/// Say `phrase`, one of Den Dash's own, on satellite `satellite` of `binding`, for a sprint.
+pub(crate) fn announce(
+    reg: &Registry,
+    exec: &dyn Executor,
+    binding: &Binding,
+    satellite: &str,
+    phrase: &str,
+) -> Result<(), String> {
+    let i = carried_out(ANNOUNCE).ok_or("nothing announces")?;
+    let params = serde_json::json!({ "satellite": satellite, "message": phrase });
+    let params = params.as_object().cloned().unwrap_or_default();
+    exec.execute(reg, Some(binding), &i, &params).map(|_| ())
+}
+
+/// The intent `name` as a provider carries it out: any capability's action, [`ANNOUNCE`] included,
+/// which [`find`] doesn't know. What a manifest's `on_act` may name.
+pub(crate) fn carried_out(name: &str) -> Option<Intent> {
+    if name != ANNOUNCE {
+        return find(name);
+    }
+    let a = Capability::Voice.actions().iter();
+    a.map(|a| from_action(Capability::Voice, a))
+        .find(|i| i.name == name)
+}
+
+/// Every intent anyone may ask for: the capabilities' actions, then the core's.
 pub fn all() -> Vec<Intent> {
     let mut out: Vec<Intent> = Capability::ALL
         .iter()
         .flat_map(|c| c.actions().iter().map(move |a| from_action(*c, a)))
+        .filter(|i| i.name != ANNOUNCE)
         .collect();
     out.extend(
         CORE.iter()
@@ -968,6 +998,7 @@ fn request_as(
         &params,
         None,
         at,
+        Some(r.actor),
     )
 }
 
@@ -1146,6 +1177,7 @@ pub fn undo_added_event(
         &i,
         binding.as_ref(),
         &params,
+        None,
         None,
         None,
     )
@@ -1412,6 +1444,7 @@ fn run(
     params: &serde_json::Map<String, serde_json::Value>,
     proposal: Option<&str>,
     at: Option<(&str, &str)>,
+    actor: Option<&Actor>,
 ) -> Result<Outcome, StoreError> {
     // A Den Dash timer is started, paused and cancelled here, not by the bound provider; but a
     // start naming a timer the provider already has goes there, as before.
@@ -1468,7 +1501,7 @@ fn run(
             Err(e) => return Err(e),
         }
     } else if crate::sprint::is_intent(&i.name) {
-        crate::sprint::run(store, &i.name, params, who)
+        crate::sprint::run(store, &i.name, params, who, actor)
     } else if crate::chores::is_intent(&i.name) {
         crate::chores::run_intent(store, reg, &i.name, params, who)
     } else if core_runs(&i.name) {
@@ -1710,6 +1743,7 @@ pub fn confirm_on_display(
         &p.params,
         Some(proposal),
         None,
+        Some(&actor),
     )
 }
 
@@ -1793,6 +1827,7 @@ pub fn decide(
         &p.params,
         Some(proposal),
         None,
+        Some(actor),
     )
 }
 
