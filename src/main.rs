@@ -366,6 +366,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if let Err(e) = st.store.tidy_notes() {
                         tracing::warn!("notes: {e}");
                     }
+                    if let Err(e) = st.store.end_due_sprint() {
+                        tracing::warn!("sprint: {e}");
+                    }
                     den_dash::ledger::scan(&st.store, &r, &st.integrations)
                 })
                 .await

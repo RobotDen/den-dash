@@ -1458,3 +1458,26 @@ html.dd-app .dd-sheet .v-stack.v-column:has(> .v-choose) {
   flex-direction: row;
   flex-wrap: wrap;
 }
+
+/* The clean-up sprint card: the time left as large as the bar allows, and a column a person. */
+html.dd-app .card-sprint > .v-stack {
+  box-sizing: border-box;
+  height: 100%;
+  flex-wrap: nowrap;
+}
+html.dd-app .card-sprint .v-countdown {
+  font-size: clamp(2.5rem, 16cqmin, 6rem);
+  line-height: 1;
+}
+html.dd-app .card-sprint .v-button {
+  font-size: clamp(1.1rem, 4cqmin, 1.6rem);
+  min-height: 56px;
+}
+html.dd-app .card-sprint > .v-stack > .v-stack.v-row > .v-stack.v-column:only-child {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: calc(var(--dd-gap) * 2);
+  width: 100%;
+}

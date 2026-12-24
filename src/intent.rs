@@ -124,7 +124,8 @@ pub fn all() -> Vec<Intent> {
             default_sensitive: *sensitive,
         }
     }));
-    out.extend(crate::notes::INTENTS.iter().map(|(name, params)| {
+    let everyday = crate::notes::INTENTS.iter().chain(crate::sprint::INTENTS);
+    out.extend(everyday.map(|(name, params)| {
         Intent {
             name: name.to_string(),
             capability: None,
@@ -154,7 +155,10 @@ fn from_action(c: Capability, a: &Action) -> Intent {
 /// Whether the core carries out this intent itself (the ledger's, the chores' it keeps, and a
 /// person's ask for a reward or its withdrawal).
 fn core_runs(name: &str) -> bool {
-    CORE_RUN.iter().any(|(n, _)| *n == name) || crate::chores::is_intent(name) || at_the_wall(name)
+    CORE_RUN.iter().any(|(n, _)| *n == name)
+        || crate::chores::is_intent(name)
+        || crate::sprint::is_intent(name)
+        || at_the_wall(name)
 }
 
 /// Whether anyone but an admin on the settings pages may request this intent: a capability's
@@ -278,6 +282,8 @@ pub fn default_grants(role: &str) -> &'static [&'static str] {
             REWARDS_REQUEST,
             REWARDS_WITHDRAW,
             "notes.*",
+            crate::sprint::START,
+            crate::sprint::STOP,
         ],
         "guest" => &["lights.*", "media_player.*", "timers.*"],
         _ => &[],
@@ -1444,6 +1450,8 @@ fn run(
             Err(StoreError::Invalid(e)) => Err(e),
             Err(e) => return Err(e),
         }
+    } else if crate::sprint::is_intent(&i.name) {
+        crate::sprint::run(store, &i.name, params, who)
     } else if crate::chores::is_intent(&i.name) {
         crate::chores::run_intent(store, reg, &i.name, params, who)
     } else if core_runs(&i.name) {
@@ -1484,6 +1492,11 @@ fn run(
             Some((k.clone(), v))
         })
         .collect();
+    let sprint = if chore_here && i.name == "tasks.complete_item" {
+        store.running_sprint()?.map(|s| s.id)
+    } else {
+        None
+    };
     let detail = |outcome: &str, extra: serde_json::Value| {
         let mut d = serde_json::json!({
             "outcome": outcome,
@@ -1496,6 +1509,10 @@ fn run(
         if let Some((display, person)) = at {
             d["display"] = display.into();
             d["person"] = person.into();
+        }
+        // A chore ticked while a sprint runs counts for it (D54): the bonus rule reads this.
+        if let Some(s) = sprint {
+            d["sprint"] = s.into();
         }
         d
     };
@@ -1868,8 +1885,10 @@ mod tests {
         assert!(!find("lights.turn_on").unwrap().default_sensitive);
         // An ask for a reward, or its withdrawal, only holds or releases coins (ADR 0005).
         for i in all().into_iter().filter(|i| i.capability.is_none()) {
-            // Notes are everyday too: an agent's alone waits for an adult (ADR 0006).
-            let everyday = at_the_wall(&i.name) || crate::notes::is_intent(&i.name);
+            // A sprint is everyday, and so are notes: an agent's alone waits for an adult (ADR 0006).
+            let everyday = at_the_wall(&i.name)
+                || crate::notes::is_intent(&i.name)
+                || crate::sprint::is_intent(&i.name);
             assert_eq!(i.default_sensitive, !everyday, "{}", i.name);
         }
         let mut sorted = names.clone();

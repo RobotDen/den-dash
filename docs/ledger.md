@@ -209,6 +209,9 @@ amount = 5
 memo = '"Chore: " + task.text'
 ```
 
+- `per = "sprint"` (optional) pays for a chore done in a clean-up sprint ([displays](displays.md#a-clean-up-sprint)): only
+  for a tick that carries `event.detail.sprint`, once per chore in each sprint, beside the chore's own coins. Without it a
+  rule pays once per chore, day and unit. The Chore coins pack's `sprint-bonus` rule uses it, for 2 coins.
 - `when`, `person` and `memo` are [CEL](templates.md#conditions-when) (D43), held to the same cost limit as a card's
   `when` and checked when the pack loads.
 - They read two names:

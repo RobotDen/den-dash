@@ -43,6 +43,8 @@ pub const ROOTS: &[&str] = &[
     // Notes Den Dash keeps (D53): the notes card's, and a sketch card's.
     "notes",
     "sketch",
+    // The clean-up sprint (D54).
+    "sprint",
     "item",
     // A card on a capability (D14) reads its data under the capability's id, and where it came
     // from under `source`.
@@ -709,6 +711,7 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
                     i.capability.is_some()
                         || i.name.starts_with("rewards.")
                         || crate::notes::is_intent(&i.name)
+                        || crate::sprint::is_intent(&i.name)
                 })
                 .ok_or_else(|| {
                     format!(

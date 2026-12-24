@@ -433,6 +433,7 @@ impl RuleSource for Tiered {
             return vec![];
         }
         vec![Ok(Proposed {
+            per_sprint: false,
             rule: "tiered/bonus".into(),
             person: task["assignee"].as_str().unwrap().into(),
             unit: "ledger/coins".into(),
@@ -524,6 +525,7 @@ impl RuleSource for Stars {
             return vec![];
         }
         vec![Ok(Proposed {
+            per_sprint: false,
             rule: "stars/bonus".into(),
             person: task["assignee"].as_str().unwrap().into(),
             unit: "to-do/stars".into(),

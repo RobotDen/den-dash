@@ -27,6 +27,9 @@ is written to the event log with the actor. Agents and robots reach the same int
   never requested here at all: an adult decides on **Settings → Rewards** or at the panel with the display's PIN, and
   agents can't even propose it. An admin can't change these three's sensitivity. A refusal of any of them is logged
   with a fixed reason code, never the words the screen shows.
+- The clean-up sprint's: `chores.start_sprint` (minutes, 5 to 60) and `chores.stop_sprint`
+  ([displays](displays.md#a-clean-up-sprint)). They are everyday, unlike the other `chores.*`, as a sprint changes nothing
+  lasting. An agent may start one when an adult granted it that.
 - The notes' ([notes](notes.md)): `notes.sketch_stroke`, `notes.sketch_clear`, `notes.sketch_undo`, `notes.write`,
   `notes.dismiss` and `notes.undismiss`. They are everyday for a person at the wall. For an agent `notes.write` is always
   sensitive, so its note waits for an adult, and the rest are refused: only a paired display draws, clears or dismisses.
@@ -43,7 +46,7 @@ These are sensitive by default:
 - deletions (`tasks.remove_item`);
 - people, roles, grants, plugins and settings (every core intent but a reward's ask and its withdrawal);
 - ledger postings and approvals (`ledger.post`);
-- changes to the chores Den Dash keeps (`chores.*`);
+- changes to the chores Den Dash keeps (`chores.*`, but not starting or stopping a sprint);
 - deciding on a request for a reward (`rewards.decide`).
 
 Locks, doors, garage, alarm, cameras, money and messages to anyone outside the house will be sensitive by default
@@ -59,7 +62,7 @@ a grant covers it. **Anything else is denied:** an unknown actor, an unknown int
 | Role | Default grants |
 |---|---|
 | adult | `*` |
-| child | `lights.*`, `media_player.*`, `timers.*`, `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item`, `rewards.request`, `rewards.withdraw`, `notes.*` |
+| child | `lights.*`, `media_player.*`, `timers.*`, `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item`, `rewards.request`, `rewards.withdraw`, `notes.*`, `chores.start_sprint`, `chores.stop_sprint` |
 | guest | `lights.*`, `media_player.*`, `timers.*` |
 | service (agents, robots) | none, until an admin grants them |
 

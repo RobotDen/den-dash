@@ -19,6 +19,7 @@ pub mod ledger;
 pub mod notes;
 pub mod pins;
 pub mod rewards;
+pub mod sprints;
 pub mod timers;
 pub use household::ReplacePlan;
 
@@ -637,11 +638,24 @@ CREATE TABLE notes (
 ALTER TABLE displays ADD COLUMN show_notes INTEGER CHECK (show_notes IN (0, 1));
 "#;
 
-const MIGRATIONS: [&str; 30] = [
+/// Version 31 (D54, ADR 0007): clean-up sprints, one at a time. What was done in one is in the event
+/// log; `after_event` is the last event before it.
+const SCHEMA_V31: &str = r#"
+CREATE TABLE sprints (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at  INTEGER NOT NULL,
+    ends_at     INTEGER NOT NULL,
+    ended_at    INTEGER,
+    end_reason  TEXT CHECK (end_reason IN ('time', 'stopped', 'restored')),
+    after_event INTEGER NOT NULL
+);
+"#;
+
+const MIGRATIONS: [&str; 31] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
     SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
-    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27, SCHEMA_V28, SCHEMA_V29, SCHEMA_V30,
+    SCHEMA_V25, SCHEMA_V26, SCHEMA_V27, SCHEMA_V28, SCHEMA_V29, SCHEMA_V30, SCHEMA_V31,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one

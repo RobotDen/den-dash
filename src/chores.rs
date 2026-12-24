@@ -298,6 +298,7 @@ impl RuleSource for Coins {
             unit: unit.into(),
             amount,
             memo: format!("Chore: {name}").chars().take(MAX_MEMO).collect(),
+            per_sprint: false,
         })]
     }
 }

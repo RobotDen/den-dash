@@ -7,12 +7,17 @@ checks all three.
 
 ## [Unreleased]
 
-**Upgrading.** The database schema goes to version 30 on the first start. Take an export first
+**Upgrading.** The database schema goes to version 31 on the first start. Take an export first
 (`sudo den-dash-admin export FILE` on the one-line install, `den-dash export` elsewhere): an older version refuses the
 upgraded database, and going back means restoring that export.
 
 ### Added
 
+- **A clean-up sprint** (schema version 31): everyone at the chores at once, against the clock. Start one of 10 to 30
+  minutes on the day board's new **Sprint** scene; the other screens go there by themselves. It shows each person's open
+  chores to tick off, what they have done and the time left, then who did what. With the Chore coins pack, each chore done
+  in a sprint also proposes 2 bonus coins, for an adult to approve. **Add the template's new scenes** gives a board made
+  before the scene and its rule. It works on the chores Den Dash keeps ([displays](docs/displays.md#a-clean-up-sprint)).
 - **Notes: a sketch pad and short notes to a person** (schema version 30). Draw on the wall with a finger, in six
   colours, and leave someone a note that anyone at the display can read, or a private one that shows its words only once
   they unlock the screen with their own PIN. New day boards have a **Notes** scene; **Add the template's new scenes** gives

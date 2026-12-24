@@ -1,0 +1,43 @@
+# A clean-up sprint (D54, ADR 0007): everyone at Den Dash's chores at once, against the clock. Between
+# sprints, buttons to start one and who has what to do; while one runs, the time left, a column a person with their open
+# chores to tick off and what they have done in it, and Stop; for a minute after, who did what. From
+# the chores Den Dash keeps itself, so there is nothing to bind. settings: none.
+[view]
+type = "stack"
+children = [
+  { type = "stack", when = "sprint.state == \"idle\"", children = [
+    { type = "text", style = "title", text = "Clean-up sprint" },
+    { type = "text", when = "sprint.open > 0", text = "{{ sprint.open }} {{ sprint.open | plural \"chore\" \"chores\" }} still open. Everyone together, against the clock:" },
+    { type = "text", when = "sprint.open == 0", text = "No chores are open: nothing to clean up." },
+    { type = "stack", direction = "row", when = "sprint.open > 0", children = [
+      { type = "button", text = "10 minutes", intent = "chores.start_sprint", params = { minutes = "10" } },
+      { type = "button", text = "15 minutes", intent = "chores.start_sprint", params = { minutes = "15" } },
+      { type = "button", text = "20 minutes", intent = "chores.start_sprint", params = { minutes = "20" } },
+      { type = "button", text = "30 minutes", intent = "chores.start_sprint", params = { minutes = "30" } },
+    ] },
+  ] },
+  { type = "stack", direction = "row", when = "sprint.state == \"running\"", children = [
+    { type = "countdown", until = "{{ sprint.ends_at }}", now = "{{ now }}", chime = "sprint:{{ sprint.id }}" },
+    { type = "badge", tone = "accent", text = "{{ sprint.done }} done" },
+    { type = "badge", text = "{{ sprint.open }} to go" },
+    { type = "button", text = "Stop", intent = "chores.stop_sprint" },
+  ] },
+  { type = "text", style = "title", when = "sprint.state == \"ended\" && !sprint.stopped", text = "Sprint done: {{ sprint.done }} {{ sprint.done | plural \"chore\" \"chores\" }}" },
+  { type = "text", style = "title", when = "sprint.state == \"ended\" && sprint.stopped", text = "Sprint stopped: {{ sprint.done }} {{ sprint.done | plural \"chore\" \"chores\" }} done" },
+  { type = "chime", when = "sprint.state == \"ended\" && !sprint.stopped", key = "sprint:{{ sprint.id }}" },
+  { type = "text", when = "sprint.state == \"running\" && sprint.open == 0", text = "All done!" },
+  { type = "stack", direction = "row", children = [
+    { type = "list", each = "sprint.people", plain = true, item = { type = "stack", children = [
+      { type = "stack", direction = "row", children = [
+        { type = "text", style = "title", text = "{{ item.name }}" },
+        { type = "badge", tone = "accent", when = "item.count > 0", text = "{{ item.count }} done" },
+      ] },
+      { type = "list", when = "size(item.open) > 0 && sprint.state == \"idle\"", each = "item.open", item = { type = "text", text = "{{ item.text }}" } },
+      { type = "list", when = "size(item.open) > 0 && sprint.state == \"running\"", each = "item.open", item = { type = "stack", direction = "row", children = [
+        { type = "button", text = "✓", intent = "tasks.complete_item", params = { list = "{{ item.list }}", item = "{{ item.id }}" } },
+        { type = "text", text = "{{ item.text }}" },
+      ] } },
+      { type = "list", when = "size(item.did) > 0", each = "item.did", plain = true, item = { type = "text", style = "caption", text = "✓ {{ item }}" } },
+    ] } },
+  ] },
+]

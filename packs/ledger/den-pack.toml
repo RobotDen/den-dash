@@ -4,7 +4,7 @@
 format = "den-dash/pack@0"
 id = "ledger"
 name = "Chore coins"
-version = "0.3.0"
+version = "0.4.0"
 description = "Chores earn coins: each chore ticked off proposes coins for whoever it was assigned to, for an adult to approve. With a balances card and a rewards card."
 license = "Apache-2.0"
 
@@ -37,3 +37,15 @@ person = "task.assignee"
 unit = "coins"
 amount = 5
 memo = '"Chore: " + task.text'
+
+# A chore ticked off while a clean-up sprint runs (D54) earns 2 more, for whoever ticked it as
+# themselves, else its assignee: once per chore in each sprint, beside the chore's own coins.
+[[ledger.rules]]
+id = "sprint-bonus"
+name = "Done in a clean-up sprint"
+when = 'event.action == "intent.executed" && event.subject == "tasks.complete_item" && has(event.detail.sprint) && task != null && has(task.assignee)'
+person = 'has(event.detail.person) ? event.detail.person : task.assignee'
+unit = "coins"
+amount = 2
+per = "sprint"
+memo = '"Sprint: " + task.text'

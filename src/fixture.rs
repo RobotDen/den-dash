@@ -28,6 +28,7 @@ pub const CARD_KINDS: &[&str] = &[
     "chat",
     "notes",
     "sketch",
+    "sprint",
     // The ledger pack's balances card (D16) and rewards card (D50).
     "ledger/balances",
     "ledger/rewards",
@@ -238,7 +239,17 @@ pub enum Back {
 
 /// What a scene rule may read: seconds since the screen was last touched, the scene showing, and
 /// the household's local time (hour 0 to 23, minute, weekday 0 = Sunday to 6).
-pub const RULE_VARIABLES: &[&str] = &["idle_seconds", "scene", "hour", "minute", "weekday"];
+/// `sprint` is true while a clean-up sprint runs and for a minute after, and `sprint_seconds_left` is
+/// 0 when none runs (D54).
+pub const RULE_VARIABLES: &[&str] = &[
+    "idle_seconds",
+    "scene",
+    "hour",
+    "minute",
+    "weekday",
+    "sprint",
+    "sprint_seconds_left",
+];
 /// The most rules one display may have.
 pub const MAX_RULES: usize = 16;
 

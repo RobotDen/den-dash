@@ -49,6 +49,8 @@ pub struct Proposed {
     pub unit: String,
     pub amount: i64,
     pub memo: String,
+    /// Paid once per item of a sprint, not once per chore and day (`per = "sprint"`).
+    pub per_sprint: bool,
 }
 
 /// A rule that couldn't be worked out for an event: its evaluation itself failed (it ran out of
@@ -123,6 +125,7 @@ impl RuleSource for Tables<'_> {
                 }
             };
             out.push(Ok(Proposed {
+                per_sprint: r.entry.per == Some(crate::pack::ledger::Per::Sprint),
                 rule: id,
                 person,
                 unit,
@@ -255,6 +258,14 @@ pub fn posting_key(chore_day: &str, unit: &str) -> String {
     }
 }
 
+/// The key a sprint's bonus is held to: the sprint, the item and the unit, so an item ticked, undone
+/// and ticked again in one sprint pays one bonus. None for an event no sprint counted.
+fn sprint_key(e: &Event, unit: &str) -> Option<String> {
+    let d = &e.detail;
+    let (sprint, item) = (d["sprint"].as_i64()?, d["params"]["item"].as_str()?);
+    Some(json!(["sprint", sprint, d["params"]["list"], item, unit]).to_string())
+}
+
 /// Read the events past the ledger's cursor and propose what the rules say, each rule once per
 /// event and at most one posting per chore, day and unit ([`chore_day_key`], [`posting_key`]): the packs' rule tables
 /// and the core's chore coins ([`crate::chores::Coins`]). Returns how many postings were
@@ -329,7 +340,15 @@ pub fn scan_with(
             params.insert("rule".into(), json!(p.rule));
             params.insert("event".into(), json!(e.seq));
             let id = crate::settings::new_token()[..32].to_string();
-            let held_to = key.as_deref().map(|k| posting_key(k, &p.unit));
+            let held_to = if p.per_sprint {
+                // Only for a tick a sprint counted, and beside the chore's own coins.
+                match sprint_key(e, &p.unit) {
+                    Some(k) => Some(k),
+                    None => continue,
+                }
+            } else {
+                key.as_deref().map(|k| posting_key(k, &p.unit))
+            };
             if store.propose_posting(
                 &p.rule,
                 e.seq,

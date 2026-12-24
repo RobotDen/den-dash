@@ -779,7 +779,8 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
     assert_eq!(
         d.scenes.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
         [
-            "board", "music", "home", "week", "house", "rewards", "notes", "pictures", "night"
+            "board", "music", "home", "week", "house", "rewards", "notes", "sprint", "pictures",
+            "night"
         ]
     );
     for s in &d.scenes {
@@ -790,8 +791,9 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
         );
     }
     let rules = st.store.display_rules("dining-room").unwrap().unwrap();
-    assert_eq!(rules[0]["show"], "night");
-    assert_eq!(rules[1]["show"], "pictures");
+    assert_eq!(rules[0]["show"], "sprint");
+    assert_eq!(rules[1]["show"], "night");
+    assert_eq!(rules[2]["show"], "pictures");
     assert!(
         st.store
             .recent_events(5)
@@ -842,6 +844,23 @@ async fn an_admin_starts_a_display_from_a_template_and_pairs_it() {
     let v: serde_json::Value = serde_json::from_str(&v.body).unwrap();
     assert_eq!(v["show"]["scene"], "pictures");
     assert_eq!(v["show"]["back"], "touch");
+    // A clean-up sprint (D54) comes before it, and a screen already there stays there.
+    st.store.start_sprint(10, 3, "test").unwrap();
+    for (scene, goes) in [
+        ("board", serde_json::json!("sprint")),
+        ("sprint", serde_json::Value::Null),
+    ] {
+        let v = get(
+            &app,
+            &format!(
+                "/api/v0/displays/dining-room/rules?scene={scene}&idle=301&hour=12&minute=0&weekday=2"
+            ),
+            Some(&format!("dd_display={device}")),
+        )
+        .await;
+        let v: serde_json::Value = serde_json::from_str(&v.body).unwrap();
+        assert_eq!(v["show"]["scene"], goes, "{scene}");
+    }
     // Creating needs the admin.
     let r = send(
         &app,
@@ -3039,7 +3058,8 @@ async fn a_display_gains_its_template_s_new_scenes_and_keeps_everything_else() {
     assert_eq!(
         ids,
         [
-            "board", "music", "home", "week", "house", "rewards", "notes", "pictures", "night"
+            "board", "music", "home", "week", "house", "rewards", "notes", "sprint", "pictures",
+            "night"
         ]
     );
     assert!(d.scenes[0].layout.dim, "the board stays dim");
