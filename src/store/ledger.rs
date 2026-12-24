@@ -523,6 +523,7 @@ mod tests {
                 return vec![];
             }
             vec![Ok(Proposed {
+                per_sprint: false,
                 rule: "test/five".into(),
                 person: "juniper".into(),
                 unit: "ledger/coins".into(),

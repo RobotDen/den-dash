@@ -412,7 +412,9 @@ pub fn list_tools(st: &AppState, actor: &Actor) -> Result<Vec<Value>, StoreError
             "Carried out at once."
         };
         // What a chores.* intent does, before whether it only proposes it.
-        let what = match crate::chores::intent_about(&i.name) {
+        let what = match crate::chores::intent_about(&i.name)
+            .or_else(|| crate::sprint::intent_about(&i.name))
+        {
             Some(about) => format!("{about} {what}"),
             None => what.to_string(),
         };

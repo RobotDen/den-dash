@@ -1420,6 +1420,8 @@ fn card_missing(
             .into(),
         ),
         DataSource::Notes | DataSource::Sketch => None,
+        DataSource::Sprint => (!st.store.has_chores()?)
+            .then(|| "Den Dash keeps no chores yet: add some on Settings → Chores".into()),
         DataSource::Rewards if !crate::web::shows_rewards(d) => Some(
             if d.show_rewards == Some(false) {
                 "Show rewards here is off for this display: turn it on first"
@@ -5066,21 +5068,30 @@ async fn rules(
             "hour, minute or weekday out of range",
         ));
     }
+    let (sprint, left) = crate::sprint::for_rules(&st.store)?;
     let vars = crate::expr::Vars::from_object(&serde_json::json!({
         "idle_seconds": q.idle,
         "scene": q.scene,
         "hour": q.hour,
         "minute": q.minute,
         "weekday": q.weekday,
+        "sprint": sprint,
+        "sprint_seconds_left": left,
     }));
     let deadline = crate::expr::Deadline::after(RULES_BUDGET);
     let mut holds = Vec::with_capacity(rules.len());
     let mut show = serde_json::Value::Null;
+    let mut first = true;
     for (i, r) in rules.iter().enumerate() {
         // A rule that can't be read or evaluated never holds, so a screen never jumps on an error.
         let h = parsed(&r.when).is_ok_and(|e| e.matches(&vars, deadline).unwrap_or(false));
-        if h && show.is_null() && r.show != q.scene {
-            show = serde_json::json!({ "rule": i, "scene": r.show, "back": r.back });
+        // The first that holds decides. If its scene shows already (chosen by hand), the screen stays:
+        // a later rule, the idle picture show, doesn't take it off a sprint or the night clock.
+        if h && first {
+            first = false;
+            if r.show != q.scene {
+                show = serde_json::json!({ "rule": i, "scene": r.show, "back": r.back });
+            }
         }
         holds.push(h);
     }

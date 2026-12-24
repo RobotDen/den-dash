@@ -1089,6 +1089,7 @@ fn card_view(
             let viewer = display.and_then(|d| d.viewer.as_deref());
             serde_json::json!({ "notes": store.notes_board(see, viewer)? })
         }
+        DataSource::Sprint => serde_json::json!({ "sprint": crate::sprint::shown(store)? }),
         // What is drawn on this card, on this display (D53).
         DataSource::Sketch => {
             let strokes = match display {

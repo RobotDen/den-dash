@@ -77,6 +77,16 @@ pub struct RuleEntry {
     pub amount: i64,
     /// What the posting says: a CEL expression giving text.
     pub memo: String,
+    /// How often it pays: once per chore, day and unit, whichever rule (the default), or once per
+    /// item of a clean-up sprint, beside what the chore itself earns (D54).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per: Option<Per>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Per {
+    Sprint,
 }
 
 /// A rule ready to run: its expressions parsed.

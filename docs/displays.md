@@ -473,7 +473,7 @@ back = "touch"                 # or "clear": back once `when` no longer holds
 - `idle_seconds`: seconds since the screen was last touched;
 - `scene`: the scene showing;
 - the household's local time (**Settings → Time zone**), whatever the screen's own clock is set to: `hour` (0 to 23),
-  `minute`, and `weekday` (0 is Sunday).
+  `minute`, and `weekday` (0 is Sunday). Also `sprint` and `sprint_seconds_left` ([a clean-up sprint](#a-clean-up-sprint)).
 
 **How the rules run:**
 - Every ten seconds the screen reports these values; the server evaluates the rules, within a time limit, and says
@@ -516,3 +516,19 @@ For the night scene, the household's time zone must be set (**Settings → Time 
 For the chime, start a short timer and leave the screen alone. For typing, follow the three checks at the end of
 [the kiosk recipe](kiosk.md#6-troubleshooting): the PIN with the digit pad, a question to the assistant with the
 letters, and no system keyboard at any point.
+
+## A clean-up sprint
+
+Everyone at the chores at once, for a few minutes ([ADR 0007](adr/0007-a-clean-up-sprint.md)). The day board's **Sprint** scene starts one of
+10, 15, 20 or 30 minutes, on the chores Den Dash keeps ([capabilities](capabilities.md#chores-den-dash-keeps)); a bound
+to-do list isn't part of it. One runs at a time in the household.
+
+While it runs, the scene shows the time left and a column a person: their open chores to tick off, and what they have done
+in it. **Stop** ends it early. For a minute after the end it shows who did what. The screen chimes when the time is up.
+
+Other screens with the scene go to it by themselves, once nobody has touched them for a minute, by the board's first scene
+rule: `sprint` is true while one runs and for a minute after, and `sprint_seconds_left` is the seconds left. A rule of your
+own can read both.
+
+Adults and children may start and stop one by default, on a locked screen too where it allows everyday taps. With the
+Chore coins pack, each chore done in a sprint also proposes a bonus ([ledger](ledger.md)).

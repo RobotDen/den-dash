@@ -488,6 +488,7 @@ pub fn restore(from: &Path, data_dir: &Path) -> Result<Restored, String> {
         // Opening applies the migrations newer than the export, in one transaction.
         let s = store::Store::open(&db).map_err(|e| e.to_string())?;
         let dropped = s.check_restored_notes().map_err(|e| e.to_string())?;
+        s.end_restored_sprint().map_err(|e| e.to_string())?;
         drop(s);
         Ok((files.len(), dropped))
     })();

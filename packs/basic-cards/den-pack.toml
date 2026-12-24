@@ -4,7 +4,7 @@ format = "den-dash/pack@0"
 id = "basic-cards"
 name = "Basic cards"
 version = "0.1.0"
-description = "The first-party cards: clock, date, weather, agenda, week, month, countdown, tasks, groceries, dinner, timers, lights, a floor plan, who's home, now playing, music, photo, lists, notes, a sketch pad and status, described as view trees."
+description = "The first-party cards: clock, date, weather, agenda, week, month, countdown, tasks, groceries, dinner, timers, lights, a floor plan, who's home, now playing, music, photo, lists, notes, a sketch pad, a clean-up sprint and status, described as view trees."
 license = "Apache-2.0"
 
 [[cards]]
@@ -138,3 +138,9 @@ id = "sketch"
 name = "Sketch"
 data = "sketch"
 template = "cards/sketch.toml"
+
+[[cards]]
+id = "sprint"
+name = "Clean-up sprint"
+data = "sprint"
+template = "cards/sprint.toml"
