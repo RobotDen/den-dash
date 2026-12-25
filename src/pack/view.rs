@@ -100,6 +100,14 @@ enum RawNode {
         #[serde(default)]
         tone: Tone,
     },
+    /// A small drawing from Den Dash's own set, by name (the weather: clear, partly_cloudy, cloudy, fog,
+    /// rain, showers, thunderstorm, snow, sleet, wind). A name it doesn't have leaves the widget out, and
+    /// the words beside it still say what it means.
+    Icon {
+        #[serde(default)]
+        when: Option<String>,
+        name: String,
+    },
     /// A picture the portal serves: `src` must render to a `/media/...` path on the portal, or the
     /// widget is left out. `alt` is read aloud and shown while it loads.
     Image {
@@ -311,6 +319,20 @@ pub enum Tone {
 
 // --- what a template renders to -----------------------------------------------------------------
 
+/// The drawings an `icon` widget may name. Keep in step with ui/src/icons.tsx.
+pub const ICONS: &[&str] = &[
+    "clear",
+    "partly_cloudy",
+    "cloudy",
+    "fog",
+    "rain",
+    "showers",
+    "thunderstorm",
+    "snow",
+    "sleet",
+    "wind",
+];
+
 /// A rendered card face: the portal's widgets with every binding resolved.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -331,6 +353,10 @@ pub enum View {
     Badge {
         text: String,
         tone: Tone,
+    },
+    /// `name` is always one of ICONS.
+    Icon {
+        name: String,
     },
     /// `src` is always a `/media/...` path on the portal.
     Image {
@@ -450,6 +476,10 @@ enum Node {
         when: Option<Cond>,
         text: Interp,
         tone: Tone,
+    },
+    Icon {
+        when: Option<Cond>,
+        name: Interp,
     },
     Image {
         when: Option<Cond>,
@@ -669,6 +699,10 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             when: cond(when)?,
             text: parse_interp(text, in_each)?,
             tone: *tone,
+        },
+        RawNode::Icon { when, name } => Node::Icon {
+            when: cond(when)?,
+            name: parse_interp(name, in_each)?,
         },
         RawNode::Chime { when, key } => Node::Chime {
             when: cond(when)?,
@@ -1234,6 +1268,7 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         Node::Stack { when, .. }
         | Node::Text { when, .. }
         | Node::Badge { when, .. }
+        | Node::Icon { when, .. }
         | Node::Image { when, .. }
         | Node::Chime { when, .. }
         | Node::Countdown { when, .. }
@@ -1252,6 +1287,12 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
     // A picture only from the portal's own media route; anything else leaves the widget out.
     if let Node::Image { src, .. } = node
         && !crate::capability::model::is_media_path(&interp(src, scope))
+    {
+        return None;
+    }
+    // An icon only from the set.
+    if let Node::Icon { name, .. } = node
+        && !ICONS.contains(&interp(name, scope).as_str())
     {
         return None;
     }
@@ -1301,6 +1342,9 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
         Node::Badge { text, tone, .. } => View::Badge {
             text: interp(text, scope),
             tone: *tone,
+        },
+        Node::Icon { name, .. } => View::Icon {
+            name: interp(name, scope),
         },
         Node::Chime { key, .. } => View::Chime {
             key: interp(key, scope),

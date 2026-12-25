@@ -1,5 +1,8 @@
+import type { ComponentChildren } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { SceneIcon } from "./icons";
 import { Keys } from "./keyboard";
+import { useRoom } from "./room";
 import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Person, Scene, UndoOffer, View } from "./types";
 import { Act, CardChoices, type OpenPhotos, PhotoHost, SheetHost, SheetLayer, ViewNode } from "./view";
 import { PreviewNote, ProposalPin } from "./chat";
@@ -168,6 +171,7 @@ export function Display({
                 aria-pressed={s.id === scene.scene}
                 onClick={() => onScene(s.id)}
               >
+                <SceneIcon id={s.id} />
                 {s.name}
               </button>
             ))}
@@ -187,9 +191,9 @@ export function Display({
           }}
         >
           {shown.map((card) => (
-            <section
+            <Card
               key={card.id}
-              class={`card card-${cssIdent(card.kind)}`}
+              kind={cssIdent(card.kind)}
               style={{
                 gridColumn: `${positive(card.x + 1)} / span ${positive(card.w)}`,
                 gridRow: `${positive(card.y + 1)} / span ${positive(card.h)}`,
@@ -205,7 +209,7 @@ export function Display({
               ) : (
                 <p class="v-text v-caption">This card is not available.</p>
               )}
-            </section>
+            </Card>
           ))}
         </main>
         <SheetLayer views={sheet} onClose={closeSheet} />
@@ -336,6 +340,18 @@ function LockIcon({ open = false }: { open?: boolean }) {
 }
 
 /** A card's face, with its own on-screen choices (which speaker to play on), kept while the card is. */
+/** A card's box: once drawn, its type grows into the space the card has to spare, and what is left over
+ * is where a theme may put an ornament (room.ts). */
+function Card({ kind, style, children }: { kind: string; style: Record<string, string>; children: ComponentChildren }) {
+  const ref = useRef<HTMLElement>(null);
+  useRoom(ref, kind);
+  return (
+    <section ref={ref} class={`card card-${kind}`} style={style}>
+      {children}
+    </section>
+  );
+}
+
 function CardFace({ view }: { view: View }) {
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const choices = {

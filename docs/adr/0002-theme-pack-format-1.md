@@ -229,3 +229,9 @@ page `#1a120d`, surface `#211812`, text `#c9ab78`, muted `#a88f68`, border `#3a2
 Two placements changed while building step 2. The top-bar edge sits inside the bar's foot (10 px) rather than below
 it, so it changes no layout. The listening art goes in the bar's listening mark, which every display with an ear has,
 rather than in a chat card, which not every scene has.
+
+**Added later: a painted board** (0.1.0-beta.30). A theme had four small ornaments on cards that all looked alike. It may
+now also give colours for the top bar and for five groups of cards, a border for title bands, and an ornament for each
+group (`docs/packs.md`). The rules above hold: a theme still only names colours and drawings, Den Dash writes the CSS,
+and art stays clear of words. For that last one the page measures each card once it is drawn, and an ornament only goes
+in the height left over. Both are optional, so format 1 themes made before draw as they did.

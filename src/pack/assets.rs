@@ -30,6 +30,12 @@ pub const ART_SLOTS: &[&str] = &[
     "transition",
     "empty-state",
     "listening",
+    "title-edge",
+    "foot-time",
+    "foot-people",
+    "foot-kitchen",
+    "foot-play",
+    "foot-home",
 ];
 /// The events a theme may give a sound.
 pub const SOUND_EVENTS: &[&str] = &["timer-done", "turn-start", "turn-end"];

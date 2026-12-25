@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 46">
+  <title>A garland of flowers</title>
+  <path d="M4 10Q100 52 196 10" fill="none" stroke="#2e7d4f" stroke-width="2.5"/>
+  <path d="M16 14.9q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(55 16 14.9)" fill="#2e7d4f"/>
+  <path d="M30 19.8q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(-60 30 19.8)" fill="#2e7d4f"/>
+  <path d="M44 23.9q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(55 44 23.9)" fill="#2e7d4f"/>
+  <path d="M58 27.0q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(-60 58 27.0)" fill="#2e7d4f"/>
+  <path d="M72 29.2q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(55 72 29.2)" fill="#2e7d4f"/>
+  <path d="M86 30.6q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(-60 86 30.6)" fill="#2e7d4f"/>
+  <path d="M100 31.0q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(55 100 31.0)" fill="#2e7d4f"/>
+  <path d="M114 30.6q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(-60 114 30.6)" fill="#2e7d4f"/>
+  <path d="M128 29.2q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(55 128 29.2)" fill="#2e7d4f"/>
+  <path d="M142 27.0q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(-60 142 27.0)" fill="#2e7d4f"/>
+  <path d="M156 23.9q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(55 156 23.9)" fill="#2e7d4f"/>
+  <path d="M170 19.8q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(-60 170 19.8)" fill="#2e7d4f"/>
+  <path d="M184 14.9q4.5 -4.2 13.0 0q-8.5 4.2 -13.0 0Z" transform="rotate(55 184 14.9)" fill="#2e7d4f"/>
+  <ellipse cx="30.3" cy="14.8" rx="2.7" ry="4.2" transform="rotate(28 30.3 14.8)" fill="#b8296f"/>
+  <ellipse cx="33.0" cy="19.0" rx="2.7" ry="4.2" transform="rotate(88 33.0 19.0)" fill="#b8296f"/>
+  <ellipse cx="30.6" cy="23.4" rx="2.7" ry="4.2" transform="rotate(148 30.6 23.4)" fill="#b8296f"/>
+  <ellipse cx="25.7" cy="23.6" rx="2.7" ry="4.2" transform="rotate(208 25.7 23.6)" fill="#b8296f"/>
+  <ellipse cx="23.0" cy="19.4" rx="2.7" ry="4.2" transform="rotate(268 23.0 19.4)" fill="#b8296f"/>
+  <ellipse cx="25.4" cy="15.0" rx="2.7" ry="4.2" transform="rotate(328 25.4 15.0)" fill="#b8296f"/>
+  <circle cx="28" cy="19.2" r="2.1" fill="#f2b43a"/>
+  <ellipse cx="66.7" cy="25.2" rx="2.9" ry="4.4" transform="rotate(62 66.7 25.2)" fill="#f2b43a"/>
+  <ellipse cx="66.5" cy="30.5" rx="2.9" ry="4.4" transform="rotate(122 66.5 30.5)" fill="#f2b43a"/>
+  <ellipse cx="61.8" cy="33.0" rx="2.9" ry="4.4" transform="rotate(182 61.8 33.0)" fill="#f2b43a"/>
+  <ellipse cx="57.3" cy="30.2" rx="2.9" ry="4.4" transform="rotate(242 57.3 30.2)" fill="#f2b43a"/>
+  <ellipse cx="57.5" cy="24.9" rx="2.9" ry="4.4" transform="rotate(302 57.5 24.9)" fill="#f2b43a"/>
+  <ellipse cx="62.2" cy="22.4" rx="2.9" ry="4.4" transform="rotate(362 62.2 22.4)" fill="#f2b43a"/>
+  <circle cx="62" cy="27.7" r="2.2" fill="#a8431f"/>
+  <ellipse cx="106.7" cy="32.2" rx="3.7" ry="5.7" transform="rotate(100 106.7 32.2)" fill="#b8296f"/>
+  <ellipse cx="102.3" cy="37.4" rx="3.7" ry="5.7" transform="rotate(160 102.3 37.4)" fill="#b8296f"/>
+  <ellipse cx="95.6" cy="36.2" rx="3.7" ry="5.7" transform="rotate(220 95.6 36.2)" fill="#b8296f"/>
+  <ellipse cx="93.3" cy="29.8" rx="3.7" ry="5.7" transform="rotate(280 93.3 29.8)" fill="#b8296f"/>
+  <ellipse cx="97.7" cy="24.6" rx="3.7" ry="5.7" transform="rotate(340 97.7 24.6)" fill="#b8296f"/>
+  <ellipse cx="104.4" cy="25.8" rx="3.7" ry="5.7" transform="rotate(400 104.4 25.8)" fill="#b8296f"/>
+  <circle cx="100" cy="31.0" r="2.9" fill="#f2b43a"/>
+  <ellipse cx="141.5" cy="31.6" rx="2.9" ry="4.4" transform="rotate(138 141.5 31.6)" fill="#f2b43a"/>
+  <ellipse cx="136.4" cy="32.7" rx="2.9" ry="4.4" transform="rotate(198 136.4 32.7)" fill="#f2b43a"/>
+  <ellipse cx="132.8" cy="28.8" rx="2.9" ry="4.4" transform="rotate(258 132.8 28.8)" fill="#f2b43a"/>
+  <ellipse cx="134.5" cy="23.8" rx="2.9" ry="4.4" transform="rotate(318 134.5 23.8)" fill="#f2b43a"/>
+  <ellipse cx="139.6" cy="22.7" rx="2.9" ry="4.4" transform="rotate(378 139.6 22.7)" fill="#f2b43a"/>
+  <ellipse cx="143.2" cy="26.6" rx="2.9" ry="4.4" transform="rotate(438 143.2 26.6)" fill="#f2b43a"/>
+  <circle cx="138" cy="27.7" r="2.2" fill="#a8431f"/>
+  <ellipse cx="172.7" cy="24.1" rx="2.7" ry="4.2" transform="rotate(172 172.7 24.1)" fill="#b8296f"/>
+  <ellipse cx="168.1" cy="22.3" rx="2.7" ry="4.2" transform="rotate(232 168.1 22.3)" fill="#b8296f"/>
+  <ellipse cx="167.4" cy="17.3" rx="2.7" ry="4.2" transform="rotate(292 167.4 17.3)" fill="#b8296f"/>
+  <ellipse cx="171.3" cy="14.3" rx="2.7" ry="4.2" transform="rotate(352 171.3 14.3)" fill="#b8296f"/>
+  <ellipse cx="175.9" cy="16.1" rx="2.7" ry="4.2" transform="rotate(412 175.9 16.1)" fill="#b8296f"/>
+  <ellipse cx="176.6" cy="21.1" rx="2.7" ry="4.2" transform="rotate(472 176.6 21.1)" fill="#b8296f"/>
+  <circle cx="172" cy="19.2" r="2.1" fill="#f2b43a"/>
+</svg>

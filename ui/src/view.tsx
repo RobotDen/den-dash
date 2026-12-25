@@ -5,6 +5,7 @@ import { FitList } from "./fit";
 import { Chat } from "./chat";
 import { Slides } from "./slides";
 import { Sketch } from "./sketch";
+import { Icon } from "./icons";
 
 // One widget per view-tree node (D13, D42). Every string is rendered as text, never as markup,
 // and class names come from this file only, so a card's data cannot inject anything.
@@ -24,6 +25,8 @@ export function ViewNode({ view }: { view: View }) {
       return <p class={`v-text v-${textStyle(view.style)}`}>{view.text}</p>;
     case "badge":
       return <span class={`v-badge v-${tone(view.tone)}`}>{view.text}</span>;
+    case "icon":
+      return <Icon name={view.name} />;
     case "countdown":
       return <Countdown until={view.until} leftMs={view.left_ms} chime={view.chime} />;
     case "chime":

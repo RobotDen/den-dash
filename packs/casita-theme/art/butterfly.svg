@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 52">
+  <title>A yellow butterfly</title>
+  <path d="M31 25C22 4 6 2 4 12C2 22 14 30 31 28Z" fill="#f2b43a"/>
+  <path d="M33 25C42 4 58 2 60 12C62 22 50 30 33 28Z" fill="#f2b43a"/>
+  <path d="M31 28C18 30 10 38 16 46C22 52 30 42 31.5 31Z" fill="#e39a1f"/>
+  <path d="M33 28C46 30 54 38 48 46C42 52 34 42 32.5 31Z" fill="#e39a1f"/>
+  <g fill="#fff8ec"><circle cx="11" cy="13" r="2.2"/><circle cx="53" cy="13" r="2.2"/><circle cx="19" cy="42" r="1.8"/><circle cx="45" cy="42" r="1.8"/></g>
+  <path d="M32 18V38" stroke="#2b1d16" stroke-width="3" stroke-linecap="round"/>
+  <path d="M32 18Q28 10 25 9M32 18Q36 10 39 9" fill="none" stroke="#2b1d16" stroke-width="1.2" stroke-linecap="round"/>
+</svg>

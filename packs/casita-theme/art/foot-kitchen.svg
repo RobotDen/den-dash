@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120">
+  <title>A pot of herbs and a steaming cup</title>
+  <path d="M8 116H232" stroke="#d8c3a4" stroke-width="5" stroke-linecap="round"/>
+  <path d="M136 66H204L196 112Q195 114 192 114H148Q145 114 144 112Z" fill="#a8431f"/>
+  <rect x="131" y="58" width="78" height="13" rx="4" fill="#c65a30"/>
+  <path d="M142 90L149 83L156 90L163 83L170 90L177 83L184 90L191 83L198 90" fill="none" stroke="#f2b43a" stroke-width="3"/>
+  <path d="M170 58V22M170 50Q154 44 150 28M170 50Q188 44 192 26M170 58Q144 56 138 42M170 58Q198 56 204 42" fill="none" stroke="#2e7d4f" stroke-width="2.4"/>
+  <path d="M170 24q7.0 -6.4 20.0 0q-13.0 6.4 -20.0 0Z" transform="rotate(-90 170 24)" fill="#4c9665"/>
+  <path d="M170 34q7.0 -6.4 20.0 0q-13.0 6.4 -20.0 0Z" transform="rotate(-20 170 34)" fill="#2e7d4f"/>
+  <path d="M170 34q7.0 -6.4 20.0 0q-13.0 6.4 -20.0 0Z" transform="rotate(-160 170 34)" fill="#2e7d4f"/>
+  <path d="M150 30q7.0 -6.4 20.0 0q-13.0 6.4 -20.0 0Z" transform="rotate(-110 150 30)" fill="#2e7d4f"/>
+  <path d="M152 38q7.0 -6.4 20.0 0q-13.0 6.4 -20.0 0Z" transform="rotate(170 152 38)" fill="#2e7d4f"/>
+  <path d="M192 28q7.0 -6.4 20.0 0q-13.0 6.4 -20.0 0Z" transform="rotate(-70 192 28)" fill="#4c9665"/>
+  <path d="M190 38q7.0 -6.4 20.0 0q-13.0 6.4 -20.0 0Z" transform="rotate(10 190 38)" fill="#2e7d4f"/>
+  <path d="M138 44q7.0 -6.4 20.0 0q-13.0 6.4 -20.0 0Z" transform="rotate(-150 138 44)" fill="#4c9665"/>
+  <path d="M204 44q7.0 -6.4 20.0 0q-13.0 6.4 -20.0 0Z" transform="rotate(-30 204 44)" fill="#4c9665"/>
+  <path d="M170 46q7.0 -6.4 20.0 0q-13.0 6.4 -20.0 0Z" transform="rotate(-35 170 46)" fill="#2e7d4f"/>
+  <path d="M170 46q7.0 -6.4 20.0 0q-13.0 6.4 -20.0 0Z" transform="rotate(-145 170 46)" fill="#2e7d4f"/>
+  <path d="M44 78H100V92Q100 114 78 114H66Q44 114 44 92Z" fill="#fffaf0" stroke="#0e6e73" stroke-width="3"/>
+  <path d="M100 84H107Q114 84 114 91Q114 100 101 101" fill="none" stroke="#0e6e73" stroke-width="4"/>
+  <path d="M46 94H98" stroke="#0e6e73" stroke-width="5" stroke-dasharray="6 5"/>
+  <path d="M60 68Q54 60 60 52T60 38M74 68Q68 60 74 52T74 38M88 68Q82 60 88 52T88 38" fill="none" stroke="#cdb593" stroke-width="3" stroke-linecap="round"/>
+</svg>

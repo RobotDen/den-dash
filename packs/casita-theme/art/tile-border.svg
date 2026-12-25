@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 8">
+  <title>A painted tile border</title>
+  <rect width="32" height="8" fill="#fbf3e4"/>
+  <path d="M0 4L4 1L8 4L4 7ZM16 4L20 1L24 4L20 7Z" fill="#f2b43a"/>
+  <path d="M8 4L12 1L16 4L12 7ZM24 4L28 1L32 4L28 7Z" fill="#0e6e73"/>
+  <path d="M0 .4H32M0 7.6H32" stroke="#a8431f" stroke-width=".8"/>
+</svg>

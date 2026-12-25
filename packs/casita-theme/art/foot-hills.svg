@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120">
+  <title>The sun over green hills and tall palms</title>
+  <circle cx="150" cy="52" r="26" fill="#f2b43a"/>
+  <circle cx="150" cy="52" r="34" fill="none" stroke="#f2b43a" stroke-width="3" stroke-dasharray="5 8"/>
+  <path d="M20 120Q70 50 128 88Q176 44 240 92V120Z" fill="#7fae83"/>
+  <path d="M0 120Q60 78 122 106Q180 80 240 110V120Z" fill="#2e7d4f"/>
+  <path d="M66 102Q67 67 66 32" fill="none" stroke="#8b6b4f" stroke-width="2.4"/>
+  <path d="M66 32q8.8 -8.1 25.2 0q-16.4 8.1 -25.2 0Z" transform="rotate(-160 66 32)" fill="#2e7d4f"/>
+  <path d="M66 32q8.8 -8.1 25.2 0q-16.4 8.1 -25.2 0Z" transform="rotate(-135 66 32)" fill="#2e7d4f"/>
+  <path d="M66 32q8.8 -8.1 25.2 0q-16.4 8.1 -25.2 0Z" transform="rotate(-20 66 32)" fill="#2e7d4f"/>
+  <path d="M66 32q8.8 -8.1 25.2 0q-16.4 8.1 -25.2 0Z" transform="rotate(-45 66 32)" fill="#2e7d4f"/>
+  <path d="M66 32q8.8 -8.1 25.2 0q-16.4 8.1 -25.2 0Z" transform="rotate(-90 66 32)" fill="#2e7d4f"/>
+  <path d="M66 32q8.8 -8.1 25.2 0q-16.4 8.1 -25.2 0Z" transform="rotate(-110 66 32)" fill="#2e7d4f"/>
+  <path d="M66 32q8.8 -8.1 25.2 0q-16.4 8.1 -25.2 0Z" transform="rotate(-70 66 32)" fill="#2e7d4f"/>
+  <path d="M92 104Q93 77 92 50" fill="none" stroke="#8b6b4f" stroke-width="2.4"/>
+  <path d="M92 50q6.8 -6.2 19.4 0q-12.6 6.2 -19.4 0Z" transform="rotate(-160 92 50)" fill="#2e7d4f"/>
+  <path d="M92 50q6.8 -6.2 19.4 0q-12.6 6.2 -19.4 0Z" transform="rotate(-135 92 50)" fill="#2e7d4f"/>
+  <path d="M92 50q6.8 -6.2 19.4 0q-12.6 6.2 -19.4 0Z" transform="rotate(-20 92 50)" fill="#2e7d4f"/>
+  <path d="M92 50q6.8 -6.2 19.4 0q-12.6 6.2 -19.4 0Z" transform="rotate(-45 92 50)" fill="#2e7d4f"/>
+  <path d="M92 50q6.8 -6.2 19.4 0q-12.6 6.2 -19.4 0Z" transform="rotate(-90 92 50)" fill="#2e7d4f"/>
+  <path d="M92 50q6.8 -6.2 19.4 0q-12.6 6.2 -19.4 0Z" transform="rotate(-110 92 50)" fill="#2e7d4f"/>
+  <path d="M92 50q6.8 -6.2 19.4 0q-12.6 6.2 -19.4 0Z" transform="rotate(-70 92 50)" fill="#2e7d4f"/>
+  <path d="M208 104Q209 73 208 42" fill="none" stroke="#8b6b4f" stroke-width="2.4"/>
+  <path d="M208 42q7.8 -7.1 22.3 0q-14.5 7.1 -22.3 0Z" transform="rotate(-160 208 42)" fill="#2e7d4f"/>
+  <path d="M208 42q7.8 -7.1 22.3 0q-14.5 7.1 -22.3 0Z" transform="rotate(-135 208 42)" fill="#2e7d4f"/>
+  <path d="M208 42q7.8 -7.1 22.3 0q-14.5 7.1 -22.3 0Z" transform="rotate(-20 208 42)" fill="#2e7d4f"/>
+  <path d="M208 42q7.8 -7.1 22.3 0q-14.5 7.1 -22.3 0Z" transform="rotate(-45 208 42)" fill="#2e7d4f"/>
+  <path d="M208 42q7.8 -7.1 22.3 0q-14.5 7.1 -22.3 0Z" transform="rotate(-90 208 42)" fill="#2e7d4f"/>
+  <path d="M208 42q7.8 -7.1 22.3 0q-14.5 7.1 -22.3 0Z" transform="rotate(-110 208 42)" fill="#2e7d4f"/>
+  <path d="M208 42q7.8 -7.1 22.3 0q-14.5 7.1 -22.3 0Z" transform="rotate(-70 208 42)" fill="#2e7d4f"/>
+  <path d="M188 106Q189 84 188 62" fill="none" stroke="#8b6b4f" stroke-width="2.4"/>
+  <path d="M188 62q5.5 -5.1 15.8 0q-10.3 5.1 -15.8 0Z" transform="rotate(-160 188 62)" fill="#2e7d4f"/>
+  <path d="M188 62q5.5 -5.1 15.8 0q-10.3 5.1 -15.8 0Z" transform="rotate(-135 188 62)" fill="#2e7d4f"/>
+  <path d="M188 62q5.5 -5.1 15.8 0q-10.3 5.1 -15.8 0Z" transform="rotate(-20 188 62)" fill="#2e7d4f"/>
+  <path d="M188 62q5.5 -5.1 15.8 0q-10.3 5.1 -15.8 0Z" transform="rotate(-45 188 62)" fill="#2e7d4f"/>
+  <path d="M188 62q5.5 -5.1 15.8 0q-10.3 5.1 -15.8 0Z" transform="rotate(-90 188 62)" fill="#2e7d4f"/>
+  <path d="M188 62q5.5 -5.1 15.8 0q-10.3 5.1 -15.8 0Z" transform="rotate(-110 188 62)" fill="#2e7d4f"/>
+  <path d="M188 62q5.5 -5.1 15.8 0q-10.3 5.1 -15.8 0Z" transform="rotate(-70 188 62)" fill="#2e7d4f"/>
+  <path d="M108 30q5-6 9 0q4-6 9 0M94 44q4-5 7 0q3-5 7 0" fill="none" stroke="#2b1d16" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

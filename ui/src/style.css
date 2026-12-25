@@ -71,7 +71,10 @@ html.dd-app body {
 .dd-scene {
   min-height: 48px;
   min-width: 48px;
-  padding: 0 1rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0 0.8rem;
   border: 1px solid var(--dd-border);
   border-radius: var(--dd-radius);
   background: var(--dd-surface);
@@ -155,6 +158,14 @@ html.dd-app .card-agenda .v-list > li:first-child .v-text:not(.v-caption) {
   white-space: normal;
 }
 
+/* How many days until: the number is what's read. */
+html.dd-app .card-countdown .v-list .v-title {
+  min-width: 1.6em;
+  color: var(--dd-accent);
+  font-size: 1.6em;
+  line-height: 1;
+}
+
 /* The admin's preview only: a card that nothing is connected to, which a paired screen leaves out. */
 html.dd-app .dd-unbound {
   margin: 0 0 var(--dd-gap);
@@ -163,7 +174,8 @@ html.dd-app .dd-unbound {
   font-style: italic;
 }
 
-/* Type that scales with the card it sits in, within readable bounds. */
+/* Type that scales with the card it sits in, within readable bounds, and grows (--dd-grow, room.ts) while a
+ * card with little to say has space to spare. */
 html.dd-app .v-text {
   margin: 0;
   overflow: hidden;
@@ -183,11 +195,11 @@ html.dd-app .v-title {
   font-size: clamp(1.1rem, 10cqmin, 2.5rem);
 }
 html.dd-app .v-body {
-  font-size: clamp(1.05rem, 8.5cqmin, 1.7rem);
+  font-size: calc(clamp(1.05rem, 8.5cqmin, 1.7rem) * var(--dd-grow, 1));
 }
 html.dd-app .v-caption {
   color: var(--dd-muted);
-  font-size: clamp(0.95rem, 6.5cqmin, 1.3rem);
+  font-size: calc(clamp(0.95rem, 6.5cqmin, 1.3rem) * var(--dd-grow, 1));
 }
 
 html.dd-app .v-stack {
@@ -211,7 +223,7 @@ html.dd-app .v-badge {
   padding: 0.15rem 0.5rem;
   background: var(--dd-border);
   color: var(--dd-text);
-  font-size: clamp(0.85rem, 5.5cqmin, 1.2rem);
+  font-size: calc(clamp(0.85rem, 5.5cqmin, 1.2rem) * var(--dd-grow, 1));
 }
 html.dd-app .v-accent {
   background: var(--dd-accent);
@@ -227,7 +239,7 @@ html.dd-app .v-list {
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: clamp(1.05rem, 8.5cqmin, 1.7rem);
+  font-size: calc(clamp(1.05rem, 8.5cqmin, 1.7rem) * var(--dd-grow, 1));
 }
 html.dd-app .v-list > li {
   margin: 0.2em 0;
@@ -253,7 +265,7 @@ html.dd-app .v-button {
   min-width: 48px;
   padding: 0 0.9em;
   font: inherit;
-  font-size: clamp(0.95rem, 6cqmin, 1.3rem);
+  font-size: calc(clamp(0.95rem, 6cqmin, 1.3rem) * var(--dd-grow, 1));
   color: var(--dd-on-accent);
   background: var(--dd-accent);
   border: 1px solid var(--dd-accent);
@@ -265,6 +277,74 @@ html.dd-app .v-button:active {
 }
 html.dd-app .v-button:disabled {
   opacity: 0.6;
+}
+
+/* A row's buttons (Got it, Done, Pause) line up at its end, quieter than a card's own: the row's words come
+ * first, and a list of buttons doesn't shout. */
+html.dd-app .v-list > li > .v-row > :not(.v-act, .v-list) + .v-act {
+  margin-left: auto;
+}
+html.dd-app .v-list > li > .v-row > :not(.v-act, .v-list) ~ .v-act:not(.v-slider) > .v-button {
+  color: var(--dd-text);
+  background: var(--dd-background);
+  border: 2px solid var(--dd-accent);
+}
+
+html.dd-app .card-timers .v-list .v-button {
+  padding: 0 0.6em;
+}
+/* How long a timer was set for gives way to its buttons: what's left, or when it ends, is beside it. */
+html.dd-app .card-timers .v-list > li > .v-row:has(> .v-act) > .v-caption {
+  display: none;
+}
+
+/* A small drawing (icons.tsx): the weather beside its temperature. On a dim scene, in the text's colour. */
+html.dd-app .v-icon {
+  flex: none;
+  align-self: center;
+  width: clamp(3rem, 30cqmin, 9rem);
+  height: clamp(3rem, 30cqmin, 9rem);
+}
+.v-icon * {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.v-icon .i-sun {
+  fill: #f2b43a;
+  stroke: #e39a1f;
+  stroke-width: 1.5;
+}
+.v-icon .i-cloud {
+  fill: #dfe7ea;
+  stroke: #7d929b;
+  stroke-width: 1.2;
+}
+.v-icon .i-rain,
+.v-icon .i-line {
+  fill: none;
+  stroke: #2f7fa8;
+  stroke-width: 1.8;
+}
+.v-icon .i-snow {
+  fill: #6fb1d1;
+}
+.v-icon .i-bolt {
+  fill: #f2b43a;
+  stroke: #c9791a;
+  stroke-width: 0.8;
+}
+html.dd-dim .v-icon * {
+  fill: none;
+  stroke: currentColor;
+}
+.dd-scene-icon {
+  width: 1.35em;
+  height: 1.35em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* The Music card (D47): its library as tiles, as many as fit, then "+N more". */
@@ -441,6 +521,9 @@ html.dd-app .card-lights .v-list > li > .v-row {
 html.dd-app .card-lights .v-list > li > .v-row > .v-act:not(.v-slider) {
   flex: 0 1 11em;
   min-width: 0;
+}
+html.dd-app .card-lights .v-button {
+  min-height: calc(48px * var(--dd-grow, 1));
 }
 html.dd-app .card-lights .v-list > li .v-act:not(.v-slider) > .v-button {
   width: 100%;

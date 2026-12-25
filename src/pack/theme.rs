@@ -30,7 +30,7 @@ impl Group {
 }
 
 /// The semantic tokens the portal's widgets use, with the group each must point into. All are
-/// required except `motion`, so any theme can style any card.
+/// required except `motion` and the PAINT colours, so any theme can style any card.
 pub const SEMANTIC: &[(&str, Group, bool)] = &[
     ("background", Group::Color, true),
     ("surface", Group::Color, true),
@@ -46,6 +46,23 @@ pub const SEMANTIC: &[(&str, Group, bool)] = &[
     ("padding", Group::Spacing, true),
     ("radius", Group::Radius, true),
     ("motion", Group::Motion, false),
+    ("bar", Group::Color, false),
+    ("hue-time", Group::Color, false),
+    ("hue-people", Group::Color, false),
+    ("hue-kitchen", Group::Color, false),
+    ("hue-play", Group::Color, false),
+    ("hue-home", Group::Color, false),
+];
+
+/// The optional colours that paint the board: the top bar, and a colour for each group of cards (its
+/// title's band, buttons and badges). `on-accent` is written on every one of them.
+pub const PAINT: &[&str] = &[
+    "bar",
+    "hue-time",
+    "hue-people",
+    "hue-kitchen",
+    "hue-play",
+    "hue-home",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -217,6 +234,19 @@ impl Theme {
             resolved.insert(name.to_string(), value.clone());
         }
         css.push('}');
+        for name in PAINT {
+            let Some(paint) = resolved.get(*name) else {
+                continue;
+            };
+            let on = &resolved["on-accent"];
+            let ratio = contrast(on, paint)
+                .ok_or_else(|| format!("semantic.{name}: {paint} and on-accent {on} must be opaque colours, #rgb or #rrggbb"))?;
+            if ratio < MIN_CONTRAST {
+                return Err(format!(
+                    "semantic.{name}: on-accent {on} on {paint} is {ratio:.2}:1, under {MIN_CONTRAST}:1"
+                ));
+            }
+        }
         let night = match &file.night {
             Some(n) => Some(night_palette(n, &base, &mut css)?),
             None => None,
@@ -226,6 +256,11 @@ impl Theme {
             resolved,
             night,
         })
+    }
+
+    /// Whether the theme paints the board: gives any of the PAINT colours.
+    pub fn paints(&self) -> bool {
+        PAINT.iter().any(|n| self.resolved.contains_key(*n))
     }
 
     /// The night palette's colours, when the theme gives one.
@@ -610,6 +645,26 @@ mod tests {
             }
         }
         assert!(themes >= 2, "the sample theme and casita");
+    }
+
+    #[test]
+    fn paint_colours_are_optional_and_must_carry_the_words_on_them() {
+        assert!(!Theme::parse(GOOD).unwrap().paints());
+        let with = |line: &str| {
+            Theme::parse(&GOOD.replace(
+                "motion = \"motion.quick\"",
+                &format!("motion = \"motion.quick\"\n{line}"),
+            ))
+        };
+        let t = with("hue-home = \"color.ink\"").unwrap();
+        assert!(t.paints());
+        assert!(t.css().contains("--dd-hue-home:var(--dd-base-color-ink);"));
+        // The accent's own words on the page's colour: too faint for a title.
+        let e = with("bar = \"color.paper\"").unwrap_err();
+        assert!(
+            e.contains("semantic.bar: on-accent") && e.contains("under 4.5:1"),
+            "{e}"
+        );
     }
 
     #[test]

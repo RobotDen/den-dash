@@ -1,5 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 10">
-  <title>A row of roof tiles</title>
-  <path d="M0 0 H40 V2 Q35 11 30 2 Q25 11 20 2 Q15 11 10 2 Q5 11 0 2 Z" fill="#a8431f"/>
-  <path d="M0 2 Q5 11 10 2 Q15 11 20 2 Q25 11 30 2 Q35 11 40 2" fill="none" stroke="#76604f" stroke-width="0.8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 18">
+  <title>A course of round roof tiles</title>
+  <path d="M12 0H36V8Q36 17 24 17Q12 17 12 8Z" fill="#8a3517"/>
+  <path d="M0 0H12V6Q12 15 0 15ZM36 0H48V15Q36 15 36 6Z" fill="#a8431f"/>
+  <path d="M0 14Q11 14 11 6M37 6Q37 14 48 14" fill="none" stroke="#d9794f" stroke-width="1.6"/>
+  <path d="M13 8Q13 16 24 16Q35 16 35 8" fill="none" stroke="#c65a30" stroke-width="1.6"/>
 </svg>

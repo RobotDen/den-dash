@@ -5,8 +5,8 @@
 [view]
 type = "stack"
 children = [
+  { type = "text", style = "title", when = "sprint.state == \"idle\" || sprint.state == \"running\"", text = "Clean-up sprint" },
   { type = "stack", when = "sprint.state == \"idle\"", children = [
-    { type = "text", style = "title", text = "Clean-up sprint" },
     { type = "text", when = "sprint.open > 0", text = "{{ sprint.open }} {{ sprint.open | plural \"chore\" \"chores\" }} still open. Everyone together, against the clock:" },
     { type = "text", when = "sprint.open == 0", text = "No chores are open: nothing to clean up." },
     { type = "stack", direction = "row", when = "sprint.open > 0", children = [

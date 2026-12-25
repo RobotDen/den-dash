@@ -1,0 +1,26 @@
+/* The painted board: for a theme that gives any of the paint colours (src/pack/theme.rs, PAINT). Den Dash's
+ * rules, as all of a theme's are; a dim scene has none of it. Text goes only on solid colours whose contrast
+ * was checked when the theme was read. An unpainted group keeps the accent. */
+html.dd-app:not(.dd-dim) .card{--dd-hue:var(--dd-hue-time);position:relative;box-shadow:0 2px 6px rgb(0 0 0/.08)}
+html.dd-app:not(.dd-dim) :is(.card-weather,.card-agenda,.card-countdown,.card-week,.card-month,.card-date,.card-clock){--dd-hue:var(--dd-hue-time);--dd-foot:var(--dd-foot-time)}
+html.dd-app:not(.dd-dim) :is(.card-tasks,.card-ledger-balances,.card-ledger-rewards,.card-practice,.card-presence,.card-sprint,.card-notes,.card-sketch){--dd-hue:var(--dd-hue-people);--dd-foot:var(--dd-foot-people)}
+html.dd-app:not(.dd-dim) :is(.card-dinner,.card-groceries,.card-timers,.card-list){--dd-hue:var(--dd-hue-kitchen);--dd-foot:var(--dd-foot-kitchen)}
+html.dd-app:not(.dd-dim) :is(.card-now-playing,.card-music,.card-photo,.card-chat){--dd-hue:var(--dd-hue-play);--dd-foot:var(--dd-foot-play)}
+html.dd-app:not(.dd-dim) :is(.card-lights,.card-floor-plan,.card-status){--dd-hue:var(--dd-hue-home);--dd-foot:var(--dd-foot-home)}
+/* Everything a card draws in the accent takes its group's colour. */
+html.dd-app:not(.dd-dim) .card>*{--dd-accent:var(--dd-hue)}
+/* A card's title: a band across its top. */
+html.dd-app:not(.dd-dim) .card>.v-stack.v-column>.v-title:first-child{flex:none;margin:calc(-1*var(--dd-padding)) calc(-1*var(--dd-padding)) 0;padding:.3rem var(--dd-padding) calc(.3rem + 8px);font-size:clamp(1.15rem,7cqmin,1.65rem);line-height:1.25;background-color:var(--dd-hue);color:var(--dd-on-accent)}
+/* The bar: the roof, across the whole screen, its edge hanging under it. */
+html.dd-app:not(.dd-dim) .dd-bar{position:relative;z-index:1;margin:calc(-1*var(--dd-gap)) calc(-1*var(--dd-gap)) 12px;padding:6px var(--dd-gap) 4px;overflow:visible;background:var(--dd-bar,var(--dd-accent));color:var(--dd-on-accent)}
+html.dd-app:not(.dd-dim) .dd-bar::after{content:"";position:absolute;left:0;right:0;top:calc(100% - 1px);height:18px;background:var(--dd-art-top-bar-edge,none) repeat-x left top/auto 100%;pointer-events:none}
+html.dd-app:not(.dd-dim) .dd-bar .v-warning{outline:1px solid var(--dd-on-accent)}
+/* An ornament in the room left under what a card says, never more than that (ui/src/room.ts). */
+html.dd-app:not(.dd-dim) .card[data-room]::after{content:"";position:absolute;right:var(--dd-padding);bottom:6px;width:min(70%,20rem);height:min(calc(var(--dd-room) - 2px),9.5rem);background:var(--dd-foot,none) no-repeat right bottom/contain;pointer-events:none}
+/* Drawings and pictures hang on the wall, not on a card. */
+html.dd-app:not(.dd-dim) .card-photo{background:none;border-color:transparent;box-shadow:none}
+html.dd-app:not(.dd-dim) .v-tile{box-shadow:0 0 0 4px var(--dd-surface),0 3px 10px 3px rgb(0 0 0/.25)}
+/* The clock, in the middle of its wall. */
+html.dd-app:not(.dd-dim) .card-clock>.v-stack{align-items:center}
+/* A strip's title is a block at its start, as tall as the strip. */
+@container (max-height:150px) and (min-width:600px){html.dd-app:not(.dd-dim) .card-timers>.v-stack.v-column>.v-title:first-child{align-self:stretch;display:flex;align-items:center;margin:calc(-1*var(--dd-padding)) 0 calc(-1*var(--dd-padding)) calc(-1*var(--dd-padding));padding:0 1.25rem 8px}}
