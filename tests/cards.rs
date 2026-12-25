@@ -787,7 +787,7 @@ fn now_playing() {
     let t = texts(&on("now-playing", "media_player", json!({})));
     assert_eq!(
         t,
-        "Now playing | ♪ | Rainy Day Waltz | The Sample Quartet | playing | Kitchen speaker | [◀◀] | [❚❚] | [▶▶] | [−] | 30% | [+]"
+        "Now playing | Rainy Day Waltz | The Sample Quartet | playing | Kitchen speaker | [◀◀] | [❚❚] | [▶▶] | [−] | 30% | [+]"
     );
     // Paused: play instead of pause. No volume known: no volume buttons.
     let mut paused = sample("media_player");

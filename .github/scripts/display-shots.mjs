@@ -63,7 +63,7 @@ const glance = {};
 for (const scene of scenes) {
   await s("Page.navigate", { url: base + "/d/" + display + "?scene=" + scene });
   await new Promise((r) => setTimeout(r, 5000));
-  const m = await s("Runtime.evaluate", { returnByValue: true, expression: "JSON.stringify({scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight, viewWidth: innerWidth, viewHeight: innerHeight, over: [...document.querySelectorAll('.card, [class*=card]')].filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).length, small: [...document.querySelectorAll('button, a, [role=button], input, select, textarea')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.width < 48 || r.height < 48); }).map(e => { const r = e.getBoundingClientRect(); return e.tagName.toLowerCase() + ' \"' + (e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 30) + '\" ' + Math.round(r.width) + 'x' + Math.round(r.height); })})" });
+  const m = await s("Runtime.evaluate", { returnByValue: true, expression: "JSON.stringify({scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight, viewWidth: innerWidth, viewHeight: innerHeight, over: [...document.querySelectorAll('.card, [class*=card]')].filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).length, overIn: [...document.querySelectorAll('.card, [class*=card]')].filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map(e => e.className + ' ' + e.scrollWidth + 'x' + e.scrollHeight + ' in ' + e.clientWidth + 'x' + e.clientHeight + ', type x' + (e.style.getPropertyValue('--dd-grow') || 1)), small: [...document.querySelectorAll('button, a, [role=button], input, select, textarea')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.width < 48 || r.height < 48); }).map(e => { const r = e.getBoundingClientRect(); return e.tagName.toLowerCase() + ' \"' + (e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 30) + '\" ' + Math.round(r.width) + 'x' + Math.round(r.height); })})" });
   report[scene] = JSON.parse(m.result.result.value);
   const ph = await s("Runtime.evaluate", { returnByValue: true, expression: PHOTOS });
   photos[scene] = JSON.parse(ph.result.result.value);
@@ -172,7 +172,7 @@ if (process.env.SHOT_CHAT) {
 ws.close();
 // The board must fit its screen: nothing to scroll, no card whose content is cut off, and every
 // touch target (a button, link or form field) at least 48 px each way, the size a finger needs
-// on a wall panel. `small` names each one that isn't.
+// on a wall panel. `overIn` names each card that is cut off, and `small` each target that is too small.
 const bad = Object.entries(report).filter(([, r]) => r.scrollWidth > r.viewWidth || r.scrollHeight > r.viewHeight || r.over > 0 || r.small.length > 0);
 if (bad.length) {
   console.error("does not fit: " + JSON.stringify(Object.fromEntries(bad)));

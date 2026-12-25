@@ -26,17 +26,20 @@ export interface Fit {
   out: number;
   cut: number;
   wraps: number;
+  /** Whether what's in the card runs past the card itself: a box can, when its words don't. */
+  spills: boolean;
 }
 
 /** Whether a larger size says at least as much as the plain one, inside the card. */
 export function stillFits(plain: Fit, larger: Fit, limit: number): boolean {
+  if (larger.spills) return false;
   return larger.bottom <= limit && larger.out <= plain.out && larger.cut <= plain.cut && larger.wraps <= plain.wraps;
 }
 
 /** The largest step that still fits, measured by `at` (which draws the card at a size). */
 export function largest(at: (grow: number) => Fit, limit: number): number {
   const plain = at(1);
-  if (plain.out > 0 || plain.bottom > limit) return 1;
+  if (plain.out > 0 || plain.spills || plain.bottom > limit) return 1;
   for (const g of STEPS) if (stillFits(plain, at(g), limit)) return g;
   return 1;
 }
@@ -63,7 +66,8 @@ function measure(card: HTMLElement): Fit {
       if (last && e.getBoundingClientRect().top >= last.getBoundingClientRect().bottom) wraps++;
     }
   }
-  return { bottom, out: card.querySelectorAll("li[hidden]:not(.v-more)").length, cut, wraps };
+  const spills = card.scrollHeight > card.clientHeight + 1 || card.scrollWidth > card.clientWidth + 1;
+  return { bottom, out: card.querySelectorAll("li[hidden]:not(.v-more)").length, cut, wraps, spills };
 }
 
 function lay(card: HTMLElement, kind: string) {
