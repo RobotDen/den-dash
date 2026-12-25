@@ -15,6 +15,9 @@ use std::sync::Arc;
 /// own it may load and run nothing.
 pub const ART_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'";
 
+/// The rules that paint the board, for a theme that gives any of the paint colours (theme::PAINT).
+const PAINTED: &str = include_str!("theme_painted.css");
+
 /// The theme's style sheet: its tokens (and night palette), an @font-face rule for each of its
 /// fonts, and a custom property for each piece of art, --dd-art-<slot>.
 pub fn css(rev: i64, reg: &Registry) -> String {
@@ -35,6 +38,9 @@ pub fn css(rev: i64, reg: &Registry) -> String {
             let _ = write!(out, "--dd-art-{slot}:url(/theme/{rev}/art/{slot});");
         }
         out.push('}');
+    }
+    if reg.theme().paints() {
+        out.push_str(PAINTED);
     }
     for slot in assets.art.keys() {
         if let Some(rule) = slot_rule(slot) {
@@ -73,6 +79,19 @@ fn slot_rule(slot: &str) -> Option<&'static str> {
         "listening" => {
             "html.dd-app .dd-voice-listening::before{content:\"\";display:inline-block;width:1.4em;height:1.4em;             background:var(--dd-art-listening) no-repeat center/contain}"
         }
+        // Along the foot of a painted title, repeated across, clear of its words.
+        "title-edge" => {
+            "html.dd-app:not(.dd-dim) .card>.v-stack.v-column>.v-title:first-child{\
+             background-image:var(--dd-art-title-edge);background-repeat:repeat-x;\
+             background-position:left bottom;background-size:auto 8px}"
+        }
+        // In the foot of a card of its group, only where the page has measured room under what the card
+        // says (data-room, --dd-room), so never over or under text.
+        "foot-time" => "html.dd-app{--dd-foot-time:var(--dd-art-foot-time)}",
+        "foot-people" => "html.dd-app{--dd-foot-people:var(--dd-art-foot-people)}",
+        "foot-kitchen" => "html.dd-app{--dd-foot-kitchen:var(--dd-art-foot-kitchen)}",
+        "foot-play" => "html.dd-app{--dd-foot-play:var(--dd-art-foot-play)}",
+        "foot-home" => "html.dd-app{--dd-foot-home:var(--dd-art-foot-home)}",
         _ => return None,
     })
 }

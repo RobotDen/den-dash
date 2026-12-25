@@ -92,6 +92,14 @@ text = "color.ink"
 | `gap`, `padding` | a spacing | yes |
 | `radius` | a radius | yes |
 | `motion` | a motion | no |
+| `bar`, `hue-time`, `hue-people`, `hue-kitchen`, `hue-play`, `hue-home` | a colour | no |
+
+The last row **paints the board**, and any of them turns it on. `bar` fills the top bar. Each `hue-` is the colour of a
+group of cards: the band behind its title, its buttons and its badges. Time is the clock, weather, calendar, countdown,
+week and month cards; people is chores, coins, rewards, practice, presence, the sprint and notes; kitchen is dinner,
+groceries, timers and plain lists; play is music, photos and the assistant; home is the lights, the floor plan and
+status. A group without one keeps the accent. `on-accent` is written on all of them, so each must reach 4.5:1 against it,
+or the theme is refused. A dim scene is never painted.
 
 Each token becomes a CSS custom property: `--dd-base-color-paper` for a base token, `--dd-background` for a semantic one.
 Values must match the grammar shown in the comments above, so a theme can't load anything (no `url()` or
@@ -117,7 +125,7 @@ license = "OFL-1.1"              # OFL-1.1 or Apache-2.0 only
 license_file = "fonts/OFL.txt"   # the licence's text, in the pack
 
 [theme.art]                      # SVG, at most 64 KiB each
-card-top = "art/arch.svg"        # also: top-bar-edge, transition, empty-state, listening
+card-top = "art/arch.svg"        # also: the slots in the table below
 
 [theme.sounds]                   # Ogg Opus or PCM WAV, at most 3 seconds and 256 KiB
 timer-done = "sounds/chime.wav"  # also: turn-start, turn-end
@@ -159,8 +167,10 @@ limits keep a screen in a dark room dark: the fixed palette's brightest colour i
 
 | Slot | Drawn |
 |---|---|
-| `top-bar-edge` | along the foot of the top bar, repeated across, 10 px high, behind the bar's buttons; not on a dim scene |
+| `top-bar-edge` | along the foot of the top bar, repeated across, 10 px high, behind the bar's buttons; on a painted board (`bar`), 18 px high, hanging just under it; not on a dim scene |
 | `card-top` | above the time on the clock card, centred, 32 px high and at most 30% of the card's width; not on a dim scene |
+| `title-edge` | on a painted board, along the foot of a card's title band, repeated across, 8 px high |
+| `foot-time`, `foot-people`, `foot-kitchen`, `foot-play`, `foot-home` | on a painted board, in the bottom right of that group's cards, at most 20rem by 9.5rem, only where the screen has measured at least 56 px left under what the card says: never over or under words |
 | `transition` | crossing a new photo once, left to right, in 1.6 s, when the picture show changes photo; never on a dim scene or with reduced motion |
 | `listening` | in the bar's listening mark, before its word |
 | `empty-state` | above a card's empty line ("No timers."), at most 96 px wide and 64 px high, faint |
@@ -240,6 +250,7 @@ Any widget can take a `when` condition, and it is left out when the condition is
 |---|---|
 | `stack` | `children`; `direction`: `column` (default) or `row`. A card whose whole view is a stack with nothing in it (everything left out by `when`) isn't drawn on a screen, and grid rows only it used go to the cards around it. With `sheet = true`, the first child shows, as one large target, and a tap on it opens the other children in a sheet over the screen, which closes after a tap in it that worked, after 30 seconds, or on **Close** (the chores card's line per person, D64); the server-drawn first paint shows the first child alone |
 | `text` | `text`; `style`: `display`, `title`, `body` (default) or `caption` |
+| `icon` | `name`: a small drawing of Den Dash's own, for the weather: `clear`, `partly_cloudy`, `cloudy`, `fog`, `rain`, `showers`, `thunderstorm`, `snow`, `sleet` or `wind`. Any other name leaves it out, so keep words beside it |
 | `badge` | `text`; `tone`: `neutral` (default), `accent` or `warning` |
 | `list` | `each` (a path to a list); `item` (a widget, where `item` names the current entry); optional `sort` (a path starting with `item`), `limit` (a number or a path), `empty` (text shown when there is nothing to list), `plain` (`true`: a column without bullets, and no "+N more" when it doesn't fit; for picking items out, or a list nested in a list) and `rotate` (seconds, usually a binding such as `"{{ settings.every_secs | default 30 }}"`: the items one at a time, in order, the next every that many seconds, from 5 seconds to a day; 0 stays on the first; a screen loads the next picture before it shows it) |
 | `chat` | `name` (who the screen talks to) and `binding` (the assistant binding, usually `{{ source.binding }}`): a box to type in and the reply as it streams, from [the assistant](assistant.md). Only the browser renderer draws it; the server-drawn page shows the name |

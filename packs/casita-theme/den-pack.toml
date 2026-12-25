@@ -1,12 +1,12 @@
 # A first-party theme pack (D11, format 1: docs/adr/0002-theme-pack-format-1.md). Nothing in it runs or
 # loads from the network: Den Dash checks each file and serves it itself.
-# "Casita" is Spanish for "little house": a sunlit house with limewashed walls, a painted door and a
-# candle's glow. Friendly, a little warm, never busy. Every picture here is drawn for this pack from
+# "Casita" is Spanish for "little house": a sunlit house with limewashed walls, a tiled roof, painted doors,
+# flowers and a candle's glow. Each room has its own door colour. Friendly, warm, never in the way. Every picture here is drawn for this pack from
 # plain shapes, and the chime is made by sounds/make-chime.py.
 format = "den-dash/pack@1"
 id = "casita"
 name = "Casita"
-version = "0.2.0"
+version = "0.3.0"
 description = "A sunlit little house: limewash walls, a teal painted door, terracotta tile and a candle's glow."
 license = "Apache-2.0"
 
@@ -37,8 +37,14 @@ license_file = "fonts/OFL-atkinson-hyperlegible.txt"
 
 [theme.art]
 top-bar-edge = "art/roof-tiles.svg"
-card-top = "art/arch.svg"
-transition = "art/swallow.svg"
+card-top = "art/garland.svg"
+title-edge = "art/tile-border.svg"
+foot-time = "art/foot-hills.svg"
+foot-people = "art/foot-flowers.svg"
+foot-kitchen = "art/foot-kitchen.svg"
+foot-play = "art/foot-music.svg"
+foot-home = "art/foot-house.svg"
+transition = "art/butterfly.svg"
 listening = "art/candle.svg"
 
 [theme.sounds]

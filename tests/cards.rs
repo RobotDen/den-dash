@@ -88,6 +88,7 @@ fn texts(v: &View) -> String {
         match v {
             View::Stack { children, .. } => children.iter().for_each(|c| walk(c, out)),
             View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
+            View::Icon { name } => out.push(format!("[icon {name}]")),
             View::Image { src, .. } => out.push(format!("[img {src}]")),
             View::Chime { key } => out.push(format!("[chime {key}]")),
             View::Countdown { until, chime, .. } => out.push(match chime {
@@ -172,7 +173,9 @@ fn date() {
 fn weather() {
     let t = texts(&on("weather", "weather", json!({ "days": 2 })));
     assert!(
-        t.starts_with("Sample Town | 8° | Partly cloudy | feels like 5° | 72% humidity"),
+        t.starts_with(
+            "Sample Town | [icon partly_cloudy] | 8° | Partly cloudy | feels like 5° | 72% humidity"
+        ),
         "{t}"
     );
     assert!(t.contains("Fri 4 Dec | 9° / 3° | 60% rain"), "{t}");
@@ -784,7 +787,7 @@ fn now_playing() {
     let t = texts(&on("now-playing", "media_player", json!({})));
     assert_eq!(
         t,
-        "Now playing | ♪ | Rainy Day Waltz | The Sample Quartet | playing | Kitchen speaker | [◀◀] | [❚❚] | [▶▶] | [−] | 30% | [+]"
+        "Now playing | Rainy Day Waltz | The Sample Quartet | playing | Kitchen speaker | [◀◀] | [❚❚] | [▶▶] | [−] | 30% | [+]"
     );
     // Paused: play instead of pause. No volume known: no volume buttons.
     let mut paused = sample("media_player");

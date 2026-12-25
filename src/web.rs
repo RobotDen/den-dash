@@ -1718,6 +1718,8 @@ fn draw(v: &View, out: &mut String) {
             };
             let _ = write!(out, "<span class=\"v-badge v-{tone}\">{}</span>", esc(text));
         }
+        // The words beside an icon say what it means.
+        View::Icon { .. } => {}
         // Sound is the browser renderer's; the server-drawn page has none.
         View::Chime { .. } => {}
         // A still page can't count; the card says when it ends beside it.

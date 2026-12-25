@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { REFIT } from "./room";
 
 // A wall display never scrolls (R8). A list longer than its card shows the items that fit whole,
 // then "+N more". It is measured again whenever the card changes size, so it works at any screen
@@ -54,7 +55,13 @@ export function FitList({ items }: { items: ComponentChildren[] }) {
     if (!card) return;
     const observer = new ResizeObserver(() => measureRef.current());
     observer.observe(card);
-    return () => observer.disconnect();
+    // The card's type changed size, not the card (room.ts).
+    const again = () => measureRef.current();
+    card.addEventListener(REFIT, again);
+    return () => {
+      observer.disconnect();
+      card.removeEventListener(REFIT, again);
+    };
   }, []);
 
   return (

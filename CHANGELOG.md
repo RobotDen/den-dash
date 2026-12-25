@@ -7,6 +7,37 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.30] - 2026-12-25
+
+A board that looks like a home: colour, drawings, and words that fill their cards.
+
+**Steps for whoever runs Den Dash:** none required. The new look comes with the Casita theme (**Settings → Theme**); the larger
+type, the icons and the tidier rows come with every theme.
+
+**Upgrading:** make an export first (`sudo den-dash-admin export` on a kiosk, `den-dash export` elsewhere). Run the installer
+again with `--version v0.1.0-beta.30` and the same `--listen` (it restarts the service), or move to the `0.1.0-beta.30`
+image or chart. The database schema stays at version 33.
+
+### Added
+
+- **Casita is painted.** A tiled roof runs across the top, every card has a coloured title band with a tile border, one
+  colour for each kind of card, and cards with room to spare have a drawing in the corner: hills and palms, a flowering
+  branch, a pot of herbs, a guitar, a little house. A garland hangs over the clock, a yellow butterfly crosses the picture
+  show, and photos are framed. At night the board is as dark and quiet as before.
+- **Any theme can do the same**, with six optional colours and six more places for art
+  ([packs](docs/packs.md#themes)). Colours that would make words hard to read are refused, and a drawing only goes where the
+  screen has measured free space, never behind words.
+- **Pictures for the weather**, and one on each screen's button, so a screen is found without reading. Cards can use the
+  weather's with the new `icon` widget.
+
+### Changed
+
+- **Type grows to fill its card.** A card with little to say says it larger, by up to 70%, as long as nothing is cut, left
+  out or pushed to another line.
+- **Rows are tidier.** A row's buttons (Got it, Done, Pause) line up at its end and are outlined rather than filled. A timer
+  with buttons no longer repeats how long it was set for. The days on a countdown are larger.
+- The clean-up sprint keeps its title while it runs, and Now playing no longer shows a stray "♪" without album art.
+
 ## [0.1.0-beta.29] - 2026-12-24
 
 The house joins in a clean-up sprint: said out loud, with music and lights.

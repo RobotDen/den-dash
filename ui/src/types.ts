@@ -6,6 +6,7 @@ export type View =
   | { type: "text"; text: string; style: "display" | "title" | "body" | "caption" | "empty" }
   | { type: "badge"; text: string; tone: "neutral" | "accent" | "warning" }
   | { type: "image"; src: string; alt: string; fit: "cover" | "contain" }
+  | { type: "icon"; name: string }
   | { type: "chime"; key: string }
   | { type: "chat"; name: string; binding: string }
   | {

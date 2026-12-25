@@ -578,6 +578,7 @@ fn the_balances_card_shows_everyone_and_what_waits() {
                 items.iter().for_each(|c| walk(c, out))
             }
             View::Image { .. }
+            | View::Icon { .. }
             | View::Chime { .. }
             | View::Countdown { .. }
             | View::Chat { .. }
