@@ -523,3 +523,43 @@ fn an_export_carries_the_decks_and_a_restore_checks_them() {
     assert_eq!(s.progress(1, "pip", today).unwrap().boxes, [1, 0, 0, 0, 0]);
     assert_eq!(s.progress(1, "pip", today).unwrap().reviews, 2);
 }
+
+#[tokio::test]
+async fn settings_picks_what_the_house_does_in_a_sprint() {
+    use den_dash::store::sprints::{House, Target};
+    let h = Home::new(WhileLocked::Everyday, &FAMILY).await;
+    let page = "/settings/sprint";
+    let admin = format!("dd_admin={ADMIN}");
+    // Behind the admin session, and nothing to pick from in a sample.
+    let r = send(&h.router, page, "", "text/plain", None).await;
+    assert_ne!(r.status, StatusCode::OK);
+    let p = send(&h.router, page, &admin, "text/plain", None).await.body;
+    assert!(p.contains("No speakers") && p.contains("No players") && p.contains("No scenes"));
+    // Only what is offered, or chosen before, can be picked.
+    let r = form(&h.router, page, "speaker=ears%7Cattic").await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let t = |b: &str, id: &str, name: &str| Target {
+        binding: b.into(),
+        id: id.into(),
+        name: name.into(),
+    };
+    let house = House {
+        speakers: vec![t("ears", "den", "Den <b>")],
+        start_scene: Some(t("lamps", "scene.bright", "Bright")),
+        ..House::default()
+    };
+    h.st.store.set_sprint_house(&house, "test").unwrap();
+    // What isn't there now stays on the page, and saving keeps it.
+    let p = send(&h.router, page, &admin, "text/plain", None).await.body;
+    assert!(p.contains("Den &lt;b&gt; (not there now)") && p.contains("Bright (not there now)"));
+    let same = "speaker=ears%7Cden&start_scene=lamps%7Cscene.bright&end_scene=";
+    let r = form(&h.router, page, same).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(h.st.store.sprint_house().unwrap(), house);
+    // The speaker's binding is gone: trying it says so.
+    let r = form(&h.router, "/settings/sprint/try", "").await;
+    assert!(r.body.contains("bound any more"), "{}", r.body);
+    let r = form(&h.router, page, "").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(h.st.store.sprint_house().unwrap(), House::default());
+}

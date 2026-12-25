@@ -414,6 +414,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::rewards_web::routes())
         .merge(crate::notes_web::routes())
         .merge(crate::practice_web::routes())
+        .merge(crate::sprint_web::routes())
         .merge(crate::mcp::routes())
         .merge(crate::assistant::routes())
         .merge(crate::display_events::routes())

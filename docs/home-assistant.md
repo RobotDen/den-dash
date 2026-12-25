@@ -64,6 +64,7 @@ display's grants still decide what it may do ([displays](displays.md#safe-mode))
 | `lights.turn_on`, `lights.turn_off` | `light.turn_on`, `light.turn_off` |
 | `lights.set_brightness` | `light.turn_on` with `brightness_pct` |
 | `lights.activate_scene` | `scene.turn_on` |
+| none: only a [clean-up sprint](displays.md#what-the-house-does) does this | `assist_satellite.announce` with a fixed phrase, on the satellites picked for it |
 | `tasks.add_item`, `tasks.complete_item`, `tasks.reopen_item` | `todo.add_item` (with `due_date` for a due day, or `due_datetime` for a due time), `todo.update_item` (status completed, or needs_action to reopen) |
 | `tasks.remove_item` (sensitive) | `todo.remove_item` |
 | `calendar.add_event`, on the calendar picked on **Settings → New calendar events** | `calendar.create_event` with `summary`, and `start_date` and `end_date` (all day) or `start_date_time` and `end_date_time` |

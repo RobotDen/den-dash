@@ -532,3 +532,20 @@ own can read both.
 
 Adults and children may start and stop one by default, on a locked screen too where it allows everyday taps. With the
 Chore coins pack, each chore done in a sprint also proposes a bonus ([ledger](ledger.md)).
+
+### What the house does
+
+On **Settings → Clean-up sprint** an adult picks what happens in the house, and until then nothing does:
+- **Say it out loud:** the voice satellites (Home Assistant's, bound for Voice satellites) that say when a sprint starts, has
+  five minutes left, has one minute left, and ends or is stopped. The words are Den Dash's own. A button on the page says
+  a sentence on them, to try them.
+- **Music:** something from the player's library (Music Assistant's, bound for Media player) and the player it plays on, at the
+  volume it has. It takes the place of what plays there, and pauses at the end.
+- **Lights:** a scene for the start and one for the end. Den Dash doesn't put the lights back by itself: pick a scene for the end
+  that does.
+
+Each is held to what whoever started the sprint may do at that moment. A child whose grants leave out lights starts a
+sprint without the scene, and if an agent's token is revoked in the middle of its sprint, the house does nothing more.
+What an admin made sensitive is left out rather than proposed, since an adult's yes would come too late. The log says what
+was left out (`sprint.effect_skipped`) or went wrong (`sprint.effect_failed`), and nothing is tried twice. After a restart, a
+moment that passed while Den Dash was down stays quiet.

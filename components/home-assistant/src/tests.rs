@@ -402,6 +402,26 @@ fn intents_become_service_calls() {
     assert_eq!(f.unwrap()["domain"], "scene");
 
     let (_, f) = act(
+        "voice.announce",
+        json!({ "satellite": "assist_satellite.kitchen", "message": "One minute left." }),
+    );
+    let f = f.unwrap();
+    assert_eq!(
+        (f["domain"].as_str(), f["service"].as_str()),
+        (Some("assist_satellite"), Some("announce"))
+    );
+    assert_eq!(f["target"]["entity_id"], "assist_satellite.kitchen");
+    assert_eq!(f["service_data"], json!({ "message": "One minute left." }));
+    // Only a satellite Home Assistant has.
+    for bad in ["assist_satellite.attic", "light.kitchen"] {
+        let (out, f) = act(
+            "voice.announce",
+            json!({ "satellite": bad, "message": "Hello." }),
+        );
+        assert!(out["error"].is_string() && f.is_none(), "{bad}: {out}");
+    }
+
+    let (_, f) = act(
         "tasks.add_item",
         json!({ "list": "todo.shopping", "text": "Rice" }),
     );

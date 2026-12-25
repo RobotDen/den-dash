@@ -687,11 +687,19 @@ CREATE TABLE practice_reviews (
 CREATE INDEX practice_reviews_day ON practice_reviews (person, deck, day);
 "#;
 
-const MIGRATIONS: [&str; 32] = [
+/// Version 33 (D54, ADR 0007): who started a sprint, as fields (JSON), so what the house does later in
+/// it is held to what they may do then; and which of its moments the house has marked already.
+const SCHEMA_V33: &str = r#"
+ALTER TABLE sprints ADD COLUMN started_by TEXT;
+ALTER TABLE sprints ADD COLUMN marked INTEGER NOT NULL DEFAULT 0;
+"#;
+
+const MIGRATIONS: [&str; 33] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
     SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
     SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
     SCHEMA_V25, SCHEMA_V26, SCHEMA_V27, SCHEMA_V28, SCHEMA_V29, SCHEMA_V30, SCHEMA_V31, SCHEMA_V32,
+    SCHEMA_V33,
 ];
 
 /// The most pairing codes one display may have waiting at once; past that, no new ones until one

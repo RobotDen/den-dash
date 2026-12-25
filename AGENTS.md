@@ -33,7 +33,8 @@ python3 .github/scripts/privacy_scan.py --range origin/main..HEAD
 For a change under `ui/`: `npm ci`, `npm run check`, `npm test` and `npm run build` in `ui/`, and commit the rebuilt
 `ui/dist` (CI fails when it doesn't match the sources). For a component: `components/build.sh <name>` with the pinned
 toolchain, which rewrites its `.wasm` in `packs/`; put the printed SHA-256 in the pack's `component_sha256`, and
-`components/build.sh <name> --check` must pass.
+`components/build.sh <name> --check` must pass. Build it on x86_64 Linux, as CI does: the same compiler on another
+system (a Mac, say) gives different bytes, and `--check` passes there but fails in CI.
 
 ## Rules that aren't obvious from the code
 
