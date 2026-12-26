@@ -6,6 +6,7 @@ import { Chat } from "./chat";
 import { Slides } from "./slides";
 import { Sketch } from "./sketch";
 import { Icon } from "./icons";
+import { useLeaving } from "./motion";
 
 // One widget per view-tree node (D13, D42). Every string is rendered as text, never as markup,
 // and class names come from this file only, so a card's data cannot inject anything.
@@ -16,9 +17,16 @@ export function ViewNode({ view }: { view: View }) {
       if (view.sheet) return <SheetStack view={view} />;
       return (
         <div class={`v-stack v-${view.direction === "row" ? "row" : "column"}`}>
-          {view.children.map((child, i) => (
+          {view.children.slice(0, together(view)).map((child, i) => (
             <ViewNode key={i} view={child} />
           ))}
+          {together(view) < view.children.length && (
+            <span class="v-acts">
+              {view.children.slice(together(view)).map((child, i) => (
+                <ViewNode key={i} view={child} />
+              ))}
+            </span>
+          )}
         </div>
       );
     case "text":
@@ -51,6 +59,7 @@ export function ViewNode({ view }: { view: View }) {
     case "list":
       return (
         <FitList
+          keys={rowKeys(view.items)}
           items={view.items.map((item, i) => (
             <ViewNode key={i} view={item} />
           ))}
@@ -67,6 +76,47 @@ export function ViewNode({ view }: { view: View }) {
       // rather than fail the whole card.
       return null;
   }
+}
+
+/** Where the buttons that end a row begin (Pause and Cancel after a timer's words): they are drawn as one
+ * group, so that they stay together when they don't fit beside the words. The row's length when there are
+ * none to keep together. */
+function together(v: Extract<View, { type: "stack" }>): number {
+  const n = v.children.length;
+  if (v.direction !== "row") return n;
+  let i = n;
+  while (i > 0 && v.children[i - 1].type === "button") i--;
+  return i > 0 && n - i > 1 ? i : n;
+}
+
+/** What a row is about: what its first button acts on, or else its first words. */
+function rowName(v: View): string | null {
+  const find = (v: View, pick: (v: View) => string | null): string | null => {
+    const own = pick(v);
+    if (own !== null) return own;
+    if (v.type !== "stack") return null;
+    for (const c of v.children) {
+      const found = find(c, pick);
+      if (found !== null) return found;
+    }
+    return null;
+  };
+  return (
+    find(v, (n) => (n.type === "button" && n.params && Object.keys(n.params).length ? JSON.stringify(n.params) : null)) ??
+    find(v, (n) => (n.type === "text" && n.style !== "caption" ? n.text : null))
+  );
+}
+
+/** A name for each row of a list, no two the same: a row keeps its own while others come and go, so it
+ * can glide to its new place. */
+export function rowKeys(items: View[]): string[] {
+  const seen = new Map<string, number>();
+  return items.map((v) => {
+    const name = rowName(v) ?? "";
+    const n = seen.get(name) ?? 0;
+    seen.set(name, n + 1);
+    return `${name}#${n}`;
+  });
 }
 
 /** Pictures to enlarge: what each card showed of them (a slide, or the picture alone), and which first. */
@@ -140,7 +190,8 @@ function SheetStack({ view }: { view: Extract<View, { type: "stack" }> }) {
 /** The display's sheet, when a stack has opened one: its rows over the screen, with Close. It closes
  * after a tap in it that worked (a tick, whose Undo shows on the screen as for any tick), after 30
  * seconds, or on Close or a tap beside it; a refused tap keeps it open, saying why, as any button does. */
-export function SheetLayer({ views, onClose }: { views: View[] | null; onClose: () => void }) {
+export function SheetLayer({ views: open, onClose }: { views: View[] | null; onClose: () => void }) {
+  const { shown: views, leaving } = useLeaving(open);
   const outer = useContext(Act);
   // Each touch or letter typed starts its 30 seconds again.
   const [used, setUsed] = useState(0);
@@ -171,7 +222,7 @@ export function SheetLayer({ views, onClose }: { views: View[] | null; onClose: 
   );
   if (!views) return null;
   return (
-    <div class="dd-sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div class={leaving ? "dd-sheet-backdrop dd-leaving" : "dd-sheet-backdrop"} onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div class="dd-sheet v-stack v-column" role="dialog" aria-modal="true" onPointerDown={use} onInput={use}>
         <CardChoices.Provider value={choices}>
         <Act.Provider value={inSheet}>
@@ -229,6 +280,7 @@ function ActSlider({ view }: { view: Extract<View, { type: "slider" }> }) {
         max={100}
         step={view.step}
         value={value}
+        style={{ "--v": `${value}%` }}
         aria-label={view.label}
         disabled={busy || !act.enabled}
         onInput={(e) => setValue(Number((e.target as HTMLInputElement).value))}

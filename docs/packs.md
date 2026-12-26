@@ -169,7 +169,7 @@ limits keep a screen in a dark room dark: the fixed palette's brightest colour i
 |---|---|
 | `top-bar-edge` | along the foot of the top bar, repeated across, 10 px high, behind the bar's buttons; on a painted board (`bar`), 18 px high, hanging just under it; not on a dim scene |
 | `card-top` | above the time on the clock card, centred, 32 px high and at most 30% of the card's width; not on a dim scene |
-| `title-edge` | on a painted board, along the foot of a card's title band, repeated across, 8 px high |
+| `title-edge` | on a painted board, along the top of a card that has a title, repeated across, 8 px high |
 | `foot-time`, `foot-people`, `foot-kitchen`, `foot-play`, `foot-home` | on a painted board, in the bottom right of that group's cards, at most 20rem by 9.5rem, only where the screen has measured at least 56 px left under what the card says: never over or under words |
 | `transition` | crossing a new photo once, left to right, in 1.6 s, when the picture show changes photo; never on a dim scene or with reduced motion |
 | `listening` | in the bar's listening mark, before its word |

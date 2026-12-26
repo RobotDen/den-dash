@@ -1,5 +1,5 @@
 import { render } from "preact";
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Display, RewardsPad, unlockBody } from "./display";
 import { type RewardsCall, isRewardsTap, rewardsAnswer } from "./rewards";
 import { showingReporter, showingSend } from "./slides";
@@ -27,6 +27,7 @@ import {
   type RuleAnswer,
   type Ruled,
 } from "./rules";
+import { moveBetween, transit } from "./motion";
 import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Scene, UndoOffer } from "./types";
 import {
   actNote,
@@ -75,10 +76,13 @@ interface Loaded {
 /** The display, and the wanted scene if it has one, else its home scene. */
 async function load(displayId: string, sceneId: string | null): Promise<Loaded> {
   const base = `/api/v0/displays/${encodeURIComponent(displayId)}`;
+  const read = (id: string) => getJson<Scene>(`${base}/scenes/${encodeURIComponent(id)}`);
+  // Both at once, so a tapped screen comes sooner. One the display doesn't have is its home scene.
+  const asked = sceneId ? read(sceneId).catch((e: unknown) => ({ failed: e })) : null;
   const display = await getJson<DisplayInfo>(base);
-  const wanted =
-    sceneId && display.scenes.some((s) => s.id === sceneId) ? sceneId : display.home_scene;
-  const scene = await getJson<Scene>(`${base}/scenes/${encodeURIComponent(wanted)}`);
+  if (!sceneId || !display.scenes.some((s) => s.id === sceneId)) return { display, scene: await read(display.home_scene) };
+  const scene = (await asked)!;
+  if ("failed" in scene) throw scene.failed;
   return { display, scene };
 }
 
@@ -114,14 +118,24 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     if (link) link.href = themeCssHref(id);
   }, [data.scene.theme?.id]);
   // A night scene darkens the whole page, the margins around the board too.
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.classList.toggle("dd-dim", data.scene.dim === true);
   }, [data.scene.dim]);
 
+  /** The scene on the screen, or on its way in. */
+  const drawn = useRef({ id: initial.scene.scene, dim: initial.scene.dim === true });
+  const current = useRef(sceneId);
+  current.current = sceneId;
   const refresh = useCallback(async () => {
     try {
       const fresh = await load(displayId, sceneId);
-      setBoard((b) => afterRefresh(b, { ok: true, data: fresh }));
+      // Another screen was asked for meanwhile: this answer is too late.
+      if (current.current !== sceneId) return;
+      const was = drawn.current;
+      drawn.current = { id: fresh.scene.scene, dim: fresh.scene.dim === true };
+      const draw = () => setBoard((b) => afterRefresh(b, { ok: true, data: fresh }));
+      if (was.id === drawn.current.id) draw();
+      else transit(moveBetween(fresh.display.scenes, was.id, drawn.current.id, was.dim || drawn.current.dim), draw);
     } catch (e) {
       // Keep what is on screen, marked, so nobody trusts an old board.
       console.warn("den-dash: refresh failed", e);
@@ -185,8 +199,6 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
   // No rule moves a screen in use (IN_USE_MS after its last use); a scene chosen by hand holds for
   // HOLD_MS after.
   const pickedByHand = useRef(false);
-  const current = useRef(sceneId);
-  current.current = sceneId;
   // A picture is enlarged: touches are for it. Closing it by hand, where the idle picture show had
   // brought the screen, comes back to the board, as a touch there does.
   const enlarged = useRef(false);
@@ -468,6 +480,7 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     <Display
       display={data.display}
       scene={data.scene}
+      going={sceneId}
       stale={stale}
       reconnecting={reconnecting}
       onScene={onScene}

@@ -63,9 +63,21 @@ html.dd-app body {
 }
 
 .dd-scenes {
+  position: relative;
   display: flex;
-  gap: var(--dd-gap);
+  gap: 0.15rem;
   margin-left: auto;
+}
+
+/* The screen showing: one marker that slides to it, under the buttons' words. */
+.dd-scene-marker {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: var(--dd-accent);
+  transition:
+    transform 320ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    width 320ms cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 
 .dd-scene {
@@ -74,27 +86,37 @@ html.dd-app body {
   display: inline-flex;
   align-items: center;
   gap: 0.35em;
-  padding: 0 0.8rem;
-  border: 1px solid var(--dd-border);
-  border-radius: var(--dd-radius);
-  background: var(--dd-surface);
+  position: relative;
+  padding: 0 0.85rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
   color: var(--dd-text);
   font: inherit;
   cursor: pointer;
+  transition: color 200ms;
 }
 
 .dd-scene.current {
-  background: var(--dd-accent);
   color: var(--dd-on-accent);
-  border-color: var(--dd-accent);
-  font-weight: 600;
 }
 
-.dd-scene:active {
-  filter: brightness(0.9);
+/* What is pressed gives a little, at once, and comes back when let go. */
+html.dd-app :is(.dd-scene, .dd-lock, .v-button, .v-choose, .v-pen, .v-sheet-opener, .dd-undo-button, .dd-key, .dd-unlock-person, .dd-viewer-button) {
+  transition:
+    transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1.4),
+    color 200ms,
+    background-color 200ms,
+    opacity 200ms 150ms;
+}
+html.dd-app :is(.dd-scene, .dd-lock, .v-button, .v-choose, .v-pen, .v-sheet-opener, .dd-undo-button, .dd-key, .dd-unlock-person, .dd-viewer-button):active:not(:disabled) {
+  transform: scale(0.94);
+  transition-duration: 60ms;
 }
 
 html.dd-app .grid {
+  /* A finger may drag the board sideways to the next screen (motion.ts). */
+  touch-action: pan-y;
   flex: 1;
   min-height: 0;
   height: auto;
@@ -202,9 +224,10 @@ html.dd-app .v-caption {
   font-size: calc(clamp(0.95rem, 6.5cqmin, 1.3rem) * var(--dd-grow, 1));
 }
 
+/* Cards stand apart by the theme's gap; what a card says stays together. */
 html.dd-app .v-stack {
   display: flex;
-  gap: var(--dd-gap);
+  gap: min(var(--dd-gap), 0.5rem);
   min-width: 0;
 }
 html.dd-app .v-column {
@@ -219,8 +242,8 @@ html.dd-app .v-row {
 html.dd-app .badge,
 html.dd-app .v-badge {
   display: inline-block;
-  border-radius: var(--dd-radius);
-  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  padding: 0.15em 0.65em;
   background: var(--dd-border);
   color: var(--dd-text);
   font-size: calc(clamp(0.85rem, 5.5cqmin, 1.2rem) * var(--dd-grow, 1));
@@ -266,35 +289,45 @@ html.dd-app .v-button {
   padding: 0 0.9em;
   font: inherit;
   font-size: calc(clamp(0.95rem, 6cqmin, 1.3rem) * var(--dd-grow, 1));
-  color: var(--dd-on-accent);
-  background: var(--dd-accent);
-  border: 1px solid var(--dd-accent);
-  border-radius: var(--dd-radius);
+  color: color-mix(in srgb, var(--dd-accent) 72%, var(--dd-text));
+  background: color-mix(in srgb, var(--dd-accent) 13%, var(--dd-surface));
+  border: 0;
+  border-radius: 999px;
   cursor: pointer;
 }
-html.dd-app .v-button:active {
-  filter: brightness(0.9);
+/* The one thing a card is for (Add, Send) is filled; every other button is a tint. */
+html.dd-app .v-entry .v-button {
+  color: var(--dd-on-accent);
+  background: var(--dd-accent);
 }
 html.dd-app .v-button:disabled {
   opacity: 0.6;
 }
 
-/* A row's buttons (Got it, Done, Pause) line up at its end, quieter than a card's own: the row's words come
- * first, and a list of buttons doesn't shout. */
+/* At night a tint of the accent would hide a button's words: the seam's colour, and the text's. */
+html.dd-dim.dd-app :is(.v-button, .v-choose:not(.v-choose-on)) {
+  color: var(--dd-text);
+  background: var(--dd-border);
+}
+
+/* A row's buttons (Got it, Done, Pause) line up at its end: the row's words come first. */
+html.dd-app .card-ledger-rewards .v-column > .v-row > :not(.v-act) + .v-act,
 html.dd-app .v-list > li > .v-row > :not(.v-act, .v-list) + .v-act {
   margin-left: auto;
 }
-html.dd-app .v-list > li > .v-row > :not(.v-act, .v-list) ~ .v-act:not(.v-slider) > .v-button {
-  color: var(--dd-text);
-  background: var(--dd-background);
-  border: 2px solid var(--dd-accent);
+
+/* A row's last buttons are one group: beside its words, or together on the next line. */
+html.dd-app .v-acts {
+  display: inline-flex;
+  gap: min(var(--dd-gap), 0.5rem);
+  margin-left: auto;
 }
 
 html.dd-app .card-timers .v-list .v-button {
   padding: 0 0.6em;
 }
 /* How long a timer was set for gives way to its buttons: what's left, or when it ends, is beside it. */
-html.dd-app .card-timers .v-list > li > .v-row:has(> .v-act) > .v-caption {
+html.dd-app .card-timers .v-list > li > .v-row:has(> :is(.v-act, .v-acts)) > .v-caption {
   display: none;
 }
 
@@ -376,6 +409,7 @@ html.dd-app .card-music .v-button {
   }
 }
 html.dd-app .card-music .v-button {
+  border-radius: var(--dd-radius);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -398,8 +432,9 @@ html.dd-app .card-week > .v-stack > .v-stack.v-column:last-child {
 html.dd-app .card-week > .v-stack > .v-stack.v-column:last-child > .v-stack {
   min-width: 0;
   overflow: hidden;
-  border-top: 2px solid var(--dd-border);
-  padding-top: 0.3em;
+}
+html.dd-app :is(.card-week, .card-month) .v-stack > .v-badge {
+  align-self: flex-start;
 }
 html.dd-app .card-week .v-text {
   overflow-wrap: anywhere;
@@ -497,10 +532,126 @@ html.dd-app .dd-sheet .v-list {
   flex-direction: column;
   gap: var(--dd-gap);
 }
+html.dd-app .dd-sheet-backdrop {
+  animation: v-fade-in 200ms ease-out;
+}
+html.dd-app .dd-sheet {
+  box-shadow: 0 12px 48px rgb(0 0 0 / 0.3);
+  animation: dd-rise 280ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.dd-unlock {
+  animation: dd-drop 220ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+html.dd-app .dd-osk-bottom {
+  animation: dd-rise 220ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+html.dd-app .dd-osk-top,
+.dd-confirm {
+  animation: dd-drop 220ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+/* `translate`, as what rises may be placed by its transform. */
+@keyframes dd-rise {
+  from {
+    opacity: 0;
+    translate: 0 3rem;
+  }
+}
+@keyframes dd-drop {
+  from {
+    opacity: 0;
+    translate: 0 -2rem;
+  }
+}
+/* What closes goes the way it came (motion.ts, LEAVE_MS). */
+@keyframes dd-leave {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes dd-sink {
+  to {
+    opacity: 0;
+    translate: 0 2rem;
+  }
+}
+html.dd-app .dd-leaving {
+  pointer-events: none;
+  animation: dd-leave 180ms ease-in both;
+}
+html.dd-app .dd-undo.dd-leaving,
+html.dd-app .dd-leaving > .dd-sheet {
+  animation: dd-sink 180ms ease-in both;
+}
+
+/* From one screen to another (motion.ts): the board slides the way its button lies while the bar stays; to
+ * or from a dim one, the whole page fades. */
+html.dd-app:is([data-move="next"], [data-move="back"]) .grid {
+  view-transition-name: dd-board;
+}
+html.dd-app:is([data-move="next"], [data-move="back"])::view-transition-old(root) {
+  display: none;
+}
+html.dd-app:is([data-move="next"], [data-move="back"])::view-transition-new(root) {
+  animation: none;
+}
+html.dd-app[data-move="fade"]::view-transition-group(root) {
+  animation-duration: 450ms;
+}
+html.dd-app::view-transition-old(dd-board) {
+  animation: 120ms ease-in both dd-board-out;
+}
+html.dd-app::view-transition-new(dd-board) {
+  animation: 340ms cubic-bezier(0.1, 0.8, 0.2, 1) 70ms both dd-board-in;
+}
+html.dd-app[data-move="next"] {
+  --dd-way: 1;
+}
+html.dd-app[data-move="back"] {
+  --dd-way: -1;
+}
+@keyframes dd-board-out {
+  to {
+    opacity: 0;
+    transform: translateX(calc(var(--dd-way, 1) * -10vw));
+  }
+}
+@keyframes dd-board-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--dd-way, 1) * 16vw));
+  }
+}
+
+/* A light turned on or a room lit changes colour, not in a blink. */
+html.dd-app .v-plan-room > :is(rect, polygon) {
+  transition: fill 300ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.dd-app *,
+  html.dd-app *::before,
+  html.dd-app *::after {
+    transition: none !important;
+  }
+  .dd-unlock,
+  .dd-undo,
+  .dd-confirm,
+  html.dd-app :is(.dd-sheet-backdrop, .dd-sheet, .dd-osk, .dd-leaving) {
+    animation: none !important;
+  }
+}
+
 html.dd-app .dd-sheet-close {
   align-self: flex-end;
   min-height: 48px;
   min-width: 48px;
+}
+
+/* On a tall card each chore has a line of its own, its tick at the end. */
+@container (min-height: 480px) {
+  html.dd-app .card-tasks .v-row > .v-list > li:not([hidden]) {
+    flex: 1 0 100%;
+  }
 }
 
 /* The lights card on a wide card: two columns, so a house's worth of lamps fits, each lamp's name the
@@ -519,8 +670,12 @@ html.dd-app .card-lights .v-list > li > .v-row {
   flex-wrap: nowrap;
 }
 html.dd-app .card-lights .v-list > li > .v-row > .v-act:not(.v-slider) {
-  flex: 0 1 11em;
+  flex: 0 1 6.5em;
   min-width: 0;
+}
+/* A lamp that dims says how bright it is, which says it is on. */
+html.dd-app .card-lights .v-list > li > .v-row:has(> .v-slider) > .v-badge.v-accent {
+  display: none;
 }
 html.dd-app .card-lights .v-button {
   min-height: calc(48px * var(--dd-grow, 1));
@@ -532,11 +687,14 @@ html.dd-app .card-lights .v-list > li .v-act:not(.v-slider) > .v-button {
   white-space: nowrap;
 }
 
-/* A lamp that is off is outlined, one that is on is filled: which are on shows from across the room. */
+/* A lamp that is off is pale, one that is on is filled: which are on shows from across the room. */
 html.dd-app .card-lights .v-list > li > .v-row:has(> .v-badge.v-neutral) > .v-act:not(.v-slider) > .v-button {
   color: var(--dd-text);
   background: var(--dd-background);
-  border-color: var(--dd-border);
+}
+html.dd-app .card-lights .v-list > li > .v-row:not(:has(> .v-badge.v-neutral)) > .v-act:not(.v-slider) > .v-button {
+  color: var(--dd-on-accent);
+  background: var(--dd-accent);
 }
 
 /* The lights card's scenes: one row of buttons under the lights, wrapping when they don't fit. */
@@ -617,7 +775,7 @@ html.dd-app .card-floor-plan .v-list {
 }
 
 /* A timers strip (a card one row high): its title and its timers side by side, not a tall list. */
-@container (max-height: 150px) and (min-width: 600px) {
+@container (max-height: 150px) and (min-width: 540px) {
   html.dd-app .card-timers > .v-stack {
     height: 100%;
     flex-direction: row;
@@ -637,7 +795,7 @@ html.dd-app .card-floor-plan .v-list {
   }
 }
 
-/* A slider (a light's brightness): a wide track and a 40px thumb, easy to hit on a wall panel. */
+/* A slider (a light's brightness): one thick bar, filled as far as its value, easy to hit on a wall panel. */
 html.dd-app .v-slider {
   flex: 1 1 10rem;
   min-width: 8rem;
@@ -646,15 +804,29 @@ html.dd-app .v-slider input[type="range"] {
   flex: 1 1 auto;
   min-width: 6rem;
   height: 48px;
-  accent-color: var(--dd-accent);
+  margin: 0;
+  appearance: none;
+  touch-action: none;
+  border-radius: 999px;
+  background: linear-gradient(var(--dd-accent), var(--dd-accent)) no-repeat left / calc(24px + (100% - 48px) * var(--v-part)) 100%
+    color-mix(in srgb, var(--dd-accent) 16%, var(--dd-surface));
+  --v-part: calc(var(--v, 0%) / 100%);
 }
 html.dd-app .v-slider input[type="range"]::-webkit-slider-thumb {
-  width: 40px;
-  height: 40px;
+  appearance: none;
+  width: 48px;
+  height: 48px;
+  border: 7px solid var(--dd-accent);
+  border-radius: 50%;
+  background: var(--dd-surface);
 }
 html.dd-app .v-slider input[type="range"]::-moz-range-thumb {
-  width: 40px;
-  height: 40px;
+  box-sizing: border-box;
+  width: 48px;
+  height: 48px;
+  border: 7px solid var(--dd-accent);
+  border-radius: 50%;
+  background: var(--dd-surface);
 }
 html.dd-app .v-slider-value {
   min-width: 3.5ch;
@@ -692,16 +864,15 @@ html.dd-app .v-choose {
   min-width: 48px;
   padding: 0 0.9em;
   font: inherit;
-  color: var(--dd-text);
-  background: var(--dd-surface);
-  border: 1px solid var(--dd-border);
-  border-radius: var(--dd-radius);
+  color: color-mix(in srgb, var(--dd-accent) 72%, var(--dd-text));
+  background: color-mix(in srgb, var(--dd-accent) 13%, var(--dd-surface));
+  border: 0;
+  border-radius: 999px;
   cursor: pointer;
 }
 html.dd-app .v-choose.v-choose-on {
   color: var(--dd-on-accent);
   background: var(--dd-accent);
-  border-color: var(--dd-accent);
 }
 
 /* Safe mode (D37): the lock is a large target; the PIN form fits in the bar. */
@@ -833,10 +1004,16 @@ html.dd-app .v-countdown {
   min-height: 0;
 }
 .v-slide-in {
-  animation: v-fade-in 600ms ease-in-out both;
+  animation: v-slide-in 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 .v-slide-was .v-caption {
   visibility: hidden;
+}
+@keyframes v-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(3rem);
+  }
 }
 @keyframes v-fade-in {
   from {
@@ -931,7 +1108,36 @@ html.dd-app .dd-viewer {
   background: #0b0b0b;
   color: #f2efe9;
   outline: none;
-  animation: v-fade-in 160ms ease-out;
+  animation: v-fade-in 200ms ease-out;
+}
+/* The picture comes forward as it opens, and the next comes in from its own side. Its zoom is a transform,
+ * so these are its scale and its translate. */
+.dd-viewer-stage > img {
+  animation: dd-come-forward 260ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.dd-viewer-stage > img.dd-from-right {
+  animation: dd-from-right 280ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.dd-viewer-stage > img.dd-from-left {
+  animation: dd-from-left 280ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+@keyframes dd-come-forward {
+  from {
+    opacity: 0;
+    scale: 0.92;
+  }
+}
+@keyframes dd-from-right {
+  from {
+    opacity: 0;
+    translate: 12vw 0;
+  }
+}
+@keyframes dd-from-left {
+  from {
+    opacity: 0;
+    translate: -12vw 0;
+  }
 }
 .dd-viewer-stage {
   position: absolute;
@@ -1006,7 +1212,8 @@ html.dd-app .dd-viewer-next {
   pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  html.dd-app .dd-viewer {
+  html.dd-app .dd-viewer,
+  html.dd-app .dd-viewer-stage > img {
     animation: none;
   }
 }
@@ -1221,13 +1428,26 @@ html.dd-app .v-chat-send {
   min-width: 48px;
 }
 
-/* A tick's undo, for a few seconds: one line under the bar, with a large button. */
+/* A tick's undo, for a few seconds: over the foot of the board, which stays where it is, with a large button. */
 .dd-undo {
+  position: fixed;
+  z-index: 46;
+  left: 50%;
+  bottom: calc(var(--dd-gap) * 2);
+  max-width: 90vw;
+  box-sizing: border-box;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: var(--dd-gap);
+  gap: calc(var(--dd-gap) * 2);
   margin: 0;
-  color: var(--dd-text);
+  padding: 0.5rem 0.5rem 0.5rem 1.4rem;
+  min-height: 64px;
+  border-radius: 999px;
+  background: var(--dd-text);
+  color: var(--dd-background);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.3);
+  animation: dd-rise 260ms cubic-bezier(0.2, 0.9, 0.3, 1);
   font-size: clamp(0.9rem, 2.2vmin, 1.25rem);
   white-space: nowrap;
   overflow: hidden;
@@ -1239,8 +1459,8 @@ html.dd-app .v-chat-send {
   font: inherit;
   color: var(--dd-on-accent);
   background: var(--dd-accent);
-  border: 1px solid var(--dd-accent);
-  border-radius: var(--dd-radius);
+  border: 0;
+  border-radius: 999px;
   cursor: pointer;
 }
 

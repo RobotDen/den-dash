@@ -27,8 +27,9 @@ await s("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor
 // background. Each scene reports the time's and the next event's font size (px), the smallest text,
 // and the lowest contrast ratio of any text (WCAG), with the time's and next event's own.
 const MEASURE = `(() => {
-  // rgb()/rgba() as [r, g, b, a]; anything else (color(), oklch()) as null, which counts as a failure.
-  const rgba = (c) => { if (!/^rgba?\\(/.test(c)) return null; const m = c.match(/[\\d.]+/g); return m && m.length >= 3 ? [+m[0], +m[1], +m[2], m.length > 3 ? +m[3] : 1] : null; };
+  // rgb()/rgba(), or color(srgb ...) (what color-mix() gives), as [r, g, b, a]; anything else (oklch()) as null,
+  // which counts as a failure.
+  const rgba = (c) => { if (/^color\\(srgb /.test(c)) { const m = c.slice(11).match(/[\\d.]+(e-?\\d+)?/g).map(Number); return [m[0] * 255, m[1] * 255, m[2] * 255, m.length > 3 ? m[3] : 1]; } if (!/^rgba?\\(/.test(c)) return null; const m = c.match(/[\\d.]+/g); return m && m.length >= 3 ? [+m[0], +m[1], +m[2], m.length > 3 ? +m[3] : 1] : null; };
   const lum = ([r, g, b]) => { const [R, G, B] = [r, g, b].map((v) => { v = v / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * R + 0.7152 * G + 0.0722 * B; };
   // The element's own opacity and every ancestor's, which fade its text into what is behind it.
   const opacity = (e) => { let o = 1; for (let n = e; n; n = n.parentElement) o *= parseFloat(getComputedStyle(n).opacity); return o; };

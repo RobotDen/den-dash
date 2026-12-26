@@ -8,8 +8,8 @@ const fit = (bottom: number, f: Partial<Fit> = {}): Fit => ({ bottom, out: 0, cu
 
 describe("a card's type", () => {
   it("grows to the largest step that still fits", () => {
-    expect(largest((g) => fit(100 * g), 1000)).toBe(1.7);
-    expect(largest((g) => fit(100 * g), 140)).toBe(1.35);
+    expect(largest((g) => fit(100 * g), 1000)).toBe(1.4);
+    expect(largest((g) => fit(100 * g), 135)).toBe(1.3);
     expect(largest((g) => fit(100 * g), 105)).toBe(1);
   });
   it("stays as it is on a card that is already full", () => {
