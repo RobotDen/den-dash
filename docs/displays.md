@@ -275,6 +275,13 @@ changed meanwhile, look at it again. A scene already as its template has it has 
 card unticked.
 The update is written to the event log (`display.scene_updated`).
 
+### Moving between scenes
+
+Tap a scene's button in the bar, or drag the board: to the left for the next scene, to the right for the one before. The
+board follows the finger, and a short drag springs back. Sliders, text fields, the drawing pad and a conversation keep
+their own drags. The board slides the way the buttons lie, and fades to or from a dim scene. On a screen set to
+reduce motion (the browser's `prefers-reduced-motion`) scenes, rows, sheets and pictures change at once.
+
 ### Naming a scene
 
 Each scene has the name its template gave it. **Settings → Displays** lists every scene of a display with its name: type

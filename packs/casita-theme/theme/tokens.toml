@@ -30,11 +30,11 @@ body = ["Atkinson Hyperlegible", "system-ui", "sans-serif"]
 display = ["Fraunces", "ui-serif", "Georgia", "serif"]
 
 [base.spacing]
-s = "0.5rem"
-m = "0.75rem"
+s = "0.75rem"
+m = "1rem"
 
 [base.radius]
-card = "1rem"
+card = "1.25rem"
 
 [base.motion]
 easy = "200ms"

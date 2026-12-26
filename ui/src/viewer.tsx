@@ -109,7 +109,13 @@ export function PhotoViewer({
     el.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.scale})`;
     setZoomed(c.scale > 1.01);
   };
-  const go = (by: number) => n > 1 && setAt((i) => (i + by + n) % n);
+  // Which side the next picture comes in from.
+  const way = useRef("");
+  const go = (by: number) => {
+    if (n < 2) return;
+    way.current = by > 0 ? "dd-from-right" : "dd-from-left";
+    setAt((i) => (i + by + n) % n);
+  };
 
   // Each picture starts whole.
   useEffect(() => {
@@ -257,7 +263,7 @@ export function PhotoViewer({
           draw(zoomAbout(zoom.current, e.deltaY < 0 ? 1.2 : 1 / 1.2, c.x, c.y));
         }}
       >
-        <img key={src} ref={img} src={large?.of === src ? large.src : src} alt={image!.alt} draggable={false} />
+        <img key={src} ref={img} class={way.current} src={large?.of === src ? large.src : src} alt={image!.alt} draggable={false} />
       </div>
       {n > 1 && !zoomed && (
         <>

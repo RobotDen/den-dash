@@ -1,5 +1,6 @@
 import type { RefObject } from "preact";
 import { useLayoutEffect } from "preact/hooks";
+import { glideRows, stopRows } from "./motion";
 
 // A card's box is fixed by its scene, but what it has to say isn't: a dinner is one line on a card made for
 // six. So after a card is drawn, its type grows by steps while everything still fits as it did, and the
@@ -9,8 +10,9 @@ import { useLayoutEffect } from "preact/hooks";
 /** Tells a card's lists that its type changed size, so they count what fits again (fit.tsx). */
 export const REFIT = "dd-refit";
 
-/** How much larger the type may get, the largest first. */
-export const STEPS = [1.7, 1.5, 1.35, 1.2, 1.1];
+/** How much larger the type may get, the largest first. Not by much: a board whose cards each speak at their
+ * own size looks unsettled. */
+export const STEPS = [1.4, 1.3, 1.2, 1.1];
 
 /** The least height left over that is worth an ornament, in px. */
 export const LEAST_ROOM = 56;
@@ -71,6 +73,7 @@ function measure(card: HTMLElement): Fit {
 }
 
 function lay(card: HTMLElement, kind: string) {
+  stopRows(card);
   const limit = card.getBoundingClientRect().bottom - parseFloat(getComputedStyle(card).paddingBottom || "0");
   let now = NaN;
   const at = (grow: number): Fit => {
@@ -90,6 +93,7 @@ function lay(card: HTMLElement, kind: string) {
     card.style.removeProperty("--dd-room");
     delete card.dataset.room;
   }
+  glideRows(card);
 }
 
 /** Fits a card's type and measures its room: when it is drawn or resized, when what it holds changes, and

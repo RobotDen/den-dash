@@ -79,12 +79,6 @@ fn slot_rule(slot: &str) -> Option<&'static str> {
         "listening" => {
             "html.dd-app .dd-voice-listening::before{content:\"\";display:inline-block;width:1.4em;height:1.4em;             background:var(--dd-art-listening) no-repeat center/contain}"
         }
-        // Along the foot of a painted title, repeated across, clear of its words.
-        "title-edge" => {
-            "html.dd-app:not(.dd-dim) .card>.v-stack.v-column>.v-title:first-child{\
-             background-image:var(--dd-art-title-edge);background-repeat:repeat-x;\
-             background-position:left bottom;background-size:auto 8px}"
-        }
         // In the foot of a card of its group, only where the page has measured room under what the card
         // says (data-room, --dd-room), so never over or under text.
         "foot-time" => "html.dd-app{--dd-foot-time:var(--dd-art-foot-time)}",

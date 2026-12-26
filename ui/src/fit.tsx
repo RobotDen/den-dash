@@ -19,7 +19,8 @@ export function visibleCount(bottoms: number[], limit: number, more: number): nu
   return k;
 }
 
-export function FitList({ items }: { items: ComponentChildren[] }) {
+/** `keys` name the rows, so that a row stays itself when one above it goes. */
+export function FitList({ items, keys }: { items: ComponentChildren[]; keys?: string[] }) {
   const listRef = useRef<HTMLUListElement>(null);
   const measureRef = useRef<() => void>(() => {});
   const [hidden, setHidden] = useState(0);
@@ -67,7 +68,7 @@ export function FitList({ items }: { items: ComponentChildren[] }) {
   return (
     <ul class="v-list" ref={listRef}>
       {items.map((item, i) => (
-        <li key={i}>{item}</li>
+        <li key={keys?.[i] ?? i}>{item}</li>
       ))}
       <li class="v-more" hidden>
         {`+${hidden} more`}

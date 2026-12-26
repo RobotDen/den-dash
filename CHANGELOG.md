@@ -7,6 +7,37 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.31] - 2026-12-26
+
+A calmer board that moves.
+
+**Steps for whoever runs Den Dash:** none required.
+
+**Upgrading:** make an export first (`sudo den-dash-admin export` on a kiosk, `den-dash export` elsewhere). Run the installer
+again with `--version v0.1.0-beta.31` and the same `--listen` (it restarts the service), or move to the `0.1.0-beta.31`
+image or chart. The database schema stays at version 33.
+
+### Added
+
+- **Screens slide.** Tap a screen's button and a marker slides to it while the board slides the way the button lies. Going to
+  or from a dim screen, the page fades.
+- **Swipe between screens.** Drag the board left or right to go to the next or the previous one; it follows the finger, and
+  springs back from a short drag. Sliders, drawings and an open conversation keep their own drags.
+- **Things move where they go.** Tick a chore and the rows under it glide up; a new row slides in. Sheets, the PIN pad, the
+  keyboard and Undo rise into place and leave the way they came. A picture comes forward when enlarged, and the next one comes
+  in from its own side. Buttons give a little when pressed. Nothing moves on a screen set to reduce motion.
+
+### Changed
+
+- **Less shouting.** Screen buttons are plain words on the bar, with one marked. Buttons on cards are a soft tint of the card's
+  colour; only what a card is for (Add, a lamp that is on) is filled. In Casita a card has a slim tile edge and a coloured
+  title instead of a solid band, with more space between cards.
+- **A light's brightness is one thick bar** that fills as it brightens, much easier to hit.
+- **Undo sits over the foot of the board** instead of pushing it down.
+- Type grows to fill a card by up to 40%, not 70%, so cards beside each other look alike. On a tall chores card each chore has
+  a line of its own, its tick at the end. Today and Tomorrow on the week are only as wide as their words.
+- A tapped screen comes a little sooner: the board asks for all it needs at once.
+
 ## [0.1.0-beta.30] - 2026-12-25
 
 A board that looks like a home: colour, drawings, and words that fill their cards.

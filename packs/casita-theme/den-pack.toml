@@ -6,7 +6,7 @@
 format = "den-dash/pack@1"
 id = "casita"
 name = "Casita"
-version = "0.3.0"
+version = "0.4.0"
 description = "A sunlit little house: limewash walls, a teal painted door, terracotta tile and a candle's glow."
 license = "Apache-2.0"
 

@@ -1,7 +1,8 @@
 import type { ComponentChildren } from "preact";
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { SceneIcon } from "./icons";
 import { Keys } from "./keyboard";
+import { useLeaving, useSwipe } from "./motion";
 import { useRoom } from "./room";
 import type { ActNote, ActRequest, ConfirmOffer, DisplayInfo, Person, Scene, UndoOffer, View } from "./types";
 import { Act, CardChoices, type OpenPhotos, PhotoHost, SheetHost, SheetLayer, ViewNode } from "./view";
@@ -18,6 +19,8 @@ import { type RewardsCall, rewardsCall, rewardsWords, takesOwnPin } from "./rewa
 export interface DisplayProps {
   display: DisplayInfo;
   scene: Scene;
+  /** The scene asked for, while it is on its way: its button is marked at once. */
+  going?: string;
   /** Set when the last refresh failed: the board keeps showing what it had, marked stale. */
   stale: boolean;
   /** Set while the server is away (restarting, say): the board keeps what it had, calmly. */
@@ -50,6 +53,7 @@ export interface DisplayProps {
 export function Display({
   display,
   scene,
+  going,
   stale,
   reconnecting,
   onScene,
@@ -118,6 +122,10 @@ export function Display({
     },
     [scene.scene],
   );
+  const board = useRef<HTMLElement>(null);
+  useSwipe(board, display.scenes, scene.scene, onScene);
+  // Undo is a tap too: shown where a tap would work now (unlocked, or everyday taps while locked).
+  const undoing = useLeaving(undo && onUndo && act?.enabled && (!display.locked || everyday) ? undo : null);
   return (
     <Act.Provider value={act}>
       <SheetHost.Provider value={setSheet}>
@@ -162,28 +170,15 @@ export function Display({
               {display.preview_note}
             </span>
           )}
-          <span class="dd-scenes">
-            {display.scenes.map((s) => (
-              <button
-                type="button"
-                key={s.id}
-                class={s.id === scene.scene ? "dd-scene current" : "dd-scene"}
-                aria-pressed={s.id === scene.scene}
-                onClick={() => onScene(s.id)}
-              >
-                <SceneIcon id={s.id} />
-                {s.name}
-              </button>
-            ))}
-          </span>
+          <SceneTabs scenes={display.scenes} at={going ?? scene.scene} onScene={onScene} />
         </nav>
         <WaitingNotice waiting={display.waiting ?? []} />
-        {/* Undo is a tap too: shown where a tap would work now (unlocked, or everyday taps while locked). */}
-        {undo && onUndo && act?.enabled && (!display.locked || everyday) && <UndoBar undo={undo} onUndo={onUndo} />}
+        {undoing.shown && onUndo && <UndoBar undo={undoing.shown} onUndo={onUndo} leaving={undoing.leaving} />}
         {confirm && onConfirm && act?.enabled && (
           <ConfirmBar offer={confirm} onConfirm={(pin) => onConfirm(confirm, pin)} onClose={onConfirmClose} />
         )}
         <main
+          ref={board}
           class="grid"
           style={{
             gridTemplateColumns: `repeat(${positive(scene.grid.columns)}, minmax(0, 1fr))`,
@@ -283,8 +278,56 @@ export function ConfirmBar({
   );
 }
 
+/** The screens, side by side, and a marker that slides to the one showing. */
+function SceneTabs({ scenes, at, onScene }: { scenes: DisplayInfo["scenes"]; at: string; onScene: (id: string) => void }) {
+  const row = useRef<HTMLSpanElement>(null);
+  const marker = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const m = marker.current;
+      const on = row.current?.querySelector<HTMLElement>(".dd-scene.current");
+      if (!m) return;
+      m.hidden = !on;
+      if (!on) return;
+      m.style.width = `${on.offsetWidth}px`;
+      m.style.transform = `translateX(${on.offsetLeft}px)`;
+    };
+    place();
+    if (!row.current || typeof ResizeObserver === "undefined") return;
+    // The bar's words change size when the theme's fonts load, or the screen turns.
+    const size = new ResizeObserver(place);
+    size.observe(row.current);
+    return () => size.disconnect();
+  }, [at, scenes]);
+  return (
+    <span class="dd-scenes" ref={row}>
+      <span class="dd-scene-marker" ref={marker} aria-hidden="true" hidden />
+      {scenes.map((s) => (
+        <button
+          type="button"
+          key={s.id}
+          class={s.id === at ? "dd-scene current" : "dd-scene"}
+          aria-pressed={s.id === at}
+          onClick={() => onScene(s.id)}
+        >
+          <SceneIcon id={s.id} />
+          {s.name}
+        </button>
+      ))}
+    </span>
+  );
+}
+
 /** A tick's undo, for a few seconds after it: what was done, and a large Undo button. */
-export function UndoBar({ undo, onUndo }: { undo: UndoOffer; onUndo: (u: UndoOffer) => Promise<ActNote> }) {
+export function UndoBar({
+  undo,
+  onUndo,
+  leaving = false,
+}: {
+  undo: UndoOffer;
+  onUndo: (u: UndoOffer) => Promise<ActNote>;
+  leaving?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<ActNote>(null);
   const tap = async () => {
@@ -299,7 +342,7 @@ export function UndoBar({ undo, onUndo }: { undo: UndoOffer; onUndo: (u: UndoOff
     }
   };
   return (
-    <p class="dd-undo" role="status">
+    <p class={leaving ? "dd-undo dd-leaving" : "dd-undo"} role="status">
       <span>Done{undo.label ? `: ${undo.label}` : ""}</span>
       <button type="button" class="dd-undo-button" disabled={busy} onClick={tap}>
         Undo
