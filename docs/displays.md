@@ -561,8 +561,11 @@ On **Settings → Clean-up sprint** an adult picks what happens in the house, an
 - **Say it out loud:** the voice satellites (Home Assistant's, bound for Voice satellites) that say when a sprint starts, has
   five minutes left, has one minute left, and ends or is stopped. The words are Den Dash's own. A button on the page says
   a sentence on them, to try them.
-- **Music:** something from the player's library (Music Assistant's, bound for Media player) and the player it plays on, at the
-  volume it has. It takes the place of what plays there, and pauses at the end.
+- **Music:** something from the player's library (Music Assistant's, bound for Media player), or something its **Search**
+  finds (an artist, an album, a track, a playlist or a station, from any of its music services), and the player it plays
+  on, at the volume it has. A search shows what it found in the list beside the library, with what each one is; pick one
+  and **Save**, and its URI and name are kept, so it plays although it isn't in the library. It takes the place of what
+  plays there, and pauses at the end.
 - **Lights:** a scene for the start and one for the end. Den Dash doesn't put the lights back by itself: pick a scene for the end
   that does.
 

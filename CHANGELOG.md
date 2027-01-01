@@ -17,6 +17,10 @@ checks all three.
   Clips stream from Immich's playback copy through Den Dash (`/media/<binding>/<id>/clip`), never from Immich
   itself, and a screen reports each clip's dropped frames to Den Dash's log, to check playback on a small board
   ([displays](docs/displays.md#starting-a-display), [Immich](docs/immich.md#clips)).
+- **The clean-up sprint's music can be something a search found** (D65). **Settings → Clean-up sprint** has a **Search**
+  beside the library: what Music Assistant finds (an artist, an album, a track, a playlist or a station) joins the list
+  of what to play, with what each one is, and **Save** keeps its URI and name. Before, only a library item could be
+  picked ([displays](docs/displays.md#what-the-house-does)).
 
 ### Fixed
 

@@ -2,7 +2,9 @@
 //! speakers it is announced on, the music, and the light scenes, from what the bound services have
 //! now. Every change is a same-origin form `POST` behind the admin session.
 
+use crate::capability::model::{Found, FoundKind, is_item_id};
 use crate::capability::{Binding, Capability, Data};
+use crate::intent::{self, Actor, Outcome, Request};
 use crate::pack::Registry;
 use crate::settings::admin;
 use crate::store::StoreError;
@@ -25,6 +27,7 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route(PAGE, get(sprint_page).post(save))
         .route("/settings/sprint/try", post(try_speakers))
+        .route("/settings/sprint/search", post(search))
 }
 
 /// What can be picked now.
@@ -34,7 +37,13 @@ struct Offered {
     players: Vec<Target>,
     items: Vec<Target>,
     scenes: Vec<Target>,
+    /// The media players' bindings that can search their service (D65), each with whether several
+    /// are bound (so what they find is labelled with the binding).
+    searchable: Vec<(Binding, bool)>,
 }
+
+/// The longest search.
+const MAX_QUERY: usize = 200;
 
 /// Each bound service that carries out what a sprint asks of it, and what it has now.
 fn offered(st: &AppState, reg: &Registry) -> Result<Offered, StoreError> {
@@ -48,10 +57,11 @@ fn offered(st: &AppState, reg: &Registry) -> Result<Offered, StoreError> {
             Capability::Lights => "lights.activate_scene",
             _ => continue,
         };
-        let acts = reg
+        let connection = reg
             .integration(&b.provider)
-            .and_then(|i| i.entry.connection.as_ref())
-            .is_some_and(|c| c.on_act.contains_key(intent));
+            .and_then(|i| i.entry.connection.as_ref());
+        let acts = connection.is_some_and(|c| c.on_act.contains_key(intent));
+        let searches = connection.is_some_and(|c| c.on_act.contains_key("media_player.search"));
         let data = st.integrations.read(b).and_then(|r| r.data);
         let (true, Some(data)) = (acts, data) else {
             continue;
@@ -73,6 +83,9 @@ fn offered(st: &AppState, reg: &Registry) -> Result<Offered, StoreError> {
                     (i.id, name)
                 });
                 out.items.extend(all.map(|x| target(b, from, x)));
+                if searches {
+                    out.searchable.push((b.clone(), from.is_some()));
+                }
             }
             Data::Lights(l) => {
                 let all = l.scenes.into_iter().map(|s| (s.id, s.name));
@@ -142,10 +155,58 @@ fn select(name: &str, none: &str, offered: &[Target], chosen: Option<&Target>) -
     s
 }
 
-fn render(st: &AppState, message: Option<(&str, &str)>) -> Result<String, StoreError> {
+/// A search's result as a choice: its binding, its id, and a name that says what it is.
+fn found_target(b: &Binding, labelled: bool, f: crate::capability::model::FoundItem) -> Target {
+    let kind = match f.kind {
+        FoundKind::Artist => "artist",
+        FoundKind::Album => "album",
+        FoundKind::Track => "track",
+        FoundKind::Playlist => "playlist",
+        FoundKind::Radio => "radio",
+    };
+    let name = match f.by {
+        Some(by) => format!("{} ({kind}, {by})", f.name),
+        None => format!("{} ({kind})", f.name),
+    };
+    target(b, labelled.then_some(b), (f.id, name))
+}
+
+/// What a search found, as the page carries it to Save: `binding|id|name`.
+fn found_value(t: &Target) -> String {
+    format!("{}|{}|{}", t.binding, t.id, t.name)
+}
+
+/// One `found` field back: only for a binding that searches, an item id (never an address), and a
+/// name of 1 to 500 characters. Anything else is dropped, so picking it is refused.
+fn found_field(v: &str, have: &Offered) -> Option<Target> {
+    let mut parts = v.splitn(3, '|');
+    let (binding, id, name) = (parts.next()?, parts.next()?, parts.next()?.trim());
+    let ok = have.searchable.iter().any(|(b, _)| b.id == binding)
+        && is_item_id(id)
+        && !name.is_empty()
+        && name.chars().count() <= 500;
+    ok.then(|| Target {
+        binding: binding.into(),
+        id: id.into(),
+        name: name.into(),
+    })
+}
+
+/// The page: with `shown`, what the form had (a search keeps what was picked but not saved yet),
+/// else what is saved; `found` is what a search found for `query`.
+fn render(
+    st: &AppState,
+    shown: Option<&House>,
+    found: &[Target],
+    query: &str,
+    message: Option<(&str, &str)>,
+) -> Result<String, StoreError> {
     let reg = st.registry()?;
     let have = offered(st, &reg)?;
-    let house = st.store.sprint_house()?;
+    let house = match shown {
+        Some(h) => h.clone(),
+        None => st.store.sprint_house()?,
+    };
     let mut body = String::from(
         "<h1>Clean-up sprint</h1><p><a href=\"/settings\">Settings</a></p>\
          <p class=\"muted\">What the house does when someone starts a clean-up sprint. Nothing, until you \
@@ -192,11 +253,28 @@ fn render(st: &AppState, message: Option<(&str, &str)>) -> Result<String, StoreE
              players and playlists show here.</p>",
         );
     } else {
+        if !have.searchable.is_empty() {
+            let _ = write!(
+                body,
+                "<p><label>Search <input name=\"q\" value=\"{}\" maxlength=\"{MAX_QUERY}\"></label> \
+                 <button formaction=\"{PAGE}/search\">Search</button></p><p class=\"muted\">What it \
+                 finds joins the list under Play, beside the library.</p>",
+                esc(query)
+            );
+        }
+        for t in found {
+            let _ = write!(
+                body,
+                "<input type=\"hidden\" name=\"found\" value=\"{}\">",
+                esc(&found_value(t))
+            );
+        }
+        let items: Vec<Target> = found.iter().chain(&have.items).cloned().collect();
         let _ = write!(
             body,
             "<p><label>Play {}</label> <label>on {}</label></p><p class=\"muted\">It takes the place of \
              what plays there, at the volume the player has, and pauses at the end.</p>",
-            select("item", "nothing", &have.items, house.item.as_ref()),
+            select("item", "nothing", &items, house.item.as_ref()),
             select("player", "no player", &have.players, house.player.as_ref()),
         );
     }
@@ -244,11 +322,35 @@ async fn sprint_page(
     if let Err(r) = admin(&st, &headers, false) {
         return Ok(r);
     }
-    Ok(Html(render(&st, None)?).into_response())
+    Ok(Html(render(&st, None, &[], "", None)?).into_response())
 }
 
-/// The form's choices, each one offered now or chosen already.
+/// What a search found, as the form carried it back (checked: [`found_field`]).
+fn found_fields(f: &Fields, have: &Offered) -> Vec<Target> {
+    f.iter()
+        .filter(|(n, _)| n == "found")
+        .filter_map(|(_, v)| found_field(v, have))
+        .collect()
+}
+
+/// The form's choices, each one offered now, found by a search on the page, or chosen already, and
+/// music only as a pair of what to play and a player on the same service.
 fn read(f: &Fields, have: &Offered, was: &House) -> Result<House, &'static str> {
+    let h = choices(f, have, was)?;
+    match (&h.player, &h.item) {
+        (Some(p), Some(i)) if p.binding != i.binding => {
+            Err("that player can't play that: pick both from the same service")
+        }
+        (Some(_), None) | (None, Some(_)) => Err("music needs both what to play and a player"),
+        _ => Ok(h),
+    }
+}
+
+/// The form's choices as [`read`] checks each one, whether or not they go together yet: what a
+/// search shows while music is half picked.
+fn choices(f: &Fields, have: &Offered, was: &House) -> Result<House, &'static str> {
+    let found = found_fields(f, have);
+    let items: Vec<Target> = have.items.iter().chain(&found).cloned().collect();
     let pick = |v: &str, from: &[Target], old: &[Target]| {
         from.iter()
             .chain(old)
@@ -271,20 +373,13 @@ fn read(f: &Fields, have: &Offered, was: &House) -> Result<House, &'static str> 
             speakers.push(t);
         }
     }
-    let h = House {
+    Ok(House {
         speakers,
         player: one("player", &have.players, &was.player)?,
-        item: one("item", &have.items, &was.item)?,
+        item: one("item", &items, &was.item)?,
         start_scene: one("start_scene", &have.scenes, &was.start_scene)?,
         end_scene: one("end_scene", &have.scenes, &was.end_scene)?,
-    };
-    match (&h.player, &h.item) {
-        (Some(p), Some(i)) if p.binding != i.binding => {
-            Err("that player can't play that: pick both from the same service")
-        }
-        (Some(_), None) | (None, Some(_)) => Err("music needs both what to play and a player"),
-        _ => Ok(h),
-    }
+    })
 }
 
 async fn save(
@@ -303,10 +398,80 @@ async fn save(
         }
         Err(m) => Ok((
             StatusCode::BAD_REQUEST,
-            Html(render(&st, Some(("error", m)))?),
+            Html(render(
+                &st,
+                None,
+                &found_fields(&f, &have),
+                "",
+                Some(("error", m)),
+            )?),
         )
             .into_response()),
     }
+}
+
+/// Search the media players' services (D65) as the admin, and show the page with what they found
+/// in the list of what to play. Nothing is saved: the form's other choices stay as they were typed.
+async fn search(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(f): Form<Fields>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let reg = st.registry()?;
+    let have = offered(&st, &reg)?;
+    let shown = choices(&f, &have, &st.store.sprint_house()?).ok();
+    let query = f
+        .iter()
+        .find(|(n, _)| n == "q")
+        .map(|(_, v)| v.trim().to_string())
+        .unwrap_or_default();
+    let page = |found: &[Target], m: (&str, &str)| {
+        render(&st, shown.as_ref(), found, &query, Some(m)).map(|h| Html(h).into_response())
+    };
+    if query.is_empty() || query.chars().count() > MAX_QUERY {
+        let m = format!("Type what to search for, up to {MAX_QUERY} characters.");
+        return Ok(page(&[], ("error", &m))?);
+    }
+    let mut found = Vec::new();
+    let mut failed = Vec::new();
+    for (b, labelled) in &have.searchable {
+        let r = Request {
+            actor: &Actor::Admin,
+            intent: "media_player.search",
+            binding: Some(&b.id),
+            params: serde_json::json!({ "query": query })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+        };
+        let why = match intent::request_on(&st.store, &reg, st.executor.as_ref(), r, None)? {
+            Outcome::Executed { result } => match serde_json::from_value::<Found>(result) {
+                Ok(f) => {
+                    found.extend(f.items.into_iter().map(|i| found_target(b, *labelled, i)));
+                    continue;
+                }
+                Err(_) => "its answer couldn't be read".to_string(),
+            },
+            Outcome::Denied { reason } => reason,
+            Outcome::Failed { error } => error,
+            Outcome::Proposed { .. } => "it waits for an adult to confirm it".into(),
+        };
+        failed.push(format!("{}: {why}", b.label));
+    }
+    let said;
+    let m = if !failed.is_empty() {
+        said = format!("The search didn't work. {}", failed.join("; "));
+        ("error", said.as_str())
+    } else if found.is_empty() {
+        ("muted", "The search found nothing for that.")
+    } else {
+        said = format!("Found {}: pick one under Play, then Save.", found.len());
+        ("muted", said.as_str())
+    };
+    Ok(page(&found, m)?)
 }
 
 /// Say one fixed sentence on the saved speakers.
@@ -327,9 +492,9 @@ async fn try_speakers(
         }
     }
     let html = if failed.is_empty() {
-        render(&st, Some(("muted", "Sent to the speakers.")))?
+        render(&st, None, &[], "", Some(("muted", "Sent to the speakers.")))?
     } else {
-        render(&st, Some(("error", &failed.join("; "))))?
+        render(&st, None, &[], "", Some(("error", &failed.join("; "))))?
     };
     Ok(Html(html).into_response())
 }
