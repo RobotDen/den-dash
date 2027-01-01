@@ -544,8 +544,13 @@ fn is_item_uri(s: &str) -> bool {
             && p.chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
     };
+    // A provider's instance is its own id, which Music Assistant may write in either case
+    // (`spotify--ZPx9Qk2A`); the provider's name stays lowercase, so no location scheme, in any
+    // case, gets through as a name.
+    let instance =
+        |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     let scheme_ok = match scheme.split_once("--") {
-        Some((name, instance)) => part(name) && part(instance),
+        Some((name, inst)) => part(name) && instance(inst),
         None => part(scheme),
     } && !LOCATION_SCHEMES.contains(&scheme);
     let Some((kind, id)) = rest.split_once('/') else {
