@@ -27,6 +27,9 @@ checks all three.
   came back with the library's items alone and a Spotify item couldn't be played. An instance may now have letters in
   either case; the provider's name stays lowercase, and a web or file address is still never an item
   ([music assistant](docs/music-assistant.md#what-it-reads-and-sends)).
+- **A location scheme is never a provider's name, with an instance or without.** An item id such as
+  `http--x://track/a` or `file--abc://track/a` is refused now, as `http://…` and `file://…` already were
+  ([music assistant](docs/music-assistant.md#what-it-reads-and-sends)).
 - **A squeezelite speaker keeps its place.** [Music Assistant](docs/music-assistant.md#which-speaker-a-panel-plays-on)
   now says to run squeezelite with a fixed MAC address (`-m`), so the player keeps one id across reboots.
 
