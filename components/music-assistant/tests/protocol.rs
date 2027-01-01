@@ -638,10 +638,57 @@ fn a_search_leaves_out_what_play_item_could_not_play() {
             { "uri": "http://192.0.2.1/stream.mp3", "name": "A stream" },
             { "uri": "spotify://track/t1", "name": "Kept" },
             { "uri": "spotify://podcast/p1", "name": "Not a kind play_item takes" },
+            { "uri": "FILE://track/t2", "name": "A location scheme, in capitals" },
         ],
     } });
     let out = frame(&out["state"], answer);
     let items = out["replies"][0]["result"]["items"].as_array().unwrap();
     let ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["spotify://track/t1"]);
+}
+
+/// A Spotify provider instance id is mixed case (`spotify--ZPx9Qk2A`, invented here): its items
+/// come back from a search and play by id, as a lowercase instance's do.
+#[test]
+fn a_mixed_case_provider_instance_is_searched_and_played() {
+    let out = search(&Value::Null, json!({ "query": "x" }), Some("k10"));
+    let answer = json!({ "message_id": "k10", "result": {
+        "playlists": [
+            { "uri": "spotify--ZPx9Qk2A://playlist/4kQeXq7Rb2Tn8Vw1Ly3Pzd", "name": "Kitchen mix" },
+            { "uri": "library://playlist/7", "name": "Saved" },
+        ],
+    } });
+    let out = frame(&out["state"], answer);
+    let items = out["replies"][0]["result"]["items"].as_array().unwrap();
+    let ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        [
+            "spotify--ZPx9Qk2A://playlist/4kQeXq7Rb2Tn8Vw1Ly3Pzd",
+            "library://playlist/7"
+        ]
+    );
+
+    let s = listed(&Value::Null)["state"].clone();
+    let out = call(json!({ "op": "act", "intent": "media_player.play_item",
+        "params": { "player": "kitchen", "item": "spotify--ZPx9Qk2A://playlist/4kQeXq7Rb2Tn8Vw1Ly3Pzd" },
+        "state": s }));
+    let frame: Value = serde_json::from_str(out["send"][0].as_str().unwrap()).unwrap();
+    assert_eq!(
+        frame["args"]["media"],
+        "spotify--ZPx9Qk2A://playlist/4kQeXq7Rb2Tn8Vw1Ly3Pzd"
+    );
+    // The provider's name still has to be lowercase, and the instance letters, digits or _.
+    for item in [
+        "Spotify--ZPx9Qk2A://playlist/a",
+        "spotify--ZP-x9://playlist/a",
+        "HTTP://track/a",
+    ] {
+        let out = call(json!({ "op": "act", "intent": "media_player.play_item",
+            "params": { "player": "kitchen", "item": item }, "state": s }));
+        assert!(
+            out.get("send").is_none() && out.get("error").is_some(),
+            "{item}: {out}"
+        );
+    }
 }

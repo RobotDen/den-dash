@@ -73,6 +73,12 @@ can also limit which players the display offers under "Play on" (the card settin
 or names; none: every player). That narrows what the card shows, not what the display may control: the display's
 grants still decide what it may do ([displays](displays.md#safe-mode)). See [displays](displays.md#starting-a-display).
 
+**A speaker on the panel itself** (squeezelite on the kiosk Pi, say): run squeezelite with a fixed MAC address, `-m`
+followed by one of your choosing, such as the locally administered `-m 02:00:00:00:00:01` (a different one per
+player). Music Assistant names a squeezelite player by that address. Without `-m`, squeezelite can come up after a
+reboot as `00:00:00:00:00:00` or another new address, so it's a new player to Music Assistant, and a display whose
+**Speakers** choice names the old one shows it as unavailable.
+
 ## Album art
 
 A playing player's art is the picture the server names for its current track (`current_media.image_url`). Den Dash
