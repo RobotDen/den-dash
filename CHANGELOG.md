@@ -7,6 +7,29 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.32] - 2027-01-01
+
+Moving clips in the picture show, the clean-up sprint's music from a search, and Spotify in Music Assistant searches.
+
+**Steps for whoever runs Den Dash:** none required. Nothing to do on a kiosk, and nothing in Home Assistant.
+
+**Upgrading:** make an export first (`sudo den-dash-admin export` on a kiosk, `den-dash export` elsewhere). Run the installer
+again with `--version v0.1.0-beta.32` and the same `--listen` (it restarts the service), or move to the `0.1.0-beta.32`
+image or chart. The database schema stays at version 33.
+
+What to know:
+
+- **Clips on a day board made before:** **Update** on its Picture show scene (**Settings → Displays**) offers them, and
+  **Show clips here** under the display turns them on or off for it. A new day board has them on. A screen set to
+  reduce motion shows the still ([displays](docs/displays.md#starting-a-display), [Immich](docs/immich.md#clips)).
+- **Checking playback on a Pi:** when a clip stops, the screen reports its dropped frames, and Den Dash writes a line
+  to its log ("display living-room: clip photos/… : 3 of 360 frames dropped in 12 s", as [displays](docs/displays.md#starting-a-display) shows it). Many dropped frames on a small board mean the
+  clips are too much for it; turn **Show clips here** off there.
+- **Music Assistant with Spotify:** a search now finds Spotify items, and they play by id, with a provider instance in
+  either case. If a panel's speaker is squeezelite, run it with a fixed MAC (`-m`), so the player keeps one id across
+  reboots and a display's chosen speaker stays available
+  ([Music Assistant](docs/music-assistant.md#which-speaker-a-panel-plays-on)).
+
 ### Added
 
 - **Clips in the picture show** (D52). Immich's short videos (at most three minutes, at most 1080p; no screen
