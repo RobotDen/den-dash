@@ -405,6 +405,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v0/displays/{display}/scenes/{scene}", get(api_scene))
         .route("/api/v0/packs", get(api_packs))
         .route("/media/{binding}/{id}", get(crate::media::media))
+        .route("/media/{binding}/{id}/clip", get(crate::media::clip))
         .merge(crate::settings::routes())
         .merge(crate::display_web::routes())
         .merge(crate::household_web::routes())
@@ -1163,6 +1164,10 @@ fn card_view(
                     crate::today::annotate(cap, &mut d, tz, now, &names);
                     // A this-day picture show (crate::this_day): the on-this-day photos, and the
                     // day's first event from the default calendar, if this display may see it.
+                    // Clips (D52) only on a show that lets them play; elsewhere they're left out.
+                    if cap == Capability::Photos {
+                        crate::this_day::keep_clips(&mut d, &card.settings);
+                    }
                     if cap == Capability::Photos && crate::this_day::wanted(&card.settings) {
                         crate::this_day::add_photos(&mut d, tz, now);
                         // The display's own calendar choice (Settings → Displays → Calendars, D60):
@@ -1525,9 +1530,18 @@ pub(crate) fn binding_data(
                 && let Some(photos) = v.get_mut("photos").and_then(|p| p.as_array_mut())
             {
                 for p in photos {
-                    let id = p.get("id").and_then(|i| i.as_str()).unwrap_or_default();
-                    if crate::samples::sample_picture(&b.provider, id).is_some() {
+                    let id = p
+                        .get("id")
+                        .and_then(|i| i.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    if crate::samples::sample_picture(&b.provider, &id).is_some() {
                         p["url"] = format!("/media/{}/{id}", b.id).into();
+                        // A sample clip (D52) has its still only: there is no sample video, so a
+                        // screen keeps showing the still.
+                        if let Some(c) = p.get_mut("clip").and_then(|c| c.as_object_mut()) {
+                            c.insert("url".into(), format!("/media/{}/{id}/clip", b.id).into());
+                        }
                     }
                 }
             }
@@ -1760,7 +1774,7 @@ fn draw(v: &View, out: &mut String) {
         View::Chat { name, .. } => {
             let _ = write!(out, "<p class=\"v-text v-caption\">{}</p>", esc(name));
         }
-        View::Image { src, alt, fit } => {
+        View::Image { src, alt, fit, .. } => {
             // The renderer only makes these from /media paths; checked again here all the same.
             if crate::capability::model::is_media_path(src) {
                 let fit = match fit {

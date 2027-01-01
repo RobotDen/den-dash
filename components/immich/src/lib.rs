@@ -17,10 +17,16 @@
 //!    one too old for /api/memories (404) is asked for its older memory lane. An Immich older than
 //!    the compact timeline (1.133) answers the months list with 400 or 404: its albums are asked
 //!    for with their assets, as they still carry them there.
-//! 3. A share of the photos from each month, at random: pictures only (never videos, so never a
-//!    screen recording), never trashed or archived, and no screenshots unless the binding's
-//!    "leave_out_screenshots" setting says "no" (see [`screen_shaped`] and [`screenshot_asset`]).
-//!    Pictures are served at preview or thumbnail size, never originals.
+//! 3. A share of the photos from each month, at random: pictures, and short clips (D52: videos of at
+//!    most [MAX_CLIP_SECONDS] seconds), never trashed or archived, and no screenshots or screen
+//!    recordings unless the binding's "leave_out_screenshots" setting says "no" (see
+//!    [`screen_shaped`], [`screenshot_asset`] and [`screen_recording`]). Pictures are served at
+//!    preview or thumbnail size, never originals; a clip's still is its thumbnail, and the clip
+//!    plays from Immich's playback stream, through the portal.
+//! 4. Only when a month gave clips: the timeline doesn't say how big a clip is, so up to
+//!    [MAX_CLIP_CHECKS] of them are asked for (`/api/assets/{id}`) and kept only if they are a
+//!    video of at most 1080p and [MAX_CLIP_SECONDS] seconds, and (with screenshots left out) not a
+//!    screen recording. The others are left out of this poll.
 //!
 //! Memories never fail the binding: when they can't be read (an error, a refusal, an API key
 //! without the memory permission), the albums' photos still show, there is no "on this day", and
@@ -55,6 +61,85 @@ pub const LIBRARY: &str = "library";
 pub const SCREEN_TALL: f64 = 0.55;
 /// ... or wider than this: the same line on its side (about 1.82), past a camera's 16:9 (1.78).
 pub const SCREEN_WIDE: f64 = 1.0 / SCREEN_TALL;
+/// The longest clip listed (D52): longer ones are left out.
+pub const MAX_CLIP_SECONDS: u64 = 180;
+/// The largest clip listed: its long side and its short side (1080p).
+pub const MAX_CLIP_LONG_SIDE: u64 = 1920;
+/// See [`MAX_CLIP_LONG_SIDE`].
+pub const MAX_CLIP_SHORT_SIDE: u64 = 1080;
+/// The most timeline clips checked in one poll (one request each): the rest wait for a later poll.
+pub const MAX_CLIP_CHECKS: usize = 8;
+/// What marks a timeline clip whose size isn't known yet, until round 4 checks it. Never in an
+/// answer.
+const UNCHECKED: &str = "_unchecked";
+
+/// A clip's length in whole seconds (rounded up), from Immich's "H:MM:SS.ffffff". `None` when it
+/// doesn't read as one.
+pub fn clip_seconds(d: &str) -> Option<u64> {
+    let mut parts = d.trim().split(':');
+    let (h, m, rest) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let (h, m): (u64, u64) = (h.parse().ok()?, m.parse().ok()?);
+    let secs: f64 = rest.parse().ok()?;
+    if !secs.is_finite() || !(0.0..60.0).contains(&secs) || m >= 60 || h > 24 {
+        return None;
+    }
+    Some(h * 3600 + m * 60 + secs.ceil() as u64)
+}
+
+/// Whether a clip of `seconds` is one to list: of some length, and at most [MAX_CLIP_SECONDS].
+fn clip_length_ok(seconds: Option<u64>) -> Option<u64> {
+    seconds.filter(|s| (1..=MAX_CLIP_SECONDS).contains(s))
+}
+
+/// Whether a clip of `w` by `h` is at most 1080p (either way up). An unknown size is not.
+pub fn clip_size_ok(w: u64, h: u64) -> bool {
+    w > 0 && h > 0 && w.max(h) <= MAX_CLIP_LONG_SIDE && w.min(h) <= MAX_CLIP_SHORT_SIDE
+}
+
+/// Whether a full Immich asset that is a video is a screen recording: named like one (as phones
+/// and computers name them), or screen-shaped with neither a camera make nor a place, as a
+/// screenshot is told.
+pub fn screen_recording(a: &Value) -> bool {
+    let name = a["originalFileName"].as_str().unwrap_or("").to_lowercase();
+    let named = [
+        "screen recording",
+        "screen_recording",
+        "screenrecord",
+        "screencast",
+        "rpreplay",
+        "screen-",
+    ]
+    .iter()
+    .any(|p| name.starts_with(p));
+    named || screenshot_asset(a)
+}
+
+/// A full Immich asset's length in seconds if it is a clip to list: a video of some length up to
+/// [MAX_CLIP_SECONDS], at most 1080p by its EXIF size, and (with `no_shots`) not a screen recording.
+pub fn clip_checked(a: &Value, no_shots: bool) -> Option<u64> {
+    if a["type"].as_str() != Some("VIDEO") || (no_shots && screen_recording(a)) {
+        return None;
+    }
+    let (w, h) = clip_size(a);
+    if !clip_size_ok(w, h) {
+        return None;
+    }
+    clip_length_ok(a["duration"].as_str().and_then(clip_seconds))
+}
+
+/// A full asset's size: its EXIF size, or (Immich 3) the asset's own `width` and `height`.
+fn clip_size(a: &Value) -> (u64, u64) {
+    let exif = &a["exifInfo"];
+    let from =
+        |v: &Value, w: &str, h: &str| (v[w].as_u64().unwrap_or(0), v[h].as_u64().unwrap_or(0));
+    match from(exif, "exifImageWidth", "exifImageHeight") {
+        (w, h) if w > 0 && h > 0 => (w, h),
+        _ => from(a, "width", "height"),
+    }
+}
 
 pub fn handle(input: &str) -> String {
     let out = match serde_json::from_str::<Value>(input) {
@@ -329,7 +414,42 @@ fn fetched(v: &Value) -> Result<Value, String> {
                 &names,
                 s,
             )?);
-            Ok(answer(&names, on_this_day, album_photos, note, max))
+            let out = answer(&names, on_this_day, album_photos, note, max);
+            Ok(ask_clip_sizes(out))
+        }
+        // Round 4: the clips whose size round 3 asked for.
+        4 => {
+            let mut out = v["state"]["answer"].clone();
+            if !out.is_object() {
+                return Ok(json!({}));
+            }
+            let no_shots = leave_out_screenshots(s);
+            if let Some(list) = out["data"]["photos"]["photos"].as_array_mut() {
+                list.retain_mut(|p| {
+                    if p.get(UNCHECKED).is_none() {
+                        return true;
+                    }
+                    let id = p["id"].as_str().unwrap_or("").to_string();
+                    let asked = format!("/api/assets/{id}");
+                    let checked = by_path(v, &asked)
+                        .into_iter()
+                        .find(|r| r["path"].as_str() == Some(asked.as_str()))
+                        .and_then(|r| body(r, "reading a clip").ok())
+                        .and_then(|a| clip_checked(&a, no_shots).map(|secs| (a, secs)));
+                    let Some((a, secs)) = checked else {
+                        return false;
+                    };
+                    let (w, h) = clip_size(&a);
+                    p["clip"] = json!({ "seconds": secs });
+                    p["width"] = json!(w);
+                    p["height"] = json!(h);
+                    if let Some(o) = p.as_object_mut() {
+                        o.remove(UNCHECKED);
+                    }
+                    true
+                });
+            }
+            Ok(out)
         }
         _ => Ok(json!({})),
     }
@@ -359,6 +479,38 @@ fn answer(
         out["note"] = json!(n);
     }
     out
+}
+
+/// The answer as round 3 made it, or, when it lists timeline clips whose size isn't known, a
+/// round 4 that asks for up to [MAX_CLIP_CHECKS] of them; any others are left out of this poll.
+fn ask_clip_sizes(mut out: Value) -> Value {
+    let Some(list) = out["data"]["photos"]["photos"].as_array_mut() else {
+        return out;
+    };
+    let mut asked: Vec<String> = Vec::new();
+    list.retain(|p| {
+        if p.get(UNCHECKED).is_none() {
+            return true;
+        }
+        if asked.len() >= MAX_CLIP_CHECKS {
+            return false;
+        }
+        match p["id"].as_str() {
+            Some(id) if ok_id(id) => {
+                asked.push(id.to_string());
+                true
+            }
+            _ => false,
+        }
+    });
+    if asked.is_empty() {
+        return out;
+    }
+    let fetch: Vec<Value> = asked
+        .iter()
+        .map(|id| json!({ "setting": "address", "path": format!("/api/assets/{id}") }))
+        .collect();
+    json!({ "state": { "answer": out }, "fetch": fetch })
 }
 
 /// Whether screenshots are left out: unless the "leave_out_screenshots" setting says "no" (a
@@ -478,14 +630,28 @@ fn month_photos(
     rng: &mut Rng,
 ) -> Vec<Value> {
     let col = |k: &str| b[k].as_array().cloned().unwrap_or_default();
-    let (ids, images, trashed, vis, ratio, taken) = (
+    let (ids, images, trashed, vis, ratio, taken, durations) = (
         col("id"),
         col("isImage"),
         col("isTrashed"),
         col("visibility"),
         col("ratio"),
         col("fileCreatedAt"),
+        col("duration"),
     );
+    // A clip (D52): not a picture, with a length to show. Its size is checked in round 4.
+    let clip = |i: usize| {
+        (images.get(i).and_then(Value::as_bool) == Some(false))
+            .then(|| {
+                clip_length_ok(
+                    durations
+                        .get(i)
+                        .and_then(Value::as_str)
+                        .and_then(clip_seconds),
+                )
+            })
+            .flatten()
+    };
     let places = [
         col("latitude"),
         col("longitude"),
@@ -505,7 +671,7 @@ fn month_photos(
     let mut ok: Vec<usize> = (0..ids.len().min(MAX_MONTH_ASSETS as usize))
         .filter(|&i| {
             ids[i].as_str().is_some_and(ok_id)
-                && images.get(i).and_then(Value::as_bool) == Some(true)
+                && (images.get(i).and_then(Value::as_bool) == Some(true) || clip(i).is_some())
                 && trashed.get(i).and_then(Value::as_bool) != Some(true)
                 && vis
                     .get(i)
@@ -530,6 +696,10 @@ fn month_photos(
                 _ => (0, 0),
             };
             let mut p = json!({ "id": ids[i], "album": album, "width": w, "height": h });
+            if let Some(seconds) = clip(i) {
+                p["clip"] = json!({ "seconds": seconds });
+                p[UNCHECKED] = json!(true);
+            }
             let when = taken
                 .get(i)
                 .and_then(Value::as_str)
@@ -716,13 +886,23 @@ impl Photos {
         let Some(id) = a["id"].as_str().filter(|i| ok_id(i)) else {
             return;
         };
-        if a["type"].as_str() != Some("IMAGE")
+        let video = a["type"].as_str() == Some("VIDEO");
+        if !(a["type"].as_str() == Some("IMAGE") || video)
             || a["isTrashed"].as_bool() == Some(true)
             || a["isArchived"].as_bool() == Some(true)
-            || (self.no_shots && screenshot_asset(a))
+            || (self.no_shots && !video && screenshot_asset(a))
         {
             return;
         }
+        // A clip (D52): short, at most 1080p, and (with screenshots left out) no screen recording.
+        let clip = if video {
+            match clip_checked(a, self.no_shots) {
+                Some(seconds) => Some(seconds),
+                None => return,
+            }
+        } else {
+            None
+        };
         if !self.seen.insert(id.to_string()) {
             return;
         }
@@ -742,6 +922,9 @@ impl Photos {
             (dim("exifImageWidth"), dim("exifImageHeight"))
         };
         let mut p = json!({ "id": id, "album": album, "width": w, "height": h });
+        if let Some(seconds) = clip {
+            p["clip"] = json!({ "seconds": seconds });
+        }
         if let Some(t) = a["fileCreatedAt"]
             .as_str()
             .filter(|t| t.parse::<jiff::Timestamp>().is_ok())

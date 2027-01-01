@@ -297,6 +297,28 @@ jobs:
             ${{ runner.temp }}/this-day-shots/*.png
             ${{ runner.temp }}/this-day-night-shots/*.png
           if-no-files-found: error
+      # A clip in the picture show (D52): the sample's clip (its own album, Winter), on a screen that
+      # asks for less motion, is its still alone, whole, light and then dark and dim. (The sample has
+      # no video to play; a real clip plays from Immich through the portal.)
+      - name: A clip's still in the picture show, light and night
+        run: |
+          bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/clip-shots"
+          SHOT_DIM=pictures bash .github/scripts/display-shots.sh target/debug/den-dash "$RUNNER_TEMP/clip-night-shots"
+        env:
+          CHROME: google-chrome
+          SHOT_WHOLE_PHOTO: "1"
+          SHOT_REDUCED_MOTION: "1"
+          SHOT_CLIP_STILL: p5
+          SHOT_SCENES: pictures
+          SHOT_EXTRA: dinner_calendar=dinners groceries_list=groceries countdown_calendar=countdowns photo_album=winter
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: clip-still-1920x860
+          path: |
+            ${{ runner.temp }}/clip-shots/*.png
+            ${{ runner.temp }}/clip-night-shots/*.png
+          if-no-files-found: error
       # The chat card's proposal pictures (SHOT_CHAT_STATES) are drawn by the UI's own components.
       - run: npm ci --no-audit --no-fund
         working-directory: ui

@@ -73,7 +73,7 @@ Memories never stop the albums. When they can't be read (an error, a 400 both wa
 `memory.read` permission), the albums' photos show as usual, there's no "On this day", and **Settings** says the
 binding is working, with a note that *on this day* isn't available.
 
-Photos are images only (no videos), not trashed or archived, each listed once. On this day comes first, as the
+Photos are images, and short clips (below), not trashed or archived, each listed once. On this day comes first, as the
 album "On this day". Each photo has the time it was taken and its shape (from the timeline's aspect ratio, at a
 nominal size). An album's or the favourites' photo is captioned with where it's from and the day ("Garden · 2 August
 2026"), as the timeline has no description; a memory's photos keep their EXIF description and exact size.
@@ -81,7 +81,7 @@ nominal size). An album's or the favourites' photo is captioned with where it's 
 ### Screenshots
 
 A picture show is for photos, so by default screenshots are left out: from albums, the favourites, the whole library
-and on this day. **Leave out screenshots: no** shows them. Videos, screen recordings among them, are never shown.
+and on this day. **Leave out screenshots: no** shows them. Screen recordings are clips, left out the same way (below).
 
 The rule uses only what Immich already sends, with no extra request per photo. The timeline's columns have no camera,
 file name or file type, so there a screenshot is a picture with **no place** (no GPS, city or country) **and a
@@ -93,6 +93,26 @@ picture is also left out when its file is named `Screenshot…`, or is a PNG wit
 What it can miss, both ways: a tall or wide panorama with no place is left out, and a screenshot of a usual shape (a
 tablet's or a computer's), or one that carries a place, still shows. A photo cropped taller than 9:16 with no place is
 left out too. Remove those in Immich (archive them, or keep them out of the album).
+
+### Clips
+
+Short videos are listed as clips (D52) for a picture show that plays them (**Show clips here**, on **Settings →
+Displays**; see [displays](displays.md#starting-a-display)): at most three minutes long and at most 1080p (1920 by
+1080, either way up). Longer or larger ones are left out, and so are screen recordings while screenshots are (named
+`Screen Recording…`, `RPReplay…` and the like, or screen-shaped with neither a camera nor a place).
+- **Their size:** the timeline gives a clip's length but not its size. So when a month gave clips, one more round of
+  the poll asks for up to 8 of them (`/api/assets/{id}`) and keeps those of at most 1080p; any more wait for a later
+  poll. A memory's clips come with their details already.
+- **Their still:** Immich's thumbnail, served as any photo is.
+- **Playing them:** from Immich's playback stream (`/api/assets/{id}/video/playback`), never the original, through
+  Den Dash at `/media/<binding>/<id>/clip`, with the API key added there as for pictures. The screen never reaches
+  Immich.
+  - Only ids listed as clips are served, only to whoever may see the binding, and only as MP4, WebM or QuickTime
+    video.
+  - A screen's seek (one byte range) is passed on.
+  - The answer is passed back as it comes, never held whole, at most 512 MiB.
+  - At most 4 clips stream at once.
+  - A redirect elsewhere isn't followed.
 
 With no album named and no favourites, there's nothing to show: the binding still works, **Settings** says what to do
 (name albums, mark favourites in Immich, or choose the whole library), and a photo card or picture show says calmly

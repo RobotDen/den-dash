@@ -7,6 +7,17 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Clips in the picture show** (D52). Immich's short videos (at most three minutes, at most 1080p; no screen
+  recordings while screenshots are left out) play muted in the picture show and the this-day show, each at most 30
+  seconds, over their still until they start, then the show moves on as for a photo. **Show clips here** on
+  **Settings → Displays** turns them on or off per display; the day board's picture show has them on, and **Update**
+  on its Picture show scene offers them to a board made before. A screen that asks for less motion shows the still.
+  Clips stream from Immich's playback copy through Den Dash (`/media/<binding>/<id>/clip`), never from Immich
+  itself, and a screen reports each clip's dropped frames to Den Dash's log, to check playback on a small board
+  ([displays](docs/displays.md#starting-a-display), [Immich](docs/immich.md#clips)).
+
 ## [0.1.0-beta.31] - 2026-12-26
 
 A calmer board that moves.

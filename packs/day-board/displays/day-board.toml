@@ -140,13 +140,15 @@ cards = [
 # no timers the strip shows nothing, and the picture takes its row. It's a this-day show (D52): the
 # photos taken on today's date in earlier years, with how long ago and the day's first event, when
 # there are some, and the plain picture show otherwise. (Its card is "this-day", not the earlier
-# "show", so Update a scene offers it to a board made before.)
+# "show", so Update a scene offers it to a board made before.) Its clips play (D52: "Show clips
+# here" on Settings → Displays, off on a display that turns it off); Update a scene offers them to a
+# board made before.
 [[scenes]]
 id = "pictures"
 name = "Picture show"
 grid = { columns = 12, rows = 6 }
 cards = [
-  { id = "this-day", kind = "photo", x = 0, y = 0, w = 12, h = 5, settings = { show = "this-day" } },
+  { id = "this-day", kind = "photo", x = 0, y = 0, w = 12, h = 5, settings = { show = "this-day", clips = true } },
   { id = "show-timers", kind = "timers", x = 0, y = 5, w = 12, h = 1, settings = { hide_empty = true } },
 ]
 

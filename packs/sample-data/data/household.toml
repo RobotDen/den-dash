@@ -77,6 +77,7 @@ albums = [
   { id = "summer", name = "Summer" },
   { id = "garden", name = "Garden" },
   { id = "coast", name = "Coast" },
+  { id = "winter", name = "Winter" },
   { id = "on-this-day", name = "On this day" },
 ]
 photos = [
@@ -84,6 +85,7 @@ photos = [
   { id = "p2", album = "garden", caption = "First tomatoes", taken_at = "2026-08-02T09:05:00Z", width = 1200, height = 1600 },
   { id = "p3", album = "coast", caption = "The bay at dusk", taken_at = "2026-09-20T18:40:00Z", width = 2400, height = 800 },
   { id = "p4", album = "on-this-day", caption = "The first snowman", taken_at = "2023-12-05T10:15:00Z", width = 640, height = 480 },
+  { id = "p5", album = "winter", caption = "Down the hill", taken_at = "2026-01-10T14:00:00Z", width = 640, height = 360, clip = { seconds = 8 } },
 ]
 
 [media_player]

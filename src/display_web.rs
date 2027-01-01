@@ -275,6 +275,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/settings/displays/{id}/lights", post(lights_submit))
         .route("/settings/displays/{id}/calendars", post(calendars_submit))
         .route("/settings/displays/{id}/people", post(people_submit))
+        .route("/settings/displays/{id}/clips", post(clips_submit))
         .route(
             "/settings/displays/{id}/kiosk-keys/{key}/revoke",
             post(kiosk_key_revoke),
@@ -290,6 +291,7 @@ pub fn routes() -> Router<Arc<AppState>> {
             post(confirm_proposal),
         )
         .route("/api/v0/displays/{id}/lock", post(lock))
+        .route("/api/v0/displays/{id}/clip-played", post(clip_played))
         .route("/api/v0/displays/{id}/rewards/ask", post(reward_ask))
         .route(
             "/api/v0/displays/{id}/rewards/withdraw",
@@ -3147,6 +3149,31 @@ fn card_settings_html(
         }
         out.push_str("<button type=\"submit\">Save</button></fieldset></form>");
     }
+    // Clips (D52): only where the display has a picture show or a this-day show.
+    let shows: Vec<_> = cards_of(d, &["photo"])
+        .into_iter()
+        .filter(|c| {
+            matches!(
+                c.settings.get("show").and_then(|v| v.as_str()),
+                Some("slideshow" | "this-day")
+            )
+        })
+        .collect();
+    if !shows.is_empty() {
+        let on = shows
+            .iter()
+            .any(|c| crate::this_day::clips_wanted(&c.settings));
+        let _ = write!(
+            out,
+            "<form method=\"post\" action=\"/settings/displays/{id}/clips\"><fieldset>\
+             <legend>Clips</legend><p><label><input type=\"checkbox\" name=\"clips\" value=\"1\"{}> \
+             Show clips here</label></p><p class=\"muted\">Short clips from the photos (at most \
+             three minutes, at most 1080p) play muted in the picture show, each at most 30 seconds. \
+             Off: only photos. A screen that asks for less motion shows a clip's still.</p>\
+             <button type=\"submit\">Save</button></fieldset></form>",
+            if on { " checked" } else { "" }
+        );
+    }
     Ok(out)
 }
 
@@ -3391,6 +3418,99 @@ async fn lights_submit(
         }
     };
     if save_list(&st, &id, &["lights"], "lights", lights)?.is_none() {
+        return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
+    }
+    Ok(Redirect::to("/settings/displays").into_response())
+}
+
+/// What a screen says about a clip it played (D52), for the log.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClipPlayed {
+    binding: String,
+    photo: String,
+    seconds: u32,
+    dropped: u32,
+    total: u32,
+}
+
+/// The least time between two clip lines in the log from one display.
+const CLIP_LINE_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// POST /api/v0/displays/{id}/clip-played: how a clip played on a paired screen (its dropped
+/// frames, from the browser), as one line in Den Dash's log, so a small board's playback can be
+/// checked there (D52). Only from this display's screens (or the admin's preview), at most one line
+/// every [`CLIP_LINE_EVERY`] per display, ids and numbers only. Nothing is kept.
+async fn clip_played(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(r): Json<ClipPlayed>,
+) -> Result<Response, AppError> {
+    if !same_origin(&headers) {
+        return Ok(json_error(
+            StatusCode::FORBIDDEN,
+            "cross-site request refused",
+        ));
+    }
+    if !crate::pack::is_id(&id) || access(&st, &headers, &id)?.is_none() {
+        return Ok(not_paired());
+    }
+    if !crate::capability::provider::is_binding_id(&r.binding)
+        || !crate::pack::integration::media_id_ok(&r.photo)
+        || r.seconds > 600
+        || r.dropped > r.total
+        || r.total > 100_000
+    {
+        return Ok(json_error(StatusCode::BAD_REQUEST, "not a clip's report"));
+    }
+    static LAST: std::sync::OnceLock<Mutex<HashMap<String, std::time::Instant>>> =
+        std::sync::OnceLock::new();
+    let due = {
+        let mut last = LAST
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let now = std::time::Instant::now();
+        let due = last
+            .get(&id)
+            .is_none_or(|t| now.duration_since(*t) >= CLIP_LINE_EVERY);
+        if due {
+            last.insert(id.clone(), now);
+        }
+        due
+    };
+    if due {
+        tracing::info!(
+            "display {id}: clip {}/{}: {} of {} frames dropped in {} s",
+            r.binding,
+            r.photo,
+            r.dropped,
+            r.total,
+            r.seconds
+        );
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Whether a display's picture shows play clips (D52): on sets `clips` on its photo cards, off takes
+/// it away (a photo card that isn't a show ignores it).
+async fn clips_submit(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
+    if let Err(r) = admin(&st, &headers, true) {
+        return Ok(r);
+    }
+    let on = form.iter().any(|(k, v)| k == "clips" && v == "1");
+    let value = on.then_some(serde_json::Value::Bool(true));
+    if st
+        .store
+        .set_card_setting(&id, &["photo"], "clips", value.as_ref(), "admin")?
+        .is_none()
+    {
         return Ok((StatusCode::NOT_FOUND, "no such display\n").into_response());
     }
     Ok(Redirect::to("/settings/displays").into_response())

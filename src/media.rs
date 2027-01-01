@@ -18,6 +18,13 @@
 //! are kept in memory for a while ([`Pictures`]), at most [`MAX_PICTURE_FETCHES`] are fetched at
 //! once, and a request that can't get a turn within a few seconds is told to try again (503).
 //! Both checks above run before the memory is consulted.
+//!
+//! Clips (D52) stream from the same service at `/media/<binding>/<id>/clip`: only an id the
+//! binding's data lists as a clip, to the same people, from the manifest's `media.clip` path (the
+//! service's playback stream, never an original) under the same address and with the same token,
+//! which never reaches the page. A screen's `Range` request is passed on, so a clip can seek; the
+//! answer is passed back chunk by chunk, never held whole, only as a video type Den Dash names, at
+//! most [`MAX_CLIP_STREAMS`] at once and [`MAX_CLIP_BYTES`] each. A redirect is not followed.
 
 use crate::art::{self, ArtError};
 use crate::capability::Data;
@@ -42,11 +49,23 @@ pub const CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const LARGE: &str = "large";
 /// How long a kept picture is served before it is fetched again.
 pub const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
+/// The most clips streamed from services at the same time (D52); further requests wait their turn.
+pub const MAX_CLIP_STREAMS: usize = 4;
+/// The most bytes one clip's answer may carry: a three-minute 1080p playback stream is far less.
+pub const MAX_CLIP_BYTES: usize = 512 * 1024 * 1024;
+/// How long the service may take to start answering for a clip.
+pub const CLIP_CONNECT: Duration = Duration::from_secs(10);
+/// How long a clip's next chunk may take before its stream is cut.
+pub const CLIP_IDLE: Duration = Duration::from_secs(30);
+/// The video types a clip is passed on as; anything else the service answers with is refused.
+pub const CLIP_TYPES: [&str; 3] = ["video/mp4", "video/webm", "video/quicktime"];
 
 /// Pictures fetched recently, and the turns for fetching more.
 pub struct Pictures {
     turns: tokio::sync::Semaphore,
     kept: Mutex<Kept>,
+    /// The turns for streaming clips (D52), each held for as long as its stream runs.
+    clip_turns: Arc<tokio::sync::Semaphore>,
 }
 
 #[derive(Default)]
@@ -62,6 +81,7 @@ impl Default for Pictures {
         Self {
             turns: tokio::sync::Semaphore::new(MAX_PICTURE_FETCHES),
             kept: Mutex::default(),
+            clip_turns: Arc::new(tokio::sync::Semaphore::new(MAX_CLIP_STREAMS)),
         }
     }
 }
@@ -249,6 +269,176 @@ pub(crate) async fn media(
     }
 }
 
+/// GET /media/<binding>/<id>/clip: a clip the binding lists, streamed from its service (D52).
+pub(crate) async fn clip(
+    State(st): State<Arc<AppState>>,
+    Path((binding, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let not_found = || Ok((StatusCode::NOT_FOUND, "no such clip\n").into_response());
+    if !media_id_ok(&id) || !crate::capability::provider::is_binding_id(&binding) {
+        return not_found();
+    }
+    let Some(b) = st.store.binding(&binding)? else {
+        return not_found();
+    };
+    if !crate::display_web::request_may_see(&st, &headers, &b)? {
+        return not_found();
+    }
+    let reg = st.registry()?;
+    let Some(entry) = reg.integration(&b.provider).map(|i| i.entry.clone()) else {
+        return not_found();
+    };
+    let Some((media, path)) = entry
+        .media
+        .as_ref()
+        .and_then(|m| m.clip.as_ref().map(|c| (m, c.replacen("{id}", &id, 1))))
+    else {
+        return not_found();
+    };
+    // Only a clip the binding's data lists now.
+    let listed = st.integrations.read(&b).and_then(|r| r.data).is_some_and(
+        |d| matches!(d, Data::Photos(p) if p.photos.iter().any(|x| x.id == id && x.clip.is_some())),
+    );
+    if !listed {
+        return not_found();
+    }
+    let Ok(Ok(turn)) =
+        tokio::time::timeout(FETCH_WAIT, st.pictures.clip_turns.clone().acquire_owned()).await
+    else {
+        return Ok((
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::RETRY_AFTER, "5")],
+            "busy playing clips; try again shortly\n",
+        )
+            .into_response());
+    };
+    let address = b
+        .settings
+        .get(&media.setting)
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let mut asked = header_pairs(&crate::integration_host::auth_headers_for(&entry, &b));
+    if let Some(r) = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .filter(|r| range_ok(r))
+        .and_then(|r| header::HeaderValue::from_str(r).ok())
+    {
+        asked.push((header::RANGE, r));
+    }
+    let opened = match LocalEndpoint::parse(address) {
+        Ok(ep) => {
+            ep.get_stream(
+                st.integrations.resolver(),
+                &path,
+                &asked,
+                CLIP_CONNECT,
+                MAX_CLIP_BYTES,
+            )
+            .await
+        }
+        Err(e) => Err(e),
+    };
+    let (head, body) = match opened {
+        Ok(o) => o,
+        Err(_) => {
+            // The detail never names the address or the token.
+            tracing::warn!(
+                "binding {}: clip {id}: the service could not be reached",
+                b.id
+            );
+            return Ok(not_fetched());
+        }
+    };
+    let status = match body.status {
+        200 => StatusCode::OK,
+        206 => StatusCode::PARTIAL_CONTENT,
+        416 => return Ok((StatusCode::RANGE_NOT_SATISFIABLE, "").into_response()),
+        other => {
+            tracing::warn!("binding {}: clip {id}: the service answered {other}", b.id);
+            return Ok(not_fetched());
+        }
+    };
+    let Some(kind) = head
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .and_then(|v| CLIP_TYPES.iter().find(|t| **t == v))
+    else {
+        tracing::warn!("binding {}: clip {id}: the answer is not a video", b.id);
+        return Ok(not_fetched());
+    };
+    let mut res = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, *kind)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, "private, max-age=600")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'");
+    if let Some(n) = head
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n <= MAX_CLIP_BYTES as u64)
+    {
+        res = res.header(header::CONTENT_LENGTH, n);
+    }
+    if status == StatusCode::PARTIAL_CONTENT
+        && let Some(r) = head
+            .get(header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .filter(|r| content_range_ok(r))
+    {
+        res = res.header(header::CONTENT_RANGE, r);
+    }
+    // Chunk by chunk, holding the turn until the stream ends or the screen goes.
+    let chunks = futures_util::stream::unfold(Some((body, turn)), |s| async move {
+        let (mut body, turn) = s?;
+        match body.next(CLIP_IDLE).await {
+            Some(Ok(chunk)) => Some((Ok::<_, std::io::Error>(chunk), Some((body, turn)))),
+            Some(Err(e)) => Some((Err(std::io::Error::other(e.to_string())), None)),
+            None => None,
+        }
+    });
+    Ok(res
+        .body(axum::body::Body::from_stream(chunks))
+        .unwrap_or_else(|_| not_fetched()))
+}
+
+/// A screen's `Range` a clip passes on: one byte range, `bytes=N-` or `bytes=N-M`.
+pub fn range_ok(r: &str) -> bool {
+    let Some(spec) = r.strip_prefix("bytes=") else {
+        return false;
+    };
+    let Some((from, to)) = spec.split_once('-') else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.len() <= 15 && s.bytes().all(|c| c.is_ascii_digit());
+    digits(from) && (to.is_empty() || digits(to))
+}
+
+/// A service's `Content-Range` a clip passes back: `bytes N-M/T` or `bytes N-M/*`.
+pub fn content_range_ok(r: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.len() <= 15 && s.bytes().all(|c| c.is_ascii_digit());
+    let Some(rest) = r.strip_prefix("bytes ") else {
+        return false;
+    };
+    let Some((span, total)) = rest.split_once('/') else {
+        return false;
+    };
+    let Some((from, to)) = span.split_once('-') else {
+        return false;
+    };
+    digits(from) && digits(to) && (total == "*" || digits(total))
+}
+
 fn not_fetched() -> Response {
     (
         StatusCode::BAD_GATEWAY,
@@ -306,5 +496,35 @@ mod tests {
         p.put("k8".into(), &pic(10));
         assert_eq!(p.get("k8").unwrap().bytes.len(), 10);
         assert!(p.kept_count().1 <= CACHE_BYTES);
+    }
+
+    #[test]
+    fn only_one_plain_byte_range_is_passed_on_and_back() {
+        for ok in ["bytes=0-", "bytes=0-3", "bytes=1024-2047"] {
+            assert!(range_ok(ok), "{ok}");
+        }
+        for bad in [
+            "bytes=0-3,5-9",
+            "bytes=-500",
+            "bytes= 0-3",
+            "items=0-3",
+            "bytes=0-3\r\nx: y",
+            "bytes=1234567890123456-",
+            "",
+        ] {
+            assert!(!range_ok(bad), "{bad:?}");
+        }
+        for ok in ["bytes 0-3/30", "bytes 0-3/*"] {
+            assert!(content_range_ok(ok), "{ok}");
+        }
+        for bad in [
+            "bytes 0-3",
+            "bytes */30",
+            "bytes 0-3/30\r\nx",
+            "0-3/30",
+            "bytes a-3/30",
+        ] {
+            assert!(!content_range_ok(bad), "{bad:?}");
+        }
     }
 }

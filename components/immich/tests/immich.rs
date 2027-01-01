@@ -965,3 +965,266 @@ fn the_line_sits_just_past_9_by_16_so_18_by_9_screenshots_go_and_camera_photos_s
         ]
     );
 }
+
+/// A month whose entries are pictures or clips: (id, None for a picture or Some(duration), ratio).
+fn month_with_clips(entries: &[(&str, Option<&str>, f64)]) -> Value {
+    let base: Vec<(&str, Kind, f64)> = entries
+        .iter()
+        .map(|e| {
+            (
+                e.0,
+                if e.1.is_some() {
+                    Kind::Video
+                } else {
+                    Kind::Picture
+                },
+                e.2,
+            )
+        })
+        .collect();
+    let mut m = month(&base);
+    m["duration"] = Value::Array(entries.iter().map(|e| json!(e.1)).collect());
+    // A clip shot somewhere: a screen-shaped one with a place isn't taken for a screen recording.
+    m["city"] = Value::Array(entries.iter().map(|_| json!("Sample Town")).collect());
+    m
+}
+
+/// Rounds 1 to 3 for one album with one month, as `albums_are_read_by_the_month...` does them.
+fn to_round_three(settings: &Value, month: Value) -> Value {
+    let r1 = call(
+        1,
+        settings.clone(),
+        Value::Null,
+        json!([ok("/api/albums", serde_json::from_str(ALBUMS).unwrap())]),
+    );
+    let r2 = call(
+        2,
+        settings.clone(),
+        r1["state"].clone(),
+        json!([
+            ok(
+                &buckets(GARDEN),
+                json!([{ "timeBucket": "2026-08-01", "count": 9 }])
+            ),
+            ok(MEMORIES, json!([])),
+        ]),
+    );
+    call(
+        3,
+        settings.clone(),
+        r2["state"].clone(),
+        json!([ok(&bucket(GARDEN, "2026-08-01"), month)]),
+    )
+}
+
+/// A clip as `/api/assets/{id}` answers: a video of this size and length.
+fn clip_asset(id: &str, w: u64, h: u64, duration: &str, extra: Value) -> Value {
+    asset(
+        id,
+        "VIDEO",
+        json!({ "duration": duration, "originalFileName": "VID_0001.mp4",
+                "exifInfo": { "exifImageWidth": w, "exifImageHeight": h, "make": "Sample" } })
+        .as_object()
+        .unwrap()
+        .clone()
+        .into_iter()
+        .chain(extra.as_object().cloned().unwrap_or_default())
+        .collect::<serde_json::Map<_, _>>()
+        .into(),
+    )
+}
+
+#[test]
+fn clips_come_with_their_length_after_their_size_is_checked() {
+    let settings = json!({ "albums": "garden", "max_photos": 20 });
+    let r3 = to_round_three(
+        &settings,
+        month_with_clips(&[
+            ("p-1", None, 1.5),
+            ("c-1", Some("0:00:12.400000"), 16.0 / 9.0),
+            ("c-2", Some("0:00:20.000000"), 16.0 / 9.0),
+            ("c-3", Some("0:03:00.500000"), 16.0 / 9.0),
+            ("c-4", Some("0:00:00.000000"), 16.0 / 9.0),
+            ("c-5", Some("not a length"), 16.0 / 9.0),
+            ("c-6", None, 1.0),
+        ]),
+    );
+    // The timeline doesn't say how big a clip is: round 4 asks for the ones of a length to show
+    // (at most three minutes; none of no length or an unreadable one).
+    let mut asked = paths(&r3);
+    asked.sort();
+    assert_eq!(asked, ["/api/assets/c-1", "/api/assets/c-2"]);
+    let r4 = call(
+        4,
+        settings,
+        r3["state"].clone(),
+        json!([
+            ok(
+                "/api/assets/c-1",
+                clip_asset("c-1", 1920, 1080, "0:00:12.400000", json!({}))
+            ),
+            // Larger than 1080p: left out.
+            ok(
+                "/api/assets/c-2",
+                clip_asset("c-2", 3840, 2160, "0:00:20.000000", json!({}))
+            ),
+        ]),
+    );
+    let mut got = ids(&r4);
+    got.sort();
+    assert_eq!(got, ["c-1", "c-6", "p-1"]);
+    let photos = r4["data"]["photos"]["photos"].as_array().unwrap();
+    let c1 = photos.iter().find(|p| p["id"] == "c-1").unwrap();
+    assert_eq!(c1["clip"], json!({ "seconds": 13 }));
+    assert_eq!(
+        (c1["width"].as_u64(), c1["height"].as_u64()),
+        (Some(1920), Some(1080))
+    );
+    assert!(photos.iter().all(|p| p.get("_unchecked").is_none()), "{r4}");
+    assert!(
+        photos
+            .iter()
+            .find(|p| p["id"] == "p-1")
+            .unwrap()
+            .get("clip")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_clip_that_cant_be_checked_or_is_a_screen_recording_is_left_out() {
+    let settings = json!({ "albums": "garden" });
+    let r3 = to_round_three(
+        &settings,
+        month_with_clips(&[
+            ("c-1", Some("0:00:05.000000"), 1.0),
+            ("c-2", Some("0:00:05.000000"), 1.0),
+            ("c-3", Some("0:00:05.000000"), 1.0),
+        ]),
+    );
+    let r4 = call(
+        4,
+        settings.clone(),
+        r3["state"].clone(),
+        json!([
+            status("/api/assets/c-1", 404),
+            ok(
+                "/api/assets/c-2",
+                clip_asset(
+                    "c-2",
+                    886,
+                    1920,
+                    "0:00:05.000000",
+                    json!({ "originalFileName": "Screen Recording 2026-08-02.mov" })
+                )
+            ),
+            ok(
+                "/api/assets/c-3",
+                clip_asset("c-3", 1080, 1920, "0:00:05.000000", json!({}))
+            ),
+        ]),
+    );
+    assert_eq!(ids(&r4), ["c-3"], "a portrait 1080p clip stays");
+    // With screenshots shown, a screen recording is shown too.
+    let shown = json!({ "albums": "garden", "leave_out_screenshots": "no" });
+    let r3 = to_round_three(
+        &shown,
+        month_with_clips(&[("c-2", Some("0:00:05.000000"), 1.0)]),
+    );
+    let r4 = call(
+        4,
+        shown,
+        r3["state"].clone(),
+        json!([ok(
+            "/api/assets/c-2",
+            clip_asset(
+                "c-2",
+                886,
+                1920,
+                "0:00:05.000000",
+                json!({ "originalFileName": "Screen Recording 2026-08-02.mov" })
+            )
+        )]),
+    );
+    assert_eq!(ids(&r4), ["c-2"]);
+}
+
+#[test]
+fn at_most_eight_clips_are_checked_in_a_poll() {
+    let settings = json!({ "albums": "garden", "max_photos": 50 });
+    let entries: Vec<(String, Option<&str>, f64)> = (0..12)
+        .map(|i| (format!("c-{i}"), Some("0:00:05.000000"), 1.0))
+        .collect();
+    let refs: Vec<(&str, Option<&str>, f64)> =
+        entries.iter().map(|e| (e.0.as_str(), e.1, e.2)).collect();
+    let r3 = to_round_three(&settings, month_with_clips(&refs));
+    assert_eq!(paths(&r3).len(), 8);
+    // Nothing answered: none of them shows this poll.
+    let r4 = call(4, settings, r3["state"].clone(), json!([]));
+    assert!(ids(&r4).is_empty(), "{r4}");
+}
+
+#[test]
+fn a_memorys_clip_is_checked_from_its_own_details() {
+    let settings = json!({ "albums": "garden", "time_zone": "Europe/Berlin" });
+    let r1 = call(
+        1,
+        settings.clone(),
+        Value::Null,
+        json!([ok("/api/albums", serde_json::from_str(ALBUMS).unwrap())]),
+    );
+    let memories = json!([{ "type": "on_this_day", "data": { "year": 2021 }, "assets": [
+        clip_asset("m-1", 1280, 720, "0:00:09.000000", json!({})),
+        clip_asset("m-2", 1280, 720, "0:04:00.000000", json!({})),
+        clip_asset("m-3", 0, 0, "0:00:09.000000", json!({})),
+        asset("m-4", "IMAGE", json!({})),
+    ] }]);
+    let r2 = call(
+        2,
+        settings.clone(),
+        r1["state"].clone(),
+        json!([ok(&buckets(GARDEN), json!([])), ok(MEMORIES, memories),]),
+    );
+    // No month to read: the answer comes now, with no round 4 for the memory's clip.
+    let got = ids(&r2);
+    assert_eq!(
+        got,
+        ["m-1", "m-4"],
+        "too long and of unknown size are left out: {r2}"
+    );
+    let photos = r2["data"]["photos"]["photos"].as_array().unwrap();
+    assert_eq!(photos[0]["clip"], json!({ "seconds": 9 }));
+}
+
+#[test]
+fn a_clips_length_reads_as_immich_writes_it() {
+    use den_immich::clip_seconds;
+    assert_eq!(clip_seconds("0:00:12.400000"), Some(13));
+    assert_eq!(clip_seconds("0:03:00.000000"), Some(180));
+    assert_eq!(clip_seconds("1:00:00.0"), Some(3600));
+    assert_eq!(clip_seconds("0:00:00.000000"), Some(0));
+    for bad in [
+        "",
+        "12",
+        "0:61:00",
+        "0:00:60.5",
+        "0:00:-1",
+        "a:b:c",
+        "0:00:12:00",
+        "0:00:NaN",
+    ] {
+        assert_eq!(clip_seconds(bad), None, "{bad}");
+    }
+    assert!(den_immich::clip_size_ok(1920, 1080) && den_immich::clip_size_ok(1080, 1920));
+    assert!(!den_immich::clip_size_ok(1920, 1081) && !den_immich::clip_size_ok(0, 1080));
+}
+
+#[test]
+fn an_immich_3_clip_is_sized_by_its_own_width_and_height() {
+    let a = json!({ "id": "c-9", "type": "VIDEO", "duration": "0:00:07.000000",
+                    "width": 1280, "height": 720, "exifInfo": {} });
+    assert_eq!(den_immich::clip_checked(&a, true), Some(7));
+    let big = json!({ "id": "c-9", "type": "VIDEO", "duration": "0:00:07.000000",
+                      "width": 3840, "height": 2160, "exifInfo": {} });
+    assert_eq!(den_immich::clip_checked(&big, true), None);
+}

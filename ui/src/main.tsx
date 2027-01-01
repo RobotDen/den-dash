@@ -47,6 +47,7 @@ import {
   needsUnlock,
 } from "./view";
 import { ServerWatch, act, afterRefresh, backoff, probeServer, type WatchEvent } from "./server";
+import { type ClipReport, clipReports } from "./clip";
 import "./style.css";
 
 // Boots on /d/{display}: reads the display and the scene in the address, draws them, and polls
@@ -172,6 +173,21 @@ function App({ displayId, initial }: { displayId: string; initial: Loaded }) {
     pictureMisses.addEventListener("missed", onMiss);
     return () => pictureMisses.removeEventListener("missed", onMiss);
   }, [refresh]);
+
+  // A clip stopped (D52): how many of its frames were dropped goes to the server's log, so a small
+  // board's playback can be checked there. Best effort: a report that doesn't arrive changes nothing.
+  useEffect(() => {
+    const onPlayed = (e: Event) => {
+      const r = (e as CustomEvent<ClipReport>).detail;
+      void fetch(`/api/v0/displays/${encodeURIComponent(displayId)}/clip-played`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(r),
+      }).catch(() => {});
+    };
+    clipReports.addEventListener("played", onPlayed);
+    return () => clipReports.removeEventListener("played", onPlayed);
+  }, [displayId]);
 
   useEffect(() => {
     if (sceneId !== data.scene.scene) refresh();
