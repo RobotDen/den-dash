@@ -29,7 +29,7 @@ pub struct Target {
 pub struct House {
     pub speakers: Vec<Target>,
     pub player: Option<Target>,
-    /// What plays: an item of the player's own library.
+    /// What plays: an item of the player's own library, or one a search found (D65), by its URI.
     pub item: Option<Target>,
     pub start_scene: Option<Target>,
     pub end_scene: Option<Target>,

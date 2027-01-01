@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **The clean-up sprint's music can be something a search found** (D65). **Settings → Clean-up sprint** has a **Search**
+  beside the library: what Music Assistant finds (an artist, an album, a track, a playlist or a station) joins the list
+  of what to play, with what each one is, and **Save** keeps its URI and name. Before, only a library item could be
+  picked ([displays](docs/displays.md#what-the-house-does)).
+
 ## [0.1.0-beta.31] - 2026-12-26
 
 A calmer board that moves.
