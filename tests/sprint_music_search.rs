@@ -45,6 +45,11 @@ impl Executor for Catalog {
                 { "id": "spotify://artist/r1", "name": "Sample Band", "kind": "artist" },
                 { "id": "spotify://playlist/p1", "name": "Tidy <up>", "kind": "playlist", "by": "Sample DJ" },
             ] }),
+            // An id with a `|` in it, and a name that turns itself around or carries a control
+            // character.
+            "odd" => json!({ "items": [
+                { "id": "spotify://track/a|b", "name": "Song\u{202e}gnos\u{2066}\u{0007}", "kind": "track", "by": "\u{200f}Band" },
+            ] }),
             "broken" => return Err("the service is down".into()),
             _ => json!({ "items": [] }),
         })
@@ -126,6 +131,8 @@ fn found_fields(page: &str) -> String {
             let v = v
                 .replace("&lt;", "<")
                 .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
                 .replace("&amp;", "&");
             format!("&found={}", enc(&v))
         })
@@ -214,27 +221,30 @@ async fn a_search_s_result_can_be_the_sprint_s_music() {
 #[tokio::test]
 async fn only_what_a_search_can_give_is_kept() {
     let h = home();
-    let try_save = |found: &str| {
+    let try_save = |(binding, id, name): (&str, &str, &str)| {
+        let found = json!({ "binding": binding, "id": id, "name": name }).to_string();
         format!(
             "item={}&player=music%7Cstereo&found={}",
-            enc(found.rsplit_once('|').map_or("", |x| x.0)),
-            enc(found)
+            enc(&format!("{binding}|{id}")),
+            enc(&found)
         )
     };
-    // An address, a binding that doesn't search, an empty name: refused, as a made-up item is.
+    // An address, a binding that doesn't search, an empty name (or one of only characters that
+    // are dropped), and not an item id: refused, as a made-up item is.
     for bad in [
-        "music|https://example.com/x.mp3|A stream",
-        "lamps|spotify://track/t1|Song",
-        "music|spotify://track/t1| ",
-        "music|not-an-id|Song",
+        ("music", "https://example.com/x.mp3", "A stream"),
+        ("lamps", "spotify://track/t1", "Song"),
+        ("music", "spotify://track/t1", " "),
+        ("music", "spotify://track/t1", "\u{202e}\u{0007}"),
+        ("music", "not-an-id", "Song"),
     ] {
         let r = post(&h.router, PAGE, &admin(), &try_save(bad)).await;
-        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.body);
-        assert!(r.body.contains("pick again"), "{bad}");
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad:?}: {}", r.body);
+        assert!(r.body.contains("pick again"), "{bad:?}");
     }
     assert_eq!(h.st.store.sprint_house().unwrap().item, None);
     // Found and well formed: kept.
-    let ok = try_save("music|spotify://track/t1|Song (track)");
+    let ok = try_save(("music", "spotify://track/t1", "Song (track)"));
     assert_eq!(
         post(&h.router, PAGE, &admin(), &ok).await.status,
         StatusCode::SEE_OTHER
@@ -254,4 +264,37 @@ async fn only_what_a_search_can_give_is_kept() {
     let r = post(&h.router, &search, "", "q=sample+band").await;
     assert_ne!(r.status, StatusCode::OK);
     assert_eq!(h.asked.0.lock().unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn an_odd_id_comes_back_whole_and_a_name_can_t_turn_itself_around() {
+    let h = home();
+    let p = post(&h.router, &format!("{PAGE}/search"), &admin(), "q=odd").await;
+    assert_eq!(p.status, StatusCode::OK, "{}", p.body);
+    // Shown without the characters that reverse text or control the terminal.
+    assert!(p.body.contains("Songgnos (track, Band)"), "{}", p.body);
+    assert!(!p.body.contains('\u{202e}') && !p.body.contains('\u{0007}'));
+    let save = format!(
+        "item={}&player=music%7Cstereo{}",
+        enc("music|spotify://track/a|b"),
+        found_fields(&p.body)
+    );
+    let r = post(&h.router, PAGE, &admin(), &save).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let item = h.st.store.sprint_house().unwrap().item.unwrap();
+    assert_eq!(item.id, "spotify://track/a|b");
+    assert_eq!(item.name, "Songgnos (track, Band)");
+    // A name sent back with them in it is made plain too.
+    let sent =
+        json!({ "binding": "music", "id": "spotify://track/t9", "name": "A\u{202e}B\u{200e}" });
+    let save = format!(
+        "item={}&player=music%7Cstereo&found={}",
+        enc("music|spotify://track/t9"),
+        enc(&sent.to_string())
+    );
+    assert_eq!(
+        post(&h.router, PAGE, &admin(), &save).await.status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(h.st.store.sprint_house().unwrap().item.unwrap().name, "AB");
 }

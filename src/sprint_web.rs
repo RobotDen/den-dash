@@ -165,31 +165,42 @@ fn found_target(b: &Binding, labelled: bool, f: crate::capability::model::FoundI
         FoundKind::Radio => "radio",
     };
     let name = match f.by {
-        Some(by) => format!("{} ({kind}, {by})", f.name),
-        None => format!("{} ({kind})", f.name),
+        Some(by) => format!("{} ({kind}, {})", plain(&f.name), plain(&by)),
+        None => format!("{} ({kind})", plain(&f.name)),
     };
     target(b, labelled.then_some(b), (f.id, name))
 }
 
-/// What a search found, as the page carries it to Save: `binding|id|name`.
+/// A name as a service gave it, without control characters or the invisible ones that turn text
+/// around (bidi marks, embeddings, overrides and isolates), which could make one item look like
+/// another on the page.
+fn plain(s: &str) -> String {
+    s.chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// What a search found, as the page carries it to Save: the choice as JSON, so an id or a name with
+/// any character in it comes back whole.
 fn found_value(t: &Target) -> String {
-    format!("{}|{}|{}", t.binding, t.id, t.name)
+    serde_json::to_string(t).unwrap_or_default()
 }
 
 /// One `found` field back: only for a binding that searches, an item id (never an address), and a
-/// name of 1 to 500 characters. Anything else is dropped, so picking it is refused.
+/// name of 1 to 500 characters, made [`plain`]. Anything else is dropped, so picking it is refused.
 fn found_field(v: &str, have: &Offered) -> Option<Target> {
-    let mut parts = v.splitn(3, '|');
-    let (binding, id, name) = (parts.next()?, parts.next()?, parts.next()?.trim());
-    let ok = have.searchable.iter().any(|(b, _)| b.id == binding)
-        && is_item_id(id)
+    let t: Target = serde_json::from_str(v).ok()?;
+    let name = plain(&t.name);
+    let ok = have.searchable.iter().any(|(b, _)| b.id == t.binding)
+        && is_item_id(&t.id)
         && !name.is_empty()
         && name.chars().count() <= 500;
-    ok.then(|| Target {
-        binding: binding.into(),
-        id: id.into(),
-        name: name.into(),
-    })
+    ok.then_some(Target { name, ..t })
 }
 
 /// The page: with `shown`, what the form had (a search keeps what was picked but not saved yet),

@@ -24,6 +24,9 @@ checks all three.
 
 ### Fixed
 
+- **A clean-up sprint's music found by a search keeps its id and shows a plain name.** An item whose id has a `|` in it
+  is saved as found, where picking it was refused, and a found name is shown and kept without control characters or the
+  invisible ones that turn text around ([displays](docs/displays.md#what-the-house-does)).
 - **Spotify in a search, and playing a Spotify item by id.** Music Assistant writes a Spotify provider's instance in
   mixed case (`spotify--ZPx9Qk2A://playlist/…`, an invented one), and Den Dash took only lowercase there, so a search
   came back with the library's items alone and a Spotify item couldn't be played. An instance may now have letters in
