@@ -238,6 +238,21 @@ export class SlideShow {
   /** How many times the clip showing has started again: a show with nowhere else to go (its only
    * slide, or one that stays put) plays it again rather than hold its last frame. */
   plays = 0;
+  /** The plays of the slide fading out, as it was drawn: its fade keeps its key, so a clip that
+   * played again isn't mounted afresh (restarting) for the fade. */
+  private wasPlays = 0;
+
+  /** The key the slide showing is drawn with: a clip played again is drawn afresh. */
+  nowKey(): string | undefined {
+    const now = this.shown();
+    return now && drawnKey(now.key, this.plays);
+  }
+
+  /** The key the slide fading out is drawn with: the one it had while it showed. */
+  wasKey(): string | undefined {
+    const was = this.fading();
+    return was && drawnKey(was.key, this.wasPlays);
+  }
 
   /** The slide showing now, and its place in the list. */
   shown(): { view: View; key: string; index: number } | undefined {
@@ -326,6 +341,7 @@ export class SlideShow {
   settle() {
     if (this.previous === undefined) return;
     this.previous = undefined;
+    this.wasPlays = 0;
     this.changed();
   }
 
@@ -437,7 +453,8 @@ export class SlideShow {
       this.current = key;
       this.index = at;
       lastShown.set(this.every, key);
-      this.plays = 0; // a new slide: its fade keeps the key it was drawn with
+      this.wasPlays = this.plays; // the slide leaving fades under the key it was drawn with
+      this.plays = 0;
       this.changed();
       moved = true;
       break;
@@ -446,6 +463,11 @@ export class SlideShow {
     if (!moved) this.replay();
     this.schedule();
   }
+}
+
+/** A slide's key as drawn: `key`, or `key#n` once its clip has played again n times. */
+function drawnKey(key: string, plays: number): string {
+  return plays > 0 ? `${key}#${plays}` : key;
 }
 
 /** The items one at a time, the next every `every` seconds (0: stays on the first). */
@@ -500,11 +522,11 @@ export function Slides({ every, items }: { every: number; items: View[] }) {
   return (
     <div class="v-slides" ref={box}>
       {was && (
-        <div key={was.key} class="v-slide v-slide-was">
+        <div key={s.wasKey()} class="v-slide v-slide-was">
           {draw(s.togetherWas())}
         </div>
       )}
-      <div key={s.plays > 0 ? `${now.key}#${s.plays}` : now.key} class={`v-slide${was ? " v-slide-in" : ""}`}>
+      <div key={s.nowKey()} class={`v-slide${was ? " v-slide-in" : ""}`}>
         {draw(shownNow)}
       </div>
     </div>

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
 import type { View } from "./types";
 import { CLIP_MAX_S, clipEnds, clipOf, clipPlayback, clipReport } from "./clip";
-import { SlideShow, forgetShows, slideSrc, slideStay } from "./slides";
+import { SlideShow, forgetShows, slideKey, slideSrc, slideStay } from "./slides";
 import { ViewNode } from "./view";
 
 /** The screen asks for less motion (`reduce`), or doesn't. */
@@ -248,6 +248,33 @@ describe("a picture show with a clip", () => {
     expect(slideSrc(m.shown()!.view)).toBe("/media/photos/p1");
     expect(m.plays).toBe(0);
     m.stop();
+  });
+
+  it("fades a clip played again out under the key it was drawn with, so it isn't mounted afresh", async () => {
+    motion(false);
+    const items = [still("c1", "/media/photos/c1/clip"), still("p1")];
+    // p1 can't be loaded at first: the show has nowhere to go, and plays its clip again.
+    let p1 = "missed" as "missed" | "loaded";
+    const preload = vi.fn(async (src: string) => (src === "/media/photos/p1" ? p1 : ("loaded" as const)));
+    const s = new SlideShow(60, items, () => {}, preload);
+    s.start();
+    const first = s.nowKey();
+    ends("/media/photos/c1/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.plays).toBe(1);
+    const drawn = s.nowKey();
+    expect(drawn).not.toBe(first);
+    // Then p1 loads, and the show really moves: the clip fades out under its drawn key.
+    p1 = "loaded";
+    ends("/media/photos/c1/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slideSrc(s.shown()!.view)).toBe("/media/photos/p1");
+    expect(s.wasKey()).toBe(drawn);
+    expect(s.nowKey()).toBe(slideKey(items[1]));
+    // Once the fade is over, nothing is fading.
+    s.settle();
+    expect(s.wasKey()).toBeUndefined();
+    s.stop();
   });
 
   it("doesn't move on early where the screen asks for less motion: the still keeps its time", async () => {
