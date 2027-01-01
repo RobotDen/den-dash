@@ -185,6 +185,71 @@ describe("a picture show with a clip", () => {
     still0.stop();
   });
 
+  it("plays a clip again when it is the show's only slide, or the show stays put, not frozen on its end", async () => {
+    motion(false);
+    const one = [still("c1", "/media/photos/c1/clip")];
+    const s = new SlideShow(60, one, () => {}, vi.fn(async () => "loaded" as const));
+    s.start();
+    await vi.advanceTimersByTimeAsync(9_000);
+    ends("/media/photos/c1/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slideSrc(s.shown()!.view)).toBe("/media/photos/c1");
+    expect(s.plays).toBe(1);
+    // A long one: the slide's 30 seconds are up, and it plays again from the start.
+    await vi.advanceTimersByTimeAsync(CLIP_MAX_S * 1000);
+    expect(s.plays).toBe(2);
+    // Another clip's end, or a stopped show: no.
+    ends("/media/photos/c9/clip");
+    s.stop();
+    ends("/media/photos/c1/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.plays).toBe(2);
+    // A show that stays put (every 0) plays its clip again, and stays on it.
+    forgetShows();
+    const put = new SlideShow(0, [still("c1", "/media/photos/c1/clip"), still("p1")], () => {}, vi.fn(async () => "loaded" as const));
+    put.start();
+    ends("/media/photos/c1/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slideSrc(put.shown()!.view)).toBe("/media/photos/c1");
+    expect(put.plays).toBe(1);
+    put.stop();
+  });
+
+  it("draws a clip played again afresh, and never plays a photo or a still again", async () => {
+    motion(false);
+    const s = new SlideShow(60, [still("c1", "/media/photos/c1/clip")], () => {}, vi.fn(async () => "loaded" as const));
+    s.start();
+    ends("/media/photos/c1/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.plays).toBe(1);
+    s.stop();
+    // A lone photo just stays.
+    forgetShows();
+    const p = new SlideShow(10, [still("p1")], () => {}, vi.fn(async () => "loaded" as const));
+    p.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(p.plays).toBe(0);
+    p.stop();
+    // Less motion: the clip is a still, nothing plays again.
+    motion(true);
+    forgetShows();
+    const q = new SlideShow(10, [still("c1", "/media/photos/c1/clip")], () => {}, vi.fn(async () => "loaded" as const));
+    q.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(q.plays).toBe(0);
+    q.stop();
+    // Moving on to another slide starts its count again.
+    motion(false);
+    forgetShows();
+    const m = new SlideShow(60, [still("c1", "/media/photos/c1/clip"), still("p1")], () => {}, vi.fn(async () => "loaded" as const));
+    m.start();
+    ends("/media/photos/c1/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slideSrc(m.shown()!.view)).toBe("/media/photos/p1");
+    expect(m.plays).toBe(0);
+    m.stop();
+  });
+
   it("doesn't move on early where the screen asks for less motion: the still keeps its time", async () => {
     motion(true);
     const items = [still("c1", "/media/photos/c1/clip"), still("p1")];

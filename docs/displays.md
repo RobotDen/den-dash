@@ -70,6 +70,7 @@ show and the this-day show, where the display shows them:
 - **How a clip plays:** muted, with no controls, over its still (the service's thumbnail) until it starts, one at a
   time (never beside other pictures), at most 30 seconds. The show moves on when the clip ends (a 9-second clip
   stays 9 seconds, not held on its last frame), or after 30 seconds, or after the show's own time if that is shorter.
+  A show with nothing else to move to (a clip its only picture, or a show that stays put) plays the clip again.
   A clip that can't be played shows its still for the show's time.
 - **Less motion:** a screen that asks for less motion shows the still only.
 - **Nothing from elsewhere:** a clip streams from the portal (`/media/<binding>/<id>/clip`), never from the service,
