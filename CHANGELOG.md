@@ -11,7 +11,8 @@ checks all three.
 
 - **Clips in the picture show** (D52). Immich's short videos (at most three minutes, at most 1080p; no screen
   recordings while screenshots are left out) play muted in the picture show and the this-day show, over their still
-  until they start; the show moves on when a clip ends, or after 30 seconds. **Show clips here** on
+  until they start; the show moves on when a clip ends, or after 30 seconds (a show with nothing else to move to
+  plays the clip again). **Show clips here** on
   **Settings → Displays** turns them on or off per display (off, its screens can't stream one); the day board's
   picture show has them on, and **Update** on its Picture show scene offers them to a board made before. A screen
   that asks for less motion shows the still. Clips stream from Immich's playback copy through Den Dash

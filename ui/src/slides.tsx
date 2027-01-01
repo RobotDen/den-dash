@@ -235,6 +235,10 @@ export class SlideShow {
     this.current = was !== undefined && items.some((v) => slideKey(v) === was) ? was : undefined;
   }
 
+  /** How many times the clip showing has started again: a show with nowhere else to go (its only
+   * slide, or one that stays put) plays it again rather than hold its last frame. */
+  plays = 0;
+
   /** The slide showing now, and its place in the list. */
   shown(): { view: View; key: string; index: number } | undefined {
     if (this.items.length === 0) return undefined;
@@ -363,11 +367,22 @@ export class SlideShow {
   private clipEnded = (e: Event) => {
     const video = (e as CustomEvent<string>).detail;
     const now = this.shown();
-    if (!this.running || this.timer === undefined || !now || slideVideo(now.view) !== video) return;
+    if (!this.running || !now || slideVideo(now.view) !== video) return;
+    // A show that stays put (every 0) has no timer: it plays the clip again.
+    if (this.every <= 0) return this.replay();
+    if (this.timer === undefined) return;
     clearTimeout(this.timer);
     this.timer = undefined;
     void this.advance();
   };
+
+  /** The clip showing starts again (the show's slide is drawn afresh). */
+  private replay() {
+    const now = this.shown();
+    if (!this.running || !now || !slideClip(now.view)) return;
+    this.plays++;
+    this.changed();
+  }
 
   private position(): number {
     const n = this.items.length;
@@ -397,6 +412,7 @@ export class SlideShow {
     // Past the pictures showing together, not only the first of them.
     const last = Math.max(0, ...showing.map((k) => this.items.findIndex((v) => slideKey(v) === k)).map((i) => (i - (from?.index ?? 0) + n) % n));
     const turn = ++this.turn;
+    let moved = false;
     for (let step = 1; from && n > showing.length && step < n && this.running; step++) {
       const next = this.items[(from.index + last + step) % this.items.length];
       if (!next) break;
@@ -421,9 +437,13 @@ export class SlideShow {
       this.current = key;
       this.index = at;
       lastShown.set(this.every, key);
+      this.plays = 0; // a new slide: its fade keeps the key it was drawn with
       this.changed();
+      moved = true;
       break;
     }
+    // Nowhere else to go (a show of one clip, say): the clip plays again, not frozen on its end.
+    if (!moved) this.replay();
     this.schedule();
   }
 }
@@ -484,7 +504,7 @@ export function Slides({ every, items }: { every: number; items: View[] }) {
           {draw(s.togetherWas())}
         </div>
       )}
-      <div key={now.key} class={`v-slide${was ? " v-slide-in" : ""}`}>
+      <div key={s.plays > 0 ? `${now.key}#${s.plays}` : now.key} class={`v-slide${was ? " v-slide-in" : ""}`}>
         {draw(shownNow)}
       </div>
     </div>
