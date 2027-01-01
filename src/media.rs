@@ -22,9 +22,12 @@
 //! Clips (D52) stream from the same service at `/media/<binding>/<id>/clip`: only an id the
 //! binding's data lists as a clip, to the same people, from the manifest's `media.clip` path (the
 //! service's playback stream, never an original) under the same address and with the same token,
-//! which never reaches the page. A screen's `Range` request is passed on, so a clip can seek; the
-//! answer is passed back chunk by chunk, never held whole, only as a video type Den Dash names, at
-//! most [`MAX_CLIP_STREAMS`] at once and [`MAX_CLIP_BYTES`] each. A redirect is not followed.
+//! which never reaches the page. A paired screen gets one only where its display plays that
+//! binding's clips (Show clips here on a picture show that reads it), so a display with them off
+//! never streams one, even given an id. A screen's `Range` request is passed on, so a clip can
+//! seek; the answer is passed back chunk by chunk, never held whole, only as a video type Den Dash
+//! names, at most [`MAX_CLIP_STREAMS_EACH`] at once for one display (or the admin),
+//! [`MAX_CLIP_STREAMS`] for the install, and [`MAX_CLIP_BYTES`] each. A redirect is not followed.
 
 use crate::art::{self, ArtError};
 use crate::capability::Data;
@@ -49,8 +52,13 @@ pub const CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const LARGE: &str = "large";
 /// How long a kept picture is served before it is fetched again.
 pub const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
-/// The most clips streamed from services at the same time (D52); further requests wait their turn.
-pub const MAX_CLIP_STREAMS: usize = 4;
+/// The most clips streamed from services at the same time, for the whole install (D52); further
+/// requests wait their turn.
+pub const MAX_CLIP_STREAMS: usize = 8;
+/// The most clip streams one display's screens (or the admin) may hold at once: a browser often
+/// asks twice for one clip (its start, then its end, where an MP4's index may be), and a clip that
+/// just went may still be closing.
+pub const MAX_CLIP_STREAMS_EACH: usize = 3;
 /// The most bytes one clip's answer may carry: a three-minute 1080p playback stream is far less.
 pub const MAX_CLIP_BYTES: usize = 512 * 1024 * 1024;
 /// How long the service may take to start answering for a clip.
@@ -64,8 +72,41 @@ pub const CLIP_TYPES: [&str; 3] = ["video/mp4", "video/webm", "video/quicktime"]
 pub struct Pictures {
     turns: tokio::sync::Semaphore,
     kept: Mutex<Kept>,
-    /// The turns for streaming clips (D52), each held for as long as its stream runs.
+    /// The turns for streaming clips (D52), each held for as long as its stream runs: the whole
+    /// install's, and each asker's (by display id, or the admin).
     clip_turns: Arc<tokio::sync::Semaphore>,
+    clip_each: ClipEach,
+}
+
+/// Each asker's clip turns, by key: an entry lives only while a stream holds it or a request waits
+/// for it, so the map never holds more than the requests in flight.
+type ClipEach = Arc<Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>>;
+
+/// A clip stream's turns, the asker's and the install's, given back when it is dropped (the stream
+/// ended, or the screen went); the asker's entry goes with its last user.
+pub struct ClipTurn {
+    key: String,
+    each: ClipEach,
+    mine: Option<Arc<tokio::sync::Semaphore>>,
+    held: Option<(
+        tokio::sync::OwnedSemaphorePermit,
+        tokio::sync::OwnedSemaphorePermit,
+    )>,
+}
+
+impl Drop for ClipTurn {
+    fn drop(&mut self) {
+        self.held = None;
+        let mine = self.mine.take();
+        let mut each = self.each.lock().unwrap_or_else(|p| p.into_inner());
+        drop(mine);
+        if each
+            .get(&self.key)
+            .is_some_and(|s| Arc::strong_count(s) == 1)
+        {
+            each.remove(&self.key);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -82,6 +123,7 @@ impl Default for Pictures {
             turns: tokio::sync::Semaphore::new(MAX_PICTURE_FETCHES),
             kept: Mutex::default(),
             clip_turns: Arc::new(tokio::sync::Semaphore::new(MAX_CLIP_STREAMS)),
+            clip_each: ClipEach::default(),
         }
     }
 }
@@ -123,6 +165,43 @@ impl Pictures {
                 k.bytes -= gone.bytes.len();
             }
         }
+    }
+
+    /// A turn to stream a clip for `key` (a display's id, or the admin's): one of its own
+    /// [`MAX_CLIP_STREAMS_EACH`], then one of the install's [`MAX_CLIP_STREAMS`], both within
+    /// `wait`. `None`: none came in time.
+    pub async fn clip_turn(&self, key: &str, wait: Duration) -> Option<ClipTurn> {
+        let mine = {
+            let mut each = self.clip_each.lock().unwrap_or_else(|p| p.into_inner());
+            each.entry(key.to_string())
+                .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(MAX_CLIP_STREAMS_EACH)))
+                .clone()
+        };
+        let mut turn = ClipTurn {
+            key: key.to_string(),
+            each: self.clip_each.clone(),
+            mine: Some(mine.clone()),
+            held: None,
+        };
+        let all = self.clip_turns.clone();
+        let got = tokio::time::timeout(wait, async move {
+            let m = mine.acquire_owned().await.ok()?;
+            let a = all.acquire_owned().await.ok()?;
+            Some((m, a))
+        })
+        .await
+        .ok()
+        .flatten()?;
+        turn.held = Some(got);
+        Some(turn)
+    }
+
+    /// How many askers hold or wait for a clip turn (for tests).
+    pub fn clip_askers(&self) -> usize {
+        self.clip_each
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .len()
     }
 
     /// How many pictures are kept, and their bytes (for tests).
@@ -282,10 +361,27 @@ pub(crate) async fn clip(
     let Some(b) = st.store.binding(&binding)? else {
         return not_found();
     };
-    if !crate::display_web::request_may_see(&st, &headers, &b)? {
-        return not_found();
-    }
+    // The admin, or a paired screen whose display may see the binding and plays its clips (Show
+    // clips here on one of its picture shows that read it). Anyone else: the same 404.
     let reg = st.registry()?;
+    let key = match crate::display_web::asker(&st, &headers)? {
+        Some(crate::display_web::Asker::Admin) => "admin".to_string(),
+        Some(crate::display_web::Asker::Display(d)) => {
+            if !crate::web::audience_may_see(&st.store, &d, &b)?
+                || !crate::this_day::display_plays_clips_of(&st.store, &reg, &d, &b)?
+            {
+                return not_found();
+            }
+            format!("display:{}", d.id)
+        }
+        None => return not_found(),
+    };
+    // The sample household's invented clip is part of the binary (samples.rs).
+    if b.capability == crate::capability::Capability::Photos
+        && let Some(bytes) = crate::samples::sample_clip(&b.provider, &id)
+    {
+        return Ok(sample_clip(bytes, headers.get(header::RANGE)));
+    }
     let Some(entry) = reg.integration(&b.provider).map(|i| i.entry.clone()) else {
         return not_found();
     };
@@ -303,9 +399,7 @@ pub(crate) async fn clip(
     if !listed {
         return not_found();
     }
-    let Ok(Ok(turn)) =
-        tokio::time::timeout(FETCH_WAIT, st.pictures.clip_turns.clone().acquire_owned()).await
-    else {
+    let Some(turn) = st.pictures.clip_turn(&key, FETCH_WAIT).await else {
         return Ok((
             StatusCode::SERVICE_UNAVAILABLE,
             [(header::RETRY_AFTER, "5")],
@@ -412,6 +506,41 @@ pub(crate) async fn clip(
         .unwrap_or_else(|_| not_fetched()))
 }
 
+/// The sample's clip, whole or the one byte range a screen asks for (as a service would answer).
+fn sample_clip(bytes: &'static [u8], range: Option<&header::HeaderValue>) -> Response {
+    let len = bytes.len();
+    let head = |status: StatusCode| {
+        Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, "video/webm")
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CACHE_CONTROL, "private, max-age=600")
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'")
+    };
+    let asked = range
+        .and_then(|r| r.to_str().ok())
+        .filter(|r| range_ok(r))
+        .and_then(|r| r["bytes=".len()..].split_once('-'))
+        .map(|(from, to)| {
+            let from = from.parse::<usize>().unwrap_or(usize::MAX);
+            let to = to
+                .parse::<usize>()
+                .map_or(len.saturating_sub(1), |t| t.min(len.saturating_sub(1)));
+            (from, to)
+        });
+    let res = match asked {
+        None => head(StatusCode::OK).body(axum::body::Body::from(bytes)),
+        Some((from, to)) if from >= len || from > to => head(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+            .body(axum::body::Body::empty()),
+        Some((from, to)) => head(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_RANGE, format!("bytes {from}-{to}/{len}"))
+            .body(axum::body::Body::from(&bytes[from..=to])),
+    };
+    res.unwrap_or_else(|_| not_fetched())
+}
+
 /// A screen's `Range` a clip passes on: one byte range, `bytes=N-` or `bytes=N-M`.
 pub fn range_ok(r: &str) -> bool {
     let Some(spec) = r.strip_prefix("bytes=") else {
@@ -496,6 +625,57 @@ mod tests {
         p.put("k8".into(), &pic(10));
         assert_eq!(p.get("k8").unwrap().bytes.len(), 10);
         assert!(p.kept_count().1 <= CACHE_BYTES);
+    }
+
+    #[tokio::test]
+    async fn clip_streams_are_limited_per_display_and_for_the_install() {
+        let p = Pictures::default();
+        let soon = Duration::from_millis(50);
+        // One display: its own few at once (a clip's two ranged requests, and one closing), no more.
+        let mut hall = Vec::new();
+        for _ in 0..MAX_CLIP_STREAMS_EACH {
+            hall.push(p.clip_turn("display:hall", soon).await.expect("a turn"));
+        }
+        assert!(p.clip_turn("display:hall", soon).await.is_none());
+        // Others still get theirs, up to the install's limit.
+        let mut others = Vec::new();
+        for n in 0.. {
+            let Some(t) = p.clip_turn(&format!("display:d{n}"), soon).await else {
+                break;
+            };
+            others.push(t);
+        }
+        assert_eq!(hall.len() + others.len(), MAX_CLIP_STREAMS);
+        assert!(p.clip_turn("admin", soon).await.is_none());
+        // A stream that ends gives its turns back.
+        drop(others.pop());
+        assert!(p.clip_turn("admin", soon).await.is_some());
+        // Nothing is kept for an asker once its streams are done and none waits: the map holds no
+        // more than the streams in flight.
+        drop(hall);
+        drop(others);
+        assert_eq!(p.clip_askers(), 0);
+        assert!(p.clip_turn("display:hall", soon).await.is_some());
+        assert_eq!(p.clip_askers(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_clip_waiting_its_displays_turn_gets_it_when_one_ends() {
+        let p = std::sync::Arc::new(Pictures::default());
+        let mut hall = Vec::new();
+        for _ in 0..MAX_CLIP_STREAMS_EACH {
+            hall.push(p.clip_turn("display:hall", FETCH_WAIT).await.unwrap());
+        }
+        let waiter = tokio::spawn({
+            let p = p.clone();
+            async move { p.clip_turn("display:hall", FETCH_WAIT).await.is_some() }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(p.clip_askers(), 1, "the waiter keeps its display's entry");
+        drop(hall.pop());
+        assert!(waiter.await.unwrap());
+        drop(hall);
+        assert_eq!(p.clip_askers(), 0);
     }
 
     #[test]

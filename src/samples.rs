@@ -27,6 +27,25 @@ const SAMPLE_PICTURES: &[(&str, &[u8])] = &[
     ("p5", include_bytes!("../packs/sample-data/pictures/p5.png")),
 ];
 
+/// The sample household's clips (D52): an invented one, drawn over its still (p5: a sled crossing the
+/// hill), eight seconds of VP8 in WebM, a few kilobytes, served at /media/<binding>/<id>/clip like a
+/// photo service's, so a picture show plays one before a real one is connected.
+const SAMPLE_CLIPS: &[(&str, &[u8])] = &[(
+    "p5",
+    include_bytes!("../packs/sample-data/pictures/p5.webm"),
+)];
+
+/// The clip of the sample household's photo `id`, for a binding to `provider`: a WebM.
+pub fn sample_clip(provider: &str, id: &str) -> Option<&'static [u8]> {
+    if provider != "sample-data/household" {
+        return None;
+    }
+    SAMPLE_CLIPS
+        .iter()
+        .find(|(i, _)| *i == id)
+        .map(|(_, bytes)| *bytes)
+}
+
 /// The picture of the sample household's photo `id`, for a binding to `provider`: a PNG.
 pub fn sample_picture(provider: &str, id: &str) -> Option<&'static [u8]> {
     if provider != "sample-data/household" {

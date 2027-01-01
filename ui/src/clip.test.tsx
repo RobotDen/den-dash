@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "preact-render-to-string";
 import type { View } from "./types";
-import { CLIP_MAX_S, clipOf, clipReport } from "./clip";
+import { CLIP_MAX_S, clipEnds, clipOf, clipPlayback, clipReport } from "./clip";
 import { SlideShow, forgetShows, slideSrc, slideStay } from "./slides";
 import { ViewNode } from "./view";
 
@@ -84,6 +84,38 @@ describe("a clip (D52)", () => {
   });
 });
 
+describe("a clip playing", () => {
+  it("pauses at 30 seconds, and once done reports and tells the show, once", () => {
+    const report = vi.fn();
+    const heard: string[] = [];
+    const hear = (e: Event) => heard.push((e as CustomEvent<string>).detail);
+    clipEnds.addEventListener("ended", hear);
+    const play = clipPlayback("/media/photos/c1/clip", report);
+    const v = { currentTime: 12, paused: false, pause: vi.fn(() => (v.paused = true)) };
+    play.time(v);
+    expect(v.pause).not.toHaveBeenCalled();
+    expect(heard).toEqual([]);
+    v.currentTime = CLIP_MAX_S;
+    play.time(v);
+    expect(v.pause).toHaveBeenCalledOnce();
+    expect(heard).toEqual(["/media/photos/c1/clip"]);
+    play.ended(); // a late `ended` after the pause
+    play.time(v);
+    expect(heard).toEqual(["/media/photos/c1/clip"]);
+    expect(report).toHaveBeenCalled();
+    clipEnds.removeEventListener("ended", hear);
+  });
+
+  it("tells the show when it ends before 30 seconds", () => {
+    const heard: string[] = [];
+    const hear = (e: Event) => heard.push((e as CustomEvent<string>).detail);
+    clipEnds.addEventListener("ended", hear);
+    clipPlayback("/media/photos/c2/clip", () => {}).ended();
+    expect(heard).toEqual(["/media/photos/c2/clip"]);
+    clipEnds.removeEventListener("ended", hear);
+  });
+});
+
 describe("a picture show with a clip", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -107,6 +139,60 @@ describe("a picture show with a clip", () => {
     expect(at()).toBe("/media/photos/p1"); // a photo stays its 60 seconds
     await vi.advanceTimersByTimeAsync(CLIP_MAX_S * 1000);
     expect(at()).toBe("/media/photos/p2");
+    s.stop();
+  });
+
+  const ends = (video: string) => clipEnds.dispatchEvent(new CustomEvent<string>("ended", { detail: video }));
+
+  it("moves on when a short clip ends, not 30 seconds after it started", async () => {
+    motion(false);
+    const items = [still("c1", "/media/photos/c1/clip"), still("p1"), still("p2")];
+    const s = new SlideShow(60, items, () => {}, vi.fn(async () => "loaded" as const));
+    const at = () => slideSrc(s.shown()!.view);
+    s.start();
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(at()).toBe("/media/photos/c1");
+    ends("/media/photos/c1/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(at()).toBe("/media/photos/p1");
+    // The photo after it keeps its own 60 seconds, from when it showed.
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(at()).toBe("/media/photos/p1");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(at()).toBe("/media/photos/p2");
+    s.stop();
+  });
+
+  it("doesn't move on for another clip's end, a stopped show, or a show that stays put", async () => {
+    motion(false);
+    const items = [still("c1", "/media/photos/c1/clip"), still("p1")];
+    const s = new SlideShow(60, items, () => {}, vi.fn(async () => "loaded" as const));
+    const at = () => slideSrc(s.shown()!.view);
+    s.start();
+    ends("/media/photos/c9/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(at()).toBe("/media/photos/c1");
+    s.stop();
+    ends("/media/photos/c1/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(at()).toBe("/media/photos/c1");
+    forgetShows();
+    const still0 = new SlideShow(0, items, () => {}, vi.fn(async () => "loaded" as const));
+    still0.start();
+    ends("/media/photos/c1/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slideSrc(still0.shown()!.view)).toBe("/media/photos/c1");
+    still0.stop();
+  });
+
+  it("doesn't move on early where the screen asks for less motion: the still keeps its time", async () => {
+    motion(true);
+    const items = [still("c1", "/media/photos/c1/clip"), still("p1")];
+    const s = new SlideShow(60, items, () => {}, vi.fn(async () => "loaded" as const));
+    s.start();
+    ends("/media/photos/c1/clip");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slideSrc(s.shown()!.view)).toBe("/media/photos/c1");
     s.stop();
   });
 

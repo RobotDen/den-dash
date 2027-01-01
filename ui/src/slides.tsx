@@ -3,7 +3,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact
 import type { View } from "./types";
 import { InTile, PhotoHost, ViewNode, enlarges, mediaPath, pictureMisses } from "./view";
 import { MAX_TOGETHER, type Room, arrange, together } from "./arrange";
-import { CLIP_MAX_S, clipOf, clipsMove } from "./clip";
+import { CLIP_MAX_S, clipEnds, clipOf, clipsMove } from "./clip";
 
 // A picture show (a list the server sends as "slides"): one item at a time, the next every few
 // seconds, in order, wrapping. The next picture is loaded before it shows, so the screen is never
@@ -60,7 +60,24 @@ export function slideClip(view: View): boolean {
   }
 }
 
-/** How long a slide stays: `every` seconds, and a playing clip at most CLIP_MAX_S (D52). */
+/** The clip a slide plays here, if it is one (its address, as the Clip element has it). */
+export function slideVideo(view: View): string | undefined {
+  switch (view.type) {
+    case "image":
+      return clipsMove() && clipOf(view.video, view.src) ? view.video : undefined;
+    case "stack":
+      for (const c of view.children) {
+        const v = slideVideo(c);
+        if (v !== undefined) return v;
+      }
+      return undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** How long a slide stays: `every` seconds, and a playing clip at most CLIP_MAX_S (D52). A clip
+ * that ends sooner moves the show on when it ends (`clipEnds`); this is the longest it waits. */
 export function slideStay(view: View | undefined, every: number): number {
   return view && slideClip(view) && every > 0 ? Math.min(every, CLIP_MAX_S) : every;
 }
@@ -329,14 +346,28 @@ export class SlideShow {
 
   start() {
     this.running = true;
+    clipEnds.addEventListener("ended", this.clipEnded);
     this.schedule();
   }
 
   stop() {
     this.running = false;
+    clipEnds.removeEventListener("ended", this.clipEnded);
     clearTimeout(this.timer);
     this.timer = undefined;
   }
+
+  /** The clip showing is done (it ended, or played its most): the show moves on now, not when the
+   * slide's time is up, so a short clip isn't held on its last frame. Only while the show waits on
+   * its timer (not mid-move), and only for the clip this show is showing. */
+  private clipEnded = (e: Event) => {
+    const video = (e as CustomEvent<string>).detail;
+    const now = this.shown();
+    if (!this.running || this.timer === undefined || !now || slideVideo(now.view) !== video) return;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    void this.advance();
+  };
 
   private position(): number {
     const n = this.items.length;
@@ -352,7 +383,10 @@ export class SlideShow {
     this.timer = undefined;
     if (!this.running || this.every <= 0) return;
     // A clip showing stays at most CLIP_MAX_S, then the show moves on as for a photo (D52).
-    this.timer = setTimeout(() => void this.advance(), slideStay(this.shown()?.view, this.every) * 1000);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.advance();
+    }, slideStay(this.shown()?.view, this.every) * 1000);
   }
 
   /** Moves on to the next slide whose picture loads, skipping ones that can't be loaded. */

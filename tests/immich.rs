@@ -1182,3 +1182,106 @@ async fn clips_are_listed_and_streamed_through_the_portal_only() {
         "nothing was fetched for them"
     );
 }
+
+/// A paired screen, by its display: the store's own pairing steps (the screen asks, the admin
+/// approves, the screen claims), giving its device cookie.
+fn paired(store: &Store, display: &str, n: u8) -> String {
+    // A device token is 64 hex digits.
+    let token = format!("{n:02x}").repeat(32);
+    assert!(
+        store
+            .add_pairing(display, "ABCDEF", "request-1", 600)
+            .unwrap()
+    );
+    assert!(store.approve_pairing(display, "ABCDEF", "admin").unwrap());
+    assert!(
+        store
+            .claim_pairing(display, "request-1", &token, None)
+            .unwrap()
+    );
+    format!("dd_display={token}")
+}
+
+#[tokio::test]
+async fn a_screen_streams_a_clip_only_where_its_display_shows_clips() {
+    let tmp = tempfile::tempdir().unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let port = immich_with_clips(asked.clone()).await;
+    let ints = Arc::new(host(tmp.path()));
+    let reg = Registry::builtin_only();
+    let b = binding(port, KEY);
+    ints.poll(&reg, &b).await.unwrap();
+
+    let store = Store::open_in_memory().unwrap();
+    store.save_binding(&b, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    // Three day boards for the household, whose picture show plays clips from the default photos
+    // binding: one as the template makes it (clips on), one with Show clips here off, and one whose
+    // picture show reads another binding.
+    let t = reg.display_template("day-board/day-board").unwrap();
+    let place = store.add_place("Hall", "test").unwrap();
+    for id in ["clips-on", "clips-off", "other-photos"] {
+        let mut d = t.template.display(id, id, &place);
+        d.audience.see = vec![
+            den_dash::fixture::Role::Adult,
+            den_dash::fixture::Role::Child,
+        ];
+        store.create_display(&d, "test").unwrap();
+    }
+    store
+        .set_card_setting("clips-off", &["photo"], "clips", None, "test")
+        .unwrap();
+    store
+        .set_card_setting(
+            "other-photos",
+            &["photo"],
+            "binding",
+            Some(&json!("holiday-photos")),
+            "test",
+        )
+        .unwrap();
+    let on = paired(&store, "clips-on", 1);
+    let off = paired(&store, "clips-off", 2);
+    let other = paired(&store, "other-photos", 3);
+    let app = web::router(AppState::with_integrations(
+        store,
+        None,
+        None,
+        Box::new(den_dash::intent::Providers::new(ints.clone())),
+        ints,
+    ));
+    let uri = "/media/family-photos/c-1/clip";
+    let (status, _, body) = get_clip(&app, uri, Some(&on), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, CLIP);
+    let before = asked.lock().unwrap().len();
+    // Show clips here off, or a picture show that reads another binding: the same 404 as for a
+    // clip that isn't there, and nothing fetched. The still stays theirs to see.
+    for cookie in [&off, &other] {
+        assert_eq!(
+            get_clip(&app, uri, Some(cookie), None).await.0,
+            StatusCode::NOT_FOUND,
+            "{cookie}"
+        );
+        assert_eq!(
+            get_media_as(&app, "/media/family-photos/c-1", Some(cookie))
+                .await
+                .0,
+            StatusCode::OK,
+            "{cookie}"
+        );
+    }
+    let playbacks = |a: &[String]| a.iter().filter(|x| x.starts_with("playback")).count();
+    let now = asked.lock().unwrap().clone();
+    assert_eq!(
+        playbacks(&now),
+        playbacks(&now[..before]),
+        "no clip was fetched for them"
+    );
+    // The admin's preview plays it, whatever the displays say.
+    let admin = format!("dd_admin={ADMIN}");
+    assert_eq!(
+        get_clip(&app, uri, Some(&admin), None).await.0,
+        StatusCode::OK
+    );
+}

@@ -38,8 +38,8 @@ past all of them. The card itself shows around the pictures, with no black bars 
 board's GPU). Each picture has its caption over the foot of it on a dark band. A card that would rather
 fill its space and crop takes `fit = "cover"` in its settings. **New display** offers a **Picture album**: every
 album to start with, or one, for the display's photo cards and its picture show. The sample household has five
-invented pictures (a landscape, a portrait, a panorama, on this day a snowman, and in its Winter album the still of
-a clip), so its picture show has something to show.
+invented pictures (a landscape, a portrait, a panorama, on this day a snowman, and in its Winter album a clip: a sled
+crossing the hill, eight seconds over its still), so its picture show has something to show.
 
 **Tap a picture to enlarge it.** Any picture (a photo, an album's cover) fills the screen when tapped. Pinch, double-tap
 or **+** and **−** zoom, up to six times; drag to look around; swipe, or the arrows, for the next picture and the one
@@ -65,11 +65,12 @@ With fewer than twelve, other photos follow them (other ones each hour), so one 
 show and the this-day show, where the display shows them:
 - **Show clips here**, under the display on **Settings → Displays** (shown when it has a picture show), turns them on
   or off. It is off on a display made before, and on for the day board's picture show; **Update** on its Picture show
-  scene offers it to a board made before. Off, a clip isn't in the show at all, its still included. A photo card on a
-  board never plays clips.
+  scene offers it to a board made before. Off, a clip isn't in the show at all, its still included, and the display's
+  screens can't stream one. A photo card on a board never plays clips.
 - **How a clip plays:** muted, with no controls, over its still (the service's thumbnail) until it starts, one at a
-  time (never beside other pictures), at most 30 seconds; then the show moves on, as for a photo. A clip that can't be
-  played shows its still.
+  time (never beside other pictures), at most 30 seconds. The show moves on when the clip ends (a 9-second clip
+  stays 9 seconds, not held on its last frame), or after 30 seconds, or after the show's own time if that is shorter.
+  A clip that can't be played shows its still for the show's time.
 - **Less motion:** a screen that asks for less motion shows the still only.
 - **Nothing from elsewhere:** a clip streams from the portal (`/media/<binding>/<id>/clip`), never from the service,
   so the display's policy stays same-origin.

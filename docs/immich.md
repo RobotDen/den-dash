@@ -107,11 +107,12 @@ Displays**; see [displays](displays.md#starting-a-display)): at most three minut
 - **Playing them:** from Immich's playback stream (`/api/assets/{id}/video/playback`), never the original, through
   Den Dash at `/media/<binding>/<id>/clip`, with the API key added there as for pictures. The screen never reaches
   Immich.
-  - Only ids listed as clips are served, only to whoever may see the binding, and only as MP4, WebM or QuickTime
-    video.
+  - Only ids listed as clips are served, only to whoever may see the binding (a screen: only where its display shows
+    clips from this binding), and only as MP4, WebM or QuickTime video.
   - A screen's seek (one byte range) is passed on.
   - The answer is passed back as it comes, never held whole, at most 512 MiB.
-  - At most 4 clips stream at once.
+  - At most 3 streams at once for one display (a browser often asks twice for one clip: its start, then its end)
+    and 8 for the whole install; past that, a screen waits up to 10 seconds, then shows the still.
   - A redirect elsewhere isn't followed.
 
 With no album named and no favourites, there's nothing to show: the binding still works, **Settings** says what to do

@@ -280,8 +280,9 @@ auth = { setting = "token", header = "Authorization", prefix = "Bearer " }   # o
   (`?size=large`): at most 12 MiB, not kept in memory, and a picture the service has no such size of stays as it is.
   An optional `clip` (D52) names the path a photo's clip streams from (`{id}` once), served at
   `/media/<binding>/<id>/clip` for an id the component lists with `clip = { seconds }`: to the same people, under the
-  same address and `auth`, with a screen's single byte range passed on, the answer passed back as it comes (no
-  redirect followed, only MP4, WebM or QuickTime video, at most 512 MiB, at most 4 at once).
+  same address and `auth` (a paired screen only where its display shows clips from that binding), with a screen's
+  single byte range passed on, the answer passed back as it comes (no redirect followed, only MP4, WebM or QuickTime
+  video, at most 512 MiB, at most 3 at once for one display and 8 for the install).
 - **Pictures over a connection** (`media = { setting, path }` with a `connection`). Here `path` is a plain, named prefix
   (no `{id}`, sizes, `?` or dots), and `setting` is the connection's address. The component answers with `media`: for
   each item (a player's id), the picture's path or address. The host keeps only those on the connection's own scheme,
