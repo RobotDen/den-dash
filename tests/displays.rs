@@ -5408,14 +5408,65 @@ async fn the_day_boards_picture_show_plays_clips_unless_the_display_turns_them_o
         "the sample's clip, over its still: {}",
         r.body
     );
+    // The sample's clip plays from the binary: a WebM, whole or the one range a screen asks for.
+    let whole = get(&app, &clip, Some(&cookie)).await;
+    assert_eq!(whole.status, StatusCode::OK);
+    assert_eq!(whole.headers[header::CONTENT_TYPE], "video/webm");
+    assert_eq!(whole.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    let len = den_dash::samples::sample_clip("sample-data/household", "p5")
+        .expect("the sample's clip")
+        .len();
+    assert!(len < 32 * 1024, "a few kilobytes: {len}");
+    let ranged = |range: &'static str| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        let clip = clip.clone();
+        async move {
+            send(
+                &app,
+                Request::get(clip)
+                    .header(header::COOKIE, cookie)
+                    .header(header::RANGE, range)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+        }
+    };
+    let r = ranged("bytes=0-3").await;
+    assert_eq!(r.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(r.headers[header::CONTENT_RANGE], format!("bytes 0-3/{len}"));
+    assert_eq!(
+        r.body.as_bytes(),
+        [0x1a, 0x45, 0xdf, 0xa3],
+        "a WebM (EBML) starts so"
+    );
+    let r = ranged("bytes=10-").await;
+    assert_eq!(r.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        r.headers[header::CONTENT_RANGE],
+        format!("bytes 10-{}/{len}", len - 1)
+    );
+    let r = ranged("bytes=999999-").await;
+    assert_eq!(r.status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(r.headers[header::CONTENT_RANGE], format!("bytes */{len}"));
+    // Only its own picture's clip: the other sample photos have none.
+    let r = get(&app, &format!("/media/{photos}/p1/clip"), Some(&cookie)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
 
-    // Off: the clip is left out of the show, its still too.
+    // Off: the clip is left out of the show, its still too, and the screen can't stream it.
     let r = admin_form(&app, "/settings/displays/dining-room/clips", "").await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
     assert_eq!(clips(&st), None);
     let r = get(&app, scene, Some(&cookie)).await;
     assert!(!r.body.contains("/p5"), "{}", r.body);
     assert!(!r.body.contains("\"video\""), "{}", r.body);
+    assert_eq!(
+        get(&app, &clip, Some(&cookie)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    // The admin's preview still plays it.
+    assert_eq!(get(&app, &clip, Some(&admin)).await.status, StatusCode::OK);
     let page = get(&app, "/settings/displays", Some(&admin)).await;
     assert!(!page.body.contains(r#"name="clips" value="1" checked"#));
 

@@ -31,6 +31,44 @@ pub fn clips_wanted(settings: &Value) -> bool {
     ) && settings.get("clips").and_then(Value::as_bool) == Some(true)
 }
 
+/// Whether a display has a photo card that plays clips (see [`clips_wanted`]) from `binding`: the
+/// binding its settings name, or the default photos binding where they name none. The clip stream
+/// (`crate::media::clip`) serves a paired screen only then, so a display with Show clips here off
+/// never streams one, even given a clip's id.
+pub fn display_plays_clips_of(
+    store: &crate::store::Store,
+    reg: &crate::pack::Registry,
+    display: &crate::store::DisplayView,
+    binding: &crate::capability::Binding,
+) -> Result<bool, crate::store::StoreError> {
+    use crate::capability::Capability;
+    let mut default: Option<Option<String>> = None;
+    for card in display.scenes.iter().flat_map(|s| &s.layout.cards) {
+        let photos = reg.card(&card.kind).is_some_and(|c| {
+            matches!(
+                c.entry.data,
+                crate::pack::DataSource::Capability(Capability::Photos)
+            )
+        });
+        if !photos || !clips_wanted(&card.settings) {
+            continue;
+        }
+        let reads = match card.settings.get("binding").and_then(Value::as_str) {
+            Some(id) => Some(id.to_string()),
+            None => {
+                if default.is_none() {
+                    default = Some(store.default_binding(Capability::Photos)?.map(|b| b.id));
+                }
+                default.clone().flatten()
+            }
+        };
+        if reads.as_deref() == Some(binding.id.as_str()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// A photo card's data with its clips (D52) left out where they don't play: a clip's still isn't a
 /// photo to show. Where they play, they stay, still and clip.
 pub fn keep_clips(data: &mut Value, settings: &Value) {

@@ -82,6 +82,19 @@ for (const scene of scenes) {
       process.exitCode = 1;
     }
   }
+  // SHOT_CLIP_PLAYS=<id>: that clip plays in the show (D52): one video, its own clip on the portal,
+  // muted, with frames decoded and time passing, and no error. Its playback numbers are logged.
+  if (process.env.SHOT_CLIP_PLAYS) {
+    const v = await s("Runtime.evaluate", { returnByValue: true, expression: "JSON.stringify([...document.querySelectorAll('.card-photo video')].map((v) => ({ src: v.getAttribute('src'), time: v.currentTime, paused: v.paused, ready: v.readyState, error: v.error ? v.error.code : null, muted: v.muted, quality: v.getVideoPlaybackQuality ? (({ droppedVideoFrames, totalVideoFrames }) => ({ droppedVideoFrames, totalVideoFrames }))(v.getVideoPlaybackQuality()) : null, box: Math.round(v.getBoundingClientRect().width) + 'x' + Math.round(v.getBoundingClientRect().height) })))" });
+    const vids = JSON.parse(v.result.result.value);
+    const [{ src, time, ready, error, muted, quality } = {}] = vids;
+    const plays = vids.length === 1 && (src || "").endsWith("/" + process.env.SHOT_CLIP_PLAYS + "/clip") && time > 0 && ready >= 2 && error === null && muted && quality && quality.totalVideoFrames > 0;
+    console.log(scene + ": clip " + JSON.stringify(vids));
+    if (!plays) {
+      console.error(scene + ": the clip doesn't play: " + JSON.stringify(vids));
+      process.exitCode = 1;
+    }
+  }
   const g = await s("Runtime.evaluate", { returnByValue: true, expression: MEASURE });
   glance[scene] = g.result.result.value;
   const shot = await s("Page.captureScreenshot", { format: "png" });

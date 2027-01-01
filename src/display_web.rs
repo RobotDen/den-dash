@@ -453,31 +453,47 @@ pub fn screen_kind(headers: &HeaderMap) -> Option<String> {
     Some(format!("{browser} on {system}"))
 }
 
+/// Who is asking for something a display's page fetches besides its own API (pictures, media):
+/// the signed-in admin, or a paired screen, by its display. Its device token names exactly one
+/// display, so the request needs no display id. `None`: anyone else (a bearer token included).
+pub enum Asker {
+    Admin,
+    Display(Box<DisplayView>),
+}
+
+/// Who asks (see [`Asker`]).
+pub fn asker(st: &AppState, headers: &HeaderMap) -> Result<Option<Asker>, StoreError> {
+    if crate::api_caller::presents_bearer(headers) {
+        return Ok(None);
+    }
+    if session_token(headers).is_some() && crate::settings::signed_in(st, headers)? {
+        return Ok(Some(Asker::Admin));
+    }
+    let Some(token) = device_token(headers) else {
+        return Ok(None);
+    };
+    let Some(device) = st.store.device(&token)? else {
+        return Ok(None);
+    };
+    Ok(st
+        .store
+        .display(&device.display)?
+        .map(|d| Asker::Display(Box::new(d))))
+}
+
 /// The guard for anything a display's page fetches besides its own API (pictures, media): may
 /// this request see data from `binding`? The signed-in admin may. A paired screen may if its
-/// display's audience may see the binding (D37); its device token names exactly one display, so
-/// the request needs no display id. Anyone else may not.
+/// display's audience may see the binding (D37). Anyone else may not.
 pub fn request_may_see(
     st: &AppState,
     headers: &HeaderMap,
     binding: &crate::capability::Binding,
 ) -> Result<bool, StoreError> {
-    if crate::api_caller::presents_bearer(headers) {
-        return Ok(false);
+    match asker(st, headers)? {
+        None => Ok(false),
+        Some(Asker::Admin) => Ok(true),
+        Some(Asker::Display(d)) => crate::web::audience_may_see(&st.store, &d, binding),
     }
-    if session_token(headers).is_some() && crate::settings::signed_in(st, headers)? {
-        return Ok(true);
-    }
-    let Some(token) = device_token(headers) else {
-        return Ok(false);
-    };
-    let Some(device) = st.store.device(&token)? else {
-        return Ok(false);
-    };
-    let Some(d) = st.store.display(&device.display)? else {
-        return Ok(false);
-    };
-    crate::web::audience_may_see(&st.store, &d, binding)
 }
 
 fn cookie(headers: &HeaderMap, name: &str, value: &str, path: &str, max_age: i64) -> String {

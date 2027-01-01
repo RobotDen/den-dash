@@ -1537,8 +1537,7 @@ pub(crate) fn binding_data(
                         .to_string();
                     if crate::samples::sample_picture(&b.provider, &id).is_some() {
                         p["url"] = format!("/media/{}/{id}", b.id).into();
-                        // A sample clip (D52) has its still only: there is no sample video, so a
-                        // screen keeps showing the still.
+                        // A sample clip (D52) plays from the binary too (samples.rs).
                         if let Some(c) = p.get_mut("clip").and_then(|c| c.as_object_mut()) {
                             c.insert("url".into(), format!("/media/{}/{id}/clip", b.id).into());
                         }

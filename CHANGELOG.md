@@ -10,12 +10,14 @@ checks all three.
 ### Added
 
 - **Clips in the picture show** (D52). Immich's short videos (at most three minutes, at most 1080p; no screen
-  recordings while screenshots are left out) play muted in the picture show and the this-day show, each at most 30
-  seconds, over their still until they start, then the show moves on as for a photo. **Show clips here** on
-  **Settings → Displays** turns them on or off per display; the day board's picture show has them on, and **Update**
-  on its Picture show scene offers them to a board made before. A screen that asks for less motion shows the still.
-  Clips stream from Immich's playback copy through Den Dash (`/media/<binding>/<id>/clip`), never from Immich
-  itself, and a screen reports each clip's dropped frames to Den Dash's log, to check playback on a small board
+  recordings while screenshots are left out) play muted in the picture show and the this-day show, over their still
+  until they start; the show moves on when a clip ends, or after 30 seconds. **Show clips here** on
+  **Settings → Displays** turns them on or off per display (off, its screens can't stream one); the day board's
+  picture show has them on, and **Update** on its Picture show scene offers them to a board made before. A screen
+  that asks for less motion shows the still. Clips stream from Immich's playback copy through Den Dash
+  (`/media/<binding>/<id>/clip`), never from Immich itself, at most 3 at once for a display and 8 for the install,
+  and a screen reports each clip's dropped frames to Den Dash's log, to check playback on a small board. The sample
+  household's Winter album has an invented clip that plays
   ([displays](docs/displays.md#starting-a-display), [Immich](docs/immich.md#clips)).
 
 ### Fixed

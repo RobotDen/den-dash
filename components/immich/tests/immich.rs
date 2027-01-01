@@ -1228,3 +1228,42 @@ fn an_immich_3_clip_is_sized_by_its_own_width_and_height() {
                       "width": 3840, "height": 2160, "exifInfo": {} });
     assert_eq!(den_immich::clip_checked(&big, true), None);
 }
+
+/// The host's cap on a component's state (den-dash's `integration_host::MAX_STATE_BYTES`): past it,
+/// every poll fails with "the component's state is too large".
+const HOST_MAX_STATE_BYTES: usize = 256 * 1024;
+
+#[test]
+fn a_full_show_of_clips_waiting_to_be_checked_fits_the_hosts_state_cap() {
+    // The most photos a binding shows, with clips waiting for their size (round 4) among them, and
+    // ids as long as Immich's: round 3 parks the whole answer in its state (its pictures, and the
+    // clips it asks about), which must stay under the host's cap with room to spare.
+    let settings = json!({ "albums": "garden", "max_photos": den_immich::MAX_PHOTOS });
+    let entries: Vec<(String, Option<&str>, f64)> = (0..den_immich::MAX_PHOTOS + 100)
+        .map(|i| {
+            (
+                format!("f0e1d2c3-{:04x}-4000-8000-{:012x}", i % 0xffff, i),
+                (i < den_immich::MAX_CLIP_CHECKS).then_some("0:02:59.999999"),
+                0.75,
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, Option<&str>, f64)> =
+        entries.iter().map(|e| (e.0.as_str(), e.1, e.2)).collect();
+    let r3 = to_round_three(&settings, month_with_clips(&refs));
+    // The show picks its photos from the month, so some of the clips are among them: round 4 asks.
+    let asked = paths(&r3).len();
+    assert!(
+        (1..=den_immich::MAX_CLIP_CHECKS).contains(&asked),
+        "{asked}"
+    );
+    let parked = r3["state"].to_string().len();
+    let answer = r3["state"]["answer"]["data"]["photos"]["photos"]
+        .as_array()
+        .map_or(0, Vec::len);
+    assert_eq!(answer, den_immich::MAX_PHOTOS, "the whole answer is parked");
+    assert!(
+        parked * 2 <= HOST_MAX_STATE_BYTES,
+        "round 3's state is {parked} bytes, past half the host's {HOST_MAX_STATE_BYTES}"
+    );
+}
