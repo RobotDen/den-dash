@@ -3,6 +3,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact
 import type { View } from "./types";
 import { InTile, PhotoHost, ViewNode, enlarges, mediaPath, pictureMisses } from "./view";
 import { MAX_TOGETHER, type Room, arrange, together } from "./arrange";
+import { CLIP_MAX_S, clipOf, clipsMove } from "./clip";
 
 // A picture show (a list the server sends as "slides"): one item at a time, the next every few
 // seconds, in order, wrapping. The next picture is loaded before it shows, so the screen is never
@@ -44,6 +45,24 @@ export function slideSrc(view: View): string | undefined {
     default:
       return undefined;
   }
+}
+
+/** Whether a slide is a clip that plays here (D52): a picture with its clip, on a screen that lets
+ * things move. */
+export function slideClip(view: View): boolean {
+  switch (view.type) {
+    case "image":
+      return clipsMove() && clipOf(view.video, view.src);
+    case "stack":
+      return view.children.some(slideClip);
+    default:
+      return false;
+  }
+}
+
+/** How long a slide stays: `every` seconds, and a playing clip at most CLIP_MAX_S (D52). */
+export function slideStay(view: View | undefined, every: number): number {
+  return view && slideClip(view) && every > 0 ? Math.min(every, CLIP_MAX_S) : every;
 }
 
 /** A photo as a screen reports it: its binding and its id, both read from its /media path. */
@@ -261,7 +280,8 @@ export class SlideShow {
   private async company(lead: View, at: number): Promise<string[]> {
     const room = this.room;
     const first = slideShape(lead);
-    if (!room || first === undefined) return [];
+    // A clip plays alone (D52).
+    if (!room || first === undefined || slideClip(lead)) return [];
     // Would even the best company help? A picture that nearly fills the room asks for no others.
     if (together(room, [first, first]) === 1 && together(room, [first, 0.75, 0.75]) === 1) return [];
     const items = this.items;
@@ -270,7 +290,7 @@ export class SlideShow {
     for (let step = 1; step < items.length && ratios.length < MAX_TOGETHER; step++) {
       const next = items[(at + step) % items.length];
       const src = slideSrc(next);
-      if (src === undefined || keys.includes(slideKey(next))) continue;
+      if (src === undefined || keys.includes(slideKey(next)) || slideClip(next)) continue;
       const ready = await this.preload(src);
       if (ready === "slow") break;
       const shape = ready === "loaded" ? slideShape(next) : undefined;
@@ -331,7 +351,8 @@ export class SlideShow {
     clearTimeout(this.timer);
     this.timer = undefined;
     if (!this.running || this.every <= 0) return;
-    this.timer = setTimeout(() => void this.advance(), this.every * 1000);
+    // A clip showing stays at most CLIP_MAX_S, then the show moves on as for a photo (D52).
+    this.timer = setTimeout(() => void this.advance(), slideStay(this.shown()?.view, this.every) * 1000);
   }
 
   /** Moves on to the next slide whose picture loads, skipping ones that can't be loaded. */

@@ -107,6 +107,11 @@ pub struct Media {
     /// have it for every picture: the enlarged picture then stays at the size it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub large: Option<String>,
+    /// Where a clip streams from (D52), with `{id}` once: the service's playback stream (its
+    /// transcoded copy, never an original). Served at `/media/<binding>/<id>/clip`, for an id the
+    /// component listed as a clip. Polled integrations only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
 }
 
 /// A path under an admin-bound address that a pack may name: starts with one `/`, at most 200
@@ -722,6 +727,7 @@ impl IntegrationEntry {
                     && !m.path.contains(['{', '}', '?', '%', '.'])
                     && m.sizes.is_empty()
                     && m.large.is_none()
+                    && m.clip.is_none()
                     && m.setting == c.setting
                     && c.kind == ConnectionKind::Websocket;
                 if !ok {
@@ -798,6 +804,13 @@ impl IntegrationEntry {
         {
             return Err(format!(
                 "integration {id}: media path must be a plain path with {{id}} once, and {{size}} at most once with sizes (a-z, 0-9, - and _) to fill it"
+            ));
+        }
+        if let Some(c) = &m.clip
+            && (!plain_path(c) || c.matches("{id}").count() != 1 || c.contains("{size}"))
+        {
+            return Err(format!(
+                "integration {id}: media clip must be a plain path with {{id}} once"
             ));
         }
         Ok(())

@@ -7,6 +7,7 @@ import { Slides } from "./slides";
 import { Sketch } from "./sketch";
 import { Icon } from "./icons";
 import { useLeaving } from "./motion";
+import { Clip, clipOf, clipsMove } from "./clip";
 
 // One widget per view-tree node (D13, D42). Every string is rendered as text, never as markup,
 // and class names come from this file only, so a card's data cannot inject anything.
@@ -53,9 +54,12 @@ export function ViewNode({ view }: { view: View }) {
     case "image":
       // Only the portal's own media route, whatever the server sent (the page's policy allows
       // nothing else either).
-      return mediaPath(view.src) ? (
-        <Picture key={view.src} src={view.src} alt={view.alt} fit={view.fit} />
-      ) : null;
+      if (!mediaPath(view.src)) return null;
+      // A clip (D52) plays over its still where the screen lets things move; else the still.
+      if (clipOf(view.video, view.src) && clipsMove()) {
+        return <Clip key={view.video} src={view.src} video={view.video as string} alt={view.alt} fit={view.fit} />;
+      }
+      return <Picture key={view.src} src={view.src} alt={view.alt} fit={view.fit} />;
     case "list":
       return (
         <FitList

@@ -1,0 +1,117 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderToString } from "preact-render-to-string";
+import type { View } from "./types";
+import { CLIP_MAX_S, clipOf, clipReport } from "./clip";
+import { SlideShow, forgetShows, slideSrc, slideStay } from "./slides";
+import { ViewNode } from "./view";
+
+/** The screen asks for less motion (`reduce`), or doesn't. */
+function motion(reduce: boolean) {
+  vi.stubGlobal(
+    "matchMedia",
+    (q: string) => ({ matches: reduce && q.includes("reduce"), media: q, addEventListener() {}, removeEventListener() {} }),
+  );
+}
+
+const still = (id: string, video?: string): View => ({
+  type: "image",
+  src: `/media/photos/${id}`,
+  alt: "A clip",
+  fit: "contain",
+  ...(video ? { video } : {}),
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("a clip (D52)", () => {
+  it("is only its own picture's clip on the portal", () => {
+    expect(clipOf("/media/photos/c1/clip", "/media/photos/c1")).toBe(true);
+    expect(clipOf("/media/photos/c1/clip", "/media/photos/c1?size=preview")).toBe(true);
+    for (const bad of [
+      "/media/photos/c2/clip",
+      "/media/other/c1/clip",
+      "/media/photos/c1/clip?x=1",
+      "/media/photos/c1",
+      "https://elsewhere.example/c1/clip",
+      "/media/photos/../c1/clip",
+      "",
+      undefined,
+    ]) {
+      expect(clipOf(bad, "/media/photos/c1"), String(bad)).toBe(false);
+    }
+  });
+
+  it("plays muted, by itself and inline, over its still, with no controls", () => {
+    motion(false);
+    const html = renderToString(<ViewNode view={still("c1", "/media/photos/c1/clip")} />);
+    expect(html).toContain("<video");
+    expect(html).toContain('src="/media/photos/c1/clip"');
+    expect(html).toContain('poster="/media/photos/c1"');
+    expect(html).toMatch(/muted/);
+    expect(html).toMatch(/autoplay/i);
+    expect(html).toMatch(/playsinline/i);
+    expect(html).not.toMatch(/controls/);
+  });
+
+  it("is its still alone where the screen asks for less motion, or the clip isn't its own", () => {
+    motion(true);
+    let html = renderToString(<ViewNode view={still("c1", "/media/photos/c1/clip")} />);
+    expect(html).not.toContain("<video");
+    expect(html).toContain('src="/media/photos/c1"');
+    motion(false);
+    html = renderToString(<ViewNode view={still("c1", "/media/photos/c2/clip")} />);
+    expect(html).not.toContain("<video");
+  });
+
+  it("says how many frames were dropped, in whole numbers, for at most the time it may play", () => {
+    expect(clipReport("/media/photos/c1/clip", 12.7, { droppedVideoFrames: 3, totalVideoFrames: 380 })).toEqual({
+      binding: "photos",
+      photo: "c1",
+      seconds: 12,
+      dropped: 3,
+      total: 380,
+    });
+    expect(clipReport("/media/photos/c1/clip", 95, { droppedVideoFrames: 0, totalVideoFrames: 900 })?.seconds).toBe(
+      CLIP_MAX_S,
+    );
+    expect(clipReport("/media/photos/c1/clip", 5, { droppedVideoFrames: NaN, totalVideoFrames: -1 })).toMatchObject({
+      dropped: 0,
+      total: 0,
+    });
+    // Not a clip's address, or a browser that can't say: nothing to report.
+    expect(clipReport("/media/photos/c1", 5, { droppedVideoFrames: 0, totalVideoFrames: 1 })).toBeNull();
+    expect(clipReport("/media/photos/c1/clip", 5, undefined)).toBeNull();
+  });
+});
+
+describe("a picture show with a clip", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    forgetShows();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("moves on from a clip after at most 30 seconds, and from a photo after every_secs", async () => {
+    motion(false);
+    const items = [still("c1", "/media/photos/c1/clip"), still("p1"), still("p2")];
+    expect(slideStay(items[0], 60)).toBe(CLIP_MAX_S);
+    expect(slideStay(items[0], 10)).toBe(10);
+    expect(slideStay(items[1], 60)).toBe(60);
+    const s = new SlideShow(60, items, () => {}, vi.fn(async () => "loaded" as const));
+    const at = () => slideSrc(s.shown()!.view);
+    s.start();
+    expect(at()).toBe("/media/photos/c1");
+    await vi.advanceTimersByTimeAsync(CLIP_MAX_S * 1000);
+    expect(at()).toBe("/media/photos/p1");
+    await vi.advanceTimersByTimeAsync(CLIP_MAX_S * 1000);
+    expect(at()).toBe("/media/photos/p1"); // a photo stays its 60 seconds
+    await vi.advanceTimersByTimeAsync(CLIP_MAX_S * 1000);
+    expect(at()).toBe("/media/photos/p2");
+    s.stop();
+  });
+
+  it("stays every_secs on a clip where the screen asks for less motion: it is a still there", () => {
+    motion(true);
+    expect(slideStay(still("c1", "/media/photos/c1/clip"), 60)).toBe(60);
+  });
+});

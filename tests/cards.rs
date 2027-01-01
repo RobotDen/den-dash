@@ -1536,6 +1536,8 @@ fn a_this_day_show_shows_the_years_and_the_days_first_event() {
         p["url"] = json!(format!("/media/photos/{id}"));
     }
     let mut data = json!({ "photos": photos.clone(), "source": connected() });
+    // As the server does: the sample's clip (D52) only where the show lets clips play.
+    den_dash::this_day::keep_clips(&mut data, &json!({ "show": "this-day" }));
     den_dash::this_day::add_photos(&mut data, &utc, now);
     // Other photos follow the memory (this_day.rs tests them); here, the memory alone.
     let all = data["photos"]["this_day"].as_array_mut().unwrap();

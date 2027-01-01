@@ -9,6 +9,14 @@ checks all three.
 
 ### Added
 
+- **Clips in the picture show** (D52). Immich's short videos (at most three minutes, at most 1080p; no screen
+  recordings while screenshots are left out) play muted in the picture show and the this-day show, each at most 30
+  seconds, over their still until they start, then the show moves on as for a photo. **Show clips here** on
+  **Settings → Displays** turns them on or off per display; the day board's picture show has them on, and **Update**
+  on its Picture show scene offers them to a board made before. A screen that asks for less motion shows the still.
+  Clips stream from Immich's playback copy through Den Dash (`/media/<binding>/<id>/clip`), never from Immich
+  itself, and a screen reports each clip's dropped frames to Den Dash's log, to check playback on a small board
+  ([displays](docs/displays.md#starting-a-display), [Immich](docs/immich.md#clips)).
 - **The clean-up sprint's music can be something a search found** (D65). **Settings → Clean-up sprint** has a **Search**
   beside the library: what Music Assistant finds (an artist, an album, a track, a playlist or a station) joins the list
   of what to play, with what each one is, and **Save** keeps its URI and name. Before, only a library item could be
@@ -20,6 +28,9 @@ checks all three.
   mixed case (`spotify--ZPx9Qk2A://playlist/…`, an invented one), and Den Dash took only lowercase there, so a search
   came back with the library's items alone and a Spotify item couldn't be played. An instance may now have letters in
   either case; the provider's name stays lowercase, and a web or file address is still never an item
+  ([music assistant](docs/music-assistant.md#what-it-reads-and-sends)).
+- **A location scheme is never a provider's name, with an instance or without.** An item id such as
+  `http--x://track/a` or `file--abc://track/a` is refused now, as `http://…` and `file://…` already were
   ([music assistant](docs/music-assistant.md#what-it-reads-and-sends)).
 - **A squeezelite speaker keeps its place.** [Music Assistant](docs/music-assistant.md#which-speaker-a-panel-plays-on)
   now says to run squeezelite with a fixed MAC address (`-m`), so the player keeps one id across reboots.

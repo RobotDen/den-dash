@@ -603,7 +603,7 @@ impl LocalEndpoint {
         };
         tokio::time::timeout(connect, async {
             let addr = self.resolve(resolver).await?;
-            let res = open(&target, addr, hyper::Method::POST, headers, body).await?;
+            let res = open(&target, addr, hyper::Method::POST, headers, Some(body)).await?;
             Ok(Streaming {
                 status: res.status().as_u16(),
                 body: res.into_body(),
@@ -616,14 +616,66 @@ impl LocalEndpoint {
     }
 }
 
-/// Connect to the checked address and send one request with a JSON body, returning the response
-/// head. Like [`fetch`]'s connection, for requests that carry a body.
+impl LocalEndpoint {
+    /// `GET` `path` under the bound address and read the answer as it arrives (a clip's stream,
+    /// D52): its status and headers, then the body chunk by chunk ([`Streaming`]). Redirects are not
+    /// followed: a 3xx answer is returned as it is, so nothing is fetched from anywhere but the
+    /// bound address. `connect` limits the time to the response's head.
+    pub async fn get_stream(
+        &self,
+        resolver: Arc<dyn Resolve>,
+        path: &str,
+        headers: &[(hyper::header::HeaderName, hyper::header::HeaderValue)],
+        connect: Duration,
+        max_body: usize,
+    ) -> Result<(hyper::HeaderMap, Streaming), Refused> {
+        if headers.iter().any(|(n, _)| *n == hyper::header::HOST) {
+            return Err(Refused::BadUrl("a Host header".into()));
+        }
+        if self.mqtt {
+            return Err(Refused::Scheme("mqtt".into()));
+        }
+        let url = self.http_url(path)?;
+        if !self.admits(&url) {
+            return Err(Refused::OffEndpoint(origin(&url)));
+        }
+        let uri: hyper::Uri = url.parse().map_err(|_| Refused::BadUrl(origin(&url)))?;
+        let target = Target {
+            https: self.tls,
+            hostname: self.hostname.clone(),
+            port: self.port,
+            path: uri
+                .path_and_query()
+                .map(|p| p.as_str().to_string())
+                .unwrap_or_else(|| "/".into()),
+        };
+        tokio::time::timeout(connect, async {
+            let addr = self.resolve(resolver).await?;
+            let res = open(&target, addr, hyper::Method::GET, headers, None).await?;
+            let (head, body) = res.into_parts();
+            Ok((
+                head.headers,
+                Streaming {
+                    status: head.status.as_u16(),
+                    body,
+                    read: 0,
+                    max_body,
+                },
+            ))
+        })
+        .await
+        .unwrap_or(Err(Refused::Timeout))
+    }
+}
+
+/// Connect to the checked address and send one request, with a JSON body or none, returning the
+/// response head. Like [`fetch`]'s connection, for requests whose answer is read as it arrives.
 async fn open(
     t: &Target,
     addr: SocketAddr,
     method: hyper::Method,
     extra: &[(hyper::header::HeaderName, hyper::header::HeaderValue)],
-    body: Bytes,
+    body: Option<Bytes>,
 ) -> Result<hyper::Response<hyper::body::Incoming>, Refused> {
     let conn = |e: &dyn std::fmt::Display| Refused::Connection(e.to_string());
     let tcp = tokio::net::TcpStream::connect(addr)
@@ -634,13 +686,16 @@ async fn open(
     } else {
         authority(&t.hostname, t.port)
     };
-    let mut req = hyper::Request::builder()
+    let mut builder = hyper::Request::builder()
         .method(method)
         .uri(t.path.as_str())
         .header(hyper::header::HOST, host_header)
-        .header(hyper::header::USER_AGENT, "den-dash")
-        .header(hyper::header::CONTENT_TYPE, "application/json")
-        .body(http_body_util::Full::new(body))
+        .header(hyper::header::USER_AGENT, "den-dash");
+    if body.is_some() {
+        builder = builder.header(hyper::header::CONTENT_TYPE, "application/json");
+    }
+    let mut req = builder
+        .body(http_body_util::Full::new(body.unwrap_or_default()))
         .map_err(|e| conn(&e))?;
     for (name, value) in extra {
         let mut value = value.clone();

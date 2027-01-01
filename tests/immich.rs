@@ -902,3 +902,283 @@ fn the_immich_pack_offers_leave_out_screenshots() {
     assert_eq!(s.label, "Leave out screenshots");
     assert_eq!(s.choices, ["yes", "no"]);
 }
+
+/// The bytes the fake Immich's playback stream gives for a clip (not a real video: the portal
+/// passes them on as they come).
+const CLIP: &[u8] = b"invented-clip-bytes-0123456789";
+
+/// A clip as Immich 3's `/api/assets/{id}` answers it.
+fn clip_3x(id: &str, w: u64, h: u64) -> Value {
+    json!({ "id": id, "type": "VIDEO", "originalFileName": "VID_0001.mp4",
+            "originalMimeType": "video/mp4", "duration": "0:00:12.000000",
+            "isTrashed": false, "isArchived": false, "visibility": "timeline",
+            "width": w, "height": h,
+            "exifInfo": { "exifImageWidth": w, "exifImageHeight": h, "make": "Sample" } })
+}
+
+/// A fake Immich with clips (D52): a month with a picture and four clips. `c-1` streams (with
+/// Range), `c-4k` is larger than 1080p, `c-html` answers a web page, `c-away` redirects elsewhere.
+/// Every request is noted in `asked` (its path, and its Range if any).
+async fn immich_with_clips(asked: Arc<Mutex<Vec<String>>>) -> u16 {
+    fn authed(h: &HeaderMap) -> bool {
+        h.get("x-api-key").and_then(|v| v.to_str().ok()) == Some(KEY)
+    }
+    let month = json!({
+        "id": ["p-1", "c-1", "c-4k", "c-html", "c-away"],
+        "isImage": [true, false, false, false, false],
+        "ratio": [0.75, 1.778, 1.778, 1.778, 1.778],
+        "isTrashed": [false, false, false, false, false],
+        "visibility": ["timeline", "timeline", "timeline", "timeline", "timeline"],
+        "fileCreatedAt": vec!["2026-08-02T09:05:00.000Z"; 5],
+        "city": vec!["Sample Town"; 5],
+        "duration": [Value::Null, "0:00:12.000000", "0:00:12.000000", "0:00:12.000000", "0:00:12.000000"],
+    });
+    let note =
+        move |asked: &Arc<Mutex<Vec<String>>>, what: String| asked.lock().unwrap().push(what);
+    let app = Router::new()
+        .route(
+            "/api/albums",
+            get(|| async { json!([{ "id": "a-1", "albumName": "Garden" }]).to_string() }),
+        )
+        .route(
+            "/api/timeline/buckets",
+            get(|| async { json!([{ "timeBucket": "2026-08-01", "count": 5 }]).to_string() }),
+        )
+        .route(
+            "/api/timeline/bucket",
+            get(move || {
+                let m = month.clone();
+                async move { m.to_string() }
+            }),
+        )
+        .route("/api/memories", get(|| async { "[]" }))
+        .route(
+            "/api/assets/{id}",
+            get(|h: HeaderMap, Path(id): Path<String>| async move {
+                if !authed(&h) {
+                    return (StatusCode::UNAUTHORIZED, String::new());
+                }
+                let (w, hh) = if id == "c-4k" {
+                    (3840, 2160)
+                } else {
+                    (1920, 1080)
+                };
+                (StatusCode::OK, clip_3x(&id, w, hh).to_string())
+            }),
+        )
+        .route(
+            "/api/assets/{id}/thumbnail",
+            get(|| async { ([(header::CONTENT_TYPE, "image/png")], PNG) }),
+        )
+        .route(
+            "/api/assets/{id}/video/playback",
+            get({
+                let asked = asked.clone();
+                move |h: HeaderMap, Path(id): Path<String>| {
+                    let asked = asked.clone();
+                    async move {
+                        let range = h
+                            .get(header::RANGE)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_string();
+                        note(&asked, format!("playback {id} {range}"));
+                        if !authed(&h) {
+                            return (StatusCode::UNAUTHORIZED, HeaderMap::new(), Vec::new());
+                        }
+                        let mut out = HeaderMap::new();
+                        match id.as_str() {
+                            "c-html" => {
+                                out.insert(header::CONTENT_TYPE, "text/html".parse().unwrap());
+                                (StatusCode::OK, out, b"<script>x</script>".to_vec())
+                            }
+                            "c-away" => {
+                                out.insert(
+                                    header::LOCATION,
+                                    "http://elsewhere.example/clip.mp4".parse().unwrap(),
+                                );
+                                (StatusCode::FOUND, out, Vec::new())
+                            }
+                            _ => {
+                                out.insert(header::CONTENT_TYPE, "video/mp4".parse().unwrap());
+                                out.insert(header::ACCEPT_RANGES, "bytes".parse().unwrap());
+                                if range == "bytes=0-3" {
+                                    out.insert(
+                                        header::CONTENT_RANGE,
+                                        format!("bytes 0-3/{}", CLIP.len()).parse().unwrap(),
+                                    );
+                                    (StatusCode::PARTIAL_CONTENT, out, CLIP[..4].to_vec())
+                                } else {
+                                    (StatusCode::OK, out, CLIP.to_vec())
+                                }
+                            }
+                        }
+                    }
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    port
+}
+
+async fn get_clip(
+    app: &Router,
+    uri: &str,
+    cookie: Option<&str>,
+    range: Option<&str>,
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let mut req = Request::get(uri);
+    if let Some(c) = cookie {
+        req = req.header(header::COOKIE, c);
+    }
+    if let Some(r) = range {
+        req = req.header(header::RANGE, r);
+    }
+    let res = app
+        .clone()
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let (status, headers) = (res.status(), res.headers().clone());
+    (
+        status,
+        headers,
+        res.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
+}
+
+#[tokio::test]
+async fn clips_are_listed_and_streamed_through_the_portal_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let port = immich_with_clips(asked.clone()).await;
+    let ints = Arc::new(host(tmp.path()));
+    let reg = Registry::builtin_only();
+    let b = binding(port, KEY);
+    ints.poll(&reg, &b).await.unwrap();
+    let read = ints.read(&b).unwrap();
+    let Some(Data::Photos(p)) = read.data else {
+        panic!("{:?}", read.error)
+    };
+    // The 4K clip is left out once its size is known; the others are clips, each with its stream
+    // on the portal and its still as a picture.
+    let mut ids: Vec<&str> = p.photos.iter().map(|x| x.id.as_str()).collect();
+    ids.sort();
+    assert_eq!(ids, ["c-1", "c-away", "c-html", "p-1"]);
+    let c1 = p.photos.iter().find(|x| x.id == "c-1").unwrap();
+    let clip = c1.clip.as_ref().expect("a clip");
+    assert_eq!(clip.seconds, 12);
+    assert_eq!(clip.url.as_deref(), Some("/media/family-photos/c-1/clip"));
+    assert_eq!(c1.url.as_deref(), Some("/media/family-photos/c-1"));
+    assert_eq!((c1.width, c1.height), (1920, 1080));
+    assert!(
+        p.photos
+            .iter()
+            .find(|x| x.id == "p-1")
+            .unwrap()
+            .clip
+            .is_none()
+    );
+
+    let store = Store::open_in_memory().unwrap();
+    store.save_binding(&b, "test").unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    let app = web::router(AppState::with_integrations(
+        store,
+        None,
+        None,
+        Box::new(den_dash::intent::Providers::new(ints.clone())),
+        ints,
+    ));
+    let admin = format!("dd_admin={ADMIN}");
+    // Streamed whole, as a video the portal names, with the key added by the host.
+    let (status, headers, body) =
+        get_clip(&app, "/media/family-photos/c-1/clip", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, CLIP);
+    assert_eq!(headers[header::CONTENT_TYPE], "video/mp4");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(
+        headers[header::CONTENT_SECURITY_POLICY],
+        "default-src 'none'"
+    );
+    assert!(
+        !format!("{headers:?}").contains(KEY),
+        "the key stays with the host"
+    );
+    // A screen seeking: one byte range is passed on, and the answer's range comes back.
+    let (status, headers, body) = get_clip(
+        &app,
+        "/media/family-photos/c-1/clip",
+        Some(&admin),
+        Some("bytes=0-3"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body, &CLIP[..4]);
+    assert_eq!(
+        headers[header::CONTENT_RANGE],
+        format!("bytes 0-3/{}", CLIP.len())
+    );
+    // Several ranges, or anything else, are not passed on.
+    get_clip(
+        &app,
+        "/media/family-photos/c-1/clip",
+        Some(&admin),
+        Some("bytes=0-3,5-9"),
+    )
+    .await;
+    assert!(
+        asked.lock().unwrap().contains(&"playback c-1 ".to_string()),
+        "{asked:?}"
+    );
+    // A web page is not passed on as a clip, nor is a redirect followed elsewhere.
+    for id in ["c-html", "c-away"] {
+        let (status, _, body) = get_clip(
+            &app,
+            &format!("/media/family-photos/{id}/clip"),
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{id}");
+        assert!(!String::from_utf8_lossy(&body).contains("script"), "{id}");
+    }
+    let before = asked.lock().unwrap().len();
+    // Only a clip the binding lists, only to whoever may see it; nothing is fetched otherwise.
+    for uri in [
+        "/media/family-photos/p-1/clip",
+        "/media/family-photos/c-4k/clip",
+        "/media/family-photos/c-2/clip",
+        "/media/elsewhere/c-1/clip",
+        "/media/family-photos/..%2Fapi%2Falbums/clip",
+    ] {
+        assert_eq!(
+            get_clip(&app, uri, Some(&admin), None).await.0,
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+    for cookie in [
+        None,
+        Some("dd_display=not-a-paired-screen"),
+        Some("dd_admin=not-a-session"),
+    ] {
+        assert_eq!(
+            get_clip(&app, "/media/family-photos/c-1/clip", cookie, None)
+                .await
+                .0,
+            StatusCode::NOT_FOUND,
+            "{cookie:?}"
+        );
+    }
+    assert_eq!(
+        asked.lock().unwrap().len(),
+        before,
+        "nothing was fetched for them"
+    );
+}

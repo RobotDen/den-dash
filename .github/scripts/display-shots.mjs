@@ -22,6 +22,10 @@ await s("Network.setCookie", { name: process.env.SHOT_COOKIE || "dd_admin", valu
 // The screen's size: SHOT_WIDTH x SHOT_HEIGHT, 1920x860 (the day board's panel) if unset.
 const width = Number(process.env.SHOT_WIDTH || 1920), height = Number(process.env.SHOT_HEIGHT || 860);
 await s("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+// SHOT_REDUCED_MOTION: a screen that asks for less motion (a clip then shows its still, D52).
+if (process.env.SHOT_REDUCED_MOTION) {
+  await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+}
 
 // What a person 3 m away needs: the time and the next event large, and every text clear of its
 // background. Each scene reports the time's and the next event's font size (px), the smallest text,
@@ -59,7 +63,7 @@ const report = {};
 // and its caption, if it has one, not hidden behind it; nor what the card says over it (a this-day
 // show's "3 years ago" and the day's first event, a problem), each on top where it is drawn.
 const photos = {};
-const PHOTOS = "JSON.stringify([...document.querySelectorAll('.card-photo img.v-image')].map((i) => ({ loaded: i.complete && i.naturalWidth > 0, fit: getComputedStyle(i).objectFit, natural: i.naturalWidth + 'x' + i.naturalHeight, box: Math.round(i.getBoundingClientRect().width) + 'x' + Math.round(i.getBoundingClientRect().height), caption: (() => { const c = i.parentElement && i.parentElement.querySelector('.v-image ~ .v-caption'); if (!c) return null; const r = c.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { text: c.textContent.trim().slice(0, 30), box: Math.round(r.width) + 'x' + Math.round(r.height), onTop: top === c || c.contains(top), display: getComputedStyle(c).display }; })(), notes: [...i.closest('.card').querySelectorAll(':scope > .v-stack > .v-badge, :scope > .v-stack > .v-text, :scope > .v-stack > .v-stack > .v-text'), ...[...(i.parentElement ? i.parentElement.querySelectorAll('.v-image ~ .v-title') : [])]].map((n) => { const r = n.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { text: n.textContent.trim().slice(0, 30), onTop: top === n || n.contains(top) }; }), inCard: (() => { const r = i.getBoundingClientRect(), c = i.closest('.card').getBoundingClientRect(); return r.top >= c.top - 1 && r.bottom <= c.bottom + 1 && r.left >= c.left - 1 && r.right <= c.right + 1; })() })))";
+const PHOTOS = "JSON.stringify([...document.querySelectorAll('.card-photo img.v-image')].map((i) => ({ src: i.getAttribute('src'), loaded: i.complete && i.naturalWidth > 0, fit: getComputedStyle(i).objectFit, natural: i.naturalWidth + 'x' + i.naturalHeight, box: Math.round(i.getBoundingClientRect().width) + 'x' + Math.round(i.getBoundingClientRect().height), caption: (() => { const c = i.parentElement && i.parentElement.querySelector('.v-image ~ .v-caption'); if (!c) return null; const r = c.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { text: c.textContent.trim().slice(0, 30), box: Math.round(r.width) + 'x' + Math.round(r.height), onTop: top === c || c.contains(top), display: getComputedStyle(c).display }; })(), notes: [...i.closest('.card').querySelectorAll(':scope > .v-stack > .v-badge, :scope > .v-stack > .v-text, :scope > .v-stack > .v-stack > .v-text'), ...[...(i.parentElement ? i.parentElement.querySelectorAll('.v-image ~ .v-title') : [])]].map((n) => { const r = n.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { text: n.textContent.trim().slice(0, 30), onTop: top === n || n.contains(top) }; }), inCard: (() => { const r = i.getBoundingClientRect(), c = i.closest('.card').getBoundingClientRect(); return r.top >= c.top - 1 && r.bottom <= c.bottom + 1 && r.left >= c.left - 1 && r.right <= c.right + 1; })() })))";
 const glance = {};
 for (const scene of scenes) {
   await s("Page.navigate", { url: base + "/d/" + display + "?scene=" + scene });
@@ -68,6 +72,16 @@ for (const scene of scenes) {
   report[scene] = JSON.parse(m.result.result.value);
   const ph = await s("Runtime.evaluate", { returnByValue: true, expression: PHOTOS });
   photos[scene] = JSON.parse(ph.result.result.value);
+  // SHOT_CLIP_STILL=<id>: the show's picture is that clip's still, and no clip plays (D52: a screen
+  // that asks for less motion).
+  if (process.env.SHOT_CLIP_STILL) {
+    const v = await s("Runtime.evaluate", { returnByValue: true, expression: "document.querySelectorAll('.card-photo video').length" });
+    const still = photos[scene].some((p) => (p.src || "").split("?")[0].endsWith("/" + process.env.SHOT_CLIP_STILL));
+    if (!still || v.result.result.value !== 0) {
+      console.error(scene + ": the clip's still isn't shown alone: " + JSON.stringify({ photos: photos[scene], videos: v.result.result.value }));
+      process.exitCode = 1;
+    }
+  }
   const g = await s("Runtime.evaluate", { returnByValue: true, expression: MEASURE });
   glance[scene] = g.result.result.value;
   const shot = await s("Page.captureScreenshot", { format: "png" });

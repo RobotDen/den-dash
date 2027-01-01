@@ -21,7 +21,7 @@ them before a card sees it: unknown fields, duplicate ids, bad times and out-of-
 | `tasks` | `lists`, each with `items` (done, due: a day or a time, assignee; on Den Dash's own chores also repeats, by, turns and streak): the bound provider's, and Den Dash's own **Chores** ([chores](#chores-den-dash-keeps)) | `add_item` (with an optional `due`: a reminder), `complete_item`, `reopen_item` (open a done item again), `remove_item` (sensitive) |
 | `timers` | `timers` (running, paused or done, ends at, remaining): Den Dash's own and the bound provider's ([timers](#timers-den-dash-keeps)) | `start` (`name`, `seconds`), `pause`, `resume`, `cancel` |
 | `calendar` | `calendars` and `events` (start and end: a time, or a date when all day) | `add_event` (`title`, `start`, an optional `end`: on the calendar picked for new events on **Settings**, and only there; a day is all day and ends the next day, a time ends an hour later), `remove_event` (`event`, its id as read shows it: on that same calendar only, not a repeating event; sensitive; with Home Assistant, 2026.5 or later) |
-| `photos` | `albums` and `photos` (caption, taken at, size, a portal address), without the photos the household hid | `hide` (`photo`, optional: never show that photo again; Den Dash keeps the list, the photo service is unchanged) |
+| `photos` | `albums` and `photos` (caption, taken at, size, a portal address; a clip's length and its stream's portal address, D52), without the photos the household hid | `hide` (`photo`, optional: never show that photo again; Den Dash keeps the list, the photo service is unchanged) |
 | `media_player` | `players` (state, title, artist, album, art, volume, and `joined_to` and `joined_to_name` for one playing along with another), and `library`: what can be played (playlists, albums, artists, radio stations; `id`, `name`, `kind`, `by`), favourites first, at most 200 | `play`, `pause`, `next`, `previous`, `set_volume`, `search` (returns up to ten items to play), `play_item` (`player`, `item`: play a library item or a search result on a player, in place of what it was playing; `item` is a catalog id, `<catalog>://<kind>/<id>`, never a web or file address), `join` (`player`, `leader`: play along with another player), `leave` (`player`) |
 | `assistant` | `name` and an optional `greeting`. The conversation streams on its own route ([the assistant](assistant.md)) | `ask` (`message`) |
 | `voice` | `satellites`, each with what it is doing: `idle`, `listening`, `processing`, `responding`, or `unavailable` (its provider can't say). A display's ear is one of them ([a display's ear](displays.md#voice-a-displays-ear)) | none anyone can ask for; Den Dash itself announces a clean-up sprint's fixed phrases on them ([displays](displays.md#what-the-house-does)) |
@@ -266,7 +266,7 @@ auth = { setting = "token", header = "Authorization", prefix = "Bearer " }   # o
   connection), and such a poll may run as often as every 15 seconds.
 - **Asking for more.** A component may answer `"fetch": [{ "setting", "path" }]` for paths it only knows once it has
   read the first answers (an album's id, today's date). The host fetches them under that `local_url` setting's
-  address (only there) and calls it again with `round` 2, then 3 at most, each with at most 32 fetches. Responses
+  address (only there) and calls it again with `round` 2, then 3 and 4 at most, each with at most 32 fetches. Responses
   carry the `path` they answer. Each goes out with the integration's `auth` header, to whatever path under that
   address the component names, so asked fetches are on the list below for installed components.
 - **Pictures** (`media = { setting, path, sizes }`). The host serves the pictures a component lists at
@@ -278,6 +278,10 @@ auth = { setting = "token", header = "Authorization", prefix = "Bearer " }   # o
   request that can't get a turn within 10 seconds gets `503` with `Retry-After`, so a wall of displays can't
   stampede the service. An optional `large` names the size an enlarged picture is loaded in once a person zooms into it
   (`?size=large`): at most 12 MiB, not kept in memory, and a picture the service has no such size of stays as it is.
+  An optional `clip` (D52) names the path a photo's clip streams from (`{id}` once), served at
+  `/media/<binding>/<id>/clip` for an id the component lists with `clip = { seconds }`: to the same people, under the
+  same address and `auth`, with a screen's single byte range passed on, the answer passed back as it comes (no
+  redirect followed, only MP4, WebM or QuickTime video, at most 512 MiB, at most 4 at once).
 - **Pictures over a connection** (`media = { setting, path }` with a `connection`). Here `path` is a plain, named prefix
   (no `{id}`, sizes, `?` or dots), and `setting` is the connection's address. The component answers with `media`: for
   each item (a player's id), the picture's path or address. The host keeps only those on the connection's own scheme,

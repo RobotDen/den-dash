@@ -683,6 +683,9 @@ fn a_mixed_case_provider_instance_is_searched_and_played() {
         "Spotify--ZPx9Qk2A://playlist/a",
         "spotify--ZP-x9://playlist/a",
         "HTTP://track/a",
+        // A location scheme as the provider's name, with an instance after it.
+        "http--x://track/a",
+        "file--abc://track/a",
     ] {
         let out = call(json!({ "op": "act", "intent": "media_player.play_item",
             "params": { "player": "kitchen", "item": item }, "state": s }));
