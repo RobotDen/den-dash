@@ -14,6 +14,16 @@ checks all three.
   of what to play, with what each one is, and **Save** keeps its URI and name. Before, only a library item could be
   picked ([displays](docs/displays.md#what-the-house-does)).
 
+### Fixed
+
+- **Spotify in a search, and playing a Spotify item by id.** Music Assistant writes a Spotify provider's instance in
+  mixed case (`spotify--ZPx9Qk2A://playlist/…`, an invented one), and Den Dash took only lowercase there, so a search
+  came back with the library's items alone and a Spotify item couldn't be played. An instance may now have letters in
+  either case; the provider's name stays lowercase, and a web or file address is still never an item
+  ([music assistant](docs/music-assistant.md#what-it-reads-and-sends)).
+- **A squeezelite speaker keeps its place.** [Music Assistant](docs/music-assistant.md#which-speaker-a-panel-plays-on)
+  now says to run squeezelite with a fixed MAC address (`-m`), so the player keeps one id across reboots.
+
 ## [0.1.0-beta.31] - 2026-12-26
 
 A calmer board that moves.

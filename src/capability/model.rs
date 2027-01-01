@@ -858,7 +858,8 @@ const LOCATION_SCHEMES: [&str; 12] = [
 
 /// Whether `s` is an item id a media provider plays from its own catalog, never an address to
 /// fetch: `<catalog>://<kind>/<id>`. The catalog is lowercase letters, digits and `_`, optionally
-/// with `--` and an instance (`library`, `spotify`, `spotify--a1b2`, `radiobrowser`), and not a
+/// with `--` and an instance of letters in either case, digits and `_` (`library`, `spotify`,
+/// `spotify--a1b2`, `spotify--ZPx9Qk2A`, `radiobrowser`), and not a
 /// location scheme (`http`, `file`, ...); the kind is track, album, artist, playlist or radio; the
 /// id is not empty and has no `@`, whitespace or control character. Music Assistant's item URIs
 /// have this shape; a URL never does.
@@ -871,8 +872,13 @@ pub fn is_item_id(s: &str) -> bool {
             && p.chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
     };
+    // A provider's instance is its own id, which Music Assistant may write in either case
+    // (`spotify--ZPx9Qk2A`); the provider's name stays lowercase, so no location scheme, in any
+    // case, gets through as a name.
+    let instance =
+        |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     let scheme_ok = match scheme.split_once("--") {
-        Some((name, instance)) => part(name) && part(instance),
+        Some((name, inst)) => part(name) && instance(inst),
         None => part(scheme),
     } && !LOCATION_SCHEMES.contains(&scheme);
     let Some((kind, id)) = rest.split_once('/') else {
@@ -1069,6 +1075,8 @@ mod tests {
             "library://playlist/2",
             "spotify://track/abc",
             "spotify--a1b2://album/x",
+            // A provider instance in mixed case, as Music Assistant writes Spotify's.
+            "spotify--ZPx9Qk2A://playlist/4kQeXq7Rb2Tn8Vw1Ly3Pzd",
             "filesystem_local--ab12://track/Music/A/b.flac",
             "radiobrowser://radio/123",
         ] {
@@ -1086,6 +1094,11 @@ mod tests {
             "Library://playlist/1",
             "spotify://track/a b",
             "spotify--://track/a",
+            // The provider's name stays lowercase, so a location scheme can't pass in any case.
+            "FILE://track/a",
+            "Http--x://track/a",
+            "spotify--ZP-x9://track/a",
+            "spotify--ZP.x9://track/a",
             "data://track/a",
             "playlist/2",
         ] {
