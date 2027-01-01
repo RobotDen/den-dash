@@ -877,10 +877,13 @@ pub fn is_item_id(s: &str) -> bool {
     // case, gets through as a name.
     let instance =
         |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    let scheme_ok = match scheme.split_once("--") {
-        Some((name, inst)) => part(name) && instance(inst),
-        None => part(scheme),
-    } && !LOCATION_SCHEMES.contains(&scheme);
+    // The provider's name, before any `--`, is never a location scheme: `http--x://` names no
+    // catalog, and a fetcher that stopped at the `--` would read it as a web address.
+    let (name, inst) = match scheme.split_once("--") {
+        Some((name, inst)) => (name, Some(inst)),
+        None => (scheme, None),
+    };
+    let scheme_ok = part(name) && inst.is_none_or(instance) && !LOCATION_SCHEMES.contains(&name);
     let Some((kind, id)) = rest.split_once('/') else {
         return false;
     };
@@ -1097,6 +1100,10 @@ mod tests {
             // The provider's name stays lowercase, so a location scheme can't pass in any case.
             "FILE://track/a",
             "Http--x://track/a",
+            // Nor a location scheme as the provider's name, with an instance after it.
+            "http--x://track/a",
+            "file--abc://track/a",
+            "data--a1://track/a",
             "spotify--ZP-x9://track/a",
             "spotify--ZP.x9://track/a",
             "data://track/a",
