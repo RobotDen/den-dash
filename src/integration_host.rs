@@ -21,13 +21,13 @@
 //! The contract a component sees (shared with the WebSocket transport and with actions):
 //!
 //! \`\`\`text
-//! input:  { "op": "fetched", "capability": <the binding's capability id>, "round": 1 to 3,
+//! input:  { "op": "fetched", "capability": <the binding's capability id>, "round": 1 to 4,
 //!           "now": RFC 3339, "settings": {...},
 //!           "state": <last state or null>,
 //!           "responses": [ { "setting", "index"?, "path"?, "status", "body" }
 //!                        | { "setting", "index"?, "path"?, "error" } ] }
 //! output: { "data"?: { "<capability id>": <its shape> }, "state"?: <opaque JSON>, "error"?: text,
-//!           "fetch"?: [ { "setting", "path" } ] (local_url settings only; rounds 2 and 3) }
+//!           "fetch"?: [ { "setting", "path" } ] (local_url settings only; rounds 2 to 4) }
 //! \`\`\`
 
 mod connections;
@@ -56,8 +56,9 @@ pub const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 pub const MAX_INPUT_BYTES: usize = 24 * 1024 * 1024;
 /// The most state a component may keep between calls.
 pub const MAX_STATE_BYTES: usize = 256 * 1024;
-/// How many more rounds of fetches a component may ask for after a poll.
-pub const MAX_FETCH_ROUNDS: usize = 2;
+/// How many more rounds of fetches a component may ask for after a poll (a photos component
+/// checks its clips' details in the last: D52).
+pub const MAX_FETCH_ROUNDS: usize = 3;
 /// The most fetches a component may ask for in one round.
 pub const MAX_ASKED_FETCHES: usize = 32;
 
@@ -1216,11 +1217,26 @@ impl Integrations {
                 );
             }
         }
-        // Pictures are served by the portal: each listed photo gets its address there.
+        // Pictures are served by the portal: each listed photo gets its address there, and a clip
+        // (D52) its stream's. A clip of no length, or longer than the longest shown, is left out
+        // altogether, its still too, whatever the component said.
         if let (Some(_), Some(Data::Photos(p))) = (&entry.media, data.as_mut()) {
+            p.photos.retain(|ph| {
+                ph.clip.as_ref().is_none_or(|c| {
+                    c.seconds > 0 && c.seconds <= crate::capability::model::MAX_CLIP_SECONDS
+                })
+            });
             for ph in &mut p.photos {
-                ph.url = pack::integration::media_id_ok(&ph.id)
-                    .then(|| format!("/media/{}/{}", b.id, ph.id));
+                let ok = pack::integration::media_id_ok(&ph.id);
+                ph.url = ok.then(|| format!("/media/{}/{}", b.id, ph.id));
+                ph.clip = ph
+                    .clip
+                    .take()
+                    .filter(|_| ok)
+                    .map(|c| crate::capability::model::Clip {
+                        seconds: c.seconds,
+                        url: Some(format!("/media/{}/{}/clip", b.id, ph.id)),
+                    });
             }
         }
         let state = new_state;

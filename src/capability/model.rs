@@ -432,6 +432,13 @@ pub fn is_media_path(s: &str) -> bool {
     }) && query.is_none_or(|q| q.strip_prefix("size=").is_some_and(size_ok))
 }
 
+/// Whether `s` is the clip of the picture at `picture` on the portal (D52):
+/// `/media/<binding>/<id>/clip` for the same binding and id, with nothing after.
+pub fn is_clip_path_of(s: &str, picture: &str) -> bool {
+    let bare = picture.split('?').next().unwrap_or(picture);
+    is_media_path(bare) && s.strip_suffix("/clip").is_some_and(|base| base == bare)
+}
+
 fn portal_path(what: &str, s: &str) -> Result<(), String> {
     // Browsers drop tabs and line breaks from addresses, so "/<tab>/elsewhere.example" would turn
     // into "//elsewhere.example": control characters and whitespace are refused, as are encoded
@@ -818,7 +825,30 @@ pub struct Photo {
     /// Where the portal serves the image; `None` until a photo integration serves images.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// A moving clip (D52): the photo is its still (the service's thumbnail), and the clip itself
+    /// plays from the portal ([`Clip::url`]) on a show that lets clips play.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<Clip>,
 }
+
+/// A photo that is a short moving clip (D52).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Clip {
+    /// How long it runs, in whole seconds (at most [`MAX_CLIP_SECONDS`]).
+    pub seconds: u32,
+    /// Where the portal streams it; `None` until the host gives it one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// The longest clip shown: longer ones are left out (D52).
+pub const MAX_CLIP_SECONDS: u32 = 180;
+/// The largest clip shown, its long side and short side in pixels (1080p): larger ones are left
+/// out (D52).
+pub const MAX_CLIP_LONG_SIDE: u32 = 1920;
+/// See [`MAX_CLIP_LONG_SIDE`].
+pub const MAX_CLIP_SHORT_SIDE: u32 = 1080;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

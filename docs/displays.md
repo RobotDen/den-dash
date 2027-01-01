@@ -37,9 +37,9 @@ next ones join it, side by side or one above another, up to four: as many as cov
 past all of them. The card itself shows around the pictures, with no black bars and no blurred copy (heavy for a small
 board's GPU). Each picture has its caption over the foot of it on a dark band. A card that would rather
 fill its space and crop takes `fit = "cover"` in its settings. **New display** offers a **Picture album**: every
-album to start with, or one, for the display's photo cards and its picture show. The sample household has four
-invented pictures (a landscape, a portrait, a panorama and, on this day, a snowman), so its picture show has
-something to show.
+album to start with, or one, for the display's photo cards and its picture show. The sample household has five
+invented pictures (a landscape, a portrait, a panorama, on this day a snowman, and in its Winter album the still of
+a clip), so its picture show has something to show.
 
 **Tap a picture to enlarge it.** Any picture (a photo, an album's cover) fills the screen when tapped. Pinch, double-tap
 or **+** and **−** zoom, up to six times; drag to look around; swipe, or the arrows, for the next picture and the one
@@ -60,6 +60,21 @@ With fewer than twelve, other photos follow them (other ones each hour), so one 
   album as before.
 - **A board made before this:** **Update** on its Picture show scene (**Settings → Displays**) offers the this-day
   card in place of the old one.
+
+**Clips.** A photo source's short clips (Immich's videos: at most three minutes, at most 1080p) play in the picture
+show and the this-day show, where the display shows them:
+- **Show clips here**, under the display on **Settings → Displays** (shown when it has a picture show), turns them on
+  or off. It is off on a display made before, and on for the day board's picture show; **Update** on its Picture show
+  scene offers it to a board made before. Off, a clip isn't in the show at all, its still included. A photo card on a
+  board never plays clips.
+- **How a clip plays:** muted, with no controls, over its still (the service's thumbnail) until it starts, one at a
+  time (never beside other pictures), at most 30 seconds; then the show moves on, as for a photo. A clip that can't be
+  played shows its still.
+- **Less motion:** a screen that asks for less motion shows the still only.
+- **Nothing from elsewhere:** a clip streams from the portal (`/media/<binding>/<id>/clip`), never from the service,
+  so the display's policy stays same-origin.
+- **Checking playback on a small board:** when a clip stops, the screen says how many of its frames were dropped, and
+  Den Dash writes it to its log ("display living-room: clip photos/… : 3 of 360 frames dropped in 12 s").
 
 **The pictures move on.** The picture show goes on to the next picture every 30 seconds, and a photo card on a board
 every 2 minutes, in order, starting again after the last. The next picture is loaded before it shows, so the screen is

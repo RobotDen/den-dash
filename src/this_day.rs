@@ -22,6 +22,30 @@ pub const ALBUM: &str = "on-this-day";
 /// The fewest pictures a this-day show goes round, while the source has that many.
 pub const ENOUGH: usize = 12;
 
+/// Whether a photo card lets clips play (D52): a picture show or a this-day show whose display
+/// shows clips (`clips = true`, set by "Show clips here" on Settings → Displays).
+pub fn clips_wanted(settings: &Value) -> bool {
+    matches!(
+        settings.get("show").and_then(Value::as_str),
+        Some("slideshow" | "this-day")
+    ) && settings.get("clips").and_then(Value::as_bool) == Some(true)
+}
+
+/// A photo card's data with its clips (D52) left out where they don't play: a clip's still isn't a
+/// photo to show. Where they play, they stay, still and clip.
+pub fn keep_clips(data: &mut Value, settings: &Value) {
+    if clips_wanted(settings) {
+        return;
+    }
+    if let Some(list) = data
+        .get_mut("photos")
+        .and_then(|p| p.get_mut("photos"))
+        .and_then(Value::as_array_mut)
+    {
+        list.retain(|p| p.get("clip").is_none_or(Value::is_null));
+    }
+}
+
 /// Whether a card's settings ask for the this-day show. A card narrowed to one album (`album`)
 /// shows that album, as the admin chose: no this-day photos are picked out for it.
 pub fn wanted(settings: &Value) -> bool {
@@ -242,5 +266,39 @@ mod tests {
         assert_eq!(first_event(&odd).unwrap()["title"], "Dentist");
         assert!(first_event(&json!({ "events": [] })).is_none());
         assert!(first_event(&Value::Null).is_none());
+    }
+
+    #[test]
+    fn clips_stay_only_on_a_show_that_lets_them_play() {
+        let data = || {
+            json!({ "photos": { "photos": [
+                { "id": "p1", "url": "/media/x/p1" },
+                { "id": "c1", "url": "/media/x/c1", "clip": { "seconds": 9, "url": "/media/x/c1/clip" } },
+            ] } })
+        };
+        let ids = |d: &Value| -> Vec<String> {
+            d["photos"]["photos"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        for (settings, both) in [
+            (json!({ "show": "slideshow", "clips": true }), true),
+            (json!({ "show": "this-day", "clips": true }), true),
+            (json!({ "show": "slideshow" }), false),
+            (json!({ "show": "slideshow", "clips": "yes" }), false),
+            (json!({ "clips": true }), false),
+            (json!({}), false),
+        ] {
+            let mut d = data();
+            keep_clips(&mut d, &settings);
+            let want: Vec<&str> = if both { vec!["p1", "c1"] } else { vec!["p1"] };
+            assert_eq!(ids(&d), want, "{settings}");
+        }
+        // No photo source: nothing to do, and no panic.
+        let mut none = json!({ "photos": null });
+        keep_clips(&mut none, &json!({}));
     }
 }

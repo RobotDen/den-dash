@@ -109,7 +109,10 @@ enum RawNode {
         name: String,
     },
     /// A picture the portal serves: `src` must render to a `/media/...` path on the portal, or the
-    /// widget is left out. `alt` is read aloud and shown while it loads.
+    /// widget is left out. `alt` is read aloud and shown while it loads. `video` (D52), when it
+    /// renders to the same picture's clip on the portal (`/media/<binding>/<id>/clip`), plays
+    /// muted over it where the screen lets clips move; anything else there is dropped and the
+    /// picture shows alone.
     Image {
         #[serde(default)]
         when: Option<String>,
@@ -118,6 +121,8 @@ enum RawNode {
         alt: String,
         #[serde(default)]
         fit: Fit,
+        #[serde(default)]
+        video: Option<String>,
     },
     /// A short tone the screen plays when `key` appears between two refreshes (a timer just
     /// became done): not on the first load, and again after the key went away and came back. It
@@ -358,11 +363,14 @@ pub enum View {
     Icon {
         name: String,
     },
-    /// `src` is always a `/media/...` path on the portal.
+    /// `src` is always a `/media/...` path on the portal; `video`, when present, is always that
+    /// picture's clip on the portal (D52).
     Image {
         src: String,
         alt: String,
         fit: Fit,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        video: Option<String>,
     },
     /// Play a short tone once for `key`.
     Chime {
@@ -486,6 +494,7 @@ enum Node {
         src: Interp,
         alt: Interp,
         fit: Fit,
+        video: Option<Interp>,
     },
     Chime {
         when: Option<Cond>,
@@ -944,11 +953,16 @@ fn compile(raw: &RawNode, depth: usize, in_each: bool) -> Result<Node, String> {
             src,
             alt,
             fit,
+            video,
         } => Node::Image {
             when: cond(when)?,
             src: parse_interp(src, in_each)?,
             alt: parse_interp(alt, in_each)?,
             fit: *fit,
+            video: video
+                .as_ref()
+                .map(|v| parse_interp(v, in_each))
+                .transpose()?,
         },
         RawNode::List {
             when,
@@ -1457,11 +1471,26 @@ fn render(node: &Node, scope: &Scope, budget: &mut usize) -> Option<View> {
                 .map(|(k, p)| (k.clone(), button_param(intent, k, interp(p, scope))))
                 .collect(),
         },
-        Node::Image { src, alt, fit, .. } => View::Image {
-            src: interp(src, scope),
-            alt: interp(alt, scope),
-            fit: *fit,
-        },
+        Node::Image {
+            src,
+            alt,
+            fit,
+            video,
+            ..
+        } => {
+            let src = interp(src, scope);
+            // A clip only as that picture's own, on the portal (D52).
+            let video = video
+                .as_ref()
+                .map(|v| interp(v, scope))
+                .filter(|v| crate::capability::model::is_clip_path_of(v, &src));
+            View::Image {
+                src,
+                alt: interp(alt, scope),
+                fit: *fit,
+                video,
+            }
+        }
         Node::List {
             each,
             sort,
@@ -1866,7 +1895,8 @@ fit = "contain"
             View::Image {
                 src: "/media/photos/p1".into(),
                 alt: "A photo".into(),
-                fit: Fit::Contain
+                fit: Fit::Contain,
+                video: None,
             }
         );
         for bad in [
@@ -2500,5 +2530,49 @@ params = { player = "{{ settings.id }}", volume = "{{ settings.volume | add 10 |
         )
         .expect_err("refused");
         assert!(err.contains("no other parameter title"), "{err}");
+    }
+
+    #[test]
+    fn a_picture_carries_a_clip_only_as_its_own_on_the_portal() {
+        let tpl = t(r#"
+[view]
+type = "image"
+src = "{{ settings.src }}"
+video = "{{ settings.video }}"
+"#);
+        let draw = |src: &str, video: &str| {
+            tpl.render(&json!({ "settings": { "src": src, "video": video } }))
+        };
+        assert_eq!(
+            draw("/media/photos/c1", "/media/photos/c1/clip"),
+            View::Image {
+                src: "/media/photos/c1".into(),
+                alt: String::new(),
+                fit: Fit::default(),
+                video: Some("/media/photos/c1/clip".into()),
+            }
+        );
+        // The still at a size: its clip is still its own.
+        assert!(matches!(
+            draw("/media/photos/c1?size=preview", "/media/photos/c1/clip"),
+            View::Image { video: Some(_), .. }
+        ));
+        for bad in [
+            "/media/photos/c2/clip",
+            "/media/other/c1/clip",
+            "/media/photos/c1/clip?x=1",
+            "/media/photos/c1",
+            "https://elsewhere.example/c1.mp4",
+            "/media/photos/c1/clip/..",
+            "",
+        ] {
+            assert!(
+                matches!(
+                    draw("/media/photos/c1", bad),
+                    View::Image { video: None, .. }
+                ),
+                "{bad:?}"
+            );
+        }
     }
 }

@@ -5351,3 +5351,154 @@ fn an_export_carries_whether_a_display_shows_birthdays() {
         Some(true)
     );
 }
+
+/// D52 part two: the day board's picture show plays clips. "Show clips here" on Settings → Displays
+/// turns them off and on again; off, a clip isn't in the show at all, its still included. The screen
+/// gets a clip only as its picture's own, on the portal.
+#[tokio::test]
+async fn the_day_boards_picture_show_plays_clips_unless_the_display_turns_them_off() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    let r = admin_form(
+        &app,
+        "/settings/displays/new",
+        "name=Dining+room&place=kitchen&template=day-board%2Fday-board",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let clips = |st: &AppState| {
+        let d = st.store.display("dining-room").unwrap().unwrap();
+        d.scenes
+            .iter()
+            .flat_map(|s| s.layout.cards.iter())
+            .find(|c| c.id == "this-day")
+            .unwrap()
+            .settings
+            .get("clips")
+            .cloned()
+    };
+    assert_eq!(
+        clips(&st),
+        Some(serde_json::json!(true)),
+        "the template turns them on"
+    );
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(page.body.contains("Show clips here"), "{}", page.body);
+    assert!(
+        page.body.contains(r#"name="clips" value="1" checked"#),
+        "{}",
+        page.body
+    );
+
+    let device = pair(&app, "dining-room").await;
+    let cookie = format!("dd_display={device}");
+    let scene = "/api/v0/displays/dining-room/scenes/pictures";
+    let photos = st
+        .store
+        .bindings()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.capability.id() == "photos" && b.is_default)
+        .unwrap()
+        .id;
+    let clip = format!("/media/{photos}/p5/clip");
+    let r = get(&app, scene, Some(&cookie)).await;
+    assert!(
+        r.body.contains(&format!("\"video\":\"{clip}\"")),
+        "the sample's clip, over its still: {}",
+        r.body
+    );
+
+    // Off: the clip is left out of the show, its still too.
+    let r = admin_form(&app, "/settings/displays/dining-room/clips", "").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(clips(&st), None);
+    let r = get(&app, scene, Some(&cookie)).await;
+    assert!(!r.body.contains("/p5"), "{}", r.body);
+    assert!(!r.body.contains("\"video\""), "{}", r.body);
+    let page = get(&app, "/settings/displays", Some(&admin)).await;
+    assert!(!page.body.contains(r#"name="clips" value="1" checked"#));
+
+    // On again.
+    let r = admin_form(&app, "/settings/displays/dining-room/clips", "clips=1").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(clips(&st), Some(serde_json::json!(true)));
+    // Only the admin, and only a display that exists.
+    let stranger = send(
+        &app,
+        Request::post("/settings/displays/dining-room/clips")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("clips=1"))
+            .unwrap(),
+    )
+    .await;
+    assert_ne!(stranger.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        admin_form(&app, "/settings/displays/no-such/clips", "clips=1")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+/// A board made before clips is offered them by Update a scene: the template's setting is new.
+#[tokio::test]
+async fn an_older_boards_picture_show_is_offered_its_clips() {
+    let (st, app) = household();
+    let admin = format!("dd_admin={ADMIN}");
+    let reg = st.registry().unwrap();
+    let t = reg.display_template("day-board/day-board").unwrap();
+    let mut d = t.template.display("hall-board", "Hall board", "kitchen");
+    let pictures = d.scenes.iter_mut().find(|s| s.id == "pictures").unwrap();
+    let photo = pictures
+        .cards
+        .iter_mut()
+        .find(|c| c.kind == "photo")
+        .unwrap();
+    photo.settings = serde_json::json!({ "show": "this-day" });
+    st.store.create_display(&d, "test").unwrap();
+    let cmp = get(
+        &app,
+        "/settings/displays/hall-board/scenes/pictures/update",
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(cmp.status, StatusCode::OK);
+    assert!(
+        cmp.body.contains("changes photo (this-day)"),
+        "{}",
+        cmp.body
+    );
+}
+
+/// How a clip played goes to the log from this display's screens only, as ids and numbers.
+#[tokio::test]
+async fn a_screen_says_how_a_clip_played() {
+    let (_st, app) = household();
+    let device = pair(&app, "kitchen-panel").await;
+    let uri = "/api/v0/displays/kitchen-panel/clip-played";
+    let ok = serde_json::json!({ "binding": "sample-photos", "photo": "p5", "seconds": 12, "dropped": 3, "total": 360 });
+    assert_eq!(
+        screen_json(&app, uri, &device, ok.clone()).await.status,
+        StatusCode::NO_CONTENT
+    );
+    for bad in [
+        serde_json::json!({ "binding": "Not An Id", "photo": "p5", "seconds": 1, "dropped": 0, "total": 1 }),
+        serde_json::json!({ "binding": "sample-photos", "photo": "p5\nx", "seconds": 1, "dropped": 0, "total": 1 }),
+        serde_json::json!({ "binding": "sample-photos", "photo": "p5", "seconds": 1, "dropped": 9, "total": 1 }),
+        serde_json::json!({ "binding": "sample-photos", "photo": "p5", "seconds": 9999, "dropped": 0, "total": 1 }),
+    ] {
+        assert_eq!(
+            screen_json(&app, uri, &device, bad.clone()).await.status,
+            StatusCode::BAD_REQUEST,
+            "{bad}"
+        );
+    }
+    // Not this display's screen: refused as any unpaired request is.
+    assert_eq!(
+        screen_json(&app, uri, "not-a-paired-screen", ok)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+}
