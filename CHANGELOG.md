@@ -25,6 +25,12 @@ checks all three.
   few such fixed phrasings; anything else counts as steps, so the updater holds that release),
   for the updater to come. It is written before `SHA256SUMS`, so it is summed and attested with the other assets. A
   tag whose notes have no Steps line now fails the release, and so does a pull request preparing one.
+- **Groundwork for automatic updates: the provenance check** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)).
+  `den-dash update verify-bundle` checks a release asset's Sigstore bundle offline, with Den Dash's own verifier:
+  the transparency log's signed entry timestamp, inclusion proof and checkpoint, the certificate chain to Sigstore's
+  public-good root at the log's time and its SCT, the release workflow's identity at the version's tag, and the
+  signature over the asset's digest. A small TUF client keeps the trust root current. Each release's own build now
+  checks its fresh bundles before it is published, and the check's parsers are fuzzed. Nothing installs updates yet.
 
 ## [0.1.0-beta.33] - 2027-01-02
 

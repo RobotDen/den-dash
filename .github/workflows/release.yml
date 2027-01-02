@@ -1113,6 +1113,28 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
+      # Before the release is published: this release's own updater checks its fresh bundles (ADR
+      # 0009), so a change at Sigstore or GitHub that the updater can't check (or rejects) stops the
+      # release here, rather than every panel quietly holding it.
+      - name: This release's updater checks its own provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          self="$RUNNER_TEMP/self"
+          mkdir -p "$self"
+          tar -xzf dist/den-dash-x86_64-unknown-linux-musl.tar.gz -C "$self" den-dash
+          for asset in den-dash-x86_64-unknown-linux-musl.tar.gz den-dash-aarch64-unknown-linux-musl.tar.gz; do
+            digest=$(sha256sum "dist/$asset" | cut -d' ' -f1)
+            # The attestation can take a moment to be listed.
+            for _ in 1 2 3 4 5 6; do
+              (cd "$RUNNER_TEMP" && gh attestation download "$GITHUB_WORKSPACE/dist/$asset" --repo "$GITHUB_REPOSITORY" >/dev/null) && break
+              sleep 10
+            done
+            "$self/den-dash" update verify-bundle --bundle "$RUNNER_TEMP/sha256:$digest.jsonl" \
+              --file "dist/$asset" --version "$version"
+          done
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           name: Den Dash ${{ github.ref_name }}

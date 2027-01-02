@@ -45,6 +45,12 @@ url = "2.5"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 wasmtime = { version = "36.0.23", default-features = false, features = ["cranelift", "component-model", "runtime", "std"] }
 wasmtime-wasi = { version = "36.0.23", default-features = false }
+x509-cert = { version = "0.2", default-features = false, features = ["std"] }
+der = { version = "0.7", features = ["std", "oid"] }
+rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
+ring = "0.17"
+base64 = "0.22"
+spki = { version = "0.7", features = ["std"] }
 
 # The thread's CPU clock, which a card's conditions share as their time budget (crate::expr). Already
 # in the tree (through wasmtime and others); safe bindings, no libc.
