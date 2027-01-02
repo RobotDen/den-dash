@@ -532,7 +532,8 @@ fn message(mut state: State, text: &str) -> Value {
         .and_then(|k| LIBRARY.iter().map(|(k, _)| *k).find(|x| *x == k))
     {
         state.waiting.retain(|k| k != kind);
-        // Refused newest first (an older server, say): ask once more in the server's own order.
+        // Refused newest first (an older server, say): ask once more in the server's own order. Any
+        // error marks the kind plain until the next connection (`open` starts afresh).
         if m.get("error_code").is_some() && !state.plain.iter().any(|k| k == kind) {
             state.plain.push(kind.to_string());
             let send = ask_library(&mut state, &[kind]);
