@@ -57,6 +57,7 @@ checks all three.
   new version before keeping it. It verifies a known-good attestation bundle built into the binary against the pinned
   trust root, reads a built-in releases list and `release.json` with the same code a check uses, and reads the
   updater's state and settings as `update run` does: offline, writing nothing. A version that fails it is rolled back.
+  Each release's own build runs it on the built binary before the release is published.
 - **The updater itself: `den-dash update run`** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)), run as root by
   `den-dash-update.service`. It reads the settings and any **Check now** or **Install now** (at most one every 5
   minutes), starts the unprivileged fetch unit, and acts only on its result: it installs a release whose provenance

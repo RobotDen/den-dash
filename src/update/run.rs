@@ -831,12 +831,16 @@ fn prune_exports(dir: &Path, keep: usize) {
 
 /// A directory, not through a symbolic link at its last part.
 pub(crate) fn open_dir(p: &Path) -> Result<OwnedFd, String> {
+    open_dir_io(p).map_err(|e| e.to_string())
+}
+
+/// [`open_dir`], with the error as the system gave it.
+pub(crate) fn open_dir_io(p: &Path) -> rustix::io::Result<OwnedFd> {
     rustix::fs::open(
         p,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         FileMode::empty(),
     )
-    .map_err(|e| e.to_string())
 }
 
 /// `rel` beneath `dir`, opened a part at a time with `openat`: each directory with `O_DIRECTORY |

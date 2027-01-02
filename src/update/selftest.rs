@@ -75,12 +75,18 @@ fn release() -> Result<(), String> {
 }
 
 fn files(state_dir: &Path, web_dir: &Path) -> Result<(), String> {
-    if let Ok(dir) = super::run::open_dir(state_dir) {
-        let bytes = super::run::read_beneath(&dir, state::STATE_FILE, 1024 * 1024)
-            .map_err(|e| format!("state.json: {e}"))?;
-        if let Some(b) = bytes {
-            State::parse(&b).map_err(|e| format!("state.json can't be read ({e:?})"))?;
+    // No directory yet (a machine the updater hasn't run on) is fine; one it can't open (a link, not
+    // a directory, no permission) is an updater that couldn't read its state (#293 review, n2).
+    match super::run::open_dir_io(state_dir) {
+        Ok(dir) => {
+            let bytes = super::run::read_beneath(&dir, state::STATE_FILE, 1024 * 1024)
+                .map_err(|e| format!("state.json: {e}"))?;
+            if let Some(b) = bytes {
+                State::parse(&b).map_err(|e| format!("state.json can't be read ({e:?})"))?;
+            }
         }
+        Err(rustix::io::Errno::NOENT) => {}
+        Err(e) => return Err(format!("the updater's directory can't be opened: {e}")),
     }
     if let Ok(dir) = super::run::open_dir(web_dir) {
         // Off when it can't be read: that's still an updater that works.

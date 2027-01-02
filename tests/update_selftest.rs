@@ -65,6 +65,21 @@ fn a_state_it_can_t_read_fails_it() {
 }
 
 #[test]
+fn a_state_directory_it_can_t_open_fails_it() {
+    let d = tempfile::tempdir().unwrap();
+    let web = d.path().join("web");
+    // A file where the directory should be, and a link to a real one: refused, not skipped.
+    std::fs::write(d.path().join("a-file"), "x").unwrap();
+    let e = selftest::run(&d.path().join("a-file"), &web).unwrap_err();
+    assert!(e.contains("the updater's directory"), "{e}");
+    std::fs::create_dir(d.path().join("real")).unwrap();
+    std::os::unix::fs::symlink(d.path().join("real"), d.path().join("link")).unwrap();
+    assert!(selftest::run(&d.path().join("link"), &web).is_err());
+    // None at all: a machine it hasn't run on.
+    assert_eq!(selftest::run(&d.path().join("none"), &web), Ok(()));
+}
+
+#[test]
 fn the_binary_runs_it() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_den-dash"))
         .args(["update", "self-test"])

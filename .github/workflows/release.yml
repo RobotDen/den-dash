@@ -1219,6 +1219,9 @@ jobs:
             "$self/den-dash" update verify-bundle --bundle "$RUNNER_TEMP/sha256:$digest.jsonl" \
               --file "dist/$asset" --version "$version"
           done
+          # And its own self-test, which the updater runs on it before keeping it: a release whose pinned
+          # trust root can't verify its embedded bundle would fail it on every device, and be rolled back.
+          "$self/den-dash" update self-test
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           name: Den Dash ${{ github.ref_name }}
