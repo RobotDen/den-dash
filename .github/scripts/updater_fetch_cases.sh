@@ -34,6 +34,15 @@ else
   cp "$here/LICENSE" "$here/NOTICE" "$here/README.md" "$inst/pkg/"
   tar -C "$inst/pkg" -czf "$inst/$tarball" den-dash LICENSE NOTICE README.md
   (cd "$inst" && sha256sum "$tarball" > SHA256SUMS)
+  # No root updater run here may reach the real GitHub: the root unit has no test hooks. The same
+  # gate as the installer job's (a drop-in the installer leaves alone): den-dash-update.service runs
+  # only while /run/den-dash-ci-update exists, which nothing here creates. Before the install, since
+  # --auto-update's enable --now starts a run at once.
+  sudo mkdir -p /etc/systemd/system/den-dash-update.service.d
+  printf '%s\n' '[Service]' "ExecCondition=/bin/sh -c 'test -e /run/den-dash-ci-update'" |
+    sudo tee /etc/systemd/system/den-dash-update.service.d/ci-no-network.conf >/dev/null
+  sudo test ! -e /run/den-dash-ci-update || fail "the root updater's gate is open: /run/den-dash-ci-update exists"
+  sudo systemctl daemon-reload
   sudo sh "$here/packaging/install.sh" --base-url "file://$inst" --auto-update
   # Only the fetch unit runs here: the root updater's timer and path stay out of the way.
   sudo systemctl stop den-dash-update.timer den-dash-update.path den-dash-update.service 2>/dev/null || true
