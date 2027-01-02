@@ -47,12 +47,20 @@ web app it updates, and it is verified the same way. The web app's unit is uncha
 parts:
 - **Fetch and verify, unprivileged:** a child process run without root:
   - it runs as a `DynamicUser` unit, or a child that drops root before it reads anything;
-  - it may reach the network (only the hosts below) and write only to a staging directory,
-    `/var/lib/den-dash-update/dl/<version>/`;
+  - it is its own unit, `den-dash-update-fetch@<channel>.service` (`den-dash update fetch --channel %i`): a
+    `DynamicUser` that may reach the network (only the hosts below) and write only to its own `StateDirectory`,
+    the staging directory `/var/lib/den-dash-update-fetch/` (under `/var/lib/private/`). Root starts it with
+    `systemctl start --wait`. It reads only root's `state.json` (the mode, and what is skipped), never the web
+    app's files;
   - it does everything that touches what came from the network: the releases list, `release.json`, `SHA256SUMS`,
     the tarball, the attestation bundle and the TUF refresh;
-  - it ends by writing a small result beside the staged tarball: the version, the tarball's SHA-256 that the bundle
-    was verified for, and `release.json`'s `steps` and `schema`.
+  - it removes the last run's `result.json` first, and ends by writing a new one in the staging directory, last
+    and by rename. It holds when it ran, the channel it was asked for, the outcome (`off`, `none`, `available`
+    or `failed`) and, for a release found: its version, the tarball's file name under
+    `dl/<version>/` and its SHA-256, `release.json`'s `steps`, `schema` and `min_updater`, whether its
+    provenance checked out (and if not, why not), and any version found tampered with. Root reads it strictly:
+    unknown fields, another format, or more than 64 KiB, and it isn't used. It uses one only when the unit ended
+    in success, the result names the channel root asked for, and it was written after root started the unit.
 - **Install, as root:** root acts only on that verified result. It re-reads the staged tarball itself and hashes it,
   and goes on only if the hash is the verified digest. Then it runs export, stage, swap, confirm and roll back, as
   below. Root parses no JSON from the network, no bundle and no TUF metadata. The result file it reads is written by
@@ -92,7 +100,8 @@ Neither file names a URL, a version or a path, so a web app that was taken over 
   - `lines`: the last 20 lines for the operator, numbered (see "Telling the operator").
 
   The web app reads it (`ProtectSystem=strict` leaves `/var/lib` readable).
-- **`dl/<version>/`** (0700): the downloads, which are deleted once a version is installed or skipped.
+- **The downloads** are the fetch unit's, in its staging directory (`/var/lib/den-dash-update-fetch/dl/<version>/`,
+  with the ETag cache and the TUF trust root beside them): deleted once a version is installed or skipped.
 - **`exports/`** (0700): the exports made before each install, the last three kept. An export holds the household's
   names, so root only.
 - **`<prefix>/bin/den-dash.prev`:** the binary that was running before the last install, kept until the next one.
@@ -185,7 +194,7 @@ For the signed-in admin:
      **The trust root:** Sigstore's `trusted_root.json` is pinned in the binary, with the TUF `root.json` it came
      from. It is refreshed from Sigstore's TUF repository (`tuf-repo-cdn.sigstore.dev`) by the updater's own TUF
      client (`src/update/tuf.rs`): signed metadata with each role's threshold, versions that only go up, and
-     expiry. The refreshed root is kept in `/var/lib/den-dash-update/trust/`.
+     expiry. The refreshed root is kept in the fetch unit's `trust/`.
 
      **Which expiry ends "keep the root it has":** the updater keeps verifying with its cached trust root while its
      `root.json` hasn't expired and the windows above cover the bundle's signing time. `timestamp.json` or
@@ -267,7 +276,8 @@ Each step is written to `state.json`'s `phase` before it starts, so a power cut 
 
 1. **export:** `den-dash-admin export` into `exports/<time>-<old version>.dd`. Keep the newest three, and delete
    older ones only after this one is written and closed. If the export fails, stop: nothing has changed.
-2. **stage:** unpack the tarball into `dl/<version>/`, and check that the binary runs and says its version:
+2. **stage:** re-hash the staged tarball from one open file against the verified digest, and unpack that same
+   file into root's own `stage/<version>/`, and check that the binary runs and says its version:
    `den-dash --version`, as the service's user with `systemd-run`, with nothing opened.
 3. **swap:**
    - copy the running binary to `den-dash.prev`;
@@ -288,7 +298,7 @@ Each step is written to `state.json`'s `phase` before it starts, so a power cut 
      A release whose updater can't verify or can't read its own state would otherwise leave the device stuck on it,
      with nobody logged in.
 
-   All four hold: `installed`, then the one line "Den Dash updated to v… (from v…)". Then `dl/<version>` is deleted.
+   All four hold: `installed`, then the one line "Den Dash updated to v… (from v…)". Then the staged download is deleted.
    **Any of them fails:** a rollback, exactly as below, and that version is skipped. A failed self-test's reason is
    "its updater failed its self-test".
 5. **roll back,** when confirm fails:

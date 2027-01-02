@@ -29,7 +29,8 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable branch
         with:
-          toolchain: nightly
+          # A dated nightly, so a fuzz run changes only when this line does.
+          toolchain: nightly-2027-01-01
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
