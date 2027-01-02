@@ -9,6 +9,13 @@ checks all three.
 
 ### Added
 
+- **The updater's units, from the installer** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)). `--auto-update`
+  sets up `den-dash-update`: a root oneshot service, an hourly timer (two minutes after boot too), and a path unit for
+  Settings' **Check now** and **Install now**. If there is no settings file yet, it writes one with pre-releases and
+  **Automatic**. `--no-auto-update` removes them, and `sudo den-dash-admin updates on|off|status` does the same at any
+  time. `kiosk-setup.sh` turns them on where Den Dash runs on the same machine (`--no-auto-update` leaves them as
+  they are). Until a release has the updater itself, it is skipped each hour, not failed
+  ([install](docs/install.md#automatic-updates), [kiosk](docs/kiosk.md#automatic-updates)).
 - **Groundwork for automatic updates** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the files the updater and
   the web app will share, `state.json`, the settings file and the request file, as one set of types with strict
   readers. Nothing uses them yet, and nothing changes on an install.

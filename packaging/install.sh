@@ -15,6 +15,10 @@
 #   --no-service       install the binary only; don't touch systemd          (DEN_DASH_NO_SERVICE=1)
 #   --base-url URL     download from this directory instead of the release   (DEN_DASH_BASE_URL)
 #                      (a mirror, or a local directory served for testing)
+#   --auto-update      set up the updater: it checks for releases hourly and installs them
+#                      (docs/adr/0009-automatic-updates.md)                  (DEN_DASH_AUTO_UPDATE=1)
+#   --no-auto-update   remove the updater                                     (DEN_DASH_AUTO_UPDATE=0)
+#                      (with neither, an updater already set up stays, and a first install has none)
 #
 # What it changes: <prefix>/bin/den-dash, and with the service /etc/systemd/system/den-dash.service plus
 # /var/lib/den-dash (created by systemd). It prints no host names or addresses of this machine.
@@ -26,6 +30,7 @@ LISTEN="${DEN_DASH_LISTEN:-127.0.0.1:8080}"
 PREFIX="${DEN_DASH_PREFIX:-/usr/local}"
 NO_SERVICE="${DEN_DASH_NO_SERVICE:-0}"
 BASE_URL="${DEN_DASH_BASE_URL:-}"
+AUTO_UPDATE="${DEN_DASH_AUTO_UPDATE:-}"
 
 say() { printf 'den-dash: %s\n' "$*"; }
 # The options, printed by --help: from here, not by reading this file, which isn't there when piped.
@@ -38,6 +43,10 @@ Den Dash installer. Usage: sh install.sh [options], or curl -fsSL <url>/install.
   --prefix DIR       where the binary goes; default /usr/local             (DEN_DASH_PREFIX)
   --no-service       install the binary only; don't touch systemd          (DEN_DASH_NO_SERVICE=1)
   --base-url URL     download from this directory instead of the release   (DEN_DASH_BASE_URL)
+  --auto-update      set up the updater: it checks for releases hourly and installs them
+                                                                          (DEN_DASH_AUTO_UPDATE=1)
+  --no-auto-update   remove the updater                                     (DEN_DASH_AUTO_UPDATE=0)
+                     (with neither, an updater already set up stays, and a first install has none)
 EOF
 }
 die() { printf 'den-dash: error: %s\n' "$*" >&2; exit 1; }
@@ -49,10 +58,20 @@ while [ $# -gt 0 ]; do
     --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; PREFIX="$2"; shift 2 ;;
     --base-url) [ $# -ge 2 ] || die "--base-url needs a value"; BASE_URL="$2"; shift 2 ;;
     --no-service) NO_SERVICE=1; shift ;;
+    --auto-update) AUTO_UPDATE=1; shift ;;
+    --no-auto-update) AUTO_UPDATE=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
+case "$AUTO_UPDATE" in
+  ""|0|1) ;;
+  *) die "DEN_DASH_AUTO_UPDATE must be 1 or 0" ;;
+esac
+# The updater is a systemd timer beside the service: without the service there is nothing to update it.
+if [ "$AUTO_UPDATE" = 1 ] && [ "$NO_SERVICE" = 1 ]; then
+  die "--auto-update needs the service (the updater is a systemd timer beside it): drop --no-service"
+fi
 # Checked before anything is downloaded or written: with the service, the prefix goes into den-dash-admin.
 if [ "$NO_SERVICE" != "1" ]; then
   case "$PREFIX" in
@@ -138,6 +157,7 @@ in_prefix install -m 0755 "$TMP/den-dash" "$PREFIX/bin/den-dash"
 say "installed $PREFIX/bin/den-dash ($("$PREFIX/bin/den-dash" --version 2>/dev/null || echo 'version unknown'))"
 
 if [ "$NO_SERVICE" = "1" ] || ! command -v systemctl >/dev/null 2>&1 || [ ! -d /run/systemd/system ]; then
+  [ "$AUTO_UPDATE" != 1 ] || die "--auto-update needs systemd, which this machine doesn't run; the binary is installed"
   say "no service installed. Start it with:"
   say "  DEN_DASH_LISTEN=$LISTEN DEN_DASH_DATA_DIR=\$HOME/.local/share/den-dash $PREFIX/bin/den-dash"
   exit 0
@@ -202,6 +222,10 @@ as_root tee "$ADMIN" >/dev/null <<EOF
 #   den-dash-admin kiosk-key DISPLAY UID
 #                                  a display's kiosk key for desktop user UID, printed once; sets up
 #                                  the kiosk socket for that user (docs/adr/0003-kiosk-reattaches-by-itself.md)
+#   den-dash-admin updates on|off|status
+#                                  the updater (docs/adr/0009-automatic-updates.md): on sets up its
+#                                  units and, if there is none, the settings file (pre-releases,
+#                                  automatic); off removes the units; status says which, and the state
 set -eu
 BIN="$PREFIX/bin/den-dash"
 STATE=/var/lib/private/den-dash
@@ -362,7 +386,124 @@ UNIT
       # Only if it runs: a stopped service takes the socket at its next start.
       systemctl try-restart den-dash || die "couldn't restart den-dash: systemctl status den-dash den-dash-kiosk.socket"
     fi ;;
-  *) die "usage: den-dash-admin code | setup-code | export FILE | export --readable DIR | restore FILE | household-replace FILE [--dry-run] | theme use ID | pack list | kiosk-key DISPLAY UID" ;;
+  updates)
+    [ \$# -eq 2 ] || die "usage: den-dash-admin updates on|off|status"
+    UNITS=/etc/systemd/system
+    case "\$2" in
+      on)
+        # The updater's three units (docs/adr/0009-automatic-updates.md). Root, in its own oneshot unit:
+        # the web app never runs as root, and reaches the updater only through its settings and request
+        # files. Rewritten each time, so a new install's prefix and hardening take.
+        cat > "\$UNITS/den-dash-update.service.tmp" <<'UNIT'
+# Den Dash's updater (docs/adr/0009-automatic-updates.md), written by den-dash-admin updates on.
+# It runs as root, as an updater must: it replaces the binary, restarts the service and, to roll
+# back, restores an export. What it gives up is below.
+[Unit]
+Description=Den Dash updater
+Documentation=${REPO_URL}/blob/main/docs/adr/0009-automatic-updates.md
+After=network-online.target den-dash.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Skipped, not failed, while the installed Den Dash has no updater in it yet.
+ExecCondition=$PREFIX/bin/den-dash update --help
+ExecStart=$PREFIX/bin/den-dash update run
+StateDirectory=den-dash-update
+StateDirectoryMode=0755
+# A quiet moment can take up to 6 hours (ADR 0009, the busy file), then the install itself.
+TimeoutStartSec=7h
+Nice=10
+IOSchedulingClass=idle
+UMask=0022
+# What a root updater can give up. It writes only the binary's directory, its own state, and the
+# request file it deletes in the web app's directory; it reads the rest of the system.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$PREFIX/bin /var/lib/den-dash-update -/var/lib/private/den-dash
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Root's power to read and remove in the web app's directory (0700, the service's own user), and
+# nothing else of root's capabilities.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+# Left open, as an updater needs them: the network, to any address (the hosts it may reach are
+# checked in the binary, ADR 0009); systemctl, to restart den-dash and to run den-dash-admin's
+# commands, which run as transient units outside this sandbox; and replacing the binary.
+UNIT
+        cat > "\$UNITS/den-dash-update.timer.tmp" <<'UNIT'
+# Den Dash's updater, hourly and soon after boot (docs/adr/0009-automatic-updates.md).
+[Unit]
+Description=Den Dash updater, hourly
+Documentation=${REPO_URL}/blob/main/docs/adr/0009-automatic-updates.md
+
+[Timer]
+OnBootSec=2min
+OnCalendar=hourly
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+        cat > "\$UNITS/den-dash-update.path.tmp" <<'UNIT'
+# Den Dash's updater, when Settings -> Updates asks (Check now, Install now): the web app writes the
+# request file, and the updater deletes it (docs/adr/0009-automatic-updates.md).
+[Unit]
+Description=Den Dash updater, on a request from Settings
+
+[Path]
+PathExists=/var/lib/den-dash/update-request
+Unit=den-dash-update.service
+
+[Install]
+WantedBy=paths.target
+UNIT
+        for u in service timer path; do
+          chmod 0644 "\$UNITS/den-dash-update.\$u.tmp"
+          mv -f "\$UNITS/den-dash-update.\$u.tmp" "\$UNITS/den-dash-update.\$u"
+        done
+        # The settings file, as the service's own user so the web app can change it: only if there is
+        # none, so a choice made on Settings stays. Made new (noclobber), never through a link.
+        # shellcheck disable=SC2016 # its \$f is the service user's shell's
+        systemd-run --quiet --pipe --wait --collect --service-type=exec \\
+          -p DynamicUser=yes -p User=den-dash -p StateDirectory=den-dash -p StateDirectoryMode=0700 \\
+          /bin/sh -c 'f=/var/lib/den-dash/update-settings.json; [ -e "\$f" ] || [ -L "\$f" ] || { umask 077; set -C; printf "%s" "{\"channel\":\"prerelease\",\"mode\":\"automatic\"}" > "\$f"; }' ||
+          die "couldn't write the updater's settings file"
+        systemctl daemon-reload
+        systemctl enable --now den-dash-update.timer den-dash-update.path >/dev/null 2>&1 ||
+          die "couldn't start the updater's timer: systemctl status den-dash-update.timer"
+        printf 'den-dash-admin: automatic updates are on (hourly; Settings -> Updates says what they do)\n' ;;
+      off)
+        systemctl disable --now den-dash-update.timer den-dash-update.path >/dev/null 2>&1 || true
+        systemctl stop den-dash-update.service 2>/dev/null || true
+        rm -f "\$UNITS/den-dash-update.service" "\$UNITS/den-dash-update.timer" "\$UNITS/den-dash-update.path"
+        systemctl daemon-reload
+        printf 'den-dash-admin: automatic updates are off (the updater is removed; its state stays in /var/lib/den-dash-update)\n' ;;
+      status)
+        if systemctl is-enabled --quiet den-dash-update.timer 2>/dev/null; then
+          printf 'automatic updates: on\n'
+        else
+          printf 'automatic updates: off\n'
+        fi
+        if [ -f /var/lib/den-dash-update/state.json ]; then cat /var/lib/den-dash-update/state.json; printf '\n'; fi ;;
+      *) die "usage: den-dash-admin updates on|off|status" ;;
+    esac ;;
+  *) die "usage: den-dash-admin code | setup-code | export FILE | export --readable DIR | restore FILE | household-replace FILE [--dry-run] | theme use ID | pack list | kiosk-key DISPLAY UID | updates on|off|status" ;;
 esac
 EOF
 as_root chmod 0755 "$ADMIN"
@@ -379,6 +520,15 @@ else
   as_root systemctl start den-dash.service
   say "service den-dash is running, listening on $LISTEN"
 fi
+# The updater (docs/adr/0009-automatic-updates.md): on or off as asked; with neither, one already set up
+# stays on, its units rewritten for this install.
+case "$AUTO_UPDATE" in
+  1) as_root "$ADMIN" updates on ;;
+  0) if [ -e /etc/systemd/system/den-dash-update.timer ]; then as_root "$ADMIN" updates off; fi ;;
+  *) if as_root systemctl is-enabled --quiet den-dash-update.timer 2>/dev/null; then
+       as_root "$ADMIN" updates on >/dev/null && say "automatic updates: kept on"
+     fi ;;
+esac
 say "first-run setup code:  sudo $ADMIN setup-code   (open /setup and enter it)"
 say "admin code later:      sudo $ADMIN code         (open /admin and enter it)"
 case "$LISTEN" in

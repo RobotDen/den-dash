@@ -17,6 +17,7 @@ PROFILE=""
 DEFAULT_PROFILE=0
 NO_SYSTEMD=0
 NEW_KEY=0
+NO_AUTO_UPDATE=0
 DRY=0
 
 usage() {
@@ -37,7 +38,9 @@ rc.xml.before-den-dash. And it turns Chromium's password manager off (a managed 
 with sudo), so the screen never offers to save a PIN.
 When Den Dash runs on this machine (the one-line install), it also gets a kiosk key for the display
 (with sudo), kept in ~/.local/share/den-dash-kiosk/key: before each browser start the launcher
-trades it for a one-time ticket, so a screen that lost its pairing attaches again by itself.
+trades it for a one-time ticket, so a screen that lost its pairing attaches again by itself. And it
+turns on Den Dash's automatic updates (with sudo), so a kiosk nobody logs in to stays up to date
+(docs/adr/0009-automatic-updates.md); --no-auto-update leaves them as they are.
 
   --display ID    the display's id, as in Settings -> Displays (for /d/<display>)
   --url URL       where Den Dash answers; default http://127.0.0.1:8080 (on this machine)
@@ -48,6 +51,8 @@ trades it for a one-time ticket, so a screen that lost its pairing attaches agai
   --no-systemd    restart the browser with the launcher's loop even where systemd could
   --ssid NAME     also turn Wi-Fi power save off for this NetworkManager connection
   --new-key       make a new kiosk key even if the kept one works (the old one stops working)
+  --no-auto-update
+                  leave Den Dash's automatic updates as they are (they're turned on otherwise)
   --dry-run       print what would change, change nothing
   -h, --help      this text
 
@@ -67,6 +72,7 @@ while [ $# -gt 0 ]; do
     --default-profile) DEFAULT_PROFILE=1; shift ;;
     --no-systemd) NO_SYSTEMD=1; shift ;;
     --new-key) NEW_KEY=1; shift ;;
+    --no-auto-update) NO_AUTO_UPDATE=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
@@ -271,6 +277,28 @@ if [ -n "$KEY_FILE" ]; then
         say "couldn't make a kiosk key; a screen that loses its pairing pairs again by hand (docs/kiosk.md)"
       fi
       key=""
+    fi
+  fi
+fi
+
+# --- automatic updates (ADR 0009) ------------------------------------------------------------------------
+# A kiosk is the install nobody logs in to, so with Den Dash on this machine its updater is turned on,
+# unless --no-auto-update: it checks for releases hourly and installs them at a quiet moment. An older
+# den-dash-admin, from before the updater, is left alone.
+if [ -n "$host" ] && [ -n "$ADMIN" ]; then
+  if [ "$NO_AUTO_UPDATE" = 1 ]; then
+    say "automatic updates: left as they are (--no-auto-update)"
+  elif systemctl is-enabled --quiet den-dash-update.timer 2>/dev/null; then
+    say "automatic updates: on already"
+  elif ! grep -q 'updates on|off|status' "$ADMIN" 2>/dev/null; then
+    say "automatic updates: not set up, as this den-dash-admin is from before them (install Den Dash again, docs/install.md)"
+  else
+    changed=1
+    if [ "$DRY" = 1 ]; then
+      say "would turn automatic updates on with: sudo $ADMIN updates on"
+    else
+      say "turning Den Dash's automatic updates on, with sudo (--no-auto-update leaves them as they are)"
+      sudo "$ADMIN" updates on || say "couldn't turn automatic updates on (above); the kiosk works without them"
     fi
   fi
 fi

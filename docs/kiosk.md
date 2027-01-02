@@ -160,6 +160,15 @@ use. **Revoke** stops it and unpairs the screens it attached: the screen shows a
 - **One desktop user per machine:** the kiosk socket opens to one user's group. `den-dash-admin kiosk-key` refuses
   another user's key, rather than quietly cutting off the kiosk already set up.
 
+### Automatic updates
+
+When Den Dash runs on the same Pi, the script also turns on Den Dash's automatic updates
+([ADR 0009](adr/0009-automatic-updates.md), [install](install.md#automatic-updates)), with `sudo den-dash-admin updates
+on`. A kiosk is the install nobody logs in to, so it keeps itself up to date. **`--no-auto-update`** leaves them as
+they are, on or off. A run finds them on and changes nothing, and a `den-dash-admin` from before the updater is left
+alone (install Den Dash again to get it). **Settings → Updates** says what they do, and
+`sudo den-dash-admin updates off` turns them off.
+
 **To get out of it for now**, from a terminal (over SSH, say): `systemctl --user stop den-dash-kiosk`, or without
 systemd, `pkill -f den-dash-kiosk/kiosk` and then Alt+F4. Alt+F4 alone closes Chromium only until it starts again, 3
 seconds later. The next desktop start brings the kiosk back.
