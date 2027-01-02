@@ -414,7 +414,7 @@ fn a_signature_that_isn_t_hex_is_refused_not_a_panic() {
         }
     }
     let seed = std::fs::read(format!(
-        "{}/fuzz/corpus/tuf/regress-non-ascii-sig",
+        "{}/fuzz/corpus/tuf/seed-non-ascii-sig",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();
