@@ -396,7 +396,7 @@ UNIT
     UNITS=/etc/systemd/system
     case "\$2" in
       on)
-        # The updater's three units (docs/adr/0009-automatic-updates.md). Root, in its own oneshot unit:
+        # The updater's four units (docs/adr/0009-automatic-updates.md). Root, in its own oneshot unit:
         # the web app never runs as root, and reaches the updater only through its settings and request
         # files. Rewritten each time, so a new install's prefix and hardening take.
         cat > "\$UNITS/den-dash-update.service.tmp" <<'UNIT'
@@ -543,7 +543,7 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 CapabilityBoundingSet=
 AmbientCapabilities=
 # Left open, as fetching needs it: the network, to any address (the hosts it may reach are checked
-# in the binary, ADR 0009); AF_UNIX, for a resolver that goes through nss-resolve's socket; reading
+# in the binary, ADR 0009); AF_UNIX, kept for now (a resolver may use a local socket); reading
 # what the rest of the system lets anyone read; and disk space, since nothing caps a StateDirectory's
 # size. What it writes is trusted only as far as root's own checks: the result's fixed shape, and
 # the tarball's hash, taken again by root from one file descriptor.

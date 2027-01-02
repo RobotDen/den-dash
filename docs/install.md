@@ -119,7 +119,7 @@ To remove it: `sudo den-dash-admin updates off` (if the updater is on), then `su
 checks for releases hourly and installs one at a quiet moment, with an export first and a way back.
 [kiosk-setup.sh](kiosk.md) turns it on for a kiosk. `sudo den-dash-admin updates on`, `off` and `status` do the
 same later, and `--no-auto-update` removes it.
-- **What is set up:** three units in `/etc/systemd/system`:
+- **What is set up:** four units in `/etc/systemd/system`:
   - `den-dash-update.service`, a oneshot that runs as root, hardened as far as an updater allows (its comments say
     what is left open);
   - `den-dash-update.timer`, hourly and two minutes after boot;
@@ -137,9 +137,9 @@ same later, and `--no-auto-update` removes it.
   running before it has no updater to install it.
 
 **On, off and status later:**
-- `sudo den-dash-admin updates on`: sets up the three units and the settings file (if there is none), as
+- `sudo den-dash-admin updates on`: sets up the four units and the settings file (if there is none), as
   `--auto-update` does, without downloading anything. Running it again rewrites the units and keeps the settings.
-- `sudo den-dash-admin updates off`: removes the three units. The updater's state stays in `/var/lib/den-dash-update`
+- `sudo den-dash-admin updates off`: removes the four units. The updater's state stays in `/var/lib/den-dash-update`
   (its exports among it), and the settings file stays too, so turning it on again keeps your choice.
 - `sudo den-dash-admin updates status`: `automatic updates: on` or `off`, then the updater's `state.json`, if there is
   one ([when something goes wrong](operations.md#automatic-updates)).
