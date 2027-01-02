@@ -621,6 +621,8 @@ async fn voice_turn(
         Err((status, reason)) => return Ok(openai_error(status, &reason)),
     };
     let turn = crate::settings::new_token()[..16].to_string();
+    // Busy for the updater (D66) from here until the answer has been said.
+    let open = st.updates.voice_turn();
     st.display_events.publish(
         &k.display,
         "voice_started",
@@ -633,6 +635,7 @@ async fn voice_turn(
         turn: turn.clone(),
         model: req.model.clone().unwrap_or_else(|| VOICE_MODEL.into()),
         created: crate::store::now_unix(),
+        _open: open,
     };
     if req.stream {
         let (tx, rx) = mpsc::channel::<Bytes>(64);
@@ -736,6 +739,8 @@ struct Relay {
     turn: String,
     model: String,
     created: i64,
+    /// The turn counts as busy (D66) until the relay is done with it.
+    _open: crate::updates::VoiceTurn,
 }
 
 impl Relay {

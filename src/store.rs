@@ -22,6 +22,7 @@ pub mod practice;
 pub mod rewards;
 pub mod sprints;
 pub mod timers;
+pub mod updates;
 pub use household::ReplacePlan;
 
 /// The schema version this build writes: the number of migrations in [`MIGRATIONS`].

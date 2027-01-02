@@ -29,6 +29,13 @@ pub const PROVIDES: [&str; 8] = [
 const EVENT_DAYS: u64 = 14;
 /// The most events kept for one calendar.
 const MAX_EVENTS: usize = 100;
+/// The most notify services kept (D66: where Den Dash's one line to the operator can go).
+const MAX_NOTIFY: usize = 50;
+/// The longest line sent to a notify service.
+const MAX_NOTIFY_TEXT: usize = 300;
+/// The title every notification from Den Dash has.
+pub const NOTIFY_TITLE: &str = "Den Dash";
+
 /// Why an event can't be removed through a Home Assistant that doesn't give events' uids.
 pub const NEEDS_SUBSCRIBE: &str = "Removing an event from Den Dash needs Home Assistant 2026.5 or later: remove it in the calendar itself";
 
@@ -161,6 +168,9 @@ struct State {
     /// Home Assistant doesn't know calendar/event/subscribe (before 2026.5): events are read with
     /// calendar.get_events, which gives no uid, so none can be removed from Den Dash.
     no_subscribe: bool,
+    /// Home Assistant's notify services (D66), by name (`mobile_app_…`): what `update.notify` may
+    /// call, kept current by its `service_registered` and `service_removed` events.
+    notify: Map<String, Value>,
 }
 
 /// The attributes kept for an entity of a domain: only what its capability reads.
@@ -219,6 +229,7 @@ impl State {
             forecast: map("forecast"),
             events: map("events"),
             cal_subs: map("cal_subs"),
+            notify: map("notify"),
             no_subscribe: v
                 .get("no_subscribe")
                 .and_then(Value::as_bool)
@@ -241,6 +252,7 @@ impl State {
             "forecast": self.forecast,
             "events": self.events,
             "cal_subs": self.cal_subs,
+            "notify": self.notify,
             "no_subscribe": self.no_subscribe,
         })
     }
@@ -281,6 +293,16 @@ impl State {
                     (
                         "subscribe",
                         json!({ "type": "subscribe_events", "event_type": "state_changed" }),
+                    ),
+                    // Where a line to the operator can go (D66), and its changes.
+                    ("services", json!({ "type": "get_services" })),
+                    (
+                        "subscribe",
+                        json!({ "type": "subscribe_events", "event_type": "service_registered" }),
+                    ),
+                    (
+                        "subscribe",
+                        json!({ "type": "subscribe_events", "event_type": "service_removed" }),
                     ),
                 ] {
                     let f = self.request(json!({ "kind": purpose }), frame);
@@ -443,6 +465,18 @@ impl State {
                 self.events.insert(entity.into(), Value::Array(events));
                 true
             }
+            "services" => {
+                self.notify = Map::new();
+                let names = result
+                    .get("notify")
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flat_map(|m| m.keys());
+                for name in names {
+                    self.put_notify(name);
+                }
+                true
+            }
             "forecast" => {
                 let entity = purpose.get("entity").and_then(Value::as_str).unwrap_or("");
                 let days = result
@@ -504,6 +538,21 @@ impl State {
         let Some(data) = msg.pointer("/event/data") else {
             return false;
         };
+        // A notify service added or removed (D66): the list update.notify may call follows.
+        let event_type = msg.pointer("/event/event_type").and_then(Value::as_str);
+        if let Some(kind @ ("service_registered" | "service_removed")) = event_type {
+            if data.get("domain").and_then(Value::as_str) != Some("notify") {
+                return false;
+            }
+            let Some(name) = data.get("service").and_then(Value::as_str) else {
+                return false;
+            };
+            return if kind == "service_registered" {
+                self.put_notify(name)
+            } else {
+                self.notify.remove(name).is_some()
+            };
+        }
         let Some(id) = data.get("entity_id").and_then(Value::as_str) else {
             return false;
         };
@@ -582,6 +631,16 @@ impl State {
             e["changed"] = s.get("last_changed").cloned().unwrap_or(Value::Null);
         }
         self.entities.insert(id.into(), e);
+    }
+
+    /// Keep a notify service by `name`, if it is one a line can be sent to: a plain name, and not
+    /// `send_message` (which needs a notify entity as its target). Whether the list changed.
+    fn put_notify(&mut self, name: &str) -> bool {
+        if !notify_name(name) || self.notify.contains_key(name) || self.notify.len() >= MAX_NOTIFY {
+            return false;
+        }
+        self.notify.insert(name.into(), true.into());
+        true
     }
 
     fn items_request(&mut self, entity: &str) -> Value {
@@ -1083,7 +1142,13 @@ impl State {
             };
             satellites.push(json!({ "id": id, "name": self.name(&id), "state": state }));
         }
-        json!({ "satellites": satellites })
+        let mut out = json!({ "satellites": satellites });
+        // Where a line to the operator can go (D66): listed once Home Assistant has any.
+        if !self.notify.is_empty() {
+            let notify: Vec<&String> = self.notify.keys().collect();
+            out["notify"] = json!(notify);
+        }
+        out
     }
 
     // --- actions -----------------------------------------------------------------------------
@@ -1102,6 +1167,25 @@ impl State {
                 Err(format!("Home Assistant has no {dom} {id}"))
             }
         };
+        // One line to the operator (D66), on a notify service Home Assistant lists now, with
+        // Den Dash's title: nothing else (no target, no data) rides along.
+        if intent == "update.notify" {
+            let service = need("service")?;
+            if !notify_name(service) || !self.notify.contains_key(service) {
+                return Err(format!("Home Assistant has no notify service {service}"));
+            }
+            let message = need("message")?;
+            if message.chars().count() > MAX_NOTIFY_TEXT || message.chars().any(char::is_control) {
+                return Err(format!(
+                    "a line to the operator is one line of up to {MAX_NOTIFY_TEXT} characters"
+                ));
+            }
+            let frame = json!({
+                "type": "call_service", "domain": "notify", "service": service,
+                "service_data": { "message": message, "title": NOTIFY_TITLE },
+            });
+            return Ok(self.request(json!({ "kind": "call" }), frame));
+        }
         // An event removed by its uid: only one Home Assistant listed on that calendar, and not a
         // repeating one. Home Assistant before 2026.5 gives no uid, so nothing can be named.
         if intent == "calendar.remove_event" {
@@ -1278,6 +1362,16 @@ impl State {
 }
 
 // --- helpers ------------------------------------------------------------------------------------
+
+/// Whether `name` is a notify service a line may go to: 1 to 64 of a-z, 0-9 and `_`, and not
+/// `send_message`, which sends to notify entities and needs one as its target.
+pub fn notify_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && name != "send_message"
+}
 
 fn domain(entity_id: &str) -> &str {
     entity_id.split_once('.').map(|(d, _)| d).unwrap_or("")
