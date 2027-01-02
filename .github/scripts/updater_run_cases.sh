@@ -162,8 +162,8 @@ run_updater() {
 }
 request() { printf '%s' "$1" | sudo tee "$web/update-request" >/dev/null; }
 
-# The household, so a restore has something to bring back (the sample household, invented people).
-sudo "$prefix/sbin/den-dash-admin" household-replace "$(cd "$(dirname "$0")/../.." && pwd)/packs/sample-data/data/household.toml" >/dev/null ||
+# The household, so a restore has something to bring back (the sample household fixture, invented people).
+sudo "$prefix/sbin/den-dash-admin" household-replace "$(cd "$(dirname "$0")/../.." && pwd)/fixtures/sample-household.toml" >/dev/null ||
   fail "couldn't load the sample household"
 # household: what a restore must bring back, as JSON (the tables of people, places and lists, and the
 # schema version).
