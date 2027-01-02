@@ -160,10 +160,15 @@ begin() {
 }
 # run_updater: one run of den-dash-update.service, through the gate, to its end.
 run_updater() {
-  sudo systemctl reset-failed den-dash.service 2>/dev/null || true
+  # The units' start counts cleared: the quick cases start the updater and its fetch many times within
+  # seconds, and systemd refuses a sixth start within ten.
+  sudo systemctl reset-failed den-dash.service den-dash-update.service den-dash-update-fetch@prerelease.service \
+    den-dash-update-fetch@stable.service 2>/dev/null || true
   sudo touch "$gate"
   sudo systemctl start den-dash-update.service || true
   sudo rm -f "$gate"
+  r=$(systemctl show -p Result --value den-dash-update.service)
+  [ "$r" = success ] || fail "den-dash-update.service ended with $r"
   echo "   last_result: $(st last_result)"
 }
 request() { printf '%s' "$1" | sudo tee "$web/update-request" >/dev/null; }
@@ -398,6 +403,7 @@ for how in timer stale; do
   esac
   svc_started=$(systemctl show -p ActiveEnterTimestampMonotonic --value den-dash.service)
   sudo touch "$gate"
+  sudo systemctl reset-failed den-dash-update.service 2>/dev/null || true
   sudo systemctl start --no-block den-dash-update.service
   # It looks again every 60 s: after 75 s it has looked twice and still waits.
   waiting 75
@@ -417,7 +423,8 @@ for step in export stage swap confirm; do
   for attempt in 1 2 3; do
     begin "power-loss-$step" automatic good
     sudo touch "$gate"
-    sudo systemctl start --no-block den-dash-update.service
+    sudo systemctl reset-failed den-dash-update.service 2>/dev/null || true
+  sudo systemctl start --no-block den-dash-update.service
     # Watched as root, every 10 ms; the run is killed (SIGKILL, the whole unit) the moment its phase is
     # this step.
     if sudo python3 - "$state" "$step" <<'EOF'
