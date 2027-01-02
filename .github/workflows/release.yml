@@ -972,6 +972,9 @@ jobs:
           persist-credentials: false
       - name: Tag, crate, chart and changelog agree
         run: .github/scripts/check-release-version.sh "${GITHUB_REF_NAME}"
+      # The notes say their Steps line, so release.json can carry it (ADR 0009).
+      - name: The notes say their steps
+        run: python3 .github/scripts/release_json.py "${GITHUB_REF_NAME}"
 
   release:
     name: publish release
@@ -1000,8 +1003,11 @@ jobs:
           cp packaging/install.sh dist/install.sh
           cp packaging/kiosk-setup.sh dist/kiosk-setup.sh
           helm package charts/den-dash -d dist
-          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           version="${GITHUB_REF_NAME#v}"
+          # The updater's facts (ADR 0009): written before SHA256SUMS, so it is summed and attested.
+          python3 .github/scripts/release_json.py "$version" --out dist/release.json
+          cat dist/release.json
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           sed -n "/^## \[${version}\]/,/^## \[/{ /^## \[/d; p; }" CHANGELOG.md > "$RUNNER_TEMP/notes.md"
       - name: Attest build provenance for every release asset
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
