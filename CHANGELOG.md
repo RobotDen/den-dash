@@ -7,6 +7,19 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Groundwork for automatic updates** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the files the updater and
+  the web app will share, `state.json`, the settings file and the request file, as one set of types with strict
+  readers. Nothing uses them yet, and nothing changes on an install.
+- **Settings → Updates** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)), for the automatic updater that
+  comes with a later release: the channel and the mode, **Check now** and **Install now**, what the updater says, and a
+  phone to tell through a Home Assistant notify service. Without the updater it says so, and how to set it up. Den Dash
+  also writes `/run/den-dash/busy` (a clean-up sprint, a running timer, a voice turn) so the updater restarts it only at
+  a quiet moment, and shows each of the updater's lines once: as an event, at the top of Settings, and on that phone
+  ([operations](docs/operations.md#settings--updates), [Home Assistant](docs/home-assistant.md#what-it-does)).
+  Home Assistant's notify services show in its Voice satellites data.
+
 ## [0.1.0-beta.33] - 2027-01-02
 
 Music Assistant's library kept current, and the clean-up sprint's Search working with it.

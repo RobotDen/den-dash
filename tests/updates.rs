@@ -393,7 +393,7 @@ async fn a_newer_updater_or_an_unreadable_state_is_said_and_not_acted_on() {
     write_state(&h.paths.state, &off);
     let p = get(&h.router, PAGE, &admin()).await;
     assert!(
-        p.body.contains("off (couldn&#39;t read the settings)"),
+        p.body.contains("off (couldn't read the settings)"),
         "{}",
         p.body
     );
@@ -447,7 +447,7 @@ async fn the_notify_target_is_one_of_home_assistant_s_notify_services_or_nobody(
     let p = get(&h.router, PAGE, &admin()).await;
     assert!(
         p.body
-            .contains("notify.mobile_app_pixel (Home Assistant doesn&#39;t list it now)"),
+            .contains("notify.mobile_app_pixel (Home Assistant doesn't list it now)"),
         "{}",
         p.body
     );
@@ -510,18 +510,24 @@ fn update_notify_calls_only_the_stored_notify_service_that_home_assistant_lists_
     lists(&h.ints, &h.voice, &["mobile_app_tablet"]);
     assert!(notify(&h, LINE).unwrap_err().contains("doesn't list"));
     lists(&h.ints, &h.voice, &["mobile_app_pixel"]);
-    // A target whose binding changed since it was stored: another provider, or another capability.
+    // A target whose binding changed since it was stored: another provider, or gone.
     let mut other = h.voice.clone();
     other.provider = "music-assistant/server".into();
     h.st.store.save_binding(&other, "test").unwrap();
     assert!(notify(&h, LINE).is_err(), "not Home Assistant any more");
-    let mut lights = h.voice.clone();
-    lights.capability = Capability::Lights;
-    h.st.store.save_binding(&lights, "test").unwrap();
-    assert!(
-        notify(&h, LINE).is_err(),
-        "not the Voice satellites binding any more"
-    );
+    h.st.store.save_binding(&h.voice, "test").unwrap();
+    // Another pack's Voice satellites binding, whose data lists the same name: only Home
+    // Assistant's is ever asked.
+    let mut elsewhere = h.voice.clone();
+    elsewhere.id = "other-voice".into();
+    elsewhere.provider = "other-pack/voice".into();
+    h.st.store.save_binding(&elsewhere, "test").unwrap();
+    lists(&h.ints, &elsewhere, &["mobile_app_pixel"]);
+    target(&h, "other-voice", "notify.mobile_app_pixel");
+    assert!(notify(&h, LINE).is_err(), "not Home Assistant's binding");
+    target(&h, "ha-voice", "notify.mobile_app_pixel");
+    h.st.store.delete_binding(&h.voice.id, "test").unwrap();
+    assert!(notify(&h, LINE).is_err(), "the binding is gone");
     h.st.store.save_binding(&h.voice, "test").unwrap();
     // More than one line, or too long.
     assert!(notify(&h, "two\nlines").is_err());
@@ -533,7 +539,11 @@ fn update_notify_calls_only_the_stored_notify_service_that_home_assistant_lists_
         "only the two good sends went out"
     );
     let logged = h.st.store.events_of("update.notify").unwrap();
-    assert_eq!(logged.len(), 14, "every send is logged, refused or not");
+    assert_eq!(
+        logged.len(),
+        14,
+        "every send with a target is logged, refused or not"
+    );
     assert_eq!(logged.last().unwrap().1["sent"], true);
 }
 
@@ -557,7 +567,7 @@ fn no_agent_display_or_grant_can_name_update_notify() {
         .unwrap();
     for actor in [
         Actor::Admin,
-        Actor::Display("kitchen-wall".into()),
+        Actor::Display("hall-wall".into()),
         Actor::Person("someone".into()),
         Actor::Service {
             person: "agent".into(),

@@ -148,7 +148,7 @@ pub fn read_once(st: &AppState) -> Result<Done, StoreError> {
     let mut new: Vec<&state::Line> = s.lines_after(handled).collect();
     new.sort_by_key(|l| l.n);
     for line in new {
-        let state::Line { n, at, .. } = *line;
+        let state::Line { at, .. } = *line;
         let kind = super::kind_name(line.kind);
         st.store.log(
             "updater",

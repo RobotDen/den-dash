@@ -111,6 +111,41 @@ seconds at most. Screens reconnect to the new process by themselves: a second af
 reverse proxy answers with an error meanwhile, again after a wait that grows to 30 seconds. The one-line install's unit
 also bounds a stop at 20 seconds (`TimeoutStopSec`).
 
+### Settings → Updates
+
+Automatic updates (D66, [ADR 0009](adr/0009-automatic-updates.md)) are root's: the updater, `den-dash update run`,
+runs in its own unit, and the web app never gets root. **Settings → Updates** is the web app's side of it:
+
+- **What it does:** **Pre-releases** or **Full releases only**, and **Automatic**, **Tell me only** or **Off**. Saving
+  writes the updater's settings file, `/var/lib/den-dash/update-settings.json`, with exactly those two values.
+- **Check now** and **Install now** write `check` or `install` to `/var/lib/den-dash/update-request`; the updater
+  runs within a few seconds. **Install now** on a version that failed on this machine asks first.
+- **Now:** what the updater's state file (`/var/lib/den-dash-update/state.json`) says: the version installed, the last
+  check, what is available (with its steps for you, if it has any), an install under way, and the skipped versions.
+  Without that file: "The updater isn't set up on this machine", and the command that sets it up. A container or a
+  Helm install updates by a new image or chart instead.
+- **Tell a phone:** nobody, or one of Home Assistant's notify services (`notify.mobile_app_…`), listed from the Home
+  Assistant binding for Voice satellites.
+
+**A quiet moment.** Den Dash writes `/run/den-dash/busy` every 30 seconds, and within a second when it changes:
+`{"written": <unix time>, "busy": [...]}`, listing `sprint` (a clean-up sprint running), `timer` (a timer Den Dash keeps,
+running) and `voice` (a voice turn open on a display). The updater restarts Den Dash only when the list is empty.
+
+**Each line once.** The updater keeps its last 20 lines for you in `state.json`, numbered. Den Dash reads the file at
+start and every 30 seconds, and each line numbered above the last one it handled becomes:
+- an event (`update.installed`, `update.rolled_back`, `update.held`, `update.failed`, with the versions and a fixed
+  reason code, never the text);
+- a line at the top of **Settings**, until an admin dismisses it;
+- a notification to the phone picked, with the same words. A send that fails is tried once more at the next read.
+
+The number of the last line handled is kept in `/var/lib/den-dash/update-forwarded`, outside the database, so restoring
+an export never sends old lines again. Without it (a first start), or when the updater's lines are numbered below it
+(its state started again), the lines already there count as handled.
+
+`update.notify` is Den Dash's own intent: no agent, display or grant can name it. It sends only to the stored notify
+service, only if Home Assistant lists it at that moment, and only in the notify domain (the Home Assistant pack's manifest
+pins that too); each send is logged.
+
 Before upgrading, take an export; it is the way back. Downgrading is not supported: restore the export into the older
 version's data directory instead.
 

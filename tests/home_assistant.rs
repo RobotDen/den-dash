@@ -1132,15 +1132,16 @@ async fn a_line_to_the_operator_goes_to_the_stored_notify_service_and_nowhere_el
     b.id = "house-voice".into();
     b.capability = Capability::Voice;
     ints.hold_connections(&reg, std::slice::from_ref(&b));
-    let v = until(&ints, &b, "the notify services", |v| {
-        v["voice"]["notify"] == json!(["mobile_app_pixel"])
+    until(&ints, &b, "the notify services", |v| {
+        v.to_string().contains("mobile_app_pixel")
     })
     .await;
-    assert_eq!(
-        v["voice"]["notify"],
-        json!(["mobile_app_pixel"]),
-        "send_message is left out"
-    );
+    match ints.read(&b).and_then(|r| r.data) {
+        Some(den_dash::capability::Data::Voice(v)) => {
+            assert_eq!(v.notify, ["mobile_app_pixel"], "send_message is left out")
+        }
+        other => panic!("{other:?}"),
+    }
     let store = den_dash::store::Store::open_in_memory().unwrap();
     store.save_binding(&b, "test").unwrap();
     let exec = den_dash::intent::Providers::new(ints.clone());

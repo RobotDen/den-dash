@@ -11,12 +11,9 @@
 
 pub mod busy;
 pub mod forward;
-#[doc(hidden)]
-pub mod shared;
 
 /// The updater core's shared types (`state.json`, the settings and request files).
-// Replaced by the updater core's shared types: `pub use crate::update::state;` once they land.
-pub use shared as state;
+pub use crate::update::state;
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
