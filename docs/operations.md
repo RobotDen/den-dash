@@ -117,19 +117,19 @@ A one-line install can update itself (D66, [ADR 0009](adr/0009-automatic-updates
 `--auto-update` or `sudo den-dash-admin updates on` ([install](install.md#automatic-updates)); a kiosk has it on by
 default. A container or a Helm install has no updater: it updates by a new image or chart, as above.
 
-**Not yet in a release.** The units, the settings and request files, the busy file and **Settings → Updates** are in
-place, but `den-dash update run` isn't built yet: until a release has it, the updater's unit is skipped each hour
-(its `ExecCondition`), and nothing is installed automatically. Lines below marked *(planned)* describe that part as
-the ADR fixes it. **The first release with the updater in it is installed by hand**, with the installer as above: the
-version running before it has no updater to install it.
+**The first release with the updater in it is installed by hand**, with the installer as above: the version running
+before it has no updater to install it. Until then the updater's unit is there and skipped each hour (its
+`ExecCondition`), and nothing is installed automatically.
 
-**When it runs.** <!-- d66-planned --> *(planned)* Hourly (up to 15 minutes after the hour, at random), two minutes after boot,
+**When it runs.** Hourly (up to 15 minutes after the hour, at random), two minutes after boot,
 and within a few seconds of **Check now** or **Install now**. It takes the newest release on its channel that is newer
 than the one running, isn't skipped, and was published at least 30 minutes ago (so a release pulled at once is never
 taken). It never downgrades.
 
-**What it checks.** <!-- d66-planned --> *(planned)* It downloads over HTTPS only, from GitHub and Sigstore's TUF
-host and nowhere else, with size caps, and needs room for three times the download, the last export and a margin first.
+**What it checks.** It downloads over HTTPS only, from GitHub and Sigstore's TUF host and nowhere else, with size
+caps, and first needs room for three times the download, plus the size of the last export, plus 64 MiB ("not enough
+disk space: need N MB" otherwise). The download and its checks run unprivileged, in their own unit (`den-dash-update-fetch@`); root
+then checks its own copies again before it installs anything.
 - **The checksum:** the tarball against the release's `SHA256SUMS`, as the installer checks it.
 - **Where it came from:** the release's build provenance, checked by Den Dash's own verifier against Sigstore's public
   root (`den-dash update verify-bundle` is that check, and is in the binary now). It must have been built by this
@@ -140,33 +140,39 @@ host and nowhere else, with size caps, and needs room for three times the downlo
 - **Checked and wrong:** treated as tampering. The version is skipped and never offered.
 
 **Releases with steps for you.** Every release now has a `release.json` saying whether it has **Steps for whoever
-runs Den Dash**. <!-- d66-planned --> *(planned)* One that has them is never installed automatically: it is held, you
-get one line saying so, and **Install now** shows the steps beside the button.
+runs Den Dash**. One that has them is never installed automatically: it is held, you get one line saying so ("vX is
+held: it has steps for you. See Settings → Updates."), and **Install now** shows the steps beside the button. A release
+that needs a newer updater than this one (its `min_updater`) is held too, and **Install now** can't install it: "vX
+needs a newer updater: update by hand with the installer".
 
-**Waiting for a quiet moment.** <!-- d66-planned --> *(planned)* Before it restarts Den Dash, the updater reads the busy file
-(below). Busy (a clean-up sprint, a running timer, a voice turn), or a file more than 90 seconds old while Den Dash
-runs: it waits, checking every minute, for up to 6 hours, then gives up until the next check. No time of day is
+**Waiting for a quiet moment.** Before it restarts Den Dash, the updater reads the busy file (below). Busy (a
+clean-up sprint, a running timer, a voice turn), or a file more than 90 seconds old while Den Dash runs: it waits,
+checking every minute, for up to 6 hours, then gives up until the next check ("vX waits: the house has been busy (…)
+for 6 hours"). No time of day is
 special: a restart takes a second or two, and screens reconnect by themselves.
 
-**Installing, and the way back.** <!-- d66-planned --> *(planned)*
+**Installing, and the way back.**
 1. **An export** into `/var/lib/den-dash-update/exports/` (root only: it holds the household's names), the newest
    three kept. If it fails, nothing else happens.
-2. **The new binary** is unpacked and asked its version, then swapped in whole (the old one kept as
-   `den-dash.prev`), and Den Dash is restarted.
+2. **The new binary** is unpacked and asked its version (one that can't say it isn't swapped in: "Den Dash vX didn't
+   start; still on vY", and it is skipped), then swapped in whole (the old one kept as `den-dash.prev`), and Den Dash is
+   restarted.
 3. **Confirm, within 60 seconds:** the service is active, `/readyz` answers with the new version, and the new
    binary's own `den-dash update self-test` passes, so it can update again.
-4. **If confirm fails:** the old binary back, the export restored if the new version had already migrated the database,
-   Den Dash started and confirmed again, and the new version skipped with its reason. If the old version doesn't come
-   back either, the updater stops there and says so; a person is needed.
+4. **If confirm fails:** the old binary back, the export restored if the new release changes the database version
+   (its `release.json` says which it leaves), Den Dash started and confirmed again, and the new version skipped with
+   its reason: "Den Dash vX didn't start; back on vY", with "(restored the export from …)" when it was. If the old
+   version doesn't come back either, the updater stops there and says so; a person is needed.
 
-<!-- d66-planned --> *(planned)* A power cut at any step is picked up at the next boot from where it was, and ends installed or rolled back.
+A power cut at any step is picked up at the next boot from where it was, and ends installed or rolled back.
 
-**Skipped versions.** <!-- d66-planned --> *(planned)* They stay skipped until a newer release comes out. One that failed on this machine can be installed
-anyway from **Settings → Updates**, after a question; one whose provenance or checksum didn't check out never can.
+**Skipped versions.** A skipped version is never installed automatically again; a newer version installed clears
+it. A version that failed here is not offered again: a newer release, or the installer by hand, is the way past it.
+One whose provenance or checksum didn't check out is never offered either.
 
-**One line each time.** <!-- d66-planned --> *(planned: the updater's side)* After each install, rollback, hold or failure the updater writes one line, in fixed words
-("Den Dash updated to v0.1.0-beta.34 (from v0.1.0-beta.33)"), to the journal and to `state.json`. Den Dash (this part
-is built) then passes it on once: to the event log, to the top of **Settings**, and to the phone picked on **Settings → Updates**
+**One line each time.** After each install, rollback, hold or failure the updater writes one line, in fixed words
+("Den Dash updated to v0.1.0-beta.34 (from v0.1.0-beta.33)"), to the journal and to `state.json`. Den Dash then
+passes it on once: to the event log, to the top of **Settings**, and to the phone picked on **Settings → Updates**
 (below). If Den Dash is down (a rollback that failed), the journal has it, and the rest follow at its next start.
 
 **When something goes wrong:**
@@ -174,12 +180,16 @@ is built) then passes it on once: to the event log, to the top of **Settings**, 
   read, the last check and its result, what is available, an install under way (`phase`), the skipped versions and
   the last lines.
 - `journalctl -u den-dash-update` has each run, and `systemctl status den-dash-update.timer` shows the next one.
-  <!-- d66-planned --> *(planned)* The updater's lines for you are in the journal at `notice`.
+  The updater's lines for you are in the journal at `notice`.
 - **"off (couldn't read the settings)":** the settings file was unreadable; save **Settings → Updates** again.
-- **Stuck on an old version:** <!-- d66-planned --> *(planned)* the last result says why (GitHub out of reach, "can't check where vX came from", a
-  skipped version, not enough disk space, the house busy). "Can't check" clears with a version that can check it, or
-  by installing by hand.
-- **After a failed rollback:** <!-- d66-planned --> *(planned)* the last result names the export. Install the version you want by hand, then
+- **Stuck on an old version:** the last result says why: "couldn't reach GitHub: …", "can't check where vX came
+  from: not installed automatically", a skipped version, "not enough disk space: need N MB", the house busy, "vX needs
+  a newer updater: update by hand with the installer", or "Den Dash vX didn't start; still on vY" (the new binary
+  didn't say its version, so nothing was swapped). "Can't check" clears with a version that can check it, or by
+  installing by hand.
+- **"asked again too soon: dropped":** **Check now** or **Install now** pressed again within five minutes of the same
+  one; the next hourly run checks anyway.
+- **After a failed rollback:** the last result names the export ("… a person is needed (the export: …)"). Install the version you want by hand, then
   `sudo den-dash-admin restore` that export if the data needs to go back.
 - **To stop it:** **Off** on **Settings → Updates**, or `sudo den-dash-admin updates off` to remove the updater's units
   (its state stays in `/var/lib/den-dash-update`).
@@ -222,8 +232,8 @@ pins that too); each send is logged.
 
 **Install now** is offered only for a release whose origin was checked (its build provenance). One that can't be
 checked on this device is never installed from this page: update by hand with the installer, or wait until this
-device's version can check it. A version skipped after failing here can be installed anyway, after a question; one
-skipped because its provenance or its checksum didn't check out is never offered again.
+device's version can check it. A skipped version is never offered again, whether it failed here or its provenance
+or checksum didn't check out: a newer release, or the installer by hand, is the way past it.
 
 Before upgrading, take an export; it is the way back. Downgrading is not supported: restore the export into the older
 version's data directory instead.

@@ -617,7 +617,7 @@ jobs:
   # are skipped with a notice, not passed; the `update run` cases are named and skipped until it exists.
   updater-harness:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -635,15 +635,17 @@ jobs:
           version: ${{ env.ZIG_VERSION }}
       - name: Install cargo-zigbuild (pinned)
         run: cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"
-      - name: The updater harness and its fetch cases
+      - name: The updater harness, its fetch cases and its update run cases
         env:
           TARGET: x86_64-unknown-linux-musl
           BUILD: cargo zigbuild --release --locked
         run: WORK="$RUNNER_TEMP/updater-harness" sh .github/scripts/updater_harness.sh
-      - name: The fetch unit's journal and the server's requests, after a failure
+      - name: The updater's journals, its state and the server's requests, after a failure
         if: failure()
         run: |
           sudo journalctl -u 'den-dash-update-fetch@*' --no-pager -n 120 || true
+          sudo journalctl -u den-dash-update.service -u den-dash.service --no-pager -n 200 || true
+          sudo cat /var/lib/den-dash-update/state.json 2>/dev/null || true
           tail -n 60 "$RUNNER_TEMP/updater-harness/requests.jsonl" 2>/dev/null || true
 
   # A component integration on the one-line install, under the systemd unit exactly as the installer

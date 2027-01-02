@@ -9,6 +9,11 @@ checks all three.
 
 ### Added
 
+- **Automatic updates, documented as built** (D66): [operations](docs/operations.md#automatic-updates) now says what
+  `den-dash update run` does, checked against it: the free space it needs, what happens to a release that needs a newer
+  updater or whose binary can't say its version, when a skipped version is cleared, and the last results to look for
+  ("asked again too soon: dropped" among them). The first run after updates are turned on, or after **Settings →
+  Updates** goes from Off to Automatic or Tell me only, checks with the new setting at once.
 - **The updater's unprivileged half** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)):
   `den-dash-update-fetch@.service`, set up with the other updater units by `--auto-update` and `den-dash-admin updates
   on` (and removed by `off`). The root updater starts it to fetch and verify a release, as a user of its own with

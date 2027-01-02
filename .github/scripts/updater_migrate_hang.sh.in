@@ -1,0 +1,16 @@
+#!/bin/sh
+# A stand-in release for the updater's CI harness (ADR 0009, "a release that migrates and then doesn't
+# answer"): it says its version, and as den-dash.service it changes the database as a migration would
+# (it deletes the people, and sets the schema version to its own, one above vN's) and then never answers.
+# updater_harness.sh fills in @VERSION@ and @SCHEMA@.
+case "${1:-}" in
+  --version) echo "den-dash @VERSION@"; exit 0 ;;
+esac
+python3 - "$DEN_DASH_DATA_DIR/den-dash.db" @SCHEMA@ <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("DELETE FROM people")
+db.execute(f"PRAGMA user_version = {int(sys.argv[2])}")
+db.commit()
+PY
+exec sleep 86400

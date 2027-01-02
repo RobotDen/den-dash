@@ -32,7 +32,9 @@ mod tuf_repo;
 use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage: update-harness gen|check --release DIR --version V --out DIR [--now UNIX]");
+    eprintln!(
+        "usage: update-harness gen|check (--release DIR --version V)... --out DIR [--now UNIX]"
+    );
     std::process::exit(2)
 }
 
@@ -44,7 +46,10 @@ fn write(path: &Path, bytes: &[u8]) {
 }
 
 /// The files `SHA256SUMS` names, with their SHA-256.
-fn sums(release: &Path) -> Vec<(String, [u8; 32])> {
+/// A release's assets: each file's name and SHA-256.
+type Subjects = Vec<(String, [u8; 32])>;
+
+fn sums(release: &Path) -> Subjects {
     let text =
         std::fs::read_to_string(release.join("SHA256SUMS")).expect("the release's SHA256SUMS");
     text.lines()
@@ -66,27 +71,38 @@ fn main() {
     if cmd != "gen" && cmd != "check" {
         usage();
     }
-    let mut release = None;
-    let mut version = None;
+    // One or more releases (each `--release` with the `--version` after it), signed with one set of
+    // test keys: the `update run` cases serve several releases of the same version.
+    let mut releases: Vec<PathBuf> = Vec::new();
+    let mut versions: Vec<String> = Vec::new();
     let mut out = None;
     let mut now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut it = args[1..].iter();
     while let Some(a) = it.next() {
         let v = it.next().unwrap_or_else(|| usage());
         match a.as_str() {
-            "--release" => release = Some(PathBuf::from(v)),
-            "--version" => version = Some(v.clone()),
+            "--release" => releases.push(PathBuf::from(v)),
+            "--version" => versions.push(v.clone()),
             "--out" => out = Some(PathBuf::from(v)),
             "--now" => now = v.parse().unwrap_or_else(|_| usage()),
             _ => usage(),
         }
     }
-    let (Some(release), Some(version), Some(out)) = (release, version, out) else {
-        usage()
-    };
-    let subjects = sums(&release);
+    let Some(out) = out else { usage() };
+    if releases.is_empty() || releases.len() != versions.len() {
+        usage();
+    }
+    // Each release's assets, with the version they are attested for.
+    let mut signed: Vec<(Subjects, String)> = releases
+        .iter()
+        .zip(&versions)
+        .map(|(r, v)| (sums(r), v.clone()))
+        .collect();
+    signed.dedup();
     if cmd == "check" {
-        check(&out, &subjects, &version, now);
+        for (subjects, version) in &signed {
+            check(&out, subjects, version, now);
+        }
         return;
     }
 
@@ -117,25 +133,29 @@ fn main() {
     write(&out.join("tls/server-key.pem"), t.server_key_pem.as_bytes());
 
     let logged = now - 3600;
-    for (dir, who) in [
-        ("good", sigstore::Identity::Release),
-        ("wrong", sigstore::Identity::Wrong),
-    ] {
-        let bundle = store.bundle(&subjects, &version, who, logged);
-        let answer =
-            serde_json::to_vec(&sigstore::attestations_answer(&[bundle])).expect("JSON encodes");
-        for (_, d) in &subjects {
-            write(
-                &out.join("attestations")
-                    .join(dir)
-                    .join(format!("{}.json", keys::hex(d))),
-                &answer,
-            );
+    let mut n = 0;
+    for (subjects, version) in &signed {
+        for (dir, who) in [
+            ("good", sigstore::Identity::Release),
+            ("wrong", sigstore::Identity::Wrong),
+        ] {
+            let bundle = store.bundle(subjects, version, who, logged);
+            let answer = serde_json::to_vec(&sigstore::attestations_answer(&[bundle]))
+                .expect("JSON encodes");
+            for (_, d) in subjects {
+                write(
+                    &out.join("attestations")
+                        .join(dir)
+                        .join(format!("{}.json", keys::hex(d))),
+                    &answer,
+                );
+            }
         }
+        n += subjects.len();
     }
     println!(
-        "update-harness: a test Sigstore and TUF repository, and {} attested assets of v{version}, in {}",
-        subjects.len(),
+        "update-harness: a test Sigstore and TUF repository, and {n} attested assets of {} release(s), in {}",
+        signed.len(),
         out.display()
     );
 }

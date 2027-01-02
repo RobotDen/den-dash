@@ -17,13 +17,15 @@
 # route and scenario is checked with curl.
 #
 # The fetch cases need `den-dash update fetch` and its unit (den-dash-update-fetch@.service): until
-# this tree has both, they are skipped with a notice, never passed. The `update run` cases are named
-# and skipped, with a notice, until their harness cases are written (part 2).
+# this tree has both, they are skipped with a notice, never passed. The `update run` cases
+# (updater_run_cases.sh) need `den-dash update run` and systemd: with src/update/run.rs in the tree they
+# run, and with FETCH_DIRECT=1 (no systemd) they are skipped with a notice, never passed.
 set -eu
 
 TARGET=${TARGET:-x86_64-unknown-linux-musl}
 BUILD=${BUILD:-cargo build --release --locked}
 WORK=${WORK:-$(mktemp -d)}
+mkdir -p "$WORK"
 here=$(cd "$(dirname "$0")/../.." && pwd)
 scripts="$here/.github/scripts"
 cd "$here"
@@ -46,21 +48,70 @@ if [ "$fetch" = 1 ]; then
   grep -Eq '^updater-test-hooks *=' Cargo.toml ||
     fail "src/update/fetch.rs is here but Cargo.toml has no updater-test-hooks feature"
   $BUILD --target "$TARGET" --features updater-test-hooks
-  bin="${CARGO_TARGET_DIR:-target}/$TARGET/release/den-dash"
+  # Copied out at once: the releases below are built into the same target directory, which would
+  # put their den-dash at this path.
+  bin="$WORK/vN-den-dash"
+  cp "${CARGO_TARGET_DIR:-target}/$TARGET/release/den-dash" "$bin"
+  "$bin" --version | grep -qF "$current" || fail "the vN build doesn't say $current"
   "$bin" update fetch --help >/dev/null ||
     fail "this tree has the fetch step, but \`den-dash update fetch --help\` doesn't answer"
 fi
 
-# The fake release: built for real when the fetch cases will run, a stand-in otherwise.
-rel="$WORK/release"
+run=0
+[ -e src/update/run.rs ] && run=1
+[ "$run" = 0 ] || [ "$fetch" = 1 ] || fail "src/update/run.rs is here but src/update/fetch.rs isn't"
+runs_here=0
+[ "$run" = 1 ] && [ "${FETCH_DIRECT:-0}" != 1 ] && runs_here=1
+
+# The fake releases, all of version $next, one directory each (the server serves one at a time):
+# - good: built for real when the fetch cases will run (a stand-in otherwise), with the test hooks, so
+#   once installed it is an updater the harness can drive too;
+# and for the `update run` cases:
+# - steps, min-updater: good's binary, with steps in its notes, or a min_updater newer than vN;
+# - broken-self-test: built with DEN_DASH_UPDATE_TEST_BROKEN_SELF_TEST (compile time, hooks builds only);
+# - wont-start: a den-dash that exits at once, --version included;
+# - migrate-hang: a stand-in that says its version and, as the service, changes the database (deletes
+#   the people, and sets the schema version one above this tree's, as a migration would) and then never
+#   answers. Its release.json says that schema, so a rollback restores the export.
+rels="$WORK/releases"
+rel="$rels/good"
+# The releases' builds share the dependencies with the build above.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$here/target}"
 if [ "$fetch" = 1 ] && [ "${RELEASE_PLACEHOLDER:-0}" != 1 ]; then
-  TARGET=$TARGET BUILD=$BUILD sh "$scripts/updater_release.sh" "$next" "$rel"
+  TARGET=$TARGET BUILD=$BUILD sh "$scripts/updater_release.sh" "$next" "$rel" --features updater-test-hooks
 else
   TARGET=$TARGET sh "$scripts/updater_release.sh" "$next" "$rel" --placeholder
 fi
+arch=${TARGET%%-*}
+gen_args="--release $rel --version $next"
+if [ "$runs_here" = 1 ]; then
+  good_bin="$WORK/good-den-dash"
+  tar -xzf "$rel/den-dash-$arch-unknown-linux-musl.tar.gz" -O den-dash > "$good_bin"
+  schema=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["schema"])' "$rel/release.json")
+  TARGET=$TARGET sh "$scripts/updater_release.sh" "$next" "$rels/steps" --binary "$good_bin" \
+    --steps "On a kiosk Pi with Den Dash on it: run kiosk-setup.sh again."
+  TARGET=$TARGET sh "$scripts/updater_release.sh" "$next" "$rels/min-updater" --binary "$good_bin" --min-updater "$next"
+  TARGET=$TARGET BUILD=$BUILD sh "$scripts/updater_release.sh" "$next" "$rels/broken-self-test" \
+    --features updater-test-hooks --env DEN_DASH_UPDATE_TEST_BROKEN_SELF_TEST=1
+  printf '#!/bin/sh\n# A release that does not start: it exits at once, even for --version.\nexit 1\n' > "$WORK/wont-start"
+  TARGET=$TARGET sh "$scripts/updater_release.sh" "$next" "$rels/wont-start" --binary "$WORK/wont-start"
+  sed -e "s/@VERSION@/$next/" -e "s/@SCHEMA@/$((schema + 1))/" "$scripts/updater_migrate_hang.sh.in" > "$WORK/migrate-hang"
+  TARGET=$TARGET sh "$scripts/updater_release.sh" "$next" "$rels/migrate-hang" --binary "$WORK/migrate-hang" \
+    --schema $((schema + 1))
+  for r in steps min-updater broken-self-test wont-start migrate-hang; do
+    gen_args="$gen_args --release $rels/$r --version $next"
+  done
+fi
 h="$WORK/harness"
-cargo run --quiet --locked --example update-harness -- gen --release "$rel" --version "$next" --out "$h"
-cargo run --quiet --locked --example update-harness -- check --release "$rel" --version "$next" --out "$h"
+# shellcheck disable=SC2086 # $gen_args is the --release and --version pairs, split on purpose
+cargo run --quiet --locked --example update-harness -- gen $gen_args --out "$h"
+# shellcheck disable=SC2086
+cargo run --quiet --locked --example update-harness -- check $gen_args --out "$h"
+# Another set of test keys, for a fetch that trusts a planted root (an `update run` case).
+planted="$WORK/harness-planted"
+if [ "$runs_here" = 1 ]; then
+  cargo run --quiet --locked --example update-harness -- gen --release "$rel" --version "$next" --out "$planted"
+fi
 
 # The server.
 scenario="$WORK/scenario"
@@ -161,10 +212,23 @@ else
   sh "$scripts/updater_fetch_cases.sh" "$bin" "$h" "$rel" "$scenario" "$origin" "$next" "$log"
 fi
 
-# The `update run` cases (install, rollback and the rest): named, and skipped, with a notice, until
-# their harness cases are written (part 2).
-for c in install-vN+1 last-three-exports release-that-doesnt-start failed-self-test busy-timer \
-  busy-stale steps-held steps-install-now power-loss-each-phase tell-me-only off-no-requests \
-  trust-root-down-pinned trust-root-expired migrate-then-no-answer one-line-out; do
-  notice "skipped, not passed: update run case $c (its harness case isn't written yet: part 2 of the CI updater step)"
-done
+# The `update run` cases: den-dash-update.service itself, on the install the fetch cases left.
+run_cases="off tell-me-only request-limit settings-link settings-large settings-unknown request-link request-large request-unknown steps min-updater planted-trust-root lying-digest wont-start broken-self-test migrate-hang automatic last-three-exports busy-timer busy-stale power-loss-export power-loss-stage power-loss-swap power-loss-confirm"
+if [ "$run" = 0 ]; then
+  notice "skipped, not passed: the update run cases ($run_cases). This tree has no src/update/run.rs yet."
+elif [ "$runs_here" = 0 ]; then
+  notice "skipped, not passed: the update run cases ($run_cases). They need systemd and root (FETCH_DIRECT=1 has neither)."
+else
+  # The planted server: the same release, signed and served with the other keys.
+  log2="$WORK/requests-planted.jsonl"
+  : > "$log2"
+  python3 "$scripts/fake_release_server.py" --dir "$planted" --release "$rel" --version "$next" \
+    --port-file "$WORK/port2" --scenario-file "$WORK/scenario2" --log "$log2" &
+  server2=$!
+  trap 'kill "$server" "$server2" 2>/dev/null || true' EXIT
+  for _ in $(seq 1 50); do [ -s "$WORK/port2" ] && break; sleep 0.1; done
+  [ -s "$WORK/port2" ] || fail "the planted release server didn't start"
+  origin2="https://127.0.0.1:$(cat "$WORK/port2")/"
+  sh "$scripts/updater_run_cases.sh" "$bin" "$h" "$planted" "$rels" "$scenario" "$origin" "$origin2" \
+    "$current" "$next" "$log" "$log2"
+fi
