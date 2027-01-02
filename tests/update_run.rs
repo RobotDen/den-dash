@@ -56,6 +56,8 @@ struct Fake {
     fetched: Cell<u32>,
     /// The mode state.json said when the fetch ran (what the fetch unit reads).
     fetch_saw_mode: RefCell<Option<String>>,
+    /// The free bytes of a directory, where a test sets them (elsewhere: it can't tell).
+    free: RefCell<std::collections::HashMap<PathBuf, u64>>,
 }
 
 impl Fake {
@@ -169,6 +171,9 @@ impl Sys for Fake {
     fn notice(&self, text: &str) {
         self.notices.borrow_mut().push(text.to_string());
     }
+    fn free(&self, path: &Path) -> Option<u64> {
+        self.free.borrow().get(path).copied()
+    }
 }
 
 /// A machine with `OLD` installed and running, and the web app's settings.
@@ -193,6 +198,7 @@ fn machine(mode: &str) -> (tempfile::TempDir, Fake) {
         notices: RefCell::default(),
         fetched: Cell::new(0),
         fetch_saw_mode: RefCell::default(),
+        free: RefCell::default(),
     };
     quiet(&fake);
     (d, fake)
@@ -937,4 +943,64 @@ fn the_fetch_sees_this_run_s_settings_on_a_first_run_and_after_a_change() {
     offer(&f, &binary(NEW, ""), true, None, SCHEMA);
     assert_eq!(run(&f), format!("v{NEW} is available"));
     assert_eq!(f.fetch_saw_mode.borrow().as_deref(), Some("notify"));
+}
+
+#[test]
+fn free_space_counts_the_tarball_three_times_the_export_and_a_spare() {
+    const MIB: u64 = 1024 * 1024;
+    let tarball = binary(NEW, "");
+    let t = tarball.len() as u64;
+    // No export yet: the live data directory is what the export will be the size of.
+    let (_d, f) = machine("automatic");
+    std::fs::write(f.dir.join("web/den-dash.db"), vec![0u8; 5000]).unwrap();
+    offer(&f, &tarball, true, None, SCHEMA);
+    let data = den_dash::update::run::dir_size(&f.dir.join("web"));
+    assert!(data >= 5000);
+    let need = 3 * t + data + run::SPARE;
+    // One byte short on the updater's directory: nothing exported, nothing swapped.
+    f.free.borrow_mut().insert(f.dir.join("state"), need - 1);
+    let said = run(&f);
+    assert_eq!(
+        said,
+        format!(
+            "not enough disk space: need {} MB",
+            need.div_ceil(1_000_000)
+        )
+    );
+    assert!(f.exports.borrow().is_empty());
+    assert_eq!(says(&f.bin()).as_deref(), Some(OLD));
+    // Enough there, one byte short on the prefix: the same.
+    f.clock.set(f.now() + 3600);
+    quiet(&f);
+    f.free.borrow_mut().insert(f.dir.join("state"), need);
+    f.free.borrow_mut().insert(f.dir.join("bin"), need - 1);
+    assert!(run(&f).starts_with("not enough disk space"));
+    // Enough on both: installed.
+    f.clock.set(f.now() + 3600);
+    quiet(&f);
+    f.free.borrow_mut().insert(f.dir.join("bin"), need);
+    assert!(run(&f).starts_with("Den Dash updated"));
+
+    // With exports there, the newest one's size is what counts, not the data directory's.
+    let (_d, f) = machine("automatic");
+    std::fs::create_dir_all(f.dir.join("state/exports")).unwrap();
+    std::fs::write(
+        f.dir.join("state/exports/1700000000-0.1.0-beta.39.dd"),
+        vec![0u8; 100],
+    )
+    .unwrap();
+    std::fs::write(
+        f.dir.join("state/exports/1800000000-0.1.0-beta.40.dd"),
+        vec![0u8; 3 * MIB as usize],
+    )
+    .unwrap();
+    std::fs::write(f.dir.join("web/den-dash.db"), vec![0u8; 10]).unwrap();
+    offer(&f, &tarball, true, None, SCHEMA);
+    let need = 3 * t + 3 * MIB + run::SPARE;
+    f.free.borrow_mut().insert(f.dir.join("state"), need - 1);
+    assert!(run(&f).starts_with("not enough disk space"));
+    f.clock.set(f.now() + 3600);
+    quiet(&f);
+    f.free.borrow_mut().insert(f.dir.join("state"), need);
+    assert!(run(&f).starts_with("Den Dash updated"));
 }

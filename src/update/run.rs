@@ -52,6 +52,8 @@ const MAX_RESULT: u64 = 64 * 1024;
 const MAX_BUSY: u64 = 4 * 1024;
 const MAX_STATE: u64 = 1024 * 1024;
 const MAX_TARBALL: u64 = 64 * 1024 * 1024;
+/// Besides three times the tarball and the export, what an install needs free.
+pub const SPARE: u64 = 64 * 1024 * 1024;
 const MAX_SUMS: u64 = 64 * 1024;
 const MAX_RELEASE_JSON: u64 = 16 * 1024;
 const MAX_ATTESTATIONS: u64 = 4 * 1024 * 1024;
@@ -113,6 +115,8 @@ pub trait Sys {
     fn verify_bundle(&self, bundles: &Path, file: &Path, version: &Version) -> Verdict;
     /// One line for the journal, at notice.
     fn notice(&self, text: &str);
+    /// The free bytes of the filesystem `path` is on, when it can tell.
+    fn free(&self, path: &Path) -> Option<u64>;
 }
 
 /// One run of the updater.
@@ -382,6 +386,26 @@ impl Updater<'_> {
 
     fn install(&self, st: &mut State, f: &Found) -> Result<String, String> {
         let v = &f.version;
+        // Free space first (ADR 0009): three times the tarball, the export about to be made, and
+        // a spare, on the updater's directory and on the prefix, before anything is copied.
+        let need = self.space_needed(f);
+        let dirs = [
+            Some(self.paths.state_dir.as_path()),
+            self.paths.bin.parent(),
+        ];
+        if dirs
+            .into_iter()
+            .flatten()
+            .any(|d| self.sys.free(d).is_some_and(|free| free < need))
+        {
+            return self.done(
+                st,
+                format!(
+                    "not enough disk space: need {} MB",
+                    need.div_ceil(1_000_000)
+                ),
+            );
+        }
         // Checked again by root first, from its own copies (below): the fetch unit's word is only a
         // claim.
         let staged = match self.check_and_stage(f) {
@@ -675,6 +699,24 @@ impl Updater<'_> {
         }
     }
 
+    /// Three times the download, plus the export about to be made (the size of the newest one, or
+    /// of the live data directory when there is none yet), plus [`SPARE`].
+    pub fn space_needed(&self, f: &Found) -> u64 {
+        let tarball = open_dir(&self.paths.staging)
+            .ok()
+            .and_then(|d| {
+                open_beneath(&d, &format!("dl/{}/{}", f.version, fetch::tarball_name())).ok()
+            })
+            .and_then(|fd| rustix::fs::fstat(&fd).ok())
+            .map_or(0, |m| m.st_size.max(0) as u64);
+        let export = newest_export_size(&self.paths.state_dir.join("exports"))
+            .unwrap_or_else(|| dir_size(&self.paths.web_dir));
+        tarball
+            .saturating_mul(3)
+            .saturating_add(export)
+            .saturating_add(SPARE)
+    }
+
     fn stage_dir(&self, v: &Version) -> PathBuf {
         self.paths.state_dir.join("stage").join(v.as_str())
     }
@@ -811,6 +853,52 @@ fn take_request(dir: &OwnedFd) -> Option<Request> {
     let bytes = read_beneath(dir, state::REQUEST_FILE, state::MAX_WEB_FILE as u64);
     let _ = rustix::fs::unlinkat(dir, state::REQUEST_FILE, AtFlags::empty());
     bytes.ok().flatten().and_then(|b| Request::parse(&b))
+}
+
+/// The size of the newest export (their names start with the time), if there is one.
+fn newest_export_size(dir: &Path) -> Option<u64> {
+    let mut exports: Vec<(String, u64)> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let m = e.metadata().ok().filter(|m| m.is_file())?;
+            let name = e
+                .file_name()
+                .into_string()
+                .ok()
+                .filter(|n| n.ends_with(".dd"))?;
+            Some((name, m.len()))
+        })
+        .collect();
+    exports.sort();
+    exports.last().map(|(_, size)| *size)
+}
+
+/// The bytes of the regular files under `dir`, not following links, at most 100 000 entries.
+pub fn dir_size(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut seen = 0usize;
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > 100_000 {
+                return total;
+            }
+            let Ok(m) = std::fs::symlink_metadata(e.path()) else {
+                continue;
+            };
+            if m.is_dir() {
+                todo.push(e.path());
+            } else if m.is_file() {
+                total = total.saturating_add(m.len());
+            }
+        }
+    }
+    total
 }
 
 /// Keep the newest `keep` exports (their names start with the time).
@@ -1344,6 +1432,10 @@ impl Sys for System {
             Some((code, out)) => verdict(code, &out),
             None => Verdict::CantCheck,
         }
+    }
+
+    fn free(&self, path: &Path) -> Option<u64> {
+        fetch::free_bytes(path)
     }
 
     fn notice(&self, text: &str) {
