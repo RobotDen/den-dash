@@ -539,9 +539,10 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 CapabilityBoundingSet=
 AmbientCapabilities=
 # Left open, as fetching needs it: the network, to any address (the hosts it may reach are checked
-# in the binary, ADR 0009), and reading what the rest of the system lets anyone read. What it
-# writes is trusted only as far as root's own checks: the result's fixed shape, and the tarball's
-# hash, taken again by root from one file descriptor.
+# in the binary, ADR 0009); AF_UNIX, for a resolver that goes through nss-resolve's socket; reading
+# what the rest of the system lets anyone read; and disk space, since nothing caps a StateDirectory's
+# size. What it writes is trusted only as far as root's own checks: the result's fixed shape, and
+# the tarball's hash, taken again by root from one file descriptor.
 UNIT
         for u in service timer path; do
           chmod 0644 "\$UNITS/den-dash-update.\$u.tmp"
