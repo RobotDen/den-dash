@@ -111,9 +111,103 @@ pub(crate) fn announce(
     exec.execute(reg, Some(binding), &i, &params).map(|_| ())
 }
 
-/// The intent `name` as a provider carries it out: any capability's action, [`ANNOUNCE`] included,
-/// which [`find`] doesn't know. What a manifest's `on_act` may name.
+/// One line to the operator after an update (D66, ADR 0009), on the notify target picked on
+/// Settings -> Updates. Den Dash's own, like [`ANNOUNCE`]: not among [`all`], so no agent, display
+/// or grant can name it, and only [`update_notify`] sends it.
+pub const UPDATE_NOTIFY: &str = "update.notify";
+
+/// The provider `update.notify` goes through: Home Assistant's, whose notify services it lists.
+pub const NOTIFY_PROVIDER: &str = "home-assistant/hub";
+
+/// Send `line` to the notify target picked on Settings -> Updates (D66). Refused unless all of these
+/// hold, whatever the caller passes:
+/// - a target is stored, on a binding that is still Home Assistant's Voice satellites binding;
+/// - the target is a plain notify service name (`notify.<name>`; `send_message`, which needs an
+///   entity, excepted);
+/// - Home Assistant lists that service now (the binding's current data, kept live by Home
+///   Assistant's service events);
+/// - the line is one line of up to 300 characters.
+///
+/// The manifest's `on_act` then pins the call to the notify domain and Den Dash's title, and the
+/// component checks its own list again. Every send, refused or not, is logged.
+pub fn update_notify(
+    store: &Store,
+    reg: &Registry,
+    exec: &dyn Executor,
+    ints: &crate::integration_host::Integrations,
+    line: &str,
+) -> Result<Result<(), String>, StoreError> {
+    let Some(t) = store.update_notify_target()? else {
+        return Ok(Err("no notify target is picked".into()));
+    };
+    let sent = (|| -> Result<Result<(), String>, StoreError> {
+        let b = store
+            .binding(&t.binding)?
+            .filter(|b| b.capability == Capability::Voice && b.provider == NOTIFY_PROVIDER);
+        let Some(b) = b else {
+            return Ok(Err(
+                "the notify target's Home Assistant binding isn't there any more".to_string(),
+            ));
+        };
+        let Some(name) = notify_service(&t.service) else {
+            return Ok(Err(format!("{} isn't a notify service", t.service)));
+        };
+        let listed = match ints.read(&b).and_then(|r| r.data) {
+            Some(crate::capability::Data::Voice(v)) => v.notify.iter().any(|n| n == name),
+            _ => false,
+        };
+        if !listed {
+            return Ok(Err(format!(
+                "Home Assistant doesn't list {} now",
+                t.service
+            )));
+        }
+        if line.is_empty() || line.chars().count() > 300 || line.chars().any(char::is_control) {
+            return Ok(Err(
+                "a line to the operator is one line of up to 300 characters".into(),
+            ));
+        }
+        let Some(i) = carried_out(UPDATE_NOTIFY) else {
+            return Ok(Err("nothing sends update lines".into()));
+        };
+        let params = serde_json::json!({ "service": name, "message": line });
+        let params = params.as_object().cloned().unwrap_or_default();
+        Ok(exec.execute(reg, Some(&b), &i, &params).map(|_| ()))
+    })()?;
+    store.log(
+        "den-dash",
+        UPDATE_NOTIFY,
+        &t.binding,
+        &serde_json::json!({ "service": t.service, "sent": sent.is_ok(), "error": sent.as_ref().err() }),
+    )?;
+    Ok(sent)
+}
+
+/// The service name of notify target `target` (`notify.<name>`), if it is one a line may go to:
+/// the notify domain only, and a plain name (1 to 64 of a-z, 0-9 and `_`), `send_message` excepted.
+pub fn notify_service(target: &str) -> Option<&str> {
+    let name = target.strip_prefix("notify.")?;
+    let plain = (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    (plain && name != "send_message").then_some(name)
+}
+
+/// The intent `name` as a provider carries it out: any capability's action, [`ANNOUNCE`] and
+/// [`UPDATE_NOTIFY`] included, which [`find`] doesn't know. What a manifest's `on_act` may name.
 pub(crate) fn carried_out(name: &str) -> Option<Intent> {
+    if name == UPDATE_NOTIFY {
+        return Some(Intent {
+            name: UPDATE_NOTIFY.into(),
+            capability: Some(Capability::Voice),
+            params: vec![
+                ("service".into(), "id".into()),
+                ("message".into(), "text".into()),
+            ],
+            default_sensitive: true,
+        });
+    }
     if name != ANNOUNCE {
         return find(name);
     }

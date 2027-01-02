@@ -741,6 +741,10 @@ pub struct Timer {
 pub struct Voice {
     #[serde(default)]
     pub satellites: Vec<Satellite>,
+    /// The notify services its provider can send a line to (D66: Home Assistant's `notify.<name>`,
+    /// by name), for Settings -> Updates' notify target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notify: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

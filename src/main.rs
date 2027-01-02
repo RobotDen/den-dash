@@ -53,6 +53,12 @@ struct Args {
     #[arg(long, env = "DEN_DASH_SETUP_CODE_FILE")]
     setup_code_file: Option<PathBuf>,
 
+    /// Keep the automatic updater's files (D66: the busy, settings, request and state files, and
+    /// the last line forwarded) in this one directory instead of where the one-line install puts
+    /// them: for development. See docs/adr/0009-automatic-updates.md.
+    #[arg(long, env = "DEN_DASH_UPDATE_FILES", hide = true)]
+    update_files: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -380,6 +386,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    // Automatic updates (D66): the busy file for the updater, and its lines forwarded once.
+    if let Some(dir) = &args.update_files {
+        state
+            .updates
+            .set_paths(den_dash::updates::Paths::under(dir));
+    }
+    tokio::spawn(den_dash::updates::busy::keep(state.clone()));
+    tokio::spawn(den_dash::updates::forward::keep(state.clone()));
     {
         // A clean-up sprint's end, and what the house does in it (D54), to the second.
         let state = state.clone();

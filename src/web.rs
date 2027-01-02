@@ -125,6 +125,8 @@ pub struct AppState {
     pub(crate) kiosk: crate::kiosk::Kiosk,
     /// The networks screens may connect from (`--display-networks`); unset, any.
     display_networks: std::sync::OnceLock<crate::display_networks::Networks>,
+    /// Automatic updates' files and what the web app keeps for them (D66, crate::updates).
+    pub updates: crate::updates::Updates,
 }
 
 impl AppState {
@@ -221,6 +223,7 @@ impl AppState {
             recent_adds: Default::default(),
             kiosk: Default::default(),
             display_networks: std::sync::OnceLock::new(),
+            updates: Default::default(),
         })
     }
 
@@ -416,6 +419,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::notes_web::routes())
         .merge(crate::practice_web::routes())
         .merge(crate::sprint_web::routes())
+        .merge(crate::updates_web::routes())
         .merge(crate::mcp::routes())
         .merge(crate::assistant::routes())
         .merge(crate::display_events::routes())

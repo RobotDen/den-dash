@@ -225,12 +225,17 @@ fn authenticates_then_asks_for_everything_once() {
             "config/area_registry/list",
             "config/entity_registry/list",
             "config/device_registry/list",
+            "subscribe_events",
+            "get_services",
+            "subscribe_events",
             "subscribe_events"
         ]
     );
     let ids: Vec<u64> = s.sent.iter().map(|f| f["id"].as_u64().unwrap()).collect();
-    assert_eq!(ids, [1, 2, 3, 4, 5], "ids increase");
+    assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8], "ids increase");
     assert_eq!(s.sent[4]["event_type"], "state_changed");
+    assert_eq!(s.sent[6]["event_type"], "service_registered");
+    assert_eq!(s.sent[7]["event_type"], "service_removed");
     assert!(s.data.is_null(), "no data before the first round is in");
 }
 
@@ -358,7 +363,7 @@ fn a_reconnect_starts_over() {
     s.sent.clear();
     s.call(json!({ "op": "open" }));
     s.message(json!({ "type": "auth_ok" }));
-    assert_eq!(s.sent.len(), 5, "everything is asked for again");
+    assert_eq!(s.sent.len(), 8, "everything is asked for again");
     let out = s.call(json!({ "op": "read", "capability": "lights" }));
     assert!(
         out.get("error").is_some(),
@@ -1055,5 +1060,99 @@ fn a_light_that_is_on_is_never_at_0_percent() {
             .unwrap()
             .clone();
         assert_eq!(kitchen["brightness"], pct, "brightness {raw} of 255");
+    }
+}
+
+/// D66: Home Assistant's notify services are where Den Dash's one line to the operator can go.
+/// The list follows Home Assistant, and `update.notify` calls only a service on it, in the notify
+/// domain, with the line and Den Dash's title and nothing else.
+#[test]
+fn notify_services_are_listed_kept_current_and_the_only_ones_a_line_goes_to() {
+    let mut s = loaded();
+    assert!(
+        s.data["voice"].get("notify").is_none(),
+        "none until Home Assistant lists them"
+    );
+    s.answer(
+        "get_services",
+        json!({
+            "notify": {
+                "mobile_app_pixel": {}, "notify": {}, "send_message": {},
+                "Bad Name": {}, "persistent_notification": {},
+            },
+            "light": { "turn_on": {} },
+        }),
+    );
+    assert_eq!(
+        s.data["voice"]["notify"],
+        json!(["mobile_app_pixel", "notify", "persistent_notification"]),
+        "send_message needs a target, and a name that isn't plain is left out"
+    );
+    // Added and removed as Home Assistant says.
+    s.message(
+        json!({ "type": "event", "event": { "event_type": "service_registered",
+        "data": { "domain": "notify", "service": "mobile_app_tablet" } } }),
+    );
+    s.message(
+        json!({ "type": "event", "event": { "event_type": "service_removed",
+        "data": { "domain": "notify", "service": "notify" } } }),
+    );
+    s.message(
+        json!({ "type": "event", "event": { "event_type": "service_registered",
+        "data": { "domain": "light", "service": "flash_all" } } }),
+    );
+    assert_eq!(
+        s.data["voice"]["notify"],
+        json!([
+            "mobile_app_pixel",
+            "mobile_app_tablet",
+            "persistent_notification"
+        ])
+    );
+
+    let mut act = |params: Value| {
+        s.sent.clear();
+        let out = s.call(json!({ "op": "act", "intent": "update.notify", "params": params }));
+        (
+            out["error"].as_str().map(str::to_string),
+            s.sent.first().cloned(),
+        )
+    };
+    let line = "Den Dash updated to v0.1.0-beta.34 (from v0.1.0-beta.33)";
+    let (e, f) = act(json!({ "service": "mobile_app_pixel", "message": line }));
+    assert_eq!(e, None);
+    let mut f = f.unwrap();
+    assert!(f["id"].is_u64());
+    f.as_object_mut().unwrap().remove("id");
+    assert_eq!(
+        f,
+        json!({ "type": "call_service", "domain": "notify", "service": "mobile_app_pixel",
+                "service_data": { "message": line, "title": "Den Dash" } })
+    );
+    for (params, why) in [
+        (
+            json!({ "service": "notify", "message": line }),
+            "removed from Home Assistant",
+        ),
+        (
+            json!({ "service": "send_message", "message": line }),
+            "needs a target",
+        ),
+        (
+            json!({ "service": "light.turn_on", "message": line }),
+            "another domain",
+        ),
+        (json!({ "service": "mobile_app_pixel" }), "no line"),
+        (
+            json!({ "service": "mobile_app_pixel", "message": "two\nlines" }),
+            "more than a line",
+        ),
+        (
+            json!({ "service": "mobile_app_pixel", "message": "x".repeat(301) }),
+            "too long",
+        ),
+    ] {
+        let (e, f) = act(params);
+        assert!(e.is_some() && f.is_none(), "{why}");
     }
 }
