@@ -8,6 +8,9 @@
 #   TARGET  the target triple (default x86_64-unknown-linux-musl)
 #   BUILD   the build command, without --target or --features (default: cargo build --release --locked)
 #   WORK    where everything goes (default: a new temporary directory)
+#   FETCH_DIRECT=1        run `den-dash update fetch` itself, not its unit (no systemd needed)
+#   RELEASE_PLACEHOLDER=1 a stand-in binary in the fake release, not a second build (the fetch only
+#                         downloads and checks the tarball; it never runs it)
 #
 # Always: the harness itself. The test Sigstore's and TUF repository's self-checks are cargo tests
 # (tests/update_harness.rs); here the server is started on what `update-harness gen` made and every
@@ -46,7 +49,7 @@ fi
 
 # The fake release: built for real when the fetch cases will run, a stand-in otherwise.
 rel="$WORK/release"
-if [ "$fetch" = 1 ]; then
+if [ "$fetch" = 1 ] && [ "${RELEASE_PLACEHOLDER:-0}" != 1 ]; then
   TARGET=$TARGET BUILD=$BUILD sh "$scripts/updater_release.sh" "$next" "$rel"
 else
   TARGET=$TARGET sh "$scripts/updater_release.sh" "$next" "$rel" --placeholder

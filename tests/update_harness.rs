@@ -40,7 +40,15 @@ fn trust(s: &sigstore::Sigstore) -> TrustedRoot {
 #[test]
 fn a_test_release_s_bundle_passes_every_check_against_the_test_trust_root() {
     let s = sigstore::Sigstore::new(NOW - 365 * 86_400);
-    let b = bundle_of(&s, sigstore::Identity::Release);
+    // Read out of the attestations API's answer, as the updater reads it.
+    let bundle = s.bundle(
+        &subjects(),
+        VERSION,
+        sigstore::Identity::Release,
+        NOW - 3600,
+    );
+    let answer = sigstore::attestations_answer(&[bundle]);
+    let b = serde_json::to_vec(&answer["attestations"][0]["bundle"]).unwrap();
     for (_, digest) in subjects() {
         assert_eq!(
             verify::verify(&trust(&s), &b, &digest, VERSION),
