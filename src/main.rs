@@ -888,7 +888,7 @@ fn verify_bundle_cmd(bundle: &std::path::Path, file: &std::path::Path, version: 
         }
     };
     let digest: [u8; 32] = Sha256::digest(&asset).into();
-    let trust = match TrustedRoot::parse(den_dash::update::trust::PINNED) {
+    let trust = match TrustedRoot::parse(&den_dash::update::fetch::pinned_trusted_root()) {
         Ok(t) => t,
         Err(e) => {
             eprintln!("error: the trust root built in: {e}");

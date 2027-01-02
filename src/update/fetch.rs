@@ -355,6 +355,13 @@ struct SeenFile {
     targets: u64,
 }
 
+/// The Sigstore trusted root to verify with when there is no refreshed one: the one compiled in, or,
+/// only in a build with `updater-test-hooks`, the CI harness's stand-in for it. `verify-bundle` (root's
+/// check again) uses it too.
+pub fn pinned_trusted_root() -> std::borrow::Cow<'static, [u8]> {
+    pinned("trusted_root.json", super::trust::PINNED)
+}
+
 /// A compiled-in trust file, or the CI harness's stand-in for it (only with `updater-test-hooks`).
 fn pinned(name: &str, compiled: &'static [u8]) -> std::borrow::Cow<'static, [u8]> {
     #[cfg(feature = "updater-test-hooks")]
