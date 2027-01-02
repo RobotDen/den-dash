@@ -157,6 +157,12 @@ For the signed-in admin:
 
     A redirect is followed only to another host in this list, and only over HTTPS. Anything else, a redirect to plain
     HTTP included, is refused, as the installer refuses one. The list is compiled into the binary; no setting changes it.
+    The updater follows redirects itself, checking each one against the list before it goes.
+
+    **The CI harness's hooks:** a build with the `updater-test-hooks` feature (never a release: the release build
+    names no features, and checks its binaries for the hooks' names) can send every allowed request to a fake server
+    on a loopback address, trusting only that server's test CA, and start from test trust roots in place of the
+    pinned ones. Everything else, the allow-list and its redirect checks included, is the same code as a release.
   - **Size caps:** 16 KiB for `release.json`, 64 KiB for the sums, 64 MiB for a tarball.
   - **Written as `.part`,** renamed only once complete.
 - **Free space first:** at least three times the tarball's size, plus the size of the last export, plus 64 MiB, on

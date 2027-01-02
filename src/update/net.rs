@@ -75,21 +75,23 @@ pub trait Source {
 /// The network.
 pub struct Https {
     client: reqwest::blocking::Client,
+    #[cfg(feature = "updater-test-hooks")]
+    test: Option<test_hooks::Test>,
 }
 
 impl Https {
     pub fn new() -> Result<Self, String> {
+        #[cfg(feature = "updater-test-hooks")]
+        let test = test_hooks::from_env()?;
+        #[cfg(feature = "updater-test-hooks")]
+        let tls = match &test {
+            Some(t) => t.tls.clone(),
+            None => crate::egress::client_config()?,
+        };
+        #[cfg(not(feature = "updater-test-hooks"))]
         let tls = crate::egress::client_config()?;
-        let policy = reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= MAX_REDIRECTS {
-                attempt.error("too many redirects")
-            } else if allowed(attempt.url()) {
-                attempt.follow()
-            } else {
-                let to = attempt.url().to_string();
-                attempt.error(format!("a redirect to {to}, which isn't allowed"))
-            }
-        });
+        // Redirects are followed in `get`, each one checked against the list first.
+        let policy = reqwest::redirect::Policy::none();
         let client = reqwest::blocking::Client::builder()
             .dns_resolver(std::sync::Arc::new(crate::pack::install::PublicOnly))
             .tls_backend_preconfigured((*tls).clone())
@@ -100,26 +102,60 @@ impl Https {
             .user_agent(concat!("den-dash-updater/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            #[cfg(feature = "updater-test-hooks")]
+            test,
+        })
+    }
+
+    /// One request for `url`, which is on the list.
+    fn request(&self, url: &url::Url) -> reqwest::blocking::RequestBuilder {
+        #[cfg(feature = "updater-test-hooks")]
+        if let Some(t) = &self.test {
+            return self
+                .client
+                .get(t.target(url))
+                .header("X-Den-Dash-Host", url.host_str().unwrap_or_default());
+        }
+        self.client.get(url.clone())
     }
 }
 
 impl Source for Https {
     fn get(&self, url: &str, max: usize, etag: Option<&str>) -> Result<Got, NetError> {
-        let parsed = url::Url::parse(url).map_err(|_| NetError::NotAllowed(url.into()))?;
-        if !allowed(&parsed) {
-            return Err(NetError::NotAllowed(url.into()));
-        }
-        let mut req = self.client.get(parsed);
-        if let Some(e) = etag {
-            req = req.header(reqwest::header::IF_NONE_MATCH, e);
-        }
-        if url.starts_with("https://api.github.com/") {
-            req = req.header(reqwest::header::ACCEPT, "application/vnd.github+json");
-        }
-        let res = req
-            .send()
-            .map_err(|e| NetError::Failed(crate::pack::install::chain_error(&e)))?;
+        let mut at = url::Url::parse(url).map_err(|_| NetError::NotAllowed(url.into()))?;
+        let mut hops = 0;
+        let res = loop {
+            if !allowed(&at) {
+                return Err(NetError::NotAllowed(at.to_string()));
+            }
+            let mut req = self.request(&at);
+            if let Some(e) = etag.filter(|_| hops == 0) {
+                req = req.header(reqwest::header::IF_NONE_MATCH, e);
+            }
+            if at.host_str() == Some("api.github.com") {
+                req = req.header(reqwest::header::ACCEPT, "application/vnd.github+json");
+            }
+            let res = req
+                .send()
+                .map_err(|e| NetError::Failed(crate::pack::install::chain_error(&e)))?;
+            if !matches!(res.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                break res;
+            }
+            hops += 1;
+            if hops > MAX_REDIRECTS {
+                return Err(NetError::Failed("too many redirects".into()));
+            }
+            let location = res
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| NetError::Failed("a redirect to nowhere".into()))?;
+            at = at
+                .join(location)
+                .map_err(|_| NetError::NotAllowed(location.into()))?;
+        };
         match res.status().as_u16() {
             304 => return Ok(Got::NotModified),
             404 => return Ok(Got::NotFound),
@@ -143,6 +179,79 @@ impl Source for Https {
             return Err(NetError::TooLarge);
         }
         Ok(Got::Body { bytes, etag })
+    }
+}
+
+/// For the updater's CI harness only, and compiled only with the `updater-test-hooks` feature,
+/// which no release build has (the release workflow checks its binaries for these names). Set in
+/// the fetch unit through a drop-in:
+/// - `DEN_DASH_UPDATE_TEST_ORIGIN`: `https://<loopback address>:<port>`. Every request, still
+///   checked against [`HOSTS`] first (redirects too), goes there instead, path and query kept, with
+///   the host it was for in `X-Den-Dash-Host`.
+/// - `DEN_DASH_UPDATE_TEST_CA`: the PEM certificate that server's is issued by, the only one trusted.
+/// - `DEN_DASH_UPDATE_TEST_TRUST`: a directory whose `root.json` and `trusted_root.json` stand in
+///   for the compiled-in TUF root and Sigstore trusted root.
+#[cfg(feature = "updater-test-hooks")]
+pub(crate) mod test_hooks {
+    use std::sync::Arc;
+
+    pub(crate) struct Test {
+        origin: url::Url,
+        pub(crate) tls: Arc<rustls::ClientConfig>,
+    }
+
+    impl Test {
+        pub(crate) fn target(&self, url: &url::Url) -> url::Url {
+            let mut t = self.origin.clone();
+            t.set_path(url.path());
+            t.set_query(url.query());
+            t
+        }
+    }
+
+    pub(crate) fn from_env() -> Result<Option<Test>, String> {
+        let Some(o) = std::env::var_os("DEN_DASH_UPDATE_TEST_ORIGIN") else {
+            return Ok(None);
+        };
+        let origin = url::Url::parse(&o.to_string_lossy()).map_err(|e| e.to_string())?;
+        let loopback = match origin.host() {
+            Some(url::Host::Ipv4(a)) => a.is_loopback(),
+            Some(url::Host::Ipv6(a)) => a.is_loopback(),
+            _ => false,
+        };
+        if origin.scheme() != "https"
+            || !loopback
+            || origin.port().is_none()
+            || origin.path() != "/"
+        {
+            return Err("DEN_DASH_UPDATE_TEST_ORIGIN is https://<loopback address>:<port>".into());
+        }
+        let ca = std::env::var_os("DEN_DASH_UPDATE_TEST_CA")
+            .ok_or("DEN_DASH_UPDATE_TEST_ORIGIN needs DEN_DASH_UPDATE_TEST_CA")?;
+        let pem = std::fs::read_to_string(&ca).map_err(|e| e.to_string())?;
+        let der = crate::update::verify::pem_der(&pem, "CERTIFICATE")
+            .ok_or("DEN_DASH_UPDATE_TEST_CA isn't a PEM certificate")?;
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(rustls::pki_types::CertificateDer::from(der))
+            .map_err(|e| e.to_string())?;
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        Ok(Some(Test {
+            origin,
+            tls: Arc::new(tls),
+        }))
+    }
+
+    /// The harness's stand-in for a compiled-in trust file, when it gives one.
+    pub(crate) fn trust(name: &str) -> Option<Vec<u8>> {
+        let dir = std::env::var_os("DEN_DASH_UPDATE_TEST_TRUST")?;
+        std::fs::read(std::path::Path::new(&dir).join(name)).ok()
     }
 }
 

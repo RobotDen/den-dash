@@ -52,7 +52,8 @@ jobs:
       - name: Install cargo-zigbuild (pinned)
         run: cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"
       - name: Build (static, cross-compiled with zig as the C toolchain)
-        run: cargo zigbuild --release --locked --target "${{ matrix.target }}"
+        # No default features, and none named: the updater's test hooks can't ride in.
+        run: cargo zigbuild --release --locked --no-default-features --target "${{ matrix.target }}"
       - name: Package
         env:
           TARGET: ${{ matrix.target }}
@@ -60,6 +61,7 @@ jobs:
           bin="target/$TARGET/release/den-dash"
           file "$bin"
           file "$bin" | grep -q 'statically linked' || { echo "expected a static binary" >&2; exit 1; }
+          if grep -aq DEN_DASH_UPDATE_TEST_ "$bin"; then echo "the updater's test hooks are in a release build" >&2; exit 1; fi
           mkdir -p "pkg" dist
           cp "$bin" LICENSE NOTICE README.md pkg/
           tar -C pkg -czf "dist/den-dash-$TARGET.tar.gz" den-dash LICENSE NOTICE README.md

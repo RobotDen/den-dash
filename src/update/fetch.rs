@@ -299,6 +299,16 @@ struct SeenFile {
     targets: u64,
 }
 
+/// A compiled-in trust file, or the CI harness's stand-in for it (only with `updater-test-hooks`).
+fn pinned(name: &str, compiled: &'static [u8]) -> std::borrow::Cow<'static, [u8]> {
+    #[cfg(feature = "updater-test-hooks")]
+    if let Some(b) = super::net::test_hooks::trust(name) {
+        return std::borrow::Cow::Owned(b);
+    }
+    let _ = name;
+    std::borrow::Cow::Borrowed(compiled)
+}
+
 impl Fetcher<'_> {
     fn outcome(&self, kind: Kind) -> Outcome {
         Outcome {
@@ -388,8 +398,14 @@ impl Fetcher<'_> {
                     return self.failed(Reason::Unreachable, "GitHub's answer couldn't be used");
                 }
             },
-            Ok(Got::NotFound) | Err(_) => {
-                return self.failed(Reason::Unreachable, "couldn't reach GitHub");
+            Ok(Got::NotFound) => {
+                return self.failed(
+                    Reason::Unreachable,
+                    "couldn't reach GitHub: no releases list",
+                );
+            }
+            Err(e) => {
+                return self.failed(Reason::Unreachable, format!("couldn't reach GitHub: {e}"));
             }
         };
         let channel = self.channel;
@@ -412,7 +428,12 @@ impl Fetcher<'_> {
         let tarball = tarball_name();
         let sums = match self.get(&format!("{base}SHA256SUMS"), MAX_SUMS) {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-            Err(_) => return self.failed(Reason::Unreachable, "couldn't download SHA256SUMS"),
+            Err(e) => {
+                return self.failed(
+                    Reason::Unreachable,
+                    format!("couldn't download SHA256SUMS: {e}"),
+                );
+            }
         };
         let (Some(want_tar), Some(want_rj)) =
             (sum_for(&sums, &tarball), sum_for(&sums, "release.json"))
@@ -425,7 +446,12 @@ impl Fetcher<'_> {
         let rj = match self.get(&format!("{base}release.json"), MAX_RELEASE_JSON) {
             Ok(b) if hex(&Sha256::digest(&b)) == want_rj => b,
             Ok(_) => return self.mismatch(&dir, &version, "release.json"),
-            Err(_) => return self.failed(Reason::Unreachable, "couldn't download release.json"),
+            Err(e) => {
+                return self.failed(
+                    Reason::Unreachable,
+                    format!("couldn't download release.json: {e}"),
+                );
+            }
         };
         let rj: Value = match serde_json::from_slice(&rj) {
             Ok(v) => v,
@@ -464,9 +490,11 @@ impl Fetcher<'_> {
                 }
                 let b = match self.get(&format!("{base}{tarball}"), MAX_TARBALL) {
                     Ok(b) => b,
-                    Err(_) => {
-                        return self
-                            .failed(Reason::Unreachable, format!("couldn't download {tarball}"));
+                    Err(e) => {
+                        return self.failed(
+                            Reason::Unreachable,
+                            format!("couldn't download {tarball}: {e}"),
+                        );
                     }
                 };
                 if hex(&Sha256::digest(&b)) != want_tar {
@@ -555,7 +583,8 @@ impl Fetcher<'_> {
         let dir = self.staging.join("trust");
         let _ = std::fs::create_dir_all(&dir);
         let cached_root = std::fs::read(dir.join("root.json")).ok();
-        let root = cached_root.as_deref().unwrap_or(tuf::PINNED_ROOT);
+        let pinned_root = pinned("root.json", tuf::PINNED_ROOT);
+        let root = cached_root.as_deref().unwrap_or(&pinned_root);
         let seen: SeenFile = std::fs::read(dir.join("seen.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -586,7 +615,8 @@ impl Fetcher<'_> {
                     return Err(Unchecked::TrustExpired);
                 }
                 let cached = std::fs::read(dir.join("trusted_root.json")).ok();
-                let bytes = cached.as_deref().unwrap_or(super::trust::PINNED);
+                let pinned_trust = pinned("trusted_root.json", super::trust::PINNED);
+                let bytes = cached.as_deref().unwrap_or(&pinned_trust);
                 TrustedRoot::parse(bytes).map_err(|_| Unchecked::TrustExpired)
             }
         }

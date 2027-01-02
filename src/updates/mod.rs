@@ -273,9 +273,9 @@ mod tests {
         let p = Paths::under(dir.path());
         assert_eq!(read_state(&p.state), StateRead::Missing);
         let lines = serde_json::json!([
-            { "n": 3, "at": 1, "kind": "installed", "from": "a", "to": "b", "reason": null, "text": "x" },
+            { "n": 3, "at": 1, "kind": "installed", "from": "0.1.0-beta.1", "to": "0.1.0-beta.2", "reason": null, "text": "x" },
             { "n": 4, "kind": "exploded" },
-            { "n": 5, "at": 2, "kind": "held", "from": null, "to": "c", "reason": "a_code_from_later", "text": "y" },
+            { "n": 5, "at": 2, "kind": "held", "from": null, "to": "0.1.0-beta.3", "reason": "a_code_from_later", "text": "y" },
         ]);
         std::fs::write(&p.state, state_json(lines).to_string()).unwrap();
         let StateRead::Read(s) = read_state(&p.state) else {
