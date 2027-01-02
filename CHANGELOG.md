@@ -14,9 +14,9 @@ it installs anything, and rolls back a release that doesn't come up.
 
 **Steps for whoever runs Den Dash:**
 
-- **Upgrade by hand one last time:** make an export (`sudo den-dash-admin export` on a kiosk, `den-dash export`
-  elsewhere), then run the installer again with `--version v0.1.0-beta.34` and the same `--listen`. The version
-  running now has no updater to install this one.
+- **Upgrade by hand one last time:** make an export
+  (`sudo den-dash-admin export /root/den-dash-before-beta.34.dd`), then run the installer again with
+  `--version v0.1.0-beta.34` and the same `--listen`. The version running now has no updater to install this one.
 - **Then turn automatic updates on:** run the installer again with `--auto-update`, or
   `sudo den-dash-admin updates on`.
 - **On a kiosk Pi with Den Dash on it: run `kiosk-setup.sh` again.** It turns them on.
