@@ -9,6 +9,17 @@ checks all three.
 
 ### Added
 
+- **The updater's unprivileged half** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)):
+  `den-dash-update-fetch@.service`, set up with the other updater units by `--auto-update` and `den-dash-admin updates
+  on` (and removed by `off`). The root updater starts it to fetch and verify a release, as a user of its own with
+  no capabilities. It may reach the network and write only its staging directory, `/var/lib/den-dash-update-fetch`,
+  and it sees only the root updater's `state.json`. Root acts only on its result, and hashes the tarball again
+  itself ([install](docs/install.md#automatic-updates)).
+- **Docs for automatic updates** (D66): how to turn the updater on and off and read its state
+  ([install](docs/install.md#automatic-updates)), what it does, checks and keeps, and what to do when something goes
+  wrong ([operations](docs/operations.md#automatic-updates)), and where **Settings → Updates** fits
+  ([getting started](docs/getting-started.md#10-upgrading)). What the updater's core will do once it is in a release
+  is marked as planned.
 - **`/run/den-dash` for the one-line install's service** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the
   service's own runtime directory, where Den Dash writes the busy file the updater reads before it restarts anything.
   Installing again adds it. The container and the Helm chart don't run the updater and need nothing.
