@@ -43,6 +43,25 @@ port, and no code runs inside the web app's process as root. It is the same bina
 web app it updates, and it is verified the same way. The web app's unit is unchanged: still `DynamicUser`,
 `NoNewPrivileges`, `ProtectSystem=strict`.
 
+**No network input is parsed as root** (the operator's change on the verifier's review). The updater runs in two
+parts:
+- **Fetch and verify, unprivileged:** a child process run without root:
+  - it runs as a `DynamicUser` unit, or a child that drops root before it reads anything;
+  - it may reach the network (only the hosts below) and write only to a staging directory,
+    `/var/lib/den-dash-update/dl/<version>/`;
+  - it does everything that touches what came from the network: the releases list, `release.json`, `SHA256SUMS`,
+    the tarball, the attestation bundle and the TUF refresh;
+  - it ends by writing a small result beside the staged tarball: the version, the tarball's SHA-256 that the bundle
+    was verified for, and `release.json`'s `steps` and `schema`.
+- **Install, as root:** root acts only on that verified result. It re-reads the staged tarball itself and hashes it,
+  and goes on only if the hash is the verified digest. Then it runs export, stage, swap, confirm and roll back, as
+  below. Root parses no JSON from the network, no bundle and no TUF metadata. The result file it reads is written by
+  its own unprivileged child, and it is held to a fixed shape as strictly as the web app's files.
+
+**The verifier's entry points need no privilege:** `den-dash update verify-bundle` reads only the files it is
+given, and the verifier and TUF client do no I/O of their own (the fetching is passed in). The split itself comes with
+`den-dash update run`.
+
 **What the web app can ask for,** and all it can ask for:
 - **The settings file**, `/var/lib/den-dash/update-settings.json`: `{"channel": "prerelease" | "stable", "mode":
   "automatic" | "notify" | "off"}`.
@@ -363,7 +382,10 @@ Each case is a run of `den-dash update run`, checked through `state.json`, the j
 The verifier and the version comparison also get unit tests: real bundles from a published release, and pre-release
 ordering. Each verifier check has a test that changes one thing and fails only that check. A CI job (`provenance check
 against gh`) runs `gh attestation verify` and `den-dash update verify-bundle` on the last three releases' bundles
-as published and with one thing changed in each, and fails if they disagree.
+as published and with one thing changed in each, and fails if they disagree. The parsers are fuzzed (`fuzz/`,
+cargo-fuzz): the bundle, the DSSE payload, the checkpoint note, the TUF metadata and canonical JSON, and the Fulcio
+certificate. Each target runs briefly on every change and for 15 minutes nightly; nothing may panic, and nothing but
+the real release's bundle may be accepted.
 
 ## Out of scope, and room left for it
 

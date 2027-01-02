@@ -38,6 +38,8 @@ sigstore.dev
 # The in-toto statement and SLSA provenance type URIs a release's attestation carries (identifiers, not fetched).
 in-toto.io
 slsa.dev
+# GitHub Actions' SLSA build type URI, inside that provenance (an identifier, not fetched).
+actions.github.io
 # Inside Sigstore's signed targets.json in the test fixtures, which must stay byte for byte as published: npm's
 # delegated TUF key, which Den Dash never uses.
 npm-tuf-delegate.vault.azure.net

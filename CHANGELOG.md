@@ -22,7 +22,7 @@ checks all three.
   the transparency log's signed entry timestamp, inclusion proof and checkpoint, the certificate chain to Sigstore's
   public-good root at the log's time and its SCT, the release workflow's identity at the version's tag, and the
   signature over the asset's digest. A small TUF client keeps the trust root current. Each release's own build now
-  checks its fresh bundles before it is published. Nothing installs updates yet.
+  checks its fresh bundles before it is published, and the check's parsers are fuzzed. Nothing installs updates yet.
 
 ## [0.1.0-beta.33] - 2027-01-02
 
