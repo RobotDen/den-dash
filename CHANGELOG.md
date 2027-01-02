@@ -7,6 +7,35 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.33] - 2027-01-02
+
+Music Assistant's library kept current, and the clean-up sprint's Search working with it.
+
+**Steps for whoever runs Den Dash:** none required. Nothing to do on a kiosk, and nothing in Home Assistant.
+
+**Upgrading:** make an export first (`sudo den-dash-admin export` on a kiosk, `den-dash export` elsewhere). Run the installer
+again with `--version v0.1.0-beta.33` and the same `--listen` (it restarts the service), or move to the `0.1.0-beta.33`
+image or chart. The database schema stays at version 33.
+
+**Check after upgrading:** the list under **Play** (a music card's, or **Settings → Clean-up sprint**) shows your newest
+playlists.
+
+### Fixed
+
+- **A clip played again doesn't start over as the show moves on.** When a show with nothing else to move to played its
+  clip again and then moved on, the clip fading out began again from its still and asked for one more stream; it now
+  fades out as it was ([displays](docs/displays.md#starting-a-display)).
+- **Search on Settings → Clean-up sprint works with Music Assistant.** It always said "its answer couldn't be read":
+  it looked for what the search found at the top of the answer, where Music Assistant's is one level down. The same
+  fix lets an agent play something by a name the library doesn't have, which searched and failed the same way
+  ([music assistant](docs/music-assistant.md#what-it-reads-and-sends)).
+- **The music library stays current, and a new playlist is among those listed.** Music Assistant's library was asked
+  for once per connection, in its own order (by name), up to 200 of each kind: a playlist added while Den Dash was
+  connected stayed missing until it reconnected, and in a library of more than 200 playlists a new one could be cut
+  even then. Each kind is asked for newest first now (in the server's own order if it refuses that), asked again when
+  Music Assistant says something in it was added, changed or removed, and the whole library again every hour
+  ([music assistant](docs/music-assistant.md#what-it-reads-and-sends)).
+
 ## [0.1.0-beta.32] - 2027-01-01
 
 Moving clips in the picture show, the clean-up sprint's music from a search, and Spotify in Music Assistant searches.

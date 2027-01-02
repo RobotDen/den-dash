@@ -459,12 +459,12 @@ async fn search(
                 .unwrap_or_default(),
         };
         let why = match intent::request_on(&st.store, &reg, st.executor.as_ref(), r, None)? {
-            Outcome::Executed { result } => match serde_json::from_value::<Found>(result) {
-                Ok(f) => {
+            Outcome::Executed { result } => match Found::from_search(result) {
+                Some(f) => {
                     found.extend(f.items.into_iter().map(|i| found_target(b, *labelled, i)));
                     continue;
                 }
-                Err(_) => "its answer couldn't be read".to_string(),
+                None => "its answer couldn't be read".to_string(),
             },
             Outcome::Denied { reason } => reason,
             Outcome::Failed { error } => error,

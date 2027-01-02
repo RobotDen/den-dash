@@ -33,6 +33,14 @@ waiting for good. Once signed in, the component asks for every player
 server marks unavailable or powered off shows as off. While the connection is down, cards keep the last players,
 shown as off, and Den Dash reconnects on its own.
 
+**The library** (what a music card and the clean-up sprint offer to play) is asked for with the players, on every new
+connection: up to 200 each of playlists, albums, artists and stations (`music/<kind>s/library_items`), newest first
+(`order_by = timestamp_added_desc`), so a playlist added last is among them however many there are. A server that
+refuses that order is asked again in its own (by name). At most 200 are shown in all, favourites first; a search finds
+the rest. It stays current while connected: Music Assistant's `media_item_added`, `media_item_updated` and
+`media_item_deleted` events have that kind asked for again, and the whole library is asked for again every hour, in
+case one was missed.
+
 Each media intent becomes one command for one player the server has listed:
 
 | Intent | Command |

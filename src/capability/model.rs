@@ -297,6 +297,18 @@ pub struct Found {
     pub items: Vec<FoundItem>,
 }
 
+impl Found {
+    /// What a search found, from `media_player.search`'s result as the executor gives it. The host
+    /// answers a waiting action with `{"sent": n, "result": <the reply>}`, so the items are one level
+    /// down, in `result`: `{"sent": 1, "result": {"items": [...]}}`. None when it isn't that shape.
+    pub fn from_search(result: serde_json::Value) -> Option<Found> {
+        match result {
+            serde_json::Value::Object(mut m) => serde_json::from_value(m.remove("result")?).ok(),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FoundItem {
@@ -1035,6 +1047,26 @@ pub struct Assistant {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_search_s_items_are_read_from_the_host_s_answer_one_level_down() {
+        let item = json!({ "id": "spotify://album/1", "name": "Sample", "kind": "album" });
+        // As the host answers a waiting action.
+        let f = Found::from_search(json!({ "sent": 1, "result": { "items": [item.clone()] } }))
+            .unwrap();
+        assert_eq!(f.items.len(), 1);
+        assert_eq!(f.items[0].id, "spotify://album/1");
+        // The reply alone, with no envelope, isn't the executor's shape; nor is anything else.
+        for bad in [
+            json!({ "items": [item] }),
+            json!({ "sent": 1 }),
+            json!({ "sent": 1, "result": { "items": "none" } }),
+            json!([]),
+            json!(null),
+        ] {
+            assert!(Found::from_search(bad.clone()).is_none(), "{bad}");
+        }
+    }
 
     #[test]
     fn a_search_s_answer_is_checked_like_data() {

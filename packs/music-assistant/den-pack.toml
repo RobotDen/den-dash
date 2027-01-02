@@ -16,7 +16,7 @@ name = "Music Assistant"
 provides = ["media_player"]
 source = "component"
 component = "music-assistant.wasm"
-component_sha256 = "7f2a23810b375a07b484a319650fbb7937a97fe98886ac71bec63b67ae6e6b86"
+component_sha256 = "17f5de096b239c197b12d99ed9520ac7eec66409abdb98732e47844df649e471"
 
 # Album art: the component names each player's art as the server gives it (its image proxy). The
 # host serves only art on the bound address under this prefix, at /media/<binding>/<id>, and passes

@@ -30,10 +30,14 @@
 //! `{ "message_id", "result" }` or `{ "message_id", "error_code", "details" }`. Changes arrive as
 //! `{ "event", "object_id", "data" }`, with `player_added`, `player_updated` and `player_removed`.
 //!
-//! The library (D47): with the players, the component asks once per connection for the server's
+//! The library (D47): with the players, the component asks on each new connection for the server's
 //! library of playlists, albums, artists and radio stations (Spotify's among them, when the server
 //! has its Spotify provider). The capability's `library` lists them, favourites first, bounded,
-//! each by its URI on the server (what `player_queues/play_media` plays).
+//! each by its URI on the server (what `player_queues/play_media` plays). It stays current while
+//! the connection is up: the server's `media_item_added`, `media_item_updated` and
+//! `media_item_deleted` events have that kind asked for again (one request per kind at a time, and
+//! one more after it if the kind changed meanwhile), and the whole library is asked for again
+//! every [`LIBRARY_EVERY`] seconds, in case an event was missed.
 
 use serde_json::{Map, Value, json};
 
@@ -68,6 +72,12 @@ const LIBRARY: [(&str, &str); 4] = [
 const LIBRARY_ID: &str = "library-";
 /// The most library items shown, all kinds together, favourites first.
 const MAX_LIBRARY: usize = 200;
+/// The order each library kind is asked in: newest first, so what was added last is among the ones
+/// listed when a kind has more than [`MAX_LIBRARY`]. A server that refuses it is asked once more
+/// in its own order (by name), and in that order for the rest of the connection.
+const LIBRARY_ORDER: &str = "timestamp_added_desc";
+/// How often, in seconds, the whole library is asked for again while connected.
+const LIBRARY_EVERY: i64 = 3600;
 /// The longest item URI accepted.
 const MAX_URI: usize = 500;
 /// The most items a search returns, of all kinds together.
@@ -88,8 +98,10 @@ const KINDS: [(&str, &str); 5] = [
 pub fn handle(input: &str) -> String {
     let out = match serde_json::from_str::<Value>(input) {
         Ok(v) => {
-            let state = State::from(&v["state"]);
-            match v["op"].as_str() {
+            let mut state = State::from(&v["state"]);
+            state.now = v["now"].as_str().and_then(seconds).unwrap_or(0);
+            let before = state.clone();
+            let out = match v["op"].as_str() {
                 Some("open") => open(),
                 Some("message") => message(state, v["text"].as_str().unwrap_or("")),
                 // Frames that arrived together while the last call ran: one answer for all.
@@ -104,6 +116,10 @@ pub fn handle(input: &str) -> String {
                 Some("act") => act(state, &v),
                 Some(_) => json!({}),
                 None => json!({ "error": "no op" }),
+            };
+            match v["op"].as_str() {
+                Some("message" | "messages") => when_due(out, before),
+                _ => out,
             }
         }
         Err(_) => json!({ "error": "the input is not JSON" }),
@@ -126,6 +142,120 @@ struct State {
     /// Searches waiting for the server's answer: each one's key (its command's message id) and
     /// the kind asked for ("" for any), oldest first.
     searches: Vec<(String, String)>,
+    /// When the whole library was last asked for (seconds since 1970), 0 for not on this
+    /// connection.
+    library_at: i64,
+    /// The library kinds asked for and not answered yet.
+    waiting: Vec<String>,
+    /// The kinds that changed while they were being asked for: asked again once answered.
+    again: Vec<String>,
+    /// The kinds the server refused to list newest first: asked in its own order on this
+    /// connection.
+    plain: Vec<String>,
+    /// The host's time for this call (seconds since 1970; 0 when it gave none). Not kept.
+    now: i64,
+}
+
+/// Library kinds as the state keeps them: known ones only, each once.
+fn kinds(v: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for k in v.as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if LIBRARY.iter().any(|(x, _)| *x == k) && !out.iter().any(|o| o == k) {
+            out.push(k.to_string());
+        }
+    }
+    out
+}
+
+/// An RFC 3339 time in UTC, as the host gives `now` (`2027-01-02T00:08:53Z`, a fraction allowed),
+/// in seconds since 1970. None for anything else.
+fn seconds(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (hh, mm, ss) = (n(11..13)?, n(14..16)?, n(17..19)?);
+    if !s.ends_with('Z') || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+}
+
+/// Ask for the library's `wanted` kinds: each one not being asked for already, and one that is
+/// asked again once its answer comes. Asking for every kind notes the time.
+fn ask_library(state: &mut State, wanted: &[&str]) -> Vec<String> {
+    let mut send = Vec::new();
+    for (kind, command) in LIBRARY {
+        if !wanted.contains(&kind) {
+            continue;
+        }
+        if state.waiting.iter().any(|k| k == kind) {
+            if !state.again.iter().any(|k| k == kind) {
+                state.again.push(kind.to_string());
+            }
+            continue;
+        }
+        state.waiting.push(kind.to_string());
+        let mut args = json!({ "limit": MAX_LIBRARY });
+        if !state.plain.iter().any(|k| k == kind) {
+            args["order_by"] = json!(LIBRARY_ORDER);
+        }
+        send.push(
+            json!({
+                "message_id": format!("{LIBRARY_ID}{kind}"),
+                "command": command,
+                "args": args,
+            })
+            .to_string(),
+        );
+    }
+    if wanted.len() == LIBRARY.len() {
+        state.library_at = state.now;
+    }
+    send
+}
+
+/// After a frame: when the whole library was last asked for an hour ago or more, ask again, in
+/// case an event was missed. Only once the players were asked for on this connection, and never
+/// after a stop.
+fn when_due(mut out: Value, before: State) -> Value {
+    let mut state = match out.get("state") {
+        Some(s) => State::from(s),
+        None => before.clone(),
+    };
+    state.now = before.now;
+    let due = state.asked
+        && state.now > 0
+        && state.library_at > 0
+        && state.now - state.library_at >= LIBRARY_EVERY;
+    if !due || out["stop"] == true {
+        return out;
+    }
+    let all: Vec<&str> = LIBRARY.iter().map(|(k, _)| *k).collect();
+    let more = ask_library(&mut state, &all);
+    let mut send: Vec<Value> = out["send"].as_array().cloned().unwrap_or_default();
+    send.extend(more.into_iter().map(Value::from));
+    out["state"] = state.to_json();
+    if !send.is_empty() {
+        out["send"] = json!(send);
+    }
+    out
 }
 
 impl State {
@@ -150,6 +280,11 @@ impl State {
                         .collect()
                 })
                 .unwrap_or_default(),
+            library_at: v["library_at"].as_i64().unwrap_or(0),
+            waiting: kinds(&v["waiting"]),
+            again: kinds(&v["again"]),
+            plain: kinds(&v["plain"]),
+            now: 0,
         }
     }
 
@@ -161,6 +296,10 @@ impl State {
             "asked": self.asked,
             "library": self.library,
             "searches": self.searches.iter().map(|(k, kind)| json!([k, kind])).collect::<Vec<_>>(),
+            "library_at": self.library_at,
+            "waiting": self.waiting,
+            "again": self.again,
+            "plain": self.plain,
         })
     }
 
@@ -306,23 +445,16 @@ fn open() -> Value {
     json!({ "state": State::default().to_json() })
 }
 
-/// Ask for every player, and the library, once per connection.
+/// Ask for every player, and the library, once per connection (the library is kept current after
+/// that by the server's events and [`when_due`]).
 fn list(mut state: State) -> Value {
     if state.asked {
         return json!({});
     }
     state.asked = true;
     let mut send = vec![json!({ "message_id": LIST_ID, "command": "players/all" }).to_string()];
-    for (kind, command) in LIBRARY {
-        send.push(
-            json!({
-                "message_id": format!("{LIBRARY_ID}{kind}"),
-                "command": command,
-                "args": { "limit": MAX_LIBRARY },
-            })
-            .to_string(),
-        );
-    }
+    let all: Vec<&str> = LIBRARY.iter().map(|(k, _)| *k).collect();
+    send.extend(ask_library(&mut state, &all));
     json!({ "state": state.to_json(), "send": send })
 }
 
@@ -399,18 +531,39 @@ fn message(mut state: State, text: &str) -> Value {
         .and_then(|id| id.strip_prefix(LIBRARY_ID))
         .and_then(|k| LIBRARY.iter().map(|(k, _)| *k).find(|x| *x == k))
     {
-        // A kind the server can't list (an error, or no such command on an older server) is
-        // simply left out.
-        let Some(items) = m["result"].as_array() else {
-            return json!({});
+        state.waiting.retain(|k| k != kind);
+        // Refused newest first (an older server, say): ask once more in the server's own order. Any
+        // error marks the kind plain until the next connection (`open` starts afresh).
+        if m.get("error_code").is_some() && !state.plain.iter().any(|k| k == kind) {
+            state.plain.push(kind.to_string());
+            let send = ask_library(&mut state, &[kind]);
+            return json!({ "state": state.to_json(), "send": send });
+        }
+        // Changed while it was being asked for: ask once more.
+        let send = if state.again.iter().any(|k| k == kind) {
+            state.again.retain(|k| k != kind);
+            ask_library(&mut state, &[kind])
+        } else {
+            Vec::new()
         };
-        let listed: Vec<Value> = items
-            .iter()
-            .filter_map(|it| library_item(it, kind))
-            .take(MAX_LIBRARY)
-            .collect();
-        state.library.insert(kind.into(), json!(listed));
-        return state.changed();
+        // A kind the server can't list (an error, or no such command on an older server) keeps
+        // what it had: nothing, the first time.
+        let mut out = match m["result"].as_array() {
+            Some(items) => {
+                let listed: Vec<Value> = items
+                    .iter()
+                    .filter_map(|it| library_item(it, kind))
+                    .take(MAX_LIBRARY)
+                    .collect();
+                state.library.insert(kind.into(), json!(listed));
+                state.changed()
+            }
+            None => json!({ "state": state.to_json() }),
+        };
+        if !send.is_empty() {
+            out["send"] = json!(send);
+        }
+        return out;
     }
     // The answer to a search: the reply to the key it was sent with.
     if let Some(id) = m["message_id"].as_str()
@@ -442,6 +595,29 @@ fn message(mut state: State, text: &str) -> Value {
             }
             None => json!({}),
         },
+        // Something in the library was added, changed or removed: ask for that kind again. Its
+        // kind is the item URI's (the event's object) or the item's own; tracks and anything else
+        // the library doesn't list are ignored.
+        Some("media_item_added" | "media_item_updated" | "media_item_deleted") if state.asked => {
+            let from_uri = m["object_id"]
+                .as_str()
+                .and_then(|u| u.split_once("://"))
+                .and_then(|(_, rest)| rest.split('/').next());
+            let kind = from_uri
+                .or(m["data"]["media_type"].as_str())
+                .and_then(|k| LIBRARY.iter().map(|(x, _)| *x).find(|x| *x == k));
+            match kind {
+                Some(kind) => {
+                    let send = ask_library(&mut state, &[kind]);
+                    let mut out = json!({ "state": state.to_json() });
+                    if !send.is_empty() {
+                        out["send"] = json!(send);
+                    }
+                    out
+                }
+                None => json!({}),
+            }
+        }
         Some("player_removed") => {
             let id = m["object_id"].as_str().or(m["data"]["player_id"].as_str());
             match id {
@@ -805,7 +981,10 @@ mod tests {
                 "music/radios/library_items",
             ]
         );
-        assert_eq!(sent[1]["args"], json!({ "limit": MAX_LIBRARY }));
+        assert_eq!(
+            sent[1]["args"],
+            json!({ "limit": MAX_LIBRARY, "order_by": LIBRARY_ORDER })
+        );
 
         let mut state = out["state"].clone();
         let answer =
