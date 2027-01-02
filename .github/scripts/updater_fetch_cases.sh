@@ -74,9 +74,12 @@ run() {
       sudo tee /etc/systemd/system/den-dash-update-fetch@.service.d/test-hooks.conf >/dev/null
     sudo systemctl daemon-reload
     sudo systemctl stop "den-dash-update-fetch@$channel.service" 2>/dev/null || true
-    if mountpoint -q "$staging"; then sudo umount "$staging"; fi
+    # /var/lib/private is root's (0700): every test of what's in it runs as root, or it sees nothing
+    # and the last case's staging (its cached list and download) would be reused.
+    if sudo mountpoint -q "$staging"; then sudo umount "$staging"; fi
     # A fresh staging directory for each case: the old one is moved aside, not deleted.
-    [ ! -e "$staging" ] || sudo mv "$staging" "$staging.case-$case_name.$$"
+    if sudo test -e "$staging"; then sudo mv "$staging" "$staging.case-$case_name.$$"; fi
+    sudo test ! -e "$staging" || fail "$case_name: the last case's staging directory is still there"
     sudo install -d -m 0700 "$staging"
     if [ -n "$small" ]; then sudo mount -t tmpfs -o size=1m,mode=0700 tmpfs "$staging"; fi
     # A unit that fails to start is judged by what it wrote: every case below checks result.json,
@@ -85,6 +88,8 @@ run() {
   fi
   result=$(as_root cat "$staging/result.json" 2>/dev/null || true)
   if [ "$direct" != 1 ] && [ -n "$small" ]; then sudo umount "$staging"; fi
+  # Each case starts from nothing: the list was asked for without an ETag (200, never 304).
+  if grep -q '"status": 304' "$log"; then fail "$case_name: the releases list was answered 304, so staging wasn't fresh"; fi
   if [ -z "$result" ]; then
     [ "$direct" = 1 ] || sudo journalctl -u "den-dash-update-fetch@$channel.service" --no-pager -n 40 || true
     fail "$case_name: no result.json"
