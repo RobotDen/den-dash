@@ -1,0 +1,2 @@
+# sigstore-conformance's test vectors, copied unchanged (their READMEs' whitespace too).
+tests/fixtures/update/conformance/** -whitespace

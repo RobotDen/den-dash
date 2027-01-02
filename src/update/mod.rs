@@ -9,6 +9,7 @@ pub mod run;
 pub mod selftest;
 pub mod state;
 pub mod trust;
+pub mod tsa;
 pub mod tuf;
 pub mod verify;
 pub mod version;
