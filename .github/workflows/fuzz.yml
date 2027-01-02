@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [bundle, dsse, checkpoint, tuf, fulcio]
+        target: [bundle, dsse, checkpoint, tuf, fulcio, timestamp]
     env:
       RUSTFLAGS: ""
     steps:

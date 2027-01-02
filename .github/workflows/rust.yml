@@ -199,7 +199,7 @@ jobs:
       - name: Each target, 30 seconds from its seeds
         run: |
           set -eu
-          for t in bundle dsse checkpoint tuf fulcio; do
+          for t in bundle dsse checkpoint tuf fulcio timestamp; do
             cargo fuzz run -O "$t" "fuzz/corpus/$t" -- -max_total_time=30 -rss_limit_mb=4096
           done
 

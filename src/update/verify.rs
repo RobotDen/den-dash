@@ -91,6 +91,8 @@ pub enum Fail {
     Sct(String),
     Identity(String),
     Dsse(String),
+    /// A Rekor v2 entry's RFC 3161 timestamp (`super::tsa`).
+    Timestamp(String),
 }
 
 impl std::fmt::Display for Fail {
@@ -98,6 +100,7 @@ impl std::fmt::Display for Fail {
         let (what, why) = match self {
             Fail::Unsupported(w) => ("a bundle this version can't check", w),
             Fail::Unknown(w) => ("something its trust root doesn't know", w),
+            Fail::Timestamp(w) => ("the timestamp", w),
             Fail::Bundle(w) => ("the bundle", w),
             Fail::Set(w) => ("the log's signed entry timestamp", w),
             Fail::Inclusion(w) => ("the log's inclusion proof", w),
@@ -120,11 +123,31 @@ pub struct Parsed {
     pub payload_type: String,
     pub sig: Vec<u8>,
     pub entry: LogEntry,
+    /// A Rekor v2 entry's RFC 3161 timestamps (DER), over the signature.
+    pub timestamps: Vec<Vec<u8>>,
+}
+
+/// Which log entry: Rekor v1's dsse 0.0.1 (its time from the signed entry timestamp), or a Rekor v2
+/// entry, hashedrekord or dsse 0.0.2 (its time from an RFC 3161 timestamp).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    DsseV1,
+    HashedRekordV2,
+    DsseV2,
+}
+
+/// What a bundle carries besides what it signs: the signer's certificate, its one log entry and any
+/// timestamps. Read the same for a DSSE bundle and a message signature's.
+pub struct Material {
+    pub cert_der: Vec<u8>,
+    pub entry: LogEntry,
+    pub timestamps: Vec<Vec<u8>>,
 }
 
 /// The bundle's one transparency log entry.
 #[derive(Debug, Clone)]
 pub struct LogEntry {
+    pub kind: EntryKind,
     pub log_index: u64,
     pub log_id: Vec<u8>,
     pub integrated_time: i64,
@@ -144,6 +167,11 @@ fn b64(v: &Value, what: &str) -> Result<Vec<u8>, Fail> {
         .ok_or_else(|| Fail::Bundle(format!("{what} isn't base64")))
 }
 
+/// A log index: proto3's JSON leaves a 0 out.
+fn index(v: &Value, what: &str) -> Result<u64, Fail> {
+    if v.is_null() { Ok(0) } else { num(v, what) }
+}
+
 fn num(v: &Value, what: &str) -> Result<u64, Fail> {
     // The bundle's JSON writes 64-bit numbers as strings.
     v.as_str()
@@ -156,6 +184,30 @@ fn num(v: &Value, what: &str) -> Result<u64, Fail> {
 /// with one signature, the signing certificate, and one log entry with its inclusion proof,
 /// checkpoint and signed entry timestamp.
 pub fn parse(bundle: &[u8]) -> Result<Parsed, Fail> {
+    let (b, m) = read_material(bundle)?;
+    let env = &b["dsseEnvelope"];
+    let sigs = env["signatures"]
+        .as_array()
+        .ok_or_else(|| Fail::Bundle("no DSSE envelope".into()))?;
+    if sigs.len() != 1 {
+        return Err(Fail::Bundle("not exactly one signature".into()));
+    }
+    Ok(Parsed {
+        cert_der: m.cert_der,
+        payload: b64(&env["payload"], "the payload")?,
+        payload_type: env["payloadType"].as_str().unwrap_or_default().to_string(),
+        sig: b64(&sigs[0]["sig"], "the signature")?,
+        entry: m.entry,
+        timestamps: m.timestamps,
+    })
+}
+
+/// A bundle's [`Material`].
+pub fn material(bundle: &[u8]) -> Result<Material, Fail> {
+    read_material(bundle).map(|(_, m)| m)
+}
+
+fn read_material(bundle: &[u8]) -> Result<(Value, Material), Fail> {
     if bundle.len() > MAX_BUNDLE {
         return Err(Fail::Bundle("too large".into()));
     }
@@ -178,13 +230,6 @@ pub fn parse(bundle: &[u8]) -> Result<Parsed, Fail> {
         &vm["x509CertificateChain"]["certificates"][0]["rawBytes"]
     };
     let cert_der = b64(cert, "the certificate")?;
-    let env = &b["dsseEnvelope"];
-    let sigs = env["signatures"]
-        .as_array()
-        .ok_or_else(|| Fail::Bundle("no DSSE envelope".into()))?;
-    if sigs.len() != 1 {
-        return Err(Fail::Bundle("not exactly one signature".into()));
-    }
     let entries = vm["tlogEntries"]
         .as_array()
         .ok_or_else(|| Fail::Bundle("no log entry".into()))?;
@@ -192,50 +237,80 @@ pub fn parse(bundle: &[u8]) -> Result<Parsed, Fail> {
         return Err(Fail::Bundle("not exactly one log entry".into()));
     }
     let e = &entries[0];
-    if e["kindVersion"]["kind"] != "dsse" || e["kindVersion"]["version"] != "0.0.1" {
-        return Err(Fail::Unsupported(
-            "a log entry that isn't dsse 0.0.1".into(),
-        ));
-    }
+    let kind = match (
+        e["kindVersion"]["kind"].as_str(),
+        e["kindVersion"]["version"].as_str(),
+    ) {
+        (Some("dsse"), Some("0.0.1")) => EntryKind::DsseV1,
+        (Some("hashedrekord"), Some("0.0.2")) => EntryKind::HashedRekordV2,
+        (Some("dsse"), Some("0.0.2")) => EntryKind::DsseV2,
+        _ => {
+            return Err(Fail::Unsupported(
+                "a log entry of a kind this version doesn't read".into(),
+            ));
+        }
+    };
+    let v1 = kind == EntryKind::DsseV1;
     let p = &e["inclusionProof"];
     let body_b64 = e["canonicalizedBody"]
         .as_str()
         .ok_or_else(|| Fail::Bundle("no log entry body".into()))?
         .to_string();
     let entry = LogEntry {
-        log_index: num(&e["logIndex"], "the log index")?,
+        kind,
+        log_index: index(&e["logIndex"], "the log index")?,
         log_id: b64(&e["logId"]["keyId"], "the log id")?,
-        integrated_time: i64::try_from(num(&e["integratedTime"], "the integrated time")?)
-            .map_err(|_| Fail::Bundle("the integrated time is out of range".into()))?,
+        // A Rekor v2 entry has no integrated time: its time is its timestamp's.
+        integrated_time: if v1 {
+            i64::try_from(num(&e["integratedTime"], "the integrated time")?)
+                .map_err(|_| Fail::Bundle("the integrated time is out of range".into()))?
+        } else {
+            0
+        },
         body: B64
             .decode(&body_b64)
             .map_err(|_| Fail::Bundle("the log entry body isn't base64".into()))?,
         body_b64,
-        set: b64(
-            &e["inclusionPromise"]["signedEntryTimestamp"],
-            "the signed entry timestamp",
-        )?,
-        proof_index: num(&p["logIndex"], "the proof's index")?,
+        set: if v1 {
+            b64(
+                &e["inclusionPromise"]["signedEntryTimestamp"],
+                "the signed entry timestamp",
+            )?
+        } else {
+            Vec::new()
+        },
+        proof_index: index(&p["logIndex"], "the proof's index")?,
         tree_size: num(&p["treeSize"], "the tree size")?,
         root_hash: b64(&p["rootHash"], "the root hash")?,
-        hashes: p["hashes"]
-            .as_array()
-            .ok_or_else(|| Fail::Bundle("no inclusion proof".into()))?
-            .iter()
-            .map(|h| b64(h, "a proof hash"))
-            .collect::<Result<_, _>>()?,
+        // proto3's JSON leaves an empty list out: a tree of one has no hashes.
+        hashes: match &p["hashes"] {
+            Value::Null if p.is_object() => &[][..],
+            h => h
+                .as_array()
+                .map(Vec::as_slice)
+                .ok_or_else(|| Fail::Bundle("no inclusion proof".into()))?,
+        }
+        .iter()
+        .map(|h| b64(h, "a proof hash"))
+        .collect::<Result<_, _>>()?,
         checkpoint: p["checkpoint"]["envelope"]
             .as_str()
             .ok_or_else(|| Fail::Bundle("no checkpoint".into()))?
             .to_string(),
     };
-    Ok(Parsed {
+    let timestamps = vm["timestampVerificationData"]["rfc3161Timestamps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(8)
+        .map(|t| b64(&t["signedTimestamp"], "a timestamp"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let m = Material {
         cert_der,
-        payload: b64(&env["payload"], "the payload")?,
-        payload_type: env["payloadType"].as_str().unwrap_or_default().to_string(),
-        sig: b64(&sigs[0]["sig"], "the signature")?,
         entry,
-    })
+        timestamps,
+    };
+    Ok((b, m))
 }
 
 /// Verify `key` signed `msg` with `sig`: ECDSA (P-256 with SHA-256, P-384 with SHA-384; DER
@@ -369,11 +444,55 @@ pub fn check_checkpoint(trust: &TrustedRoot, e: &LogEntry) -> Result<(), Fail> {
     Ok(())
 }
 
+/// A Rekor v2 entry's time: one of its RFC 3161 timestamps over `signed` (the bundle's signature)
+/// verifies (`super::tsa`). A rejection beats something the trust root doesn't know.
+pub fn check_timestamps(
+    trust: &TrustedRoot,
+    timestamps: &[Vec<u8>],
+    signed: &[u8],
+) -> Result<i64, Fail> {
+    if timestamps.is_empty() {
+        return Err(Fail::Timestamp("a Rekor v2 entry with no timestamp".into()));
+    }
+    let mut unknown = None;
+    let mut rejected = None;
+    for t in timestamps {
+        match super::tsa::check_timestamp(trust, t, signed) {
+            Ok(at) => return Ok(at),
+            Err(f @ Fail::Unknown(_)) => unknown = unknown.or(Some(f)),
+            Err(f) => rejected = rejected.or(Some(f)),
+        }
+    }
+    Err(rejected
+        .or(unknown)
+        .expect("one of them, for a timestamp that didn't verify"))
+}
+
+/// A Rekor v2 entry's log key was valid at its timestamp's time (a v1 entry's is checked with its
+/// signed entry timestamp).
+pub fn check_log_window(trust: &TrustedRoot, e: &LogEntry, at: i64) -> Result<(), Fail> {
+    let log = trust
+        .tlog(&e.log_id)
+        .ok_or_else(|| Fail::Unknown("the log isn't in the trust root".into()))?;
+    if !log.valid_for.covers(at) {
+        return Err(Fail::Unknown(
+            "the log key wasn't valid at the timestamp's time".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// 4. The log entry is this bundle's: a dsse 0.0.1 entry whose payload hash is the payload's
-///    SHA-256, with exactly the envelope's one signature, by exactly the bundle's certificate.
+///    SHA-256, with exactly the envelope's one signature, by exactly the bundle's certificate. A
+///    Rekor v2 entry (hashedrekord or dsse 0.0.2) is checked the same way, in its own shape.
 pub fn check_log_entry(p: &Parsed) -> Result<(), Fail> {
     let body: Value = serde_json::from_slice(&p.entry.body)
         .map_err(|_| Fail::LogEntry("its body isn't JSON".into()))?;
+    match p.entry.kind {
+        EntryKind::DsseV1 => {}
+        EntryKind::HashedRekordV2 => return check_hashedrekord_v2(p, &body),
+        EntryKind::DsseV2 => return check_dsse_v2(p, &body),
+    }
     if body["kind"] != "dsse" || body["apiVersion"] != "0.0.1" {
         return Err(Fail::LogEntry("not a dsse 0.0.1 entry".into()));
     }
@@ -665,6 +784,79 @@ pub fn check_identity(cert_der: &[u8], version: &str) -> Result<(), Fail> {
 }
 
 /// The DSSE pre-authentication encoding (DSSE v1).
+/// The v2 verifier's certificate is the bundle's.
+fn v2_verifier_is(v: &Value, cert_der: &[u8]) -> Result<(), Fail> {
+    if v["x509Certificate"]["rawBytes"]
+        .as_str()
+        .and_then(|x| B64.decode(x).ok())
+        .as_deref()
+        != Some(cert_der)
+    {
+        return Err(Fail::LogEntry("its certificate isn't the bundle's".into()));
+    }
+    Ok(())
+}
+
+fn b64_is(v: &Value, want: &[u8]) -> bool {
+    v.as_str().and_then(|x| B64.decode(x).ok()).as_deref() == Some(want)
+}
+
+/// Rekor v2's hashedrekord 0.0.2 over a DSSE envelope (rekor-v2 spec, "hashedrekord over DSSE"):
+/// the digest is of the envelope's PAE, the signature the envelope's, the verifier the bundle's
+/// certificate.
+fn check_hashedrekord_v2(p: &Parsed, body: &Value) -> Result<(), Fail> {
+    if body["kind"] != "hashedrekord" || body["apiVersion"] != "0.0.2" {
+        return Err(Fail::LogEntry("not a hashedrekord 0.0.2 entry".into()));
+    }
+    let spec = &body["spec"]["hashedRekordV002"];
+    let pae = pae(&p.payload_type, &p.payload);
+    let digest = match spec["data"]["algorithm"].as_str() {
+        Some("SHA2_256") => Sha256::digest(&pae).to_vec(),
+        Some("SHA2_384") => sha2::Sha384::digest(&pae).to_vec(),
+        Some("SHA2_512") => sha2::Sha512::digest(&pae).to_vec(),
+        _ => {
+            return Err(Fail::LogEntry(
+                "its digest's algorithm isn't one it reads".into(),
+            ));
+        }
+    };
+    if !b64_is(&spec["data"]["digest"], &digest) {
+        return Err(Fail::LogEntry("its digest isn't the envelope's".into()));
+    }
+    if !b64_is(&spec["signature"]["content"], &p.sig) {
+        return Err(Fail::LogEntry("its signature isn't the envelope's".into()));
+    }
+    v2_verifier_is(&spec["signature"]["verifier"], &p.cert_der)
+}
+
+/// Rekor v2's dsse 0.0.2: the payload's hash, and exactly the envelope's one signature by the
+/// bundle's certificate.
+fn check_dsse_v2(p: &Parsed, body: &Value) -> Result<(), Fail> {
+    if body["kind"] != "dsse" || body["apiVersion"] != "0.0.2" {
+        return Err(Fail::LogEntry("not a dsse 0.0.2 entry".into()));
+    }
+    let spec = &body["spec"]["dsseV002"];
+    let digest = Sha256::digest(&p.payload);
+    if spec["payloadHash"]["algorithm"] != "SHA2_256"
+        || !b64_is(&spec["payloadHash"]["digest"], &digest)
+    {
+        return Err(Fail::LogEntry(
+            "its payload hash isn't the payload's".into(),
+        ));
+    }
+    let sigs = spec["signatures"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let [s] = sigs else {
+        return Err(Fail::LogEntry("not exactly one signature".into()));
+    };
+    if !b64_is(&s["content"], &p.sig) {
+        return Err(Fail::LogEntry("its signature isn't the envelope's".into()));
+    }
+    v2_verifier_is(&s["verifier"], &p.cert_der)
+}
+
 pub fn pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
     let mut out = format!(
         "DSSEv1 {} {payload_type} {} ",
@@ -731,9 +923,17 @@ pub fn verify(
     version: &str,
 ) -> Result<i64, Fail> {
     let p = parse(bundle)?;
-    let at = check_set(trust, &p.entry)?;
+    let at = match p.entry.kind {
+        EntryKind::DsseV1 => check_set(trust, &p.entry)?,
+        EntryKind::HashedRekordV2 | EntryKind::DsseV2 => {
+            check_timestamps(trust, &p.timestamps, &p.sig)?
+        }
+    };
     check_inclusion(&p.entry)?;
     check_checkpoint(trust, &p.entry)?;
+    if p.entry.kind != EntryKind::DsseV1 {
+        check_log_window(trust, &p.entry, at)?;
+    }
     check_log_entry(&p)?;
     let issuer = check_chain(trust, &p.cert_der, at)?;
     check_sct(trust, &p.cert_der, &issuer)?;

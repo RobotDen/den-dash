@@ -366,12 +366,12 @@ fn what_this_version_can_t_read_is_unsupported_not_tampered() {
         Err(Fail::Unsupported(_))
     ));
     let mut v = bundle();
-    set(&mut v, &format!("{E}/kindVersion/version"), json!("0.0.2"));
+    set(&mut v, &format!("{E}/kindVersion/version"), json!("0.0.3"));
     assert!(matches!(
         verify::parse(&bytes(&v)),
         Err(Fail::Unsupported(_))
     ));
-    // A log the trust root lists but this build doesn't read (Rekor v2's).
+    // A log the trust root lists but this build doesn't read (a key type it doesn't use).
     let mut t = trust();
     let id = t.tlogs[0].id.clone();
     t.tlogs.clear();
