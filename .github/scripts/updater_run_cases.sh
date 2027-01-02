@@ -162,9 +162,16 @@ run_updater() {
 }
 request() { printf '%s' "$1" | sudo tee "$web/update-request" >/dev/null; }
 
-# The household, so a restore has something to bring back (the sample household fixture, invented people).
-sudo "$prefix/sbin/den-dash-admin" household-replace "$(cd "$(dirname "$0")/../.." && pwd)/fixtures/sample-household.toml" >/dev/null ||
-  fail "couldn't load the sample household"
+# The household, so a restore has something to bring back: this install isn't set up yet, so it is set
+# up from the sample household fixture (invented people), by a drop-in for one start, then removed.
+sudo mkdir -p /etc/systemd/system/den-dash.service.d
+printf '[Service]\nEnvironment=DEN_DASH_FIXTURE=sample-household\n' |
+  sudo tee /etc/systemd/system/den-dash.service.d/harness-fixture.conf >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl restart den-dash.service
+wait_ready "$current"
+sudo rm -f /etc/systemd/system/den-dash.service.d/harness-fixture.conf
+sudo systemctl daemon-reload
 # household: what a restore must bring back, as JSON (the tables of people, places and lists, and the
 # schema version).
 household() {
