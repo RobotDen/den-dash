@@ -175,6 +175,9 @@ jobs:
           systemctl is-active den-dash
           # The data directory is 0700 from the start, and no start has to tighten it (StateDirectoryMode).
           [ "$(sudo stat -c %a /var/lib/private/den-dash)" = 700 ] || { echo "the data directory isn't 0700" >&2; exit 1; }
+          # The runtime directory for the busy file (ADR 0009): the service's own, readable by root's updater.
+          [ "$(stat -c %a /run/den-dash)" = 755 ] || { echo "/run/den-dash isn't 0755" >&2; exit 1; }
+          [ "$(stat -c %u /run/den-dash)" = "$(sudo stat -c %u /var/lib/private/den-dash)" ] || { echo "/run/den-dash isn't the service's" >&2; exit 1; }
           sudo journalctl -u den-dash --no-pager | tee "$RUNNER_TEMP/journal.txt" >/dev/null
           if grep -q 'made /var/lib/den-dash private' "$RUNNER_TEMP/journal.txt"; then
             echo "a start had to make the data directory private" >&2; exit 1

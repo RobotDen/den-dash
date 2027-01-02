@@ -14,6 +14,9 @@ checks all three.
   wrong ([operations](docs/operations.md#automatic-updates)), and where **Settings → Updates** fits
   ([getting started](docs/getting-started.md#10-upgrading)). What the updater's core will do once it is in a release
   is marked as planned.
+- **`/run/den-dash` for the one-line install's service** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the
+  service's own runtime directory, where Den Dash writes the busy file the updater reads before it restarts anything.
+  Installing again adds it. The container and the Helm chart don't run the updater and need nothing.
 - **The updater's units, from the installer** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)). `--auto-update`
   sets up `den-dash-update`: a root oneshot service, an hourly timer (two minutes after boot too), and a path unit for
   Settings' **Check now** and **Install now**. If there is no settings file yet, it writes one with pre-releases and
