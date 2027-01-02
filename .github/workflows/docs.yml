@@ -3,7 +3,8 @@ name: docs
 # The Markdown's relative links: every linked file exists and every #anchor names a heading in it
 # (.github/scripts/check_links.py, standard library only). Links to other sites are not fetched.
 # And the CHANGELOG's released sections: each one whose tag exists matches its text at that tag
-# (.github/scripts/check_changelog.py), so a merge can't slip a new entry into a release.
+# (.github/scripts/check_changelog.py), so a merge can't slip a new entry into a release. And a release
+# being prepared says its Steps line, which release.json carries (.github/scripts/release_json.py).
 
 on:
   pull_request:
@@ -45,3 +46,8 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_check_changelog.py' -v
       - name: Released sections match their tags
         run: python3 .github/scripts/check_changelog.py
+      - name: Self-test (release.json)
+        run: python3 -m unittest discover -s .github/scripts -p 'test_release_json.py' -v
+      # A release being prepared (its section, no tag yet) says its Steps line (ADR 0009).
+      - name: A release being prepared says its steps
+        run: python3 .github/scripts/release_json.py --check-newest

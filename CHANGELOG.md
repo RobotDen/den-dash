@@ -19,6 +19,11 @@ checks all three.
   a quiet moment, and shows each of the updater's lines once: as an event, at the top of Settings, and on that phone
   ([operations](docs/operations.md#settings--updates), [Home Assistant](docs/home-assistant.md#what-it-does)).
   Home Assistant's notify services show in its Voice satellites data.
+- **`release.json` with every release** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the version, the
+  database version it leaves, and the steps for whoever runs Den Dash (`null` only when the notes' Steps line is exactly "none required." or one of a
+  few such fixed phrasings; anything else counts as steps, so the updater holds that release),
+  for the updater to come. It is written before `SHA256SUMS`, so it is summed and attested with the other assets. A
+  tag whose notes have no Steps line now fails the release, and so does a pull request preparing one.
 
 ## [0.1.0-beta.33] - 2027-01-02
 
