@@ -111,10 +111,83 @@ seconds at most. Screens reconnect to the new process by themselves: a second af
 reverse proxy answers with an error meanwhile, again after a wait that grows to 30 seconds. The one-line install's unit
 also bounds a stop at 20 seconds (`TimeoutStopSec`).
 
+### Automatic updates
+
+A one-line install can update itself (D66, [ADR 0009](adr/0009-automatic-updates.md)). Turn it on with the installer's
+`--auto-update` or `sudo den-dash-admin updates on` ([install](install.md#automatic-updates)); a kiosk has it on by
+default. A container or a Helm install has no updater: it updates by a new image or chart, as above.
+
+**Not yet in a release.** The units, the settings and request files, the busy file and **Settings → Updates** are in
+place, but `den-dash update run` isn't built yet: until a release has it, the updater's unit is skipped each hour
+(its `ExecCondition`), and nothing is installed automatically. Lines below marked *(planned)* describe that part as
+the ADR fixes it. **The first release with the updater in it is installed by hand**, with the installer as above: the
+version running before it has no updater to install it.
+
+**When it runs.** <!-- d66-planned --> *(planned)* Hourly (up to 15 minutes after the hour, at random), two minutes after boot,
+and within a few seconds of **Check now** or **Install now**. It takes the newest release on its channel that is newer
+than the one running, isn't skipped, and was published at least 30 minutes ago (so a release pulled at once is never
+taken). It never downgrades.
+
+**What it checks.** <!-- d66-planned --> *(planned)* It downloads over HTTPS only, from GitHub and Sigstore's TUF
+host and nowhere else, with size caps, and needs room for three times the download plus the last export first.
+- **The checksum:** the tarball against the release's `SHA256SUMS`, as the installer checks it.
+- **Where it came from:** the release's build provenance, checked by Den Dash's own verifier against Sigstore's public
+  root (`den-dash update verify-bundle` is that check, and is in the binary now). It must have been built by this
+  repository's release workflow, for that tag.
+- **Can't check** (an older version without the verifier, GitHub's attestations out of reach, a trust root it can't
+  use, a bundle it can't read): it only tells, and **Install now** isn't offered. Update by hand with the installer,
+  or wait for a version that can check it.
+- **Checked and wrong:** treated as tampering. The version is skipped and never offered.
+
+**Releases with steps for you.** Every release now has a `release.json` saying whether it has **Steps for whoever
+runs Den Dash**. <!-- d66-planned --> *(planned)* One that has them is never installed automatically: it is held, you
+get one line saying so, and **Install now** shows the steps beside the button.
+
+**Waiting for a quiet moment.** <!-- d66-planned --> *(planned)* Before it restarts Den Dash, the updater reads the busy file
+(below). Busy (a clean-up sprint, a running timer, a voice turn), or a file more than 90 seconds old while Den Dash
+runs: it waits, checking every minute, for up to 6 hours, then gives up until the next check. No time of day is
+special: a restart takes a second or two, and screens reconnect by themselves.
+
+**Installing, and the way back.** <!-- d66-planned --> *(planned)*
+1. **An export** into `/var/lib/den-dash-update/exports/` (root only: it holds the household's names), the newest
+   three kept. If it fails, nothing else happens.
+2. **The new binary** is unpacked and asked its version, then swapped in whole (the old one kept as
+   `den-dash.prev`), and Den Dash is restarted.
+3. **Confirm, within 60 seconds:** the service is active, `/readyz` answers with the new version, and the new
+   binary's own `den-dash update self-test` passes, so it can update again.
+4. **If confirm fails:** the old binary back, the export restored if the new version had already migrated the database,
+   Den Dash started and confirmed again, and the new version skipped with its reason. If the old version doesn't come
+   back either, the updater stops there and says so; a person is needed.
+
+A power cut at any step is picked up at the next boot from where it was, and ends installed or rolled back.
+
+**Skipped versions** stay skipped until a newer release comes out. One that failed on this machine can be installed
+anyway from **Settings → Updates**, after a question; one whose provenance or checksum didn't check out never can.
+
+**One line each time.** <!-- d66-planned --> *(planned: the updater's side)* After each install, rollback, hold or failure the updater writes one line, in fixed words
+("Den Dash updated to v0.1.0-beta.34 (from v0.1.0-beta.33)"), to the journal and to `state.json`. Den Dash (this part
+is built) then passes it on once: to the event log, to the top of **Settings**, and to the phone picked on **Settings → Updates**
+(below). If Den Dash is down (a rollback that failed), the journal has it, and the rest follow at its next start.
+
+**When something goes wrong:**
+- `sudo den-dash-admin updates status` says whether the updater is on and prints `state.json`: the channel and mode it
+  read, the last check and its result, what is available, an install under way (`phase`), the skipped versions and
+  the last lines.
+- `journalctl -u den-dash-update` has each run; the lines for you are at `notice`. `systemctl status
+  den-dash-update.timer` shows the next run.
+- **"off (couldn't read the settings)":** the settings file was unreadable; save **Settings → Updates** again.
+- **Stuck on an old version:** the last result says why (GitHub out of reach, "can't check where vX came from", a
+  skipped version, not enough disk space, the house busy). "Can't check" clears with a version that can check it, or
+  by installing by hand.
+- **After a failed rollback:** the last result names the export. Install the version you want by hand, then
+  `sudo den-dash-admin restore` that export if the data needs to go back.
+- **To stop it:** **Off** on **Settings → Updates**, or `sudo den-dash-admin updates off` to remove the updater's units
+  (its state stays in `/var/lib/den-dash-update`).
+
 ### Settings → Updates
 
-Automatic updates (D66, [ADR 0009](adr/0009-automatic-updates.md)) are root's: the updater, `den-dash update run`,
-runs in its own unit, and the web app never gets root. **Settings → Updates** is the web app's side of it:
+The updater runs as root in its own unit, and the web app never gets root. **Settings → Updates** is the web app's
+side of it:
 
 - **What it does:** **Pre-releases** or **Full releases only**, and **Automatic**, **Tell me only** or **Off**. Saving
   writes the updater's settings file, `/var/lib/den-dash/update-settings.json`, with exactly those two values.

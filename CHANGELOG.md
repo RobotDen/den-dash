@@ -9,6 +9,11 @@ checks all three.
 
 ### Added
 
+- **Docs for automatic updates** (D66): how to turn the updater on and off and read its state
+  ([install](docs/install.md#automatic-updates)), what it does, checks and keeps, and what to do when something goes
+  wrong ([operations](docs/operations.md#automatic-updates)), and where **Settings → Updates** fits
+  ([getting started](docs/getting-started.md#10-upgrading)). What the updater's core will do once it is in a release
+  is marked as planned.
 - **The updater's units, from the installer** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)). `--auto-update`
   sets up `den-dash-update`: a root oneshot service, an hourly timer (two minutes after boot too), and a path unit for
   Settings' **Check now** and **Install now**. If there is no settings file yet, it writes one with pre-releases and
