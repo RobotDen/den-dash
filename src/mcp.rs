@@ -908,9 +908,9 @@ fn resolve_item(
     )?;
     let found = match outcome {
         Outcome::Executed { result } => {
-            match serde_json::from_value::<crate::capability::model::Found>(result) {
-                Ok(f) => f.items,
-                Err(_) => {
+            match crate::capability::model::Found::from_search(result) {
+                Some(f) => f.items,
+                None => {
                     return Ok(Err(format!(
                         "{}; and the search's answer couldn't be read",
                         not_here()

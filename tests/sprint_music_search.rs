@@ -40,7 +40,7 @@ impl Executor for Catalog {
         if i.name != "media_player.search" {
             return Ok(json!({}));
         }
-        Ok(match p["query"].as_str().unwrap_or("") {
+        Ok(answered(match p["query"].as_str().unwrap_or("") {
             "sample band" => json!({ "items": [
                 { "id": "spotify://artist/r1", "name": "Sample Band", "kind": "artist" },
                 { "id": "spotify://playlist/p1", "name": "Tidy <up>", "kind": "playlist", "by": "Sample DJ" },
@@ -52,8 +52,14 @@ impl Executor for Catalog {
             ] }),
             "broken" => return Err("the service is down".into()),
             _ => json!({ "items": [] }),
-        })
+        }))
     }
+}
+
+/// A search's answer as the component host gives it to the executor's caller: the reply, one
+/// level down, beside how many frames were sent.
+fn answered(reply: Value) -> Value {
+    json!({ "sent": 1, "result": reply })
 }
 
 struct Home {

@@ -9,6 +9,10 @@ checks all three.
 
 ### Fixed
 
+- **Search on Settings → Clean-up sprint works with Music Assistant.** It always said "its answer couldn't be read":
+  it looked for what the search found at the top of the answer, where Music Assistant's is one level down. The same
+  fix lets an agent play something by a name the library doesn't have, which searched and failed the same way
+  ([music assistant](docs/music-assistant.md#what-it-reads-and-sends)).
 - **The music library stays current, and a new playlist is among those listed.** Music Assistant's library was asked
   for once per connection, in its own order (by name), up to 200 of each kind: a playlist added while Den Dash was
   connected stayed missing until it reconnected, and in a library of more than 200 playlists a new one could be cut
