@@ -73,7 +73,9 @@ const EKU_CODE_SIGNING: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x03
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fail {
     /// A bundle this build can't check (a newer bundle or log entry format, or a log it doesn't
-    /// read): the updater only tells, as when provenance can't be checked at all.
+    /// read): the updater only tells, as when provenance can't be checked at all. It is decided
+    /// from fields nothing has authenticated, so whoever hands the updater a bundle can bring it
+    /// about: it never unlocks an install, automatic or **Install now** (ADR 0009, "The policy").
     Unsupported(String),
     /// The bundle isn't one this verifier reads (its shape, its media type, no log entry).
     Bundle(String),
@@ -329,7 +331,16 @@ pub fn check_checkpoint(trust: &TrustedRoot, e: &LogEntry) -> Result<(), Fail> {
         .ok_or_else(|| Fail::Checkpoint("not a signed note".into()))?;
     let text = format!("{text}\n");
     let mut lines = text.lines();
-    let (_origin, size, root) = (lines.next(), lines.next(), lines.next());
+    let (origin, size, root) = (lines.next(), lines.next(), lines.next());
+    // The note is the log's own: its origin is the log's host, with Rekor's " - <tree id>" after it.
+    let named = origin.is_some_and(|o| {
+        log.origin
+            .as_deref()
+            .is_some_and(|h| o == h || o.strip_prefix(h).is_some_and(|r| r.starts_with(" - ")))
+    });
+    if !named {
+        return Err(Fail::Checkpoint("its origin isn't the log's".into()));
+    }
     if size.and_then(|s| s.parse::<u64>().ok()) != Some(e.tree_size) {
         return Err(Fail::Checkpoint("its tree size isn't the proof's".into()));
     }

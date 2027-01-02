@@ -175,15 +175,19 @@ For the signed-in admin:
      only" (below). It never installs unverified.
 
      **A bundle this version can't read** (a newer bundle format, or an entry in a log it doesn't read, such as Rekor
-     v2's) is one it can't check, not one that failed: tell only. So that this is found at release time rather than
+     v2's) is one it can't check, not one that failed: tell only, with no **Install now** (see the policy below). So that this is found at release time rather than
      on a panel, the release workflow runs the new release's own `den-dash update verify-bundle` on its fresh
      bundles before it publishes, and a bundle it can't check, or rejects, stops the release. Rekor v2 entries (their
      time from an RFC 3161 timestamp) come in a later change.
 3. **The policy:**
    - **Automatic** needs both the checksum and the provenance.
-   - **Where provenance can't be checked,** the updater only tells: this is an older running version with no
-     verifier, or GitHub's attestations API can't be reached. The last result says "can't check where vX came from:
-     not installed automatically", and **Install now** is still offered.
+   - **Where provenance can't be checked,** for any reason, the updater only tells: an older running version with
+     no verifier, GitHub's attestations API out of reach, a trust root it can't use, or a bundle it can't read. The
+     last result says "can't check where vX came from: not installed automatically", and **Install now is not
+     offered** for it. The page says to update by hand with the installer (which checks `SHA256SUMS`), or to wait
+     until this device's version can check it. A bundle's unreadable parts aren't authenticated, so "can't check"
+     is something anyone who can hand the updater a bundle can bring about: it must never unlock an install.
+     `available.verified` in `state.json` says which it is.
    - **A provenance check that fails,** rather than one that can't run, is treated as tampering: that version is
      skipped, with "its provenance didn't check out", and is never offered.
 4. **`release.json`** must be covered by `SHA256SUMS` (it is a release asset like the others) and say the version

@@ -167,6 +167,15 @@ fn the_checkpoint() {
         verify::check_checkpoint(&t, &e),
         Err(Fail::Checkpoint(_))
     ));
+    // A note from another log: its origin isn't the log's.
+    let mut e = good.clone();
+    e.checkpoint = e
+        .checkpoint
+        .replacen("rekor.sigstore.dev - ", "rekor.example - ", 1);
+    assert!(matches!(
+        verify::check_checkpoint(&t, &e),
+        Err(Fail::Checkpoint(_))
+    ));
     // A checkpoint for another tree: its size, or its root, isn't the proof's.
     let mut e = good.clone();
     e.checkpoint = e.checkpoint.replacen("\n352347495\n", "\n352347496\n", 1);

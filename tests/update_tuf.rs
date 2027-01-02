@@ -3,6 +3,8 @@
 //! is flipped on its own: a threshold, a version, a rollback, a hash, an expiry.
 
 use den_dash::update::tuf::{self, Fetch, Seen, TufError};
+use ring::rand::SystemRandom;
+use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -238,4 +240,151 @@ fn canonical_json_is_tuf_s() {
         r#"{"a":{"c":-2,"d":"é"},"b":[1,"x\"y\\z",true,null]}"#
     );
     assert!(tuf::canonical(&json!(1.5), &mut Vec::new()).is_err());
+}
+
+/// A repository of our own, signed in the test, for what Sigstore's published metadata can't show:
+/// many root versions, and a rotation of the timestamp key.
+struct Signer {
+    id: String,
+    pem: String,
+    pair: EcdsaKeyPair,
+}
+
+fn signer(name: &str) -> Signer {
+    let rng = SystemRandom::new();
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+    let pair =
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng).unwrap();
+    // A P-256 SubjectPublicKeyInfo: the fixed header, then the point.
+    let mut spki = vec![
+        0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08,
+        0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+    ];
+    spki.extend_from_slice(pair.public_key().as_ref());
+    use base64::Engine as _;
+    let b = base64::engine::general_purpose::STANDARD.encode(&spki);
+    Signer {
+        id: format!("key-{name}"),
+        pem: format!("-----BEGIN PUBLIC KEY-----\n{b}\n-----END PUBLIC KEY-----\n"),
+        pair,
+    }
+}
+
+fn sign(signed: Value, by: &[&Signer]) -> Vec<u8> {
+    let mut canon = Vec::new();
+    tuf::canonical(&signed, &mut canon).unwrap();
+    let rng = SystemRandom::new();
+    let sigs: Vec<Value> = by
+        .iter()
+        .map(|s| {
+            let sig = s.pair.sign(&rng, &canon).unwrap();
+            let hex: String = sig.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+            json!({ "keyid": s.id, "sig": hex })
+        })
+        .collect();
+    serde_json::to_vec(&json!({ "signed": signed, "signatures": sigs })).unwrap()
+}
+
+fn root(version: u64, root_key: &Signer, ts_key: &Signer) -> Value {
+    let key = |s: &Signer| json!({ "keytype": "ecdsa", "scheme": "ecdsa-sha2-nistp256", "keyval": { "public": s.pem } });
+    let role = |s: &Signer| json!({ "keyids": [s.id], "threshold": 1 });
+    json!({
+        "_type": "root", "spec_version": "1.0", "version": version,
+        "expires": "2030-01-01T00:00:00Z", "consistent_snapshot": false,
+        "keys": { root_key.id.clone(): key(root_key), ts_key.id.clone(): key(ts_key) },
+        "roles": { "root": role(root_key), "timestamp": role(ts_key), "snapshot": role(root_key), "targets": role(root_key) },
+    })
+}
+
+/// A repository whose roots run from 1 to `roots`, the timestamp key `ts` from root `rotate_at`
+/// on (and `ts0` before), and a timestamp of version `ts_version`.
+fn ours(roots: u64, rotate_at: u64, ts_version: u64) -> (Repo, Vec<u8>) {
+    let (k, ts0, ts) = (signer("root"), signer("ts0"), signer("ts"));
+    let mut files = HashMap::new();
+    let root_at = |v: u64| root(v, &k, if v >= rotate_at { &ts } else { &ts0 });
+    let first = sign(root_at(1), &[&k]);
+    for v in 2..=roots {
+        files.insert(format!("{v}.root.json"), sign(root_at(v), &[&k]));
+    }
+    let target = fixture(&TR["targets/".len()..]);
+    let sha: String = {
+        use sha2::Digest;
+        sha2::Sha256::digest(&target)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let targets = sign(
+        json!({ "_type": "targets", "spec_version": "1.0", "version": 1, "expires": "2030-01-01T00:00:00Z",
+                "targets": { "trusted_root.json": { "length": target.len(), "hashes": { "sha256": sha } } } }),
+        &[&k],
+    );
+    let snapshot = sign(
+        json!({ "_type": "snapshot", "spec_version": "1.0", "version": 1, "expires": "2030-01-01T00:00:00Z",
+                "meta": { "targets.json": { "version": 1 } } }),
+        &[&k],
+    );
+    let last_ts = if roots >= rotate_at { &ts } else { &ts0 };
+    let timestamp = sign(
+        json!({ "_type": "timestamp", "spec_version": "1.0", "version": ts_version, "expires": "2030-01-01T00:00:00Z",
+                "meta": { "snapshot.json": { "version": 1 } } }),
+        &[last_ts],
+    );
+    files.insert("timestamp.json".into(), timestamp);
+    files.insert("snapshot.json".into(), snapshot);
+    files.insert("targets.json".into(), targets);
+    files.insert("targets/trusted_root.json".into(), target);
+    (
+        Repo {
+            files: RefCell::new(files),
+            down: false,
+        },
+        first,
+    )
+}
+
+/// TUF 5.3.11: after a rotation of the timestamp key, the versions seen under the old one don't
+/// hold; without one, they do.
+#[test]
+fn a_rotated_timestamp_key_resets_the_versions_seen() {
+    let seen = Seen {
+        timestamp: 100,
+        snapshot: 1,
+        targets: 1,
+    };
+    let (repo, first) = ours(3, 2, 1);
+    let got = tuf::refresh(&first, seen, &repo, NOW).unwrap();
+    assert_eq!(got.seen.timestamp, 1);
+    let (repo, first) = ours(3, 99, 1);
+    assert!(matches!(
+        tuf::refresh(&first, seen, &repo, NOW),
+        Err(TufError::Rollback(_))
+    ));
+    // Our own repository otherwise refreshes like Sigstore's.
+    let (repo, first) = ours(3, 99, 100);
+    tuf::refresh(&first, seen, &repo, NOW).unwrap();
+    // The comparison itself.
+    let (a, b) = (signer("a"), signer("b"));
+    assert!(!tuf::role_changed(
+        &root(1, &a, &b),
+        &root(2, &a, &b),
+        "timestamp"
+    ));
+    assert!(tuf::role_changed(
+        &root(1, &a, &b),
+        &root(2, &a, &a),
+        "timestamp"
+    ));
+}
+
+/// More new roots than one refresh follows is an error, not a root short of the newest.
+#[test]
+fn a_root_chain_too_long_to_follow_is_an_error() {
+    let (repo, first) = ours(1 + 64, 999, 1);
+    tuf::refresh(&first, Seen::default(), &repo, NOW).unwrap();
+    let (repo, first) = ours(1 + 65, 999, 1);
+    assert!(matches!(
+        tuf::refresh(&first, Seen::default(), &repo, NOW),
+        Err(TufError::Invalid(_))
+    ));
 }

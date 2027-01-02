@@ -65,12 +65,14 @@ impl Key {
     }
 }
 
-/// A log (transparency or CT): its id (the SHA-256 of its key's DER), key and window.
+/// A log (transparency or CT): its id (the SHA-256 of its key's DER), key and window, and the host
+/// its checkpoints name as their origin.
 #[derive(Debug, Clone)]
 pub struct Log {
     pub id: Vec<u8>,
     pub key: Key,
     pub valid_for: ValidFor,
+    pub origin: Option<String>,
 }
 
 /// A Fulcio CA: its chain, the issuing certificate first and the root last (DER), and its window.
@@ -130,7 +132,16 @@ fn logs(v: &Value) -> Result<(Vec<Log>, Vec<Vec<u8>>), String> {
             continue;
         };
         let valid_for = valid_for(&pk["validFor"]).ok_or("a log key has no window")?;
-        out.push(Log { id, key, valid_for });
+        let origin = l["baseUrl"]
+            .as_str()
+            .and_then(|u| u.strip_prefix("https://"))
+            .map(|h| h.split('/').next().unwrap_or(h).to_string());
+        out.push(Log {
+            id,
+            key,
+            valid_for,
+            origin,
+        });
     }
     Ok((out, other))
 }

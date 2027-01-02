@@ -3,7 +3,7 @@
 
 Usage: tamper_bundle.py <bundle.jsonl> <kind> <out.json>
 
-Kinds: set, proof, checkpoint, dsse_sig, payload, cert, body, integrated_time, log_index.
+Kinds: set, proof, checkpoint, dsse_sig, payload, cert, body, integrated_time, log_index, media_type.
 The bundle is the first line of the input.
 """
 
@@ -51,6 +51,8 @@ def main():
         e["canonicalizedBody"] = flip_b64(e["canonicalizedBody"], 60)
     elif kind == "integrated_time":
         e["integratedTime"] = str(int(e["integratedTime"]) - 120)
+    elif kind == "media_type":
+        b["mediaType"] = "application/vnd.dev.sigstore.bundle.v0.9+json"
     elif kind == "log_index":
         e["logIndex"] = str(int(e["logIndex"]) + 1)
     else:

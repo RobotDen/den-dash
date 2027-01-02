@@ -87,7 +87,7 @@ pub struct Refreshed {
     pub trusted_root: Vec<u8>,
 }
 
-/// OLPC canonical JSON, as TUF signs it: keys sorted, no spaces, strings with only `"` and `\`
+/// OLPC canonical JSON, as TUF signs it: keys sorted, no spaces, strings with only `"` and ``
 /// escaped, integers only.
 pub fn canonical(v: &Value, out: &mut Vec<u8>) -> Result<(), TufError> {
     match v {
@@ -215,7 +215,7 @@ fn root_key(root: &Value, keyid: &str) -> Option<Key> {
     }
 }
 
-/// Whether a threshold of \`role\`'s keys in \`root\` signed \`m\`. Each key counts once, however
+/// Whether a threshold of `role`'s keys in `root` signed `m`. Each key counts once, however
 /// many ids or signatures it has.
 fn threshold(m: &Meta, root: &Value, role: &str) -> Result<(), TufError> {
     let r = &root["roles"][role];
@@ -286,7 +286,22 @@ fn matches_meta(bytes: &[u8], want: &Value, what: &str) -> Result<(), TufError> 
     Ok(())
 }
 
-/// Whether a root is still current at \`now\`: its expiry hasn't passed. What decides whether the
+/// Whether `role`'s keys or threshold differ between two roots.
+pub fn role_changed(old: &Value, new: &Value, role: &str) -> bool {
+    let keys = |r: &Value| -> Vec<Value> {
+        let mut ids: Vec<String> = r["roles"][role]["keyids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|k| k.as_str().map(str::to_string))
+            .collect();
+        ids.sort();
+        ids.into_iter().map(|id| r["keys"][&id].clone()).collect()
+    };
+    old["roles"][role]["threshold"] != new["roles"][role]["threshold"] || keys(old) != keys(new)
+}
+
+/// Whether a root is still current at `now`: its expiry hasn't passed. What decides whether the
 /// cached trust root may still be used (ADR 0009, n1).
 pub fn root_current(root: &[u8], now: i64) -> bool {
     meta(root, "root")
@@ -294,7 +309,7 @@ pub fn root_current(root: &[u8], now: i64) -> bool {
         .is_ok_and(|e| now < e)
 }
 
-/// Refresh the trust root from \`trusted\` (the last root, or the pinned one), as the module says.
+/// Refresh the trust root from `trusted` (the last root, or the pinned one), as the module says.
 pub fn refresh(
     trusted: &[u8],
     seen: Seen,
@@ -304,12 +319,15 @@ pub fn refresh(
     // The root: each next version, signed by the old root's keys and its own.
     let mut root_bytes = trusted.to_vec();
     let mut root = meta(&root_bytes, "root")?;
+    let first = root.signed.clone();
+    let mut more = true;
     for _ in 0..MAX_ROOT_STEPS {
         let next_v = version(&root)? + 1;
         let Some(bytes) = fetch
             .get(&format!("{next_v}.root.json"), MAX_ROOT)
             .map_err(TufError::Fetch)?
         else {
+            more = false;
             break;
         };
         let next = meta(&bytes, "root")?;
@@ -321,8 +339,31 @@ pub fn refresh(
         root = next;
         root_bytes = bytes;
     }
+    if more {
+        let next_v = version(&root)? + 1;
+        more = fetch
+            .get(&format!("{next_v}.root.json"), MAX_ROOT)
+            .map_err(TufError::Fetch)?
+            .is_some();
+    }
+    if more {
+        // Stopped with root versions still to come: an error, so a chain that long is noticed
+        // rather than a root short of the newest used.
+        return Err(invalid(format!(
+            "more than {MAX_ROOT_STEPS} new root versions at once"
+        )));
+    }
     if expires(&root)? <= now {
         return Err(TufError::RootExpired);
+    }
+    // TUF 5.3.11: keys of the timestamp or snapshot role rotated, so the versions seen under the
+    // old keys no longer hold (a fast-forward attack is recovered from this way).
+    let mut seen = seen;
+    if role_changed(&first, &root.signed, "timestamp")
+        || role_changed(&first, &root.signed, "snapshot")
+    {
+        seen.timestamp = 0;
+        seen.snapshot = 0;
     }
     let consistent = root.signed["consistent_snapshot"] == true;
     let fresh = |m: &Meta, what: &str| -> Result<(), TufError> {
