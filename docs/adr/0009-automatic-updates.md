@@ -197,8 +197,11 @@ For the signed-in admin:
   - **Size caps:** 16 KiB for `release.json`, 64 KiB for the sums, 64 MiB for a tarball.
   - **Written as `.part`,** renamed only once complete.
 - **Free space first:** at least three times the tarball's size, plus the size of the last export, plus 64 MiB, on
-  both `/var/lib` and the prefix. Otherwise nothing is downloaded, and the last result says "not enough disk space:
-  need N MB".
+  both `/var/lib` and the prefix. Otherwise the last result says "not enough disk space: need N MB". The fetch unit,
+  which can't see root's exports, the data or the prefix, checks its own directory for three times the tarball plus
+  64 MiB before it downloads. Root checks the whole before it copies or exports anything: three times the tarball,
+  plus the size of the newest export (or of the live data directory, before there is one), plus 64 MiB, on the
+  updater's directory and on the prefix.
 
 ### Verifying
 
