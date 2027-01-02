@@ -85,6 +85,17 @@ impl PartialEq<&str> for Version {
         self.0 == *other
     }
 }
+impl PartialEq<Version> for str {
+    fn eq(&self, other: &Version) -> bool {
+        other == self
+    }
+}
+
+impl PartialEq<Version> for &str {
+    fn eq(&self, other: &Version) -> bool {
+        other == *self
+    }
+}
 
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
