@@ -25,6 +25,7 @@ set -eu
 TARGET=${TARGET:-x86_64-unknown-linux-musl}
 BUILD=${BUILD:-cargo build --release --locked}
 WORK=${WORK:-$(mktemp -d)}
+mkdir -p "$WORK"
 here=$(cd "$(dirname "$0")/../.." && pwd)
 scripts="$here/.github/scripts"
 cd "$here"
@@ -47,7 +48,11 @@ if [ "$fetch" = 1 ]; then
   grep -Eq '^updater-test-hooks *=' Cargo.toml ||
     fail "src/update/fetch.rs is here but Cargo.toml has no updater-test-hooks feature"
   $BUILD --target "$TARGET" --features updater-test-hooks
-  bin="${CARGO_TARGET_DIR:-target}/$TARGET/release/den-dash"
+  # Copied out at once: the releases below are built into the same target directory, which would
+  # put their den-dash at this path.
+  bin="$WORK/vN-den-dash"
+  cp "${CARGO_TARGET_DIR:-target}/$TARGET/release/den-dash" "$bin"
+  "$bin" --version | grep -qF "$current" || fail "the vN build doesn't say $current"
   "$bin" update fetch --help >/dev/null ||
     fail "this tree has the fetch step, but \`den-dash update fetch --help\` doesn't answer"
 fi
