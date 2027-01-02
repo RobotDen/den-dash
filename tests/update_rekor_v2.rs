@@ -124,13 +124,15 @@ fn the_conformance_vectors_give_their_answers() {
         ("rekor2-timestamp-outside-tsa-cert-validity_fail", |f| {
             matches!(f, Fail::Timestamp(_))
         }),
+        // An RSA authority that binds its certificate with ESS v1 (SHA-1), which this version
+        // doesn't implement: can't check, never an install either.
         (
             "rekor2-timestamp-untrusted-tsa-with-embedded-cert_fail",
-            |f| matches!(f, Fail::Timestamp(_)),
+            |f| matches!(f, Fail::Unsupported(_)),
         ),
         (
             "rekor2-timestamp-untrusted-tsa-without-embedded-cert_fail",
-            |f| matches!(f, Fail::Timestamp(_)),
+            |f| matches!(f, Fail::Unsupported(_)),
         ),
         // No authority of the trust root was valid then: something it doesn't know, can't check.
         (
@@ -268,4 +270,87 @@ fn a_rekor_v2_log_is_trusted_by_its_c2sp_key_id() {
     }
     let t = TrustedRoot::parse(&serde_json::to_vec(&tr).unwrap()).unwrap();
     assert!(!t.other_tlogs.is_empty());
+}
+
+/// The happy DSSE vector's timestamp (its DER), trust root and signature.
+fn happy_timestamp() -> (Vec<u8>, TrustedRoot, Vec<u8>) {
+    let (v, t) = happy();
+    let ts = B64
+        .decode(v.pointer(TS).unwrap().as_str().unwrap())
+        .unwrap();
+    let sig = B64
+        .decode(v["dsseEnvelope"]["signatures"][0]["sig"].as_str().unwrap())
+        .unwrap();
+    (ts, TrustedRoot::parse(&t).unwrap(), sig)
+}
+
+/// `der` with the one occurrence of `find` replaced by `with` (same length).
+fn patched(der: &[u8], find: &[u8], with: &[u8]) -> Vec<u8> {
+    let at: Vec<usize> = (0..=der.len() - find.len())
+        .filter(|&i| &der[i..i + find.len()] == find)
+        .collect();
+    assert_eq!(at.len(), 1, "exactly one occurrence");
+    let mut out = der.to_vec();
+    out[at[0]..at[0] + with.len()].copy_from_slice(with);
+    out
+}
+
+#[test]
+fn an_algorithm_it_doesn_t_implement_is_can_t_check_never_rejected() {
+    use den_dash::update::tsa;
+    let (ts, trust, sig) = happy_timestamp();
+    assert_eq!(
+        tsa::check_timestamp(&trust, &ts, &sig).unwrap(),
+        1_778_700_213
+    );
+    // The signer's algorithm, ecdsa-with-SHA256, made an OID this version doesn't know (it is
+    // outside what is signed, so only the algorithm changes).
+    let ecdsa_sha256 = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
+    let mut other = ecdsa_sha256;
+    other[9] = 0x7f;
+    let w = patched(&ts, &ecdsa_sha256, &other);
+    assert!(matches!(
+        tsa::check_timestamp(&trust, &w, &sig),
+        Err(Fail::Unsupported(_))
+    ));
+    // The message imprint's hash (SHA-256 with NULL parameters, then the 32-byte hash), made one it
+    // doesn't implement.
+    let imprint = [
+        0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00,
+        0x04, 0x20,
+    ];
+    let mut other = imprint;
+    other[12] = 0x7f;
+    let w = patched(&ts, &imprint, &other);
+    assert!(matches!(
+        tsa::check_timestamp(&trust, &w, &sig),
+        Err(Fail::Unsupported(_))
+    ));
+    // Bytes this reader won't decode at all: can't check too.
+    assert!(matches!(
+        tsa::check_timestamp(&trust, b"not DER", &sig),
+        Err(Fail::Unsupported(_))
+    ));
+    // A check it can make, that fails, is still a rejection: a timestamp over another signature.
+    assert!(matches!(
+        tsa::check_timestamp(&trust, &ts, b"another"),
+        Err(Fail::Timestamp(_))
+    ));
+    // And through the whole verifier, a hashedrekord digest it doesn't implement.
+    let (mut v, t) = happy();
+    let body = v
+        .pointer_mut(&format!("{ENTRY}/canonicalizedBody"))
+        .unwrap();
+    let mut b: Value =
+        serde_json::from_slice(&B64.decode(body.as_str().unwrap()).unwrap()).unwrap();
+    b["spec"]["hashedRekordV002"]["data"]["algorithm"] = json!("SHA3_256");
+    let p = {
+        *body = json!(B64.encode(serde_json::to_vec(&b).unwrap()));
+        verify::parse(&serde_json::to_vec(&v).unwrap()).unwrap()
+    };
+    let _ = t;
+    assert!(matches!(
+        verify::check_log_entry(&p),
+        Err(Fail::Unsupported(_))
+    ));
 }

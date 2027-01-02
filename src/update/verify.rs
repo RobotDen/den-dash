@@ -459,7 +459,7 @@ pub fn check_timestamps(
     for t in timestamps {
         match super::tsa::check_timestamp(trust, t, signed) {
             Ok(at) => return Ok(at),
-            Err(f @ Fail::Unknown(_)) => unknown = unknown.or(Some(f)),
+            Err(f @ (Fail::Unknown(_) | Fail::Unsupported(_))) => unknown = unknown.or(Some(f)),
             Err(f) => rejected = rejected.or(Some(f)),
         }
     }
@@ -814,9 +814,10 @@ fn check_hashedrekord_v2(p: &Parsed, body: &Value) -> Result<(), Fail> {
         Some("SHA2_256") => Sha256::digest(&pae).to_vec(),
         Some("SHA2_384") => sha2::Sha384::digest(&pae).to_vec(),
         Some("SHA2_512") => sha2::Sha512::digest(&pae).to_vec(),
+        // One this version doesn't implement: can't check, not rejected (#294 review, C1).
         _ => {
-            return Err(Fail::LogEntry(
-                "its digest's algorithm isn't one it reads".into(),
+            return Err(Fail::Unsupported(
+                "a log entry digested with a hash this version doesn't implement".into(),
             ));
         }
     };

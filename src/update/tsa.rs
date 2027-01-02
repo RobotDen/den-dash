@@ -25,6 +25,8 @@ const OID_SIGNED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.
 const OID_TST_INFO: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.1.4");
 const OID_CONTENT_TYPE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.3");
 const OID_MESSAGE_DIGEST: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
+const OID_SIGNING_CERT_V1: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.2.12");
 const OID_SIGNING_CERT_V2: ObjectIdentifier =
     ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.2.47");
 const OID_SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.1");
@@ -65,6 +67,13 @@ fn bad(w: &str) -> Fail {
     Fail::Timestamp(w.into())
 }
 
+/// Something this build can't judge (an algorithm, key, version or encoding it doesn't implement,
+/// or DER it won't decode, such as signed attributes out of order): "can't check", never a rejection
+/// (#294 review, C1 and n1; #292's rule).
+fn cant(w: &str) -> Fail {
+    Fail::Unsupported(format!("a timestamp {w}"))
+}
+
 /// The time a timestamp over `signed` vouches for (unix seconds), checked as the module says.
 pub fn check_timestamp(trust: &TrustedRoot, ts: &[u8], signed: &[u8]) -> Result<i64, Fail> {
     if ts.len() > MAX_TIMESTAMP {
@@ -73,7 +82,7 @@ pub fn check_timestamp(trust: &TrustedRoot, ts: &[u8], signed: &[u8]) -> Result<
     // Sigstore bundles carry the whole TimeStampResp: granted (0) or granted with changes (1), then the
     // token, a CMS ContentInfo.
     let resp =
-        x509_tsp::TimeStampResp::from_der(ts).map_err(|_| bad("not a timestamp response"))?;
+        x509_tsp::TimeStampResp::from_der(ts).map_err(|_| cant("this version can't read"))?;
     if !matches!(
         resp.status.status,
         cmpv2::status::PkiStatus::Accepted | cmpv2::status::PkiStatus::GrantedWithMods
@@ -89,7 +98,7 @@ pub fn check_timestamp(trust: &TrustedRoot, ts: &[u8], signed: &[u8]) -> Result<
     let sd: SignedData = ci
         .content
         .decode_as()
-        .map_err(|_| bad("its signed data can't be read"))?;
+        .map_err(|_| cant("whose signed data this version can't read"))?;
     if sd.encap_content_info.econtent_type != OID_TST_INFO {
         return Err(bad("it doesn't hold a TSTInfo"));
     }
@@ -99,15 +108,15 @@ pub fn check_timestamp(trust: &TrustedRoot, ts: &[u8], signed: &[u8]) -> Result<
         .as_ref()
         .ok_or_else(|| bad("it has no TSTInfo"))?
         .decode_as::<OctetString>()
-        .map_err(|_| bad("its TSTInfo can't be read"))?;
+        .map_err(|_| cant("whose TSTInfo this version can't read"))?;
     let tst_bytes = tst_der.as_bytes();
-    let tst =
-        x509_tsp::TstInfo::from_der(tst_bytes).map_err(|_| bad("its TSTInfo can't be read"))?;
+    let tst = x509_tsp::TstInfo::from_der(tst_bytes)
+        .map_err(|_| cant("whose TSTInfo this version can't read"))?;
     if tst.version != x509_tsp::TspVersion::V1 {
-        return Err(bad("a TSTInfo version it doesn't read"));
+        return Err(cant("of a TSTInfo version this version doesn't read"));
     }
     let imprint = hash(&tst.message_imprint.hash_algorithm.oid, signed)
-        .ok_or_else(|| bad("its imprint's hash isn't one it reads"))?;
+        .ok_or_else(|| cant("imprinted with a hash this version doesn't implement"))?;
     if tst.message_imprint.hashed_message.as_bytes() != imprint.as_slice() {
         return Err(bad("it isn't over the bundle's signature"));
     }
@@ -133,28 +142,36 @@ pub fn check_timestamp(trust: &TrustedRoot, ts: &[u8], signed: &[u8]) -> Result<
     };
     let ct: ObjectIdentifier = attr(OID_CONTENT_TYPE)?
         .decode_as()
-        .map_err(|_| bad("its content type can't be read"))?;
+        .map_err(|_| cant("whose content type this version can't read"))?;
     if ct != OID_TST_INFO {
         return Err(bad("its signer signed another content type"));
     }
     let md: OctetString = attr(OID_MESSAGE_DIGEST)?
         .decode_as()
-        .map_err(|_| bad("its message digest can't be read"))?;
+        .map_err(|_| cant("whose message digest this version can't read"))?;
     let want = hash(&si.digest_alg.oid, tst_bytes)
-        .ok_or_else(|| bad("its digest algorithm isn't one it reads"))?;
+        .ok_or_else(|| cant("digested with a hash this version doesn't implement"))?;
     if md.as_bytes() != want.as_slice() {
         return Err(bad("its signer didn't sign this TSTInfo"));
     }
+    // ESS v1 (RFC 2634) binds the certificate by SHA-1, which this version doesn't implement.
+    if !attrs.iter().any(|a| a.oid == OID_SIGNING_CERT_V2)
+        && attrs.iter().any(|a| a.oid == OID_SIGNING_CERT_V1)
+    {
+        return Err(cant(
+            "binding its certificate the old way (ESS v1, by SHA-1)",
+        ));
+    }
     let ess: SigningCertificateV2 = attr(OID_SIGNING_CERT_V2)?
         .decode_as()
-        .map_err(|_| bad("its signing certificate can't be read"))?;
+        .map_err(|_| cant("whose signing certificate this version can't read"))?;
     let ess_cert = ess
         .certs
         .first()
         .ok_or_else(|| bad("its signing certificate names none"))?;
     let signed_attrs = attrs
         .to_der()
-        .map_err(|_| bad("its signed attributes can't be encoded"))?;
+        .map_err(|_| cant("whose signed attributes this version can't encode"))?;
 
     // The certificate the signer names: one it carries, or a trust root authority's own.
     let embedded: Vec<Vec<u8>> = sd
@@ -170,8 +187,14 @@ pub fn check_timestamp(trust: &TrustedRoot, ts: &[u8], signed: &[u8]) -> Result<
         .hash_algorithm
         .as_ref()
         .map_or(OID_SHA256, |a| a.oid);
+    if hash(&ess_alg, b"").is_none() {
+        return Err(cant(
+            "binding its certificate by a hash this version doesn't implement",
+        ));
+    }
     let names = |der: &[u8]| hash(&ess_alg, der).as_deref() == Some(ess_cert.cert_hash.as_bytes());
     let mut definite = None;
+    let mut cant_tell = false;
     let mut any_tsa = false;
     for tsa in trust.tsas.iter().filter(|t| t.valid_for.covers(at)) {
         any_tsa = true;
@@ -188,19 +211,23 @@ pub fn check_timestamp(trust: &TrustedRoot, ts: &[u8], signed: &[u8]) -> Result<
                     continue;
                 }
             }
-            if signed_by(
+            match signed_by(
                 cert,
                 &si.signature_algorithm.oid,
                 &signed_attrs,
                 si.signature.as_bytes(),
             ) {
-                return Ok(at);
+                Signed::Yes => return Ok(at),
+                Signed::No => definite = Some("its signature doesn't verify".into()),
+                Signed::CantTell => cant_tell = true,
             }
-            definite = Some("its signature doesn't verify".into());
         }
     }
     match definite {
         Some(why) => Err(Fail::Timestamp(why)),
+        None if cant_tell => Err(cant(
+            "signed with a key or algorithm this version doesn't implement",
+        )),
         None if !any_tsa => Err(Fail::Unknown(
             "no timestamp authority of the trust root was valid then".into(),
         )),
@@ -271,10 +298,19 @@ fn chains_to(cert: &[u8], chain: &[Vec<u8>], at: i64) -> Result<(), Chained> {
     }
 }
 
-/// `msg` signed by `cert`'s key, with the signer's algorithm (ECDSA, SHA-256 or SHA-384).
-fn signed_by(cert: &[u8], alg: &ObjectIdentifier, msg: &[u8], sig: &[u8]) -> bool {
+/// Whether a signature verified, or can't be told.
+enum Signed {
+    Yes,
+    No,
+    /// A key or algorithm this build doesn't implement.
+    CantTell,
+}
+
+/// `msg` signed by `cert`'s key, with the signer's algorithm: ECDSA on P-256 or P-384 with SHA-256
+/// or SHA-384. Anything else (RSA, P-521, SHA-512, Ed25519) it can't tell.
+fn signed_by(cert: &[u8], alg: &ObjectIdentifier, msg: &[u8], sig: &[u8]) -> Signed {
     let Ok(c) = x509_cert::Certificate::from_der(cert) else {
-        return false;
+        return Signed::CantTell;
     };
     let Some(key) = c
         .tbs_certificate
@@ -283,16 +319,21 @@ fn signed_by(cert: &[u8], alg: &ObjectIdentifier, msg: &[u8], sig: &[u8]) -> boo
         .ok()
         .and_then(|d| Key::from_spki(&d))
     else {
-        return false;
+        return Signed::CantTell;
     };
     let verifier: &dyn signature::VerificationAlgorithm = match (&key, *alg) {
         (Key::P256(_), OID_ECDSA_SHA256) => &signature::ECDSA_P256_SHA256_ASN1,
         (Key::P256(_), OID_ECDSA_SHA384) => &signature::ECDSA_P256_SHA384_ASN1,
         (Key::P384(_), OID_ECDSA_SHA256) => &signature::ECDSA_P384_SHA256_ASN1,
         (Key::P384(_), OID_ECDSA_SHA384) => &signature::ECDSA_P384_SHA384_ASN1,
-        _ => return false,
+        _ => return Signed::CantTell,
     };
-    UnparsedPublicKey::new(verifier, key.raw())
+    if UnparsedPublicKey::new(verifier, key.raw())
         .verify(msg, sig)
         .is_ok()
+    {
+        Signed::Yes
+    } else {
+        Signed::No
+    }
 }
