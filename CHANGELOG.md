@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Search on Settings → Clean-up sprint works with Music Assistant.** It always said "its answer couldn't be read":
+  it looked for what the search found at the top of the answer, where Music Assistant's is one level down. The same
+  fix lets an agent play something by a name the library doesn't have, which searched and failed the same way
+  ([music assistant](docs/music-assistant.md#what-it-reads-and-sends)).
+
 ## [0.1.0-beta.32] - 2027-01-01
 
 Moving clips in the picture show, the clean-up sprint's music from a search, and Spotify in Music Assistant searches.

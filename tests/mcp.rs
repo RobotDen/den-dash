@@ -1497,7 +1497,7 @@ impl Executor for Params {
         // A search finds what an invented catalog has (Music Assistant's answer, as checked).
         if i.name == "media_player.search" {
             let item = |kind: &str, id: &str, name: &str| json!({ "id": format!("spotify://{kind}/{id}"), "name": name, "kind": kind });
-            return Ok(
+            return Ok(answered(
                 match params["query"]
                     .as_str()
                     .unwrap_or("")
@@ -1527,10 +1527,16 @@ impl Executor for Params {
                 ] }),
                     _ => json!({ "items": [] }),
                 },
-            );
+            ));
         }
         Ok(json!({ "ok": true }))
     }
+}
+
+/// A search's answer as the component host gives it to the executor's caller: the reply, one
+/// level down, beside how many frames were sent.
+fn answered(reply: Value) -> Value {
+    json!({ "sent": 1, "result": reply })
 }
 
 /// D47: an agent plays an item from the library by its name as `read` shows it, in any case, or
