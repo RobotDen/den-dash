@@ -78,7 +78,11 @@ sudo tee "$conf/lying-fetch.sh" >/dev/null <<EOF
 #!/bin/sh
 # The fetch unit taken over: it runs the real fetch, then says another digest was checked.
 $installed update fetch --channel "\$1" || exit \$?
-sed -i 's/"sha256": *"[0-9a-f]\{64\}"/"sha256":"$(printf '0%.0s' $(seq 1 64))"/' /var/lib/den-dash-update-fetch/result.json
+# Rewritten in place with a plain write: sed -i would chown its new file, which this unit's system
+# call filter refuses.
+r=/var/lib/den-dash-update-fetch/result.json
+new=\$(sed 's/"sha256": *"[0-9a-f]\{64\}"/"sha256":"$(printf '0%.0s' $(seq 1 64))"/' "\$r") || exit 1
+printf '%s\n' "\$new" > "\$r"
 EOF
 sudo chmod 0755 "$conf/lying-fetch.sh"
 
