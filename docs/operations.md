@@ -127,8 +127,8 @@ than the one running, isn't skipped, and was published at least 30 minutes ago (
 taken). It never downgrades.
 
 **What it checks.** It downloads over HTTPS only, from GitHub and Sigstore's TUF host and nowhere else, with size
-caps, and needs room for three times the download plus 64 MiB where it downloads, first ("not enough disk space: need
-N MB" otherwise). The download and its checks run unprivileged, in their own unit (`den-dash-update-fetch@`); root
+caps, and first needs room for three times the download, plus the size of the last export, plus 64 MiB ("not enough
+disk space: need N MB" otherwise). The download and its checks run unprivileged, in their own unit (`den-dash-update-fetch@`); root
 then checks its own copies again before it installs anything.
 - **The checksum:** the tarball against the release's `SHA256SUMS`, as the installer checks it.
 - **Where it came from:** the release's build provenance, checked by Den Dash's own verifier against Sigstore's public
