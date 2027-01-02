@@ -397,7 +397,9 @@ UNIT
         cat > "\$UNITS/den-dash-update.service.tmp" <<'UNIT'
 # Den Dash's updater (docs/adr/0009-automatic-updates.md), written by den-dash-admin updates on.
 # It runs as root, as an updater must: it replaces the binary, restarts the service and, to roll
-# back, restores an export. What it gives up is below.
+# back, restores an export. The sandbox below limits the updater's own mistakes (a path bug writing
+# outside its directories, a stray syscall). It is not a boundary against a compromised updater,
+# which can start unconfined units through systemctl and, by design, installs new root code anyway.
 [Unit]
 Description=Den Dash updater
 Documentation=${REPO_URL}/blob/main/docs/adr/0009-automatic-updates.md
@@ -406,8 +408,9 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-# Skipped, not failed, while the installed Den Dash has no updater in it yet.
-ExecCondition=$PREFIX/bin/den-dash update --help
+# Skipped, not failed, while the installed Den Dash has no updater in it yet. The probe names
+# exactly the subcommand ExecStart runs: \`update\` alone can exist before \`update run\` does.
+ExecCondition=$PREFIX/bin/den-dash update run --help
 ExecStart=$PREFIX/bin/den-dash update run
 StateDirectory=den-dash-update
 StateDirectoryMode=0755
