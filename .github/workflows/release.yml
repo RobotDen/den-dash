@@ -423,7 +423,8 @@ jobs:
           # shellcheck disable=SC2016 # the stand-in's own $, written as it is
           printf '%s\n' '#!/bin/sh' 'for a; do last=$a; done' 'echo "$last" > "$HOME/chromium-url"' > "$bin/chromium"
           chmod +x "$bin/chromium"
-          run() { HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$RUNNER_TEMP/kiosk-policies" sh packaging/kiosk-setup.sh --display kitchen-wall --no-systemd; }
+          # --no-auto-update: the updater's units are the step "Automatic updates, the units" own to set up.
+          run() { HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$RUNNER_TEMP/kiosk-policies" sh packaging/kiosk-setup.sh --display kitchen-wall --no-systemd --no-auto-update; }
           keyf="$home/.local/share/den-dash-kiosk/key"
           pid=$(systemctl show -p MainPID --value den-dash)
           run > out.txt; cat out.txt
@@ -498,11 +499,68 @@ jobs:
           if grep -q 'made /var/lib/den-dash private' "$RUNNER_TEMP/journal.txt"; then
             echo "a start had to make the data directory private" >&2; exit 1
           fi
+      # The updater's units (ADR 0009): installed, enabled and removed cleanly. Running the updater end
+      # to end is a later step's job; this Den Dash has no updater in it yet, so the service is skipped
+      # by its ExecCondition, never failed.
+      - name: Automatic updates, the units (ADR 0009)
+        run: |
+          set -eux
+          units="/etc/systemd/system/den-dash-update.service /etc/systemd/system/den-dash-update.timer /etc/systemd/system/den-dash-update.path"
+          settings=/var/lib/private/den-dash/update-settings.json
+          # Refused before anything is written: there's no service to update without one.
+          if sh packaging/install.sh --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/nosvc" --no-service --auto-update 2> err.txt; then
+            echo "--auto-update was taken with --no-service" >&2; exit 1
+          fi
+          grep -q 'needs the service' err.txt
+          test ! -e "$RUNNER_TEMP/nosvc"
+          # No flag on an install without an updater: none is set up.
+          for u in $units; do test ! -e "$u"; done
+          sudo systemctl reset-failed den-dash.service den-dash-kiosk.socket 2>/dev/null || true
+          sudo sh packaging/install.sh --base-url "file://$PWD/rel" --auto-update | tee au.txt
+          grep -q 'automatic updates are on' au.txt
+          for u in $units; do test -f "$u"; [ "$(stat -c %a "$u")" = 644 ]; done
+          systemctl is-enabled den-dash-update.timer den-dash-update.path
+          systemctl is-active den-dash-update.timer den-dash-update.path
+          # shellcheck disable=SC2086 # the unit files, one word each
+          sudo systemd-analyze verify $units
+          grep -qx 'ExecStart=/usr/local/bin/den-dash update run' /etc/systemd/system/den-dash-update.service
+          # The settings file: the defaults, the service's own user's, only that user may read it.
+          [ "$(sudo cat "$settings")" = '{"channel":"prerelease","mode":"automatic"}' ]
+          [ "$(sudo stat -c %u "$settings")" = "$(sudo stat -c %u /var/lib/private/den-dash)" ]
+          [ "$(sudo stat -c %a "$settings")" = 600 ]
+          # No updater in this binary yet: skipped by its condition, not failed.
+          sudo systemctl start den-dash-update.service
+          [ "$(systemctl show -p Result --value den-dash-update.service)" = exec-condition ]
+          if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
+          # A choice made on Settings stays: on again, or installing again with no flag, leaves the file.
+          sudo sh -c "printf '%s' '{\"channel\":\"prerelease\",\"mode\":\"notify\"}' > $settings"
+          sudo den-dash-admin updates on > /dev/null
+          sudo systemctl reset-failed den-dash.service den-dash-kiosk.socket 2>/dev/null || true
+          sudo sh packaging/install.sh --base-url "file://$PWD/rel" | tee keep.txt
+          grep -q 'automatic updates: kept on' keep.txt
+          systemctl is-enabled den-dash-update.timer
+          sudo grep -q '"mode":"notify"' "$settings"
+          sudo den-dash-admin updates status | grep -qx 'automatic updates: on'
+          # Off: the units go, the settings and the updater's state stay.
+          sudo systemctl reset-failed den-dash.service den-dash-kiosk.socket 2>/dev/null || true
+          sudo sh packaging/install.sh --base-url "file://$PWD/rel" --no-auto-update | tee off.txt
+          grep -q 'automatic updates are off' off.txt
+          for u in $units; do test ! -e "$u"; done
+          if systemctl is-enabled --quiet den-dash-update.timer 2>/dev/null; then echo "the timer is still enabled" >&2; exit 1; fi
+          sudo test -f "$settings"
+          sudo den-dash-admin updates status | grep -qx 'automatic updates: off'
+          # And through den-dash-admin, on and off again.
+          sudo den-dash-admin updates on | grep -q 'automatic updates are on'
+          systemctl is-active den-dash-update.timer
+          sudo den-dash-admin updates off | grep -q 'automatic updates are off'
+          for u in $units; do test ! -e "$u"; done
+          if sudo den-dash-admin updates maybe 2> err.txt; then echo "updates maybe was taken" >&2; exit 1; fi
+          grep -q 'usage: den-dash-admin updates on|off|status' err.txt
       - name: The service's state, after a failure
         if: failure()
         run: |
-          sudo systemctl status den-dash den-dash-kiosk.socket --no-pager || true
-          sudo journalctl -u den-dash -u den-dash-kiosk.socket --no-pager -n 80 || true
+          sudo systemctl status den-dash den-dash-kiosk.socket den-dash-update.timer den-dash-update.path den-dash-update.service --no-pager || true
+          sudo journalctl -u den-dash -u den-dash-kiosk.socket -u den-dash-update --no-pager -n 80 || true
 
   # A component integration on the one-line install, under the systemd unit exactly as the installer
   # writes it, on amd64 and arm64: bound on the settings page to a fake feed on the runner, and its
@@ -846,6 +904,48 @@ jobs:
             test "$(launch)" = 'http://192.0.2.10:8080/d/kitchen-panel'
           done
 
+      - name: Automatic updates turned on by kiosk-setup (ADR 0009), under dash and bash
+        run: |
+          set -eu
+          for shell in dash bash; do
+            home="$RUNNER_TEMP/au-home-$shell"; bin="$RUNNER_TEMP/au-bin-$shell"
+            mkdir -p "$home" "$bin"
+            # Stand-ins: systemctl says the updater's timer is enabled once den-dash-admin turned it on;
+            # sudo runs the command; den-dash-admin is a new one (it has "updates on|off|status").
+            # shellcheck disable=SC2016 # the stand-ins' own $, written as they are
+            printf '%s\n' '#!/bin/sh' 'case "$*" in *den-dash-update.timer*) test -e "$HOME/updates-on" ;; *) exit 0 ;; esac' > "$bin/systemctl"
+            # shellcheck disable=SC2016 # as above
+            printf '%s\n' '#!/bin/sh' 'echo "sudo $*" >> "$HOME/calls"' 'exec "$@"' > "$bin/sudo"
+            # shellcheck disable=SC2016 # as above
+            printf '%s\n' '#!/bin/sh' '# usage: den-dash-admin updates on|off|status' 'echo "den-dash-admin $*" >> "$HOME/calls"' \
+              'case "$*" in "updates on") touch "$HOME/updates-on" ;; esac' > "$bin/den-dash-admin"
+            printf '%s\n' '#!/bin/sh' 'exit 7' > "$bin/curl"
+            printf '%s\n' '#!/bin/sh' 'exit 0' > "$bin/chromium"
+            chmod +x "$bin"/*
+            run() { HOME="$home" PATH="$bin:$PATH" DEN_DASH_KIOSK_POLICY_DIR="$RUNNER_TEMP/au-pol-$shell" "$shell" packaging/kiosk-setup.sh --display kitchen-panel "$@"; }
+            # Dry run: says it would, does nothing.
+            run --dry-run > out.txt
+            grep -q "would turn automatic updates on with: sudo $bin/den-dash-admin updates on" out.txt
+            test ! -e "$home/updates-on"
+            # --no-auto-update: left as they are.
+            run --no-auto-update > out.txt
+            grep -q 'automatic updates: left as they are (--no-auto-update)' out.txt
+            test ! -e "$home/updates-on"
+            # A run turns them on, with sudo; the next finds them on and asks nothing.
+            run > out.txt
+            grep -qx "sudo $bin/den-dash-admin updates on" "$home/calls"
+            test -e "$home/updates-on"
+            run > out.txt
+            grep -q 'automatic updates: on already' out.txt
+            test "$(grep -c '^sudo .*updates on' "$home/calls")" = 1
+            # A den-dash-admin from before the updater is left alone.
+            rm "$home/updates-on"
+            # shellcheck disable=SC2016 # as above
+            printf '%s\n' '#!/bin/sh' 'echo "den-dash-admin $*" >> "$HOME/calls"' > "$bin/den-dash-admin"
+            run > out.txt
+            grep -q 'automatic updates: not set up, as this den-dash-admin is from before them' out.txt
+            test "$(grep -c '^sudo .*updates on' "$home/calls")" = 1
+          done
   image:
     name: image
     needs: build
