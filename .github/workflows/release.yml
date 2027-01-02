@@ -515,6 +515,7 @@ jobs:
           test ! -e "$RUNNER_TEMP/nosvc"
           # No flag on an install without an updater: none is set up.
           for u in $units; do test ! -e "$u"; done
+          sudo systemctl reset-failed den-dash.service den-dash-kiosk.socket 2>/dev/null || true
           sudo sh packaging/install.sh --base-url "file://$PWD/rel" --auto-update | tee au.txt
           grep -q 'automatic updates are on' au.txt
           for u in $units; do test -f "$u"; [ "$(stat -c %a "$u")" = 644 ]; done
@@ -534,12 +535,14 @@ jobs:
           # A choice made on Settings stays: on again, or installing again with no flag, leaves the file.
           sudo sh -c "printf '%s' '{\"channel\":\"prerelease\",\"mode\":\"notify\"}' > $settings"
           sudo den-dash-admin updates on > /dev/null
+          sudo systemctl reset-failed den-dash.service den-dash-kiosk.socket 2>/dev/null || true
           sudo sh packaging/install.sh --base-url "file://$PWD/rel" | tee keep.txt
           grep -q 'automatic updates: kept on' keep.txt
           systemctl is-enabled den-dash-update.timer
           sudo grep -q '"mode":"notify"' "$settings"
           sudo den-dash-admin updates status | grep -qx 'automatic updates: on'
           # Off: the units go, the settings and the updater's state stay.
+          sudo systemctl reset-failed den-dash.service den-dash-kiosk.socket 2>/dev/null || true
           sudo sh packaging/install.sh --base-url "file://$PWD/rel" --no-auto-update | tee off.txt
           grep -q 'automatic updates are off' off.txt
           for u in $units; do test ! -e "$u"; done

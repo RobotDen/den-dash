@@ -512,6 +512,9 @@ EOF
 as_root chmod 0755 "$ADMIN"
 
 as_root systemctl daemon-reload
+# A service left failed (a crash loop, or systemd's start limit after quick restarts) starts again:
+# installing again is often meant to fix just that.
+as_root systemctl reset-failed den-dash.service den-dash-kiosk.socket 2>/dev/null || true
 as_root systemctl enable den-dash.service >/dev/null
 # An upgrade or a new --listen over a running service: restart it, so it runs the new binary and
 # unit (enable --now leaves a running service as it is).
