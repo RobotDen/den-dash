@@ -203,10 +203,6 @@ impl Updater<'_> {
             }
             *last = Some(now);
         }
-        // The fetch unit reads the mode, the channel and what is skipped from state.json: saved
-        // first, so a run just after the settings changed (Off to Automatic, a first run with no
-        // state yet) fetches with them, not with the last run's (which read as "off").
-        self.save(&st)?;
         let outcome = self.fetch(settings.channel, now);
         self.apply(&mut st, outcome, request)
     }

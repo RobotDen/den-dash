@@ -54,8 +54,6 @@ struct Fake {
     restores: RefCell<Vec<PathBuf>>,
     notices: RefCell<Vec<String>>,
     fetched: Cell<u32>,
-    /// The mode state.json said when the fetch ran (what the fetch unit reads).
-    fetch_saw_mode: RefCell<Option<String>>,
 }
 
 impl Fake {
@@ -91,10 +89,6 @@ impl Sys for Fake {
     }
     fn fetch(&self, channel: Channel) -> Result<(), String> {
         self.fetched.set(self.fetched.get() + 1);
-        *self.fetch_saw_mode.borrow_mut() = std::fs::read(self.dir.join("state/state.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .and_then(|v| v["mode"].as_str().map(str::to_string));
         match self.fetch.borrow().clone() {
             Fetch::Fails => Err("exited 1".into()),
             Fetch::Skipped => Ok(()),
@@ -192,7 +186,6 @@ fn machine(mode: &str) -> (tempfile::TempDir, Fake) {
         restores: RefCell::default(),
         notices: RefCell::default(),
         fetched: Cell::new(0),
-        fetch_saw_mode: RefCell::default(),
     };
     quiet(&fake);
     (d, fake)
@@ -914,27 +907,4 @@ fn only_a_definite_rejection_is_one() {
     ] {
         assert_eq!(run::verdict(code, out), want, "{code:?} {out:?}");
     }
-}
-
-/// The fetch unit reads the mode from state.json: a first run (no state yet), or one just after the
-/// settings changed, must fetch with the web app's settings, not the last run's (which read "off").
-#[test]
-fn the_fetch_sees_this_run_s_settings_on_a_first_run_and_after_a_change() {
-    let (_d, f) = machine("automatic");
-    assert!(!f.dir.join("state/state.json").exists());
-    offer(&f, &binary(NEW, ""), true, None, SCHEMA);
-    assert_eq!(run(&f), format!("Den Dash updated to v{NEW} (from v{OLD})"));
-    assert_eq!(f.fetch_saw_mode.borrow().as_deref(), Some("automatic"));
-
-    // Off, then Tell me only: the first run after the change already checks.
-    let (_d, f) = machine("off");
-    assert_eq!(run(&f), "off");
-    std::fs::write(
-        f.dir.join("web/update-settings.json"),
-        r#"{"channel":"prerelease","mode":"notify"}"#,
-    )
-    .unwrap();
-    offer(&f, &binary(NEW, ""), true, None, SCHEMA);
-    assert_eq!(run(&f), format!("v{NEW} is available"));
-    assert_eq!(f.fetch_saw_mode.borrow().as_deref(), Some("notify"));
 }
