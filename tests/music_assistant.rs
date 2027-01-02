@@ -850,3 +850,60 @@ async fn a_search_returns_what_music_assistant_found() {
         began.elapsed()
     );
 }
+
+/// The clean-up sprint's Search (D65) as the admin, through the real component host and the
+/// shipped component: the page reads what Music Assistant found from the host's answer as it is
+/// (the reply one level down), not from a hand-made flat one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sprint_settings_search_reads_music_assistant_s_real_answer() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    const ADMIN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fake = fake_music_assistant(65).await;
+    let ints = Arc::new(integrations(tmp.path()));
+    let b = binding(fake.port, Some(TOKEN));
+    let store = den_dash::store::Store::open_in_memory().unwrap();
+    store.add_admin_session(ADMIN, 3600).unwrap();
+    store.save_binding(&b, "test").unwrap();
+    ints.hold_connections(&Registry::builtin_only(), std::slice::from_ref(&b));
+    assert_eq!(next_frame(&mut fake).await["command"], "auth");
+    assert_eq!(next_frame(&mut fake).await["command"], "players/all");
+    until(&ints, &b, "the players", |v| {
+        v["players"][0]["state"] == "playing"
+    })
+    .await;
+    let st = den_dash::web::AppState::with_integrations(
+        store,
+        None,
+        None,
+        Box::new(den_dash::intent::Providers::new(ints.clone())),
+        ints.clone(),
+    );
+    let app = den_dash::web::router(st);
+
+    let req = Request::post("/settings/sprint/search")
+        .header(header::COOKIE, format!("dd_admin={ADMIN}"))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("q=sample+quartet"))
+        .unwrap();
+    let res = app.oneshot(req).await.unwrap();
+    let status = res.status();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("didn't work"), "{body}");
+    assert!(body.contains("Found 2"), "{body}");
+    assert!(body.contains("The Sample Quartet (artist)"), "{body}");
+    assert!(
+        body.contains("Indoor Weather (album, The Sample Quartet)"),
+        "{body}"
+    );
+    // It asked Music Assistant itself.
+    let cmd = next_frame(&mut fake).await;
+    assert_eq!(cmd["command"], "music/search");
+    assert_eq!(cmd["args"]["search_query"], "sample quartet");
+}
