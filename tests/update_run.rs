@@ -575,6 +575,15 @@ fn the_download_is_opened_beneath_the_staging_directory_and_checked() {
     let said = run(&f);
     assert!(said.contains("the download:"), "{said}");
     assert_eq!(says(&f.bin()).as_deref(), Some(OLD));
+    // A link at a directory on the way: refused too.
+    let (d, f) = machine("automatic");
+    offer(&f, &binary(NEW, ""), true, None, SCHEMA);
+    let real_dir = d.path().join("real-dl");
+    std::fs::rename(d.path().join("staging/dl").join(NEW), &real_dir).unwrap();
+    std::os::unix::fs::symlink(&real_dir, d.path().join("staging/dl").join(NEW)).unwrap();
+    let said = run(&f);
+    assert!(said.contains("the download:"), "{said}");
+    assert_eq!(says(&f.bin()).as_deref(), Some(OLD));
     // A download changed after it was checked: refused.
     let (d, f) = machine("automatic");
     offer(&f, &binary(NEW, ""), true, None, SCHEMA);
@@ -726,7 +735,12 @@ fn root_checks_the_release_again_from_its_own_copies() {
     .unwrap();
     let said = run(&f);
     assert!(said.starts_with("can't check where"), "{said}");
-    assert!(!state(&f).available.unwrap().verified);
+    let st = state(&f);
+    assert!(!st.available.unwrap().verified);
+    assert!(
+        st.skipped.is_empty(),
+        "can't check is never a skip: tried again next time"
+    );
     assert!(f.exports.borrow().is_empty());
     // The result names another digest than the download's: refused.
     let (_d, f) = machine("automatic");
@@ -860,5 +874,37 @@ fn a_rollback_resumed_by_the_new_binary_still_restores_the_export() {
         assert_eq!(st.installed.unwrap().version, v(OLD), "{step:?}");
         let l = st.lines.last().unwrap();
         assert_eq!((l.from.clone(), l.to.clone()), (Some(v(OLD)), Some(v(NEW))));
+    }
+}
+
+#[test]
+fn only_a_definite_rejection_is_one() {
+    use Verdict::*;
+    for (code, out, want) in [
+        (
+            Some(0),
+            "verified: signed at 1 by the v0.1.0 release workflow\n",
+            Verified,
+        ),
+        (
+            Some(1),
+            "rejected: the log's signed entry timestamp: its signature doesn't verify\n",
+            Rejected,
+        ),
+        (
+            Some(2),
+            "can't check: something its trust root doesn't know: the log isn't in the trust root\n",
+            CantCheck,
+        ),
+        // The sandbox not starting (systemd-run exits 1 and the command prints nothing), a file it
+        // couldn't read (3), a code and a line that disagree, no exit code (killed), a timeout.
+        (Some(1), "", CantCheck),
+        (Some(3), "", CantCheck),
+        (Some(0), "rejected: x\n", CantCheck),
+        (Some(1), "verified: x\n", CantCheck),
+        (None, "", CantCheck),
+        (Some(127), "", CantCheck),
+    ] {
+        assert_eq!(run::verdict(code, out), want, "{code:?} {out:?}");
     }
 }

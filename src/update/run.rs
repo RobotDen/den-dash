@@ -23,7 +23,7 @@ use super::state::{
     self, Available, Channel, Check, Installed, LineKind, Loaded, Mode, Phase, Reason, Request,
     Settings, Skipped, State, Step, Version,
 };
-use rustix::fs::{AtFlags, FileType, FlockOperation, Mode as FileMode, OFlags, ResolveFlags};
+use rustix::fs::{AtFlags, FileType, FlockOperation, Mode as FileMode, OFlags};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read as _, Write as _};
@@ -839,15 +839,36 @@ pub(crate) fn open_dir(p: &Path) -> Result<OwnedFd, String> {
     .map_err(|e| e.to_string())
 }
 
-/// `rel` beneath `dir`, with no symbolic link anywhere on the way (`openat2`), and never blocking on
-/// a FIFO.
+/// `rel` beneath `dir`, opened a part at a time with `openat`: each directory with `O_DIRECTORY |
+/// O_NOFOLLOW`, the file with `O_NOFOLLOW` (and `O_NONBLOCK`, so a FIFO never blocks), so no symbolic
+/// link is followed anywhere on the way, and `.`, `..` and empty parts are refused. (Not `openat2`:
+/// the updater unit's system call filter doesn't allow it.)
 fn open_beneath(dir: &OwnedFd, rel: &str) -> rustix::io::Result<OwnedFd> {
-    rustix::fs::openat2(
-        dir,
-        rel,
+    use std::os::fd::AsFd as _;
+    let parts: Vec<&str> = rel.split('/').collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == "..")
+    {
+        return Err(rustix::io::Errno::INVAL);
+    }
+    let (file, dirs) = parts.split_last().ok_or(rustix::io::Errno::INVAL)?;
+    let mut at: Option<OwnedFd> = None;
+    for d in dirs {
+        let base = at.as_ref().map_or(dir.as_fd(), |f| f.as_fd());
+        at = Some(rustix::fs::openat(
+            base,
+            *d,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            FileMode::empty(),
+        )?);
+    }
+    let base = at.as_ref().map_or(dir.as_fd(), |f| f.as_fd());
+    rustix::fs::openat(
+        base,
+        *file,
         OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NOCTTY | OFlags::NONBLOCK,
         FileMode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
     )
 }
 
@@ -1066,8 +1087,34 @@ impl System {
     }
 }
 
+/// `verify-bundle`'s answer, from its exit status (which `systemd-run --wait` passes on) and the line
+/// it prints, which must agree: 0 and `verified:`, 1 and `rejected:`, 2 and `can't check:`. Only a
+/// definite rejection skips a version; anything else (the sandbox not starting, a timeout, no
+/// binary) is "can't check": told, not skipped, and tried again at the next check.
+pub fn verdict(code: Option<i32>, stdout: &str) -> Verdict {
+    let said = stdout.lines().next().unwrap_or("");
+    match code {
+        Some(0) if said.starts_with("verified: ") => Verdict::Verified,
+        Some(1) if said.starts_with("rejected: ") => Verdict::Rejected,
+        _ => Verdict::CantCheck,
+    }
+}
+
+/// Run `cmd` within `secs`: its exit code and what it prints. None: it didn't start, or ran out of
+/// time.
+fn run_coded(cmd: std::process::Command, secs: u64) -> Option<(Option<i32>, String)> {
+    run_status(cmd, secs).map(|(s, out)| (s.code(), out))
+}
+
 /// Run `cmd` to its end within `secs` (killed after), with what it prints.
-fn run_for(mut cmd: std::process::Command, secs: u64) -> Option<(bool, String)> {
+fn run_for(cmd: std::process::Command, secs: u64) -> Option<(bool, String)> {
+    run_status(cmd, secs).map(|(s, out)| (s.success(), out))
+}
+
+fn run_status(
+    mut cmd: std::process::Command,
+    secs: u64,
+) -> Option<(std::process::ExitStatus, String)> {
     use std::process::Stdio;
     let mut child = cmd
         .stdin(Stdio::null())
@@ -1089,7 +1136,7 @@ fn run_for(mut cmd: std::process::Command, secs: u64) -> Option<(bool, String)> 
         match child.try_wait() {
             Ok(Some(status)) => {
                 let out = reader.and_then(|r| r.join().ok()).unwrap_or_default();
-                return Some((status.success(), out));
+                return Some((status, out));
             }
             Ok(None) if start.elapsed().as_secs() < secs => {
                 std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1277,20 +1324,10 @@ impl Sys for System {
     }
 
     fn verify_bundle(&self, bundles: &Path, file: &Path, version: &Version) -> Verdict {
-        let mut cmd = verify_command(&self.bin, bundles, file, version);
-        let Ok(mut child) = cmd
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        else {
-            return Verdict::CantCheck;
-        };
-        // systemd-run --wait passes the command's exit status on.
-        match child.wait().ok().and_then(|s| s.code()) {
-            Some(0) => Verdict::Verified,
-            Some(1) => Verdict::Rejected,
-            _ => Verdict::CantCheck,
+        let cmd = verify_command(&self.bin, bundles, file, version);
+        match run_coded(cmd, 40) {
+            Some((code, out)) => verdict(code, &out),
+            None => Verdict::CantCheck,
         }
     }
 
