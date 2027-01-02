@@ -58,7 +58,10 @@ parts:
     and by rename. It holds when it ran, the channel it was asked for, the outcome (`off`, `none`, `available`
     or `failed`) and, for a release found: its version, the tarball's file name under
     `dl/<version>/` and its SHA-256, `release.json`'s `steps`, `schema` and `min_updater`, whether its
-    provenance checked out (and if not, why not), and any version found tampered with. Root reads it strictly:
+    provenance checked out (and if not, why not), and any version found tampered with. Root reads it, and the download it names, only
+    through `openat2` beneath that directory (no symbolic link on the way, regular files only, with size caps), builds
+    the download's path itself from the version, and never writes there; the fetch unit deletes the downloads of
+    versions installed or skipped. Root reads the result strictly:
     unknown fields, another format, or more than 64 KiB, and it isn't used. It uses one only when `systemctl start
     --wait` exited 0, the result names the channel root asked for, and its `at` is no earlier than when root started
     the unit (a unit that was skipped leaves the last run's file, and systemd's `Result` of an unloaded instance
@@ -88,6 +91,8 @@ Neither file names a URL, a version or a path, so a web app that was taken over 
 - only the exact fields and values above are accepted, and anything else means "off" (the settings file) or
   nothing (the request file);
 - it deletes the request file (`unlinkat`, no following) before it acts on it;
+- it acts on a request at most once every 5 minutes, and drops the others (Check now pressed in a loop, or a web
+  app taken over, doesn't become a stream of checks);
 - it never writes anything else in the web app's directory.
 
 **What the updater keeps, and where:** `/var/lib/den-dash-update/` (root, 0755).
@@ -107,6 +112,7 @@ Neither file names a URL, a version or a path, so a web app that was taken over 
 - **`exports/`** (0700): the exports made before each install, the last three kept. An export holds the household's
   names, so root only.
 - **`<prefix>/bin/den-dash.prev`:** the binary that was running before the last install, kept until the next one.
+- **`stage/<version>/`:** the binary being installed, unpacked by root; deleted once it is installed.
 
 ### Turning it on
 

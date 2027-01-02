@@ -541,16 +541,20 @@ jobs:
           [ "$(sudo cat "$settings")" = '{"channel":"prerelease","mode":"automatic"}' ]
           [ "$(sudo stat -c %u "$settings")" = "$(sudo stat -c %u /var/lib/private/den-dash)" ]
           [ "$(sudo stat -c %a "$settings")" = 600 ]
-          # No updater in this binary yet: skipped by its condition, not failed. The timer and the path unit
+          # The updater runs (its condition passes: this binary has `update run`). The timer and the path unit
           # are stopped first: OnBootSec has long passed on a runner, so the timer starts a run of its own at
-          # once, and a run that overlaps ours reads Result "success" while it is activating. Then ours is
-          # the only run, checked five times over to show it's stable; they start again after.
+          # once. Then, with the settings at off, a run of ours asks nothing of the network: it must succeed,
+          # and leave state.json (readable by all) saying off. The settings go back, and the units start
+          # again after.
           sudo systemctl stop den-dash-update.timer den-dash-update.path
-          for _ in 1 2 3 4 5; do
-            sudo systemctl start den-dash-update.service
-            [ "$(systemctl show -p Result --value den-dash-update.service)" = exec-condition ]
-            if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
-          done
+          # A run the timer started may still be going: this start waits for it to end.
+          sudo systemctl start den-dash-update.service || true
+          sudo sh -c "printf '%s' '{\"channel\":\"prerelease\",\"mode\":\"off\"}' > $settings"
+          sudo systemctl start den-dash-update.service
+          if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
+          [ "$(jq -r '.mode + " " + .last_result' /var/lib/den-dash-update/state.json)" = "off off" ]
+          [ "$(stat -c %a /var/lib/den-dash-update/state.json)" = 644 ]
+          sudo sh -c "printf '%s' '{\"channel\":\"prerelease\",\"mode\":\"automatic\"}' > $settings"
           # The fetch unit as root starts it (start --wait), with the real `update fetch` in it: its sandbox
           # must let it start (the seccomp filter, MemoryDenyWriteExecute, no netlink), read root's
           # state.json through the bind mount, and write its own directory. Root's state says off, so it
@@ -558,6 +562,7 @@ jobs:
           # it ran and succeeded (its Result can't be read after: a stopped instance of a static
           # template is unloaded, and a fresh one reads "success").
           sudo install -d -m 0755 /var/lib/den-dash-update
+          sudo cp -p /var/lib/den-dash-update/state.json "$RUNNER_TEMP/state.json.kept"
           printf '%s' '{"format":1,"channel":"prerelease","mode":"off","settings_ok":true}' | sudo tee /var/lib/den-dash-update/state.json > /dev/null
           t0=$(date +%s)
           sudo systemctl start --wait den-dash-update-fetch@prerelease.service
@@ -566,7 +571,7 @@ jobs:
           [ "$(sudo jq -r '.outcome + " " + .channel' "$result")" = "off prerelease" ]
           [ "$(sudo jq -r '.at' "$result")" -ge "$t0" ]
           if systemctl is-failed --quiet den-dash-update-fetch@prerelease.service; then echo "the fetch unit failed" >&2; exit 1; fi
-          sudo rm -f /var/lib/den-dash-update/state.json
+          sudo cp -p "$RUNNER_TEMP/state.json.kept" /var/lib/den-dash-update/state.json
           sudo systemctl start den-dash-update.timer den-dash-update.path
           systemctl is-active den-dash-update.timer den-dash-update.path
           # A choice made on Settings stays: on again, or installing again with no flag, leaves the file.
