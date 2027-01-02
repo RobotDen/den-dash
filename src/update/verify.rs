@@ -79,6 +79,10 @@ pub enum Fail {
     Unsupported(String),
     /// The bundle isn't one this verifier reads (its shape, its media type, no log entry).
     Bundle(String),
+    /// Something the bundle depends on that this trust root doesn't know, or didn't know at that
+    /// time: a log, a CA, a CT log, a key outside its window. After a rotation past the trust root a
+    /// genuine bundle gives this, so it is "can't check", never "rejected" (#292 review).
+    Unknown(String),
     Set(String),
     Inclusion(String),
     Checkpoint(String),
@@ -93,6 +97,7 @@ impl std::fmt::Display for Fail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let (what, why) = match self {
             Fail::Unsupported(w) => ("a bundle this version can't check", w),
+            Fail::Unknown(w) => ("something its trust root doesn't know", w),
             Fail::Bundle(w) => ("the bundle", w),
             Fail::Set(w) => ("the log's signed entry timestamp", w),
             Fail::Inclusion(w) => ("the log's inclusion proof", w),
@@ -255,9 +260,9 @@ pub fn check_set(trust: &TrustedRoot, e: &LogEntry) -> Result<i64, Fail> {
     }
     let log = trust
         .tlog(&e.log_id)
-        .ok_or_else(|| Fail::Set("the log isn't in the trust root".into()))?;
+        .ok_or_else(|| Fail::Unknown("the log isn't in the trust root".into()))?;
     if !log.valid_for.covers(e.integrated_time) {
-        return Err(Fail::Set(
+        return Err(Fail::Unknown(
             "the log key wasn't valid at the entry's time".into(),
         ));
     }
@@ -324,7 +329,7 @@ pub fn check_inclusion(e: &LogEntry) -> Result<(), Fail> {
 pub fn check_checkpoint(trust: &TrustedRoot, e: &LogEntry) -> Result<(), Fail> {
     let log = trust
         .tlog(&e.log_id)
-        .ok_or_else(|| Fail::Checkpoint("the log isn't in the trust root".into()))?;
+        .ok_or_else(|| Fail::Unknown("the log isn't in the trust root".into()))?;
     let (text, sigs) = e
         .checkpoint
         .split_once("\n\n")
@@ -437,7 +442,7 @@ pub fn check_chain(trust: &TrustedRoot, cert_der: &[u8], at: i64) -> Result<Vec<
         webpki::ring::ECDSA_P384_SHA256,
         webpki::ring::ECDSA_P384_SHA384,
     ];
-    let mut why = String::from("no Fulcio CA of the trust root was valid then");
+    let mut definite = None;
     for ca in trust.cas.iter().filter(|c| c.valid_for.covers(at)) {
         let Some((root, intermediates)) = ca.chain.split_last() else {
             continue;
@@ -467,10 +472,18 @@ pub fn check_chain(trust: &TrustedRoot, cert_der: &[u8], at: i64) -> Result<Vec<
                     .unwrap_or_else(|| root.clone());
                 return Ok(issuer);
             }
-            Err(e) => why = format!("{e:?}"),
+            // Not issued by this CA: something another trust root may know. Anything else (expired
+            // then, a bad signature, the wrong usage) is a rejection.
+            Err(webpki::Error::UnknownIssuer) => {}
+            Err(e) => definite = Some(format!("{e:?}")),
         }
     }
-    Err(Fail::Chain(why))
+    match definite {
+        Some(why) => Err(Fail::Chain(why)),
+        None => Err(Fail::Unknown(
+            "no Fulcio CA of the trust root issued it, valid then".into(),
+        )),
+    }
 }
 
 fn cert(der_bytes: &[u8], f: fn(String) -> Fail) -> Result<Certificate, Fail> {
@@ -508,6 +521,7 @@ pub fn check_sct(trust: &TrustedRoot, cert_der: &[u8], issuer_der: &[u8]) -> Res
         .to_der()
         .map_err(|_| Fail::Sct("the issuer's key can't be read".into()))?;
     let issuer_key_hash = Sha256::digest(&issuer_spki);
+    let mut tried = false;
     for s in scts {
         let Some(log) = trust.ctlog(&s.log_id) else {
             continue;
@@ -531,10 +545,17 @@ pub fn check_sct(trust: &TrustedRoot, cert_der: &[u8], issuer_der: &[u8]) -> Res
         if key_verifies(&log.key, &msg, &s.signature) {
             return Ok(());
         }
+        tried = true;
     }
-    Err(Fail::Sct(
-        "none signed by a CT log of the trust root".into(),
-    ))
+    // An SCT from a log it knows, at a time it covers, that doesn't verify: rejected. None from such
+    // a log: something this trust root doesn't know.
+    if tried {
+        Err(Fail::Sct("its SCT doesn't verify".into()))
+    } else {
+        Err(Fail::Unknown(
+            "no SCT from a CT log of the trust root, in its window".into(),
+        ))
+    }
 }
 
 struct Sct {

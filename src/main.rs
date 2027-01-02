@@ -105,8 +105,9 @@ enum Cmd {
 #[derive(Subcommand, Debug)]
 enum UpdateCmd {
     /// Check a release asset's provenance, offline, against the trust root built in: the check
-    /// the updater makes before installing. Exit 0 when every check holds, 1 when one fails, 2 when
-    /// this version can't check the bundle. The release workflow runs it on each new release.
+    /// the updater makes before installing. Exit 0 when every check holds ("verified:"), 1 when one
+    /// fails ("rejected:"), 2 when this version or its trust root can't check the bundle ("can't
+    /// check:"), 3 when a file can't be read. The release workflow runs it on each new release.
     VerifyBundle {
         /// The Sigstore bundle, or a file of them one per line (as `gh attestation download`
         /// writes): one that verifies is enough.
@@ -119,6 +120,9 @@ enum UpdateCmd {
         #[arg(long)]
         version: String,
     },
+    /// The updater itself (ADR 0009), as root: read the settings and any request, start the fetch
+    /// unit, and install what it found and verified. Run by den-dash-update.service.
+    Run,
     /// The updater's unprivileged half (ADR 0009): check for a release, download and verify it into
     /// the staging directory, and leave the outcome in its result.json for `update run`. Run by
     /// den-dash-update-fetch@<channel>.service; needs no privilege, only the network.
@@ -254,6 +258,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     })) = &args.command
     {
         std::process::exit(verify_bundle_cmd(bundle, file, version));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(Cmd::Update(UpdateCmd::Run)) = &args.command {
+        // Blocking throughout, on no async runtime: it waits for systemd and for the service.
+        return run_cmd().map_err(Into::into);
     }
     if let Some(Cmd::Update(UpdateCmd::Fetch {
         channel,
@@ -855,8 +864,9 @@ fn verify_bundle_cmd(bundle: &std::path::Path, file: &std::path::Path, version: 
     let (bundles, asset) = match (read(bundle), read(file)) {
         (Ok(b), Ok(a)) => (b, a),
         (Err(e), _) | (_, Err(e)) => {
+            // Not a verdict: 3, which the updater reads as "can't check", never as "rejected".
             eprintln!("error: {e}");
-            return 1;
+            return 3;
         }
     };
     let digest: [u8; 32] = Sha256::digest(&asset).into();
@@ -864,7 +874,7 @@ fn verify_bundle_cmd(bundle: &std::path::Path, file: &std::path::Path, version: 
         Ok(t) => t,
         Err(e) => {
             eprintln!("error: the trust root built in: {e}");
-            return 1;
+            return 3;
         }
     };
     let mut rejected = None;
@@ -878,7 +888,9 @@ fn verify_bundle_cmd(bundle: &std::path::Path, file: &std::path::Path, version: 
                 println!("verified: signed at {at} by the v{version} release workflow");
                 return 0;
             }
-            Err(f @ verify::Fail::Unsupported(_)) => unsupported = unsupported.or(Some(f)),
+            Err(f @ (verify::Fail::Unsupported(_) | verify::Fail::Unknown(_))) => {
+                unsupported = unsupported.or(Some(f))
+            }
             Err(f) => rejected = rejected.or(Some(f)),
         }
     }
@@ -896,6 +908,24 @@ fn verify_bundle_cmd(bundle: &std::path::Path, file: &std::path::Path, version: 
             1
         }
     }
+}
+
+/// `den-dash update run`: one run of the updater, as root (ADR 0009).
+#[cfg(target_os = "linux")]
+fn run_cmd() -> Result<(), String> {
+    use den_dash::update::{run, state::Version};
+    let running = Version::parse(env!("CARGO_PKG_VERSION")).ok_or("this build's version")?;
+    let bin = std::env::current_exe().map_err(|e| format!("where this binary is: {e}"))?;
+    let sys = run::System::for_bin(&bin);
+    let updater = run::Updater {
+        paths: run::Paths::system(bin),
+        sys: &sys,
+        running,
+        schema: u32::try_from(den_dash::store::schema_version()).unwrap_or(u32::MAX),
+    };
+    let done = updater.run()?;
+    println!("{done}");
+    Ok(())
 }
 
 /// `den-dash update fetch`: one run of the unprivileged half; its outcome is in the staging

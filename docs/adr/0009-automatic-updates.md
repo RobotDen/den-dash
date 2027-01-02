@@ -58,15 +58,41 @@ parts:
     and by rename. It holds when it ran, the channel it was asked for, the outcome (`off`, `none`, `available`
     or `failed`) and, for a release found: its version, the tarball's file name under
     `dl/<version>/` and its SHA-256, `release.json`'s `steps`, `schema` and `min_updater`, whether its
-    provenance checked out (and if not, why not), and any version found tampered with. Root reads it strictly:
+    provenance checked out (and if not, why not), and any version found tampered with. Root reads it, and the download it names, only
+    beneath that directory a part at a time, each with `O_NOFOLLOW` (no symbolic link on the way, regular files only,
+    with size caps), builds
+    the download's path itself from the version, and never writes there; the fetch unit deletes the downloads of
+    versions installed or skipped. Root reads the result strictly:
     unknown fields, another format, or more than 64 KiB, and it isn't used. It uses one only when `systemctl start
     --wait` exited 0, the result names the channel root asked for, and its `at` is no earlier than when root started
     the unit (a unit that was skipped leaves the last run's file, and systemd's `Result` of an unloaded instance
     says nothing).
-- **Install, as root:** root acts only on that verified result. It re-reads the staged tarball itself and hashes it,
-  and goes on only if the hash is the verified digest. Then it runs export, stage, swap, confirm and roll back, as
-  below. Root parses no JSON from the network, no bundle and no TUF metadata. The result file it reads is written by
-  its own unprivileged child, and it is held to a fixed shape as strictly as the web app's files.
+- **Install, as root, checking again:** the fetch unit holds the whole network stack, so its result is only a
+  claim. Before it acts on one, root:
+  1. copies the tarball, `SHA256SUMS`, `release.json` and the attestation bundles the fetch unit kept out of its
+     directory into root's own `stage/<version>/check/`. Each is opened once beneath that directory, at a path root
+     builds from the version, and hashed as it is copied. Nothing is read from the fetch unit's directory after that;
+  2. requires its own digests of the tarball and `release.json` to be the ones `SHA256SUMS` lists (a strict line
+     parser), and the tarball's to be the one the result names;
+  3. runs this binary's `den-dash update verify-bundle` on its copies of the tarball and `release.json`, as a
+     throwaway unprivileged unit with no network, nothing of the household's and nothing of the fetch unit's, with
+     only the trust root compiled into this binary (never one from the fetch unit's directory, where a compromised
+     fetcher could plant one; each release pins the current one). If it can't check them (the keys were rotated
+     past this binary's root, say), the release is "can't check": tell only. Only a definite rejection (exit 1 with
+     its `rejected:` line) skips the release. Anything else (the sandbox not starting, a timeout, a code and line
+     that disagree) is "can't check" too: told, never skipped, and tried again at the next check;
+  4. requires `release.json`'s copy to say what the result says (its steps, schema and `min_updater`).
+
+  Only then does it run export, stage (unpacking its own copy), swap, confirm and roll back, as below. Root parses
+  no JSON from the network but the result, held to a fixed shape as strictly as the web app's files, and the
+  `release.json` the check above has vouched for.
+
+  **What this leaves:** a compromised fetch unit can deny updates (no result, or "tampered"), but it can't get
+  anything installed that this binary's own verifier, run without the network, doesn't vouch for. An exploit in
+  that verifier's own parsers could still forge its answer. The fuzzing and the differential against `gh` (below)
+  are the guard for that. And after a swap, the updater that resumes a cut-off install is the new binary: one whose
+  `update run` can't run at all would stay. Its `--version` and self-test, checked before it is kept, make that
+  unlikely.
 
 **The verifier's entry points need no privilege:** `den-dash update verify-bundle` reads only the files it is
 given, and the verifier and TUF client do no I/O of their own (the fetching is passed in). The split itself comes with
@@ -88,6 +114,8 @@ Neither file names a URL, a version or a path, so a web app that was taken over 
 - only the exact fields and values above are accepted, and anything else means "off" (the settings file) or
   nothing (the request file);
 - it deletes the request file (`unlinkat`, no following) before it acts on it;
+- it acts on a request at most once every 5 minutes, and drops the others (Check now pressed in a loop, or a web
+  app taken over, doesn't become a stream of checks);
 - it never writes anything else in the web app's directory.
 
 **What the updater keeps, and where:** `/var/lib/den-dash-update/` (root, 0755).
@@ -107,6 +135,7 @@ Neither file names a URL, a version or a path, so a web app that was taken over 
 - **`exports/`** (0700): the exports made before each install, the last three kept. An export holds the household's
   names, so root only.
 - **`<prefix>/bin/den-dash.prev`:** the binary that was running before the last install, kept until the next one.
+- **`stage/<version>/`:** the binary being installed, unpacked by root; deleted once it is installed.
 
 ### Turning it on
 
@@ -211,7 +240,9 @@ For the signed-in admin:
      only" (below). It never installs unverified.
 
      **A bundle this version can't read** (a newer bundle format, or an entry in a log it doesn't read, such as Rekor
-     v2's) is one it can't check, not one that failed: tell only, with no **Install now** (see the policy below). So that this is found at release time rather than
+     v2's), **or one that depends on something its trust root doesn't know** (a log, a CA or a CT log it has no key
+     for, or none valid at that time: what a rotation past the trust root looks like), is one it can't check, not
+     one that failed: tell only, with no **Install now** (see the policy below). So that this is found at release time rather than
      on a panel, the release workflow runs the new release's own `den-dash update verify-bundle` on its fresh
      bundles before it publishes, and a bundle it can't check, or rejects, stops the release. Rekor v2 entries (their
      time from an RFC 3161 timestamp) come in a later change.
@@ -284,9 +315,11 @@ Each step is written to `state.json`'s `phase` before it starts, so a power cut 
 
 1. **export:** `den-dash-admin export` into `exports/<time>-<old version>.dd`. Keep the newest three, and delete
    older ones only after this one is written and closed. If the export fails, stop: nothing has changed.
-2. **stage:** re-hash the staged tarball from one open file against the verified digest, and unpack that same
-   file into root's own `stage/<version>/`, and check that the binary runs and says its version:
-   `den-dash --version`, as the service's user with `systemd-run`, with nothing opened.
+   `den-dash-admin`'s export and restore run as transient units of their own (`systemd-run`), outside the
+   updater's sandbox, where `/var/lib/private` is read-only and a restore couldn't move the data directory aside.
+2. **stage:** root's own copy of the tarball, checked as above (before the quiet moment, so a release that fails
+   its check costs no export), is unpacked into `stage/<version>/`, and the binary must run and say its version:
+   `den-dash --version`, as a throwaway user with `systemd-run`, with no network and nothing opened.
 3. **swap:**
    - copy the running binary to `den-dash.prev`;
    - put the new one beside it as `den-dash.new`, fsync it, and `rename()` it onto `den-dash` (atomic: the binary
@@ -294,7 +327,9 @@ Each step is written to `state.json`'s `phase` before it starts, so a power cut 
    - `systemctl restart den-dash`.
 4. **confirm, within 60 seconds:**
    - `systemctl is-active den-dash`;
-   - `GET /readyz` on the unit's own `DEN_DASH_LISTEN` answers 200, with `x-den-dash-version` the new version;
+   - `GET /readyz` on the unit's own `DEN_DASH_LISTEN` answers 200, with `x-den-dash-version` the new version (the
+     address is read from the unit's `Environment=`; one set only in an `EnvironmentFile` isn't seen, and every
+     install would then roll back as "didn't answer");
    - `den-dash --version` says the new version;
    - `den-dash update self-test`, run from the new binary as root, passes. The new version is the updater from then
      on, so it must be able to update again. The self-test:
