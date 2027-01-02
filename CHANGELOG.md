@@ -7,6 +7,13 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **`release.json` with every release** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the version, the
+  database version it leaves, and the steps for whoever runs Den Dash (`null` when the notes say "none required"),
+  for the updater to come. It is written before `SHA256SUMS`, so it is summed and attested with the other assets. A
+  tag whose notes have no Steps line now fails the release, and so does a pull request preparing one.
+
 ## [0.1.0-beta.33] - 2027-01-02
 
 Music Assistant's library kept current, and the clean-up sprint's Search working with it.
