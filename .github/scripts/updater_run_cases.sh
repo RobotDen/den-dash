@@ -136,10 +136,15 @@ begin() {
   echo "== run case: $case_name"
   sudo systemctl stop den-dash-update.service 2>/dev/null || true
   sudo rm -f "$gate"
+  # vN back, and running: restarted only when it isn't already (systemd refuses a sixth start within
+  # ten seconds, so a restart per case would soon fail), with its start count cleared first.
+  sudo systemctl reset-failed den-dash.service 2>/dev/null || true
   if [ "$(says "$installed")" != "$current" ]; then
     sudo install -m 0755 "$bin" "$installed"
+    sudo systemctl restart den-dash.service || fail "den-dash.service didn't restart on v$current"
+  elif [ "$(ready)" != "$current" ]; then
+    sudo systemctl restart den-dash.service || fail "den-dash.service didn't restart on v$current"
   fi
-  sudo systemctl restart den-dash.service
   wait_ready "$current"
   # A fresh state: moved aside, not deleted.
   if sudo test -e "$state"; then sudo mv "$state" "$state.before-$case_name.$$"; fi
@@ -155,6 +160,7 @@ begin() {
 }
 # run_updater: one run of den-dash-update.service, through the gate, to its end.
 run_updater() {
+  sudo systemctl reset-failed den-dash.service 2>/dev/null || true
   sudo touch "$gate"
   sudo systemctl start den-dash-update.service || true
   sudo rm -f "$gate"
@@ -168,7 +174,7 @@ sudo mkdir -p /etc/systemd/system/den-dash.service.d
 printf '[Service]\nEnvironment=DEN_DASH_FIXTURE=sample-household\n' |
   sudo tee /etc/systemd/system/den-dash.service.d/harness-fixture.conf >/dev/null
 sudo systemctl daemon-reload
-sudo systemctl restart den-dash.service
+sudo systemctl restart den-dash.service || fail "den-dash.service didn't start with the fixture"
 wait_ready "$current"
 sudo rm -f /etc/systemd/system/den-dash.service.d/harness-fixture.conf
 sudo systemctl daemon-reload
