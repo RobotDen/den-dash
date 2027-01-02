@@ -105,8 +105,9 @@ enum Cmd {
 #[derive(Subcommand, Debug)]
 enum UpdateCmd {
     /// Check a release asset's provenance, offline, against the trust root built in: the check
-    /// the updater makes before installing. Exit 0 when every check holds, 1 when one fails, 2 when
-    /// this version can't check the bundle. The release workflow runs it on each new release.
+    /// the updater makes before installing. Exit 0 when every check holds ("verified:"), 1 when one
+    /// fails ("rejected:"), 2 when this version or its trust root can't check the bundle ("can't
+    /// check:"), 3 when a file can't be read. The release workflow runs it on each new release.
     VerifyBundle {
         /// The Sigstore bundle, or a file of them one per line (as `gh attestation download`
         /// writes): one that verifies is enough.
@@ -863,8 +864,9 @@ fn verify_bundle_cmd(bundle: &std::path::Path, file: &std::path::Path, version: 
     let (bundles, asset) = match (read(bundle), read(file)) {
         (Ok(b), Ok(a)) => (b, a),
         (Err(e), _) | (_, Err(e)) => {
+            // Not a verdict: 3, which the updater reads as "can't check", never as "rejected".
             eprintln!("error: {e}");
-            return 1;
+            return 3;
         }
     };
     let digest: [u8; 32] = Sha256::digest(&asset).into();
@@ -872,7 +874,7 @@ fn verify_bundle_cmd(bundle: &std::path::Path, file: &std::path::Path, version: 
         Ok(t) => t,
         Err(e) => {
             eprintln!("error: the trust root built in: {e}");
-            return 1;
+            return 3;
         }
     };
     let mut rejected = None;
@@ -886,7 +888,9 @@ fn verify_bundle_cmd(bundle: &std::path::Path, file: &std::path::Path, version: 
                 println!("verified: signed at {at} by the v{version} release workflow");
                 return 0;
             }
-            Err(f @ verify::Fail::Unsupported(_)) => unsupported = unsupported.or(Some(f)),
+            Err(f @ (verify::Fail::Unsupported(_) | verify::Fail::Unknown(_))) => {
+                unsupported = unsupported.or(Some(f))
+            }
             Err(f) => rejected = rejected.or(Some(f)),
         }
     }

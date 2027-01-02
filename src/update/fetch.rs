@@ -732,7 +732,7 @@ impl Fetcher<'_> {
                         Check::Tampered("release.json isn't among what was attested".into())
                     });
                 }
-                Err(verify::Fail::Unsupported(_)) => unsupported = true,
+                Err(verify::Fail::Unsupported(_) | verify::Fail::Unknown(_)) => unsupported = true,
                 Err(f) => rejected = rejected.or(Some(f.to_string())),
             }
         }

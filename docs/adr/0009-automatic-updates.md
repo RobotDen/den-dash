@@ -59,7 +59,8 @@ parts:
     or `failed`) and, for a release found: its version, the tarball's file name under
     `dl/<version>/` and its SHA-256, `release.json`'s `steps`, `schema` and `min_updater`, whether its
     provenance checked out (and if not, why not), and any version found tampered with. Root reads it, and the download it names, only
-    through `openat2` beneath that directory (no symbolic link on the way, regular files only, with size caps), builds
+    beneath that directory a part at a time, each with `O_NOFOLLOW` (no symbolic link on the way, regular files only,
+    with size caps), builds
     the download's path itself from the version, and never writes there; the fetch unit deletes the downloads of
     versions installed or skipped. Root reads the result strictly:
     unknown fields, another format, or more than 64 KiB, and it isn't used. It uses one only when `systemctl start
@@ -77,8 +78,9 @@ parts:
      throwaway unprivileged unit with no network, nothing of the household's and nothing of the fetch unit's, with
      only the trust root compiled into this binary (never one from the fetch unit's directory, where a compromised
      fetcher could plant one; each release pins the current one). If it can't check them (the keys were rotated
-     past this binary's root, say), the release is "can't check": tell only. If it rejects them, the release is
-     skipped;
+     past this binary's root, say), the release is "can't check": tell only. Only a definite rejection (exit 1 with
+     its `rejected:` line) skips the release. Anything else (the sandbox not starting, a timeout, a code and line
+     that disagree) is "can't check" too: told, never skipped, and tried again at the next check;
   4. requires `release.json`'s copy to say what the result says (its steps, schema and `min_updater`).
 
   Only then does it run export, stage (unpacking its own copy), swap, confirm and roll back, as below. Root parses
@@ -238,7 +240,9 @@ For the signed-in admin:
      only" (below). It never installs unverified.
 
      **A bundle this version can't read** (a newer bundle format, or an entry in a log it doesn't read, such as Rekor
-     v2's) is one it can't check, not one that failed: tell only, with no **Install now** (see the policy below). So that this is found at release time rather than
+     v2's), **or one that depends on something its trust root doesn't know** (a log, a CA or a CT log it has no key
+     for, or none valid at that time: what a rotation past the trust root looks like), is one it can't check, not
+     one that failed: tell only, with no **Install now** (see the policy below). So that this is found at release time rather than
      on a panel, the release workflow runs the new release's own `den-dash update verify-bundle` on its fresh
      bundles before it publishes, and a bundle it can't check, or rejects, stops the release. Rekor v2 entries (their
      time from an RFC 3161 timestamp) come in a later change.

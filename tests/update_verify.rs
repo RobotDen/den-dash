@@ -100,16 +100,17 @@ fn the_signed_entry_timestamp_and_the_log_time_it_authenticates() {
             end: Some(1_798_856_401),
         };
     }
+    // Something the trust root doesn't know then: "can't check", never "rejected".
     assert!(matches!(
         verify::check_set(&t2, &entry(&bundle())),
-        Err(Fail::Set(_))
+        Err(Fail::Unknown(_))
     ));
     // A log that isn't in the trust root.
     let mut t3 = trust();
     t3.tlogs.clear();
     assert!(matches!(
         verify::check_set(&t3, &entry(&bundle())),
-        Err(Fail::Set(_))
+        Err(Fail::Unknown(_))
     ));
 }
 
@@ -253,7 +254,7 @@ fn the_certificate_chain_at_the_log_time() {
     }
     assert!(matches!(
         verify::check_chain(&t2, &p.cert_der, at),
-        Err(Fail::Chain(_))
+        Err(Fail::Unknown(_))
     ));
     // A CA that isn't Fulcio's: its own chain left out.
     let mut t3 = trust();
@@ -262,7 +263,7 @@ fn the_certificate_chain_at_the_log_time() {
     }
     assert!(matches!(
         verify::check_chain(&t3, &p.cert_der, at),
-        Err(Fail::Chain(_))
+        Err(Fail::Unknown(_))
     ));
     // The whole: a time moved out of the window can't get past the SET, so the chain is never
     // checked at a time the log didn't sign.
@@ -279,7 +280,7 @@ fn the_certificate_s_sct() {
     t2.ctlogs.clear();
     assert!(matches!(
         verify::check_sct(&t2, &p.cert_der, &issuer),
-        Err(Fail::Sct(_))
+        Err(Fail::Unknown(_))
     ));
     let mut t3 = trust();
     for l in &mut t3.ctlogs {
@@ -290,7 +291,7 @@ fn the_certificate_s_sct() {
     }
     assert!(matches!(
         verify::check_sct(&t3, &p.cert_der, &issuer),
-        Err(Fail::Sct(_))
+        Err(Fail::Unknown(_))
     ));
     // Another issuer key in the precertificate's signed data.
     let root = t.cas[1].chain.last().unwrap().clone();
