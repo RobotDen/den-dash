@@ -37,14 +37,18 @@ esac
 notice() { echo "::notice title=updater harness::$*"; }
 fail() { echo "::error title=updater harness::$*" >&2; exit 1; }
 
-# What this tree can do yet.
-hooks=0
-grep -Eq '^updater-test-hooks *=' Cargo.toml && hooks=1
+# What this tree can do yet, decided from the source, never from whether the binary happens to work:
+# once the fetch step is in the tree, a binary that can't run it, or a missing hooks feature or fetch
+# unit, fails the job rather than skipping the cases.
 fetch=0
-if [ "$hooks" = 1 ]; then
+[ -e src/update/fetch.rs ] && fetch=1
+if [ "$fetch" = 1 ]; then
+  grep -Eq '^updater-test-hooks *=' Cargo.toml ||
+    fail "src/update/fetch.rs is here but Cargo.toml has no updater-test-hooks feature"
   $BUILD --target "$TARGET" --features updater-test-hooks
   bin="${CARGO_TARGET_DIR:-target}/$TARGET/release/den-dash"
-  "$bin" update fetch --help >/dev/null 2>&1 && fetch=1
+  "$bin" update fetch --help >/dev/null ||
+    fail "this tree has the fetch step, but \`den-dash update fetch --help\` doesn't answer"
 fi
 
 # The fake release: built for real when the fetch cases will run, a stand-in otherwise.
@@ -147,9 +151,9 @@ echo "updater harness: the fake release server answers every route and scenario"
 fetch_cases="off good wrong-identity wrong-checksum cut redirect-http redirect-host attest-unreachable small-disk tuf-down-pinned trust-expired draft stable-prerelease young"
 unit_template=/etc/systemd/system/den-dash-update-fetch@.service
 if [ "$fetch" = 0 ]; then
-  notice "skipped, not passed: the fetch cases ($fetch_cases). This tree has no \`den-dash update fetch\` yet."
+  notice "skipped, not passed: the fetch cases ($fetch_cases). This tree has no src/update/fetch.rs yet."
 elif [ "${FETCH_DIRECT:-0}" != 1 ] && [ ! -e "$unit_template" ] && ! grep -q 'den-dash-update-fetch@' packaging/install.sh; then
-  notice "skipped, not passed: the fetch cases ($fetch_cases). This tree has no den-dash-update-fetch@.service yet."
+  fail "this tree has the fetch step but no den-dash-update-fetch@.service in packaging/install.sh"
 else
   sh "$scripts/updater_fetch_cases.sh" "$bin" "$h" "$rel" "$scenario" "$origin" "$next" "$log"
 fi

@@ -40,6 +40,23 @@ pub enum Identity {
     Wrong,
 }
 
+/// One thing made wrong in a bundle, for the negative controls: each must fail exactly one of the
+/// verifier's checks, and no other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // the variants other than Nothing are for tests/update_harness.rs
+pub enum Broken {
+    /// Nothing: a good bundle.
+    Nothing,
+    /// The embedded SCT signed by a key that isn't the test CT log's (fails `check_sct`).
+    SctKey,
+    /// The leaf signed by a key that isn't the test CA's (fails `check_chain`).
+    NotCa,
+    /// The Signed Entry Timestamp signed by a key that isn't the test log's (fails `check_set`).
+    SetKey,
+    /// The inclusion proof's hashes in reverse order (fails `check_inclusion`).
+    Proof,
+}
+
 /// The test Sigstore: its keys, and the times its windows start.
 pub struct Sigstore {
     ca: Key,
@@ -132,7 +149,7 @@ impl Sigstore {
 
     /// A Fulcio-style signing certificate for `key`, as `who` at `tag`, valid 10 minutes from `at`,
     /// with an SCT from the test CT log embedded.
-    fn leaf(&self, key: &Key, who: Identity, tag: &str, at: i64) -> Vec<u8> {
+    fn leaf(&self, key: &Key, who: Identity, tag: &str, at: i64, broken: Broken) -> Vec<u8> {
         let repo = match who {
             Identity::Release => REPOSITORY,
             Identity::Wrong => WRONG_REPOSITORY,
@@ -159,12 +176,18 @@ impl Sigstore {
             .expect("the leaf")
             .der()
             .to_vec();
-        self.with_sct(&pre, at)
+        self.with_sct(&pre, at, broken)
+    }
+
+    /// The test CA's certificate (DER): the issuer a leaf's SCT is made over.
+    #[allow(dead_code)] // for tests/update_harness.rs
+    pub fn ca_der(&self) -> &[u8] {
+        &self.ca_cert
     }
 
     /// `pre` with an SCT over it (the precertificate, RFC 6962 3.2) as its last extension, signed
     /// again by the CA.
-    fn with_sct(&self, pre: &[u8], at: i64) -> Vec<u8> {
+    fn with_sct(&self, pre: &[u8], at: i64, broken: Broken) -> Vec<u8> {
         let c = x509_cert::Certificate::from_der(pre).expect("the leaf reads back");
         let mut tbs = c.tbs_certificate.clone();
         let tbs_der = tbs.to_der().expect("the TBS encodes");
@@ -183,7 +206,11 @@ impl Sigstore {
         msg.extend_from_slice(&[(len >> 16) as u8, (len >> 8) as u8, len as u8]);
         msg.extend_from_slice(&tbs_der);
         msg.extend_from_slice(&[0, 0]);
-        let sig = self.ct.sign(&msg);
+        let sig = if broken == Broken::SctKey {
+            Key::new().sign(&msg)
+        } else {
+            self.ct.sign(&msg)
+        };
         let mut sct = vec![0u8];
         sct.extend_from_slice(&self.ct.log_id());
         sct.extend_from_slice(&ms.to_be_bytes());
@@ -206,7 +233,11 @@ impl Sigstore {
         });
         tbs.extensions = Some(exts);
         let signed = tbs.to_der().expect("the TBS encodes");
-        let sig = self.ca.sign(&signed);
+        let sig = if broken == Broken::NotCa {
+            Key::new().sign(&signed)
+        } else {
+            self.ca.sign(&signed)
+        };
         let cert = x509_cert::Certificate {
             tbs_certificate: tbs,
             signature_algorithm: c.signature_algorithm.clone(),
@@ -224,9 +255,21 @@ impl Sigstore {
         who: Identity,
         at: i64,
     ) -> Value {
+        self.bundle_broken(subjects, version, who, at, Broken::Nothing)
+    }
+
+    /// The same, with one thing made wrong (see [`Broken`]).
+    pub fn bundle_broken(
+        &self,
+        subjects: &[(String, [u8; 32])],
+        version: &str,
+        who: Identity,
+        at: i64,
+        broken: Broken,
+    ) -> Value {
         let key = Key::new();
         let tag = format!("refs/tags/v{version}");
-        let cert = self.leaf(&key, who, &tag, at);
+        let cert = self.leaf(&key, who, &tag, at, broken);
         let statement = json!({
             "_type": "https://in-toto.io/Statement/v1",
             "subject": subjects.iter().map(|(n, d)| json!({ "name": n, "digest": { "sha256": hex(d) } })).collect::<Vec<_>>(),
@@ -271,7 +314,10 @@ impl Sigstore {
         leaves[index as usize] = body_bytes;
         let hashes: Vec<[u8; 32]> = leaves.iter().map(|l| leaf_hash(l)).collect();
         let root = mth(&hashes);
-        let proof = path(index as usize, &hashes);
+        let mut proof = path(index as usize, &hashes);
+        if broken == Broken::Proof {
+            proof.reverse();
+        }
         let log_index = 1_000_000 + index;
         let log_id = self.log.log_id();
         let set_msg = format!(
@@ -279,7 +325,11 @@ impl Sigstore {
             serde_json::to_string(&body_b64).expect("a string encodes"),
             hex(&log_id)
         );
-        let set = self.log.sign(set_msg.as_bytes());
+        let set = if broken == Broken::SetKey {
+            Key::new().sign(set_msg.as_bytes())
+        } else {
+            self.log.sign(set_msg.as_bytes())
+        };
         let note = format!(
             "{LOG_HOST} - 1193050959916656506\n{size}\n{}\n",
             B64.encode(root)

@@ -79,6 +79,8 @@ run() {
     [ ! -e "$staging" ] || sudo mv "$staging" "$staging.case-$case_name.$$"
     sudo install -d -m 0700 "$staging"
     if [ -n "$small" ]; then sudo mount -t tmpfs -o size=1m,mode=0700 tmpfs "$staging"; fi
+    # A unit that fails to start is judged by what it wrote: every case below checks result.json,
+    # and a missing one fails the case.
     sudo systemctl start "den-dash-update-fetch@$channel.service" || true
   fi
   result=$(as_root cat "$staging/result.json" 2>/dev/null || true)
@@ -124,6 +126,22 @@ for c in sys.argv[2:]:
 ' "$case_name" "$@" || fail "$case_name: see above"
 }
 
+# asked HOST PATH STATUS: the fake server's log has that request, answered with that status.
+asked() {
+  python3 -c '
+import json, sys
+host, path, status, log = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+lines = [json.loads(l) for l in open(log) if l.strip()]
+hit = any(l["host"] == host and l["path"].split("?")[0] == path and l["status"] == status for l in lines)
+sys.exit(0 if hit else f"expected {host} {path} -> {status}; the server saw {lines}")
+' "$1" "$2" "$3" "$log" || fail "$case_name: see above"
+}
+
+# The TUF root the fetch step keeps after a refresh, and its version.
+kept_root() {
+  as_root cat "$staging/trust/root.json" 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin)["signed"]["version"])' 2>/dev/null || echo none
+}
+
 files='(SHA256SUMS|release\.json|den-dash-[a-z0-9_]+-unknown-linux-musl\.tar\.gz)'
 refused=" isn't a host the updater may reach"
 
@@ -136,9 +154,15 @@ set_mode automatic
 run good good prerelease trust
 expect outcome=available "available.version=$next" "available.sha256=$digest" available.verified=true \
   available.unchecked=null reason=null
+# Verified through a TUF refresh, not the pinned fallback: the TUF host was asked, the rotation to
+# root 2 was followed, and root 2 is what the fetch step kept.
+asked tuf-repo-cdn.sigstore.dev /2.root.json 200
+asked tuf-repo-cdn.sigstore.dev /timestamp.json 200
+[ "$(kept_root)" = 2 ] || fail "good: the kept TUF root is version $(kept_root), not 2"
 
 run wrong-identity wrong-identity prerelease trust
-expect outcome=failed reason=provenance_failed "tampered.version=$next" tampered.reason=provenance_failed
+expect outcome=failed reason=provenance_failed "tampered.version=$next" tampered.reason=provenance_failed \
+  "re=its provenance didn't check out \\(the signing identity: "
 
 run wrong-checksum wrong-checksum prerelease trust
 expect outcome=failed reason=checksum_once available=null
@@ -161,6 +185,9 @@ expect outcome=available "available.version=$next" available.verified=false avai
 # The TUF host down with nothing cached: the (test) pinned trust root is used, and it verifies.
 run tuf-down-pinned tuf-down prerelease trust
 expect outcome=available available.verified=true
+# It did try TUF, and got the 503: the pass came from the pinned root, with nothing refreshed kept.
+asked tuf-repo-cdn.sigstore.dev /2.root.json 503
+[ "$(kept_root)" = none ] || fail "tuf-down-pinned: a TUF root (version $(kept_root)) was kept though the host was down"
 
 # The pinned root past its expiry, and no refresh: can't check, tell only.
 run trust-expired tuf-down prerelease trust-expired

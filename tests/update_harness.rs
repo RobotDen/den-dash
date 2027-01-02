@@ -190,3 +190,68 @@ fn metadata_signed_by_keys_the_root_doesn_t_name_is_refused() {
         Err(TufError::Invalid(_))
     ));
 }
+
+/// Each verifier check, run on its own against a bundle: the names of those that fail. With the
+/// CA's own certificate as the SCT's issuer, so a broken chain doesn't also break the SCT check.
+fn failing(s: &sigstore::Sigstore, bundle: &[u8]) -> Vec<&'static str> {
+    let t = trust(s);
+    let (_, digest) = subjects()[0].clone();
+    let p = verify::parse(bundle).expect("it parses");
+    let at = NOW - 3600;
+    let mut out = Vec::new();
+    if verify::check_set(&t, &p.entry).is_err() {
+        out.push("set");
+    }
+    if verify::check_inclusion(&p.entry).is_err() {
+        out.push("inclusion");
+    }
+    if verify::check_checkpoint(&t, &p.entry).is_err() {
+        out.push("checkpoint");
+    }
+    if verify::check_log_entry(&p).is_err() {
+        out.push("log_entry");
+    }
+    if verify::check_chain(&t, &p.cert_der, at).is_err() {
+        out.push("chain");
+    }
+    if verify::check_sct(&t, &p.cert_der, s.ca_der()).is_err() {
+        out.push("sct");
+    }
+    if verify::check_identity(&p.cert_der, VERSION).is_err() {
+        out.push("identity");
+    }
+    if verify::check_dsse(&p, &digest).is_err() {
+        out.push("dsse");
+    }
+    out
+}
+
+/// The test Sigstore drives each of the verifier's steps, rather than passing because one is
+/// lenient: a bundle with one thing wrong fails that one check, and every other check on it passes.
+#[test]
+fn each_thing_made_wrong_fails_its_own_check_alone() {
+    use sigstore::Broken;
+    let s = sigstore::Sigstore::new(NOW - 365 * 86_400);
+    let made = |broken: Broken| {
+        serde_json::to_vec(&s.bundle_broken(
+            &subjects(),
+            VERSION,
+            sigstore::Identity::Release,
+            NOW - 3600,
+            broken,
+        ))
+        .unwrap()
+    };
+    assert_eq!(failing(&s, &made(Broken::Nothing)), Vec::<&str>::new());
+    for (broken, check) in [
+        (Broken::SctKey, "sct"),
+        (Broken::NotCa, "chain"),
+        (Broken::SetKey, "set"),
+        (Broken::Proof, "inclusion"),
+    ] {
+        assert_eq!(failing(&s, &made(broken)), [check], "{broken:?}");
+    }
+    // And a wrong identity fails only the identity check.
+    let wrong = bundle_of(&s, sigstore::Identity::Wrong);
+    assert_eq!(failing(&s, &wrong), ["identity"]);
+}
