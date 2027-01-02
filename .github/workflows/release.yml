@@ -175,6 +175,9 @@ jobs:
           systemctl is-active den-dash
           # The data directory is 0700 from the start, and no start has to tighten it (StateDirectoryMode).
           [ "$(sudo stat -c %a /var/lib/private/den-dash)" = 700 ] || { echo "the data directory isn't 0700" >&2; exit 1; }
+          # The runtime directory for the busy file (ADR 0009): the service's own, readable by root's updater.
+          [ "$(stat -c %a /run/den-dash)" = 755 ] || { echo "/run/den-dash isn't 0755" >&2; exit 1; }
+          [ "$(stat -c %u /run/den-dash)" = "$(sudo stat -c %u /var/lib/private/den-dash)" ] || { echo "/run/den-dash isn't the service's" >&2; exit 1; }
           sudo journalctl -u den-dash --no-pager | tee "$RUNNER_TEMP/journal.txt" >/dev/null
           if grep -q 'made /var/lib/den-dash private' "$RUNNER_TEMP/journal.txt"; then
             echo "a start had to make the data directory private" >&2; exit 1
@@ -537,18 +540,22 @@ jobs:
           [ "$(sudo stat -c %u "$settings")" = "$(sudo stat -c %u /var/lib/private/den-dash)" ]
           [ "$(sudo stat -c %a "$settings")" = 600 ]
           # No updater in this binary yet: skipped by its condition, not failed. The timer and the path unit
-          # are stopped first, so a run of theirs can't start while Result is read (it reads "success"
-          # while one is activating); they start again after.
+          # are stopped first: OnBootSec has long passed on a runner, so the timer starts a run of its own at
+          # once, and a run that overlaps ours reads Result "success" while it is activating. Then ours is
+          # the only run, checked five times over to show it's stable; they start again after.
           sudo systemctl stop den-dash-update.timer den-dash-update.path
-          sudo systemctl start den-dash-update.service
-          [ "$(systemctl show -p Result --value den-dash-update.service)" = exec-condition ]
-          if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
+          for _ in 1 2 3 4 5; do
+            sudo systemctl start den-dash-update.service
+            [ "$(systemctl show -p Result --value den-dash-update.service)" = exec-condition ]
+            if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
+          done
           # The fetch unit as root starts it (start --wait): its sandbox sets up, and this binary, with
           # no fetch step yet, is skipped by its condition, not failed.
           sudo systemctl start --wait den-dash-update-fetch@prerelease.service
           [ "$(systemctl show -p Result --value den-dash-update-fetch@prerelease.service)" = exec-condition ]
           if systemctl is-failed --quiet den-dash-update-fetch@prerelease.service; then echo "the fetch unit failed" >&2; exit 1; fi
           sudo systemctl start den-dash-update.timer den-dash-update.path
+          systemctl is-active den-dash-update.timer den-dash-update.path
           # A choice made on Settings stays: on again, or installing again with no flag, leaves the file.
           sudo sh -c "printf '%s' '{\"channel\":\"prerelease\",\"mode\":\"notify\"}' > $settings"
           sudo den-dash-admin updates on > /dev/null

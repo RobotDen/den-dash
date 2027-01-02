@@ -244,6 +244,14 @@ async fn fake_home_assistant_with(cal: Cal) -> Fake {
                         .await
                         .unwrap();
                     }
+                    // Where a line to the operator can go (D66).
+                    "get_services" => ws
+                        .send(result(json!({
+                            "notify": { "mobile_app_pixel": {}, "send_message": {} },
+                            "light": { "turn_on": {} },
+                        })))
+                        .await
+                        .unwrap(),
                     _ => ws.send(result(json!([]))).await.unwrap(),
                 }
             }
@@ -1046,4 +1054,167 @@ mod on_a_display {
     async fn an_event_added_on_a_display_is_on_its_agenda_at_once_when_subscribed() {
         an_added_event_is_on_the_agenda_at_once(Cal::New).await;
     }
+}
+
+/// D66: `update.notify`'s one call, as the shipped manifest's closed pattern checks it: the notify
+/// domain, the service the intent names, the line, Den Dash's title, and nothing else.
+#[test]
+fn a_line_to_the_operator_passes_the_manifest_only_as_a_notify_call() {
+    let reg = Registry::builtin_only();
+    let entry = &reg.integration("home-assistant/hub").unwrap().entry;
+    let patterns = &entry.connection.as_ref().unwrap().on_act["update.notify"];
+    let mut p = serde_json::Map::new();
+    p.insert("service".into(), "mobile_app_pixel".into());
+    p.insert("message".into(), "Den Dash updated to v2 (from v1)".into());
+    let ok = |f: Value| {
+        den_dash::pack::integration::allowed_action_frame(&f.to_string(), patterns, &p).is_some()
+    };
+    let call = |domain: &str, service: &str, data: Value| json!({ "id": 9, "type": "call_service", "domain": domain, "service": service, "service_data": data });
+    let line = json!({ "message": "Den Dash updated to v2 (from v1)", "title": "Den Dash" });
+    assert!(ok(call("notify", "mobile_app_pixel", line.clone())));
+    for (f, why) in [
+        (
+            call("light", "mobile_app_pixel", line.clone()),
+            "another domain",
+        ),
+        (
+            call("notify", "mobile_app_tablet", line.clone()),
+            "another service than the intent names",
+        ),
+        (
+            call(
+                "notify",
+                "mobile_app_pixel",
+                json!({ "message": "something else", "title": "Den Dash" }),
+            ),
+            "another line",
+        ),
+        (
+            call(
+                "notify",
+                "mobile_app_pixel",
+                json!({ "message": "Den Dash updated to v2 (from v1)", "title": "Hi" }),
+            ),
+            "another title",
+        ),
+        (
+            call(
+                "notify",
+                "mobile_app_pixel",
+                json!({ "message": "Den Dash updated to v2 (from v1)", "title": "Den Dash", "data": { "url": "x" } }),
+            ),
+            "more data",
+        ),
+        (
+            {
+                let mut f = call("notify", "mobile_app_pixel", line.clone());
+                f["target"] = json!({ "entity_id": "notify.x" });
+                f
+            },
+            "a target",
+        ),
+    ] {
+        assert!(!ok(f), "{why}");
+    }
+}
+
+/// D66 end to end: Home Assistant's notify services reach the Voice data, and `update.notify` to
+/// the stored target goes out as that one call, through the real component and host. A target Home
+/// Assistant doesn't list, or one outside the notify domain, is refused before anything is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_to_the_operator_goes_to_the_stored_notify_service_and_nowhere_else() {
+    use den_dash::store::updates::NotifyTarget;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut fake = fake_home_assistant().await;
+    let ints = Arc::new(hub_host(tmp.path()));
+    let reg = Registry::builtin_only();
+    let mut b = hub_binding(fake.port, TOKEN);
+    b.id = "house-voice".into();
+    b.capability = Capability::Voice;
+    ints.hold_connections(&reg, std::slice::from_ref(&b));
+    for _ in 0..200 {
+        if !ints.notify_services(&b).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(
+        ints.notify_services(&b),
+        ["mobile_app_pixel"],
+        "send_message is left out"
+    );
+    // The names are usually people's phones: what agents and cards read (the host's read, and its
+    // JSON) never carries them.
+    match ints.read(&b).and_then(|r| r.data) {
+        Some(d @ den_dash::capability::Data::Voice(_)) => {
+            let den_dash::capability::Data::Voice(v) = &d else {
+                unreachable!()
+            };
+            assert!(v.notify.is_empty(), "{:?}", v.notify);
+            let json = serde_json::to_string(&d).unwrap();
+            assert!(
+                !json.contains("mobile_app") && !json.contains("notify"),
+                "{json}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    let store = den_dash::store::Store::open_in_memory().unwrap();
+    store.save_binding(&b, "test").unwrap();
+    let exec = den_dash::intent::Providers::new(ints.clone());
+    let send = |service: &str| {
+        store
+            .set_update_notify_target(
+                Some(&NotifyTarget {
+                    binding: b.id.clone(),
+                    service: service.into(),
+                }),
+                "admin",
+            )
+            .unwrap();
+        den_dash::intent::update_notify(
+            &store,
+            &reg,
+            &exec,
+            &ints,
+            "Den Dash updated to v2 (from v1)",
+        )
+        .unwrap()
+    };
+    while let Ok(f) = fake.frames.try_recv() {
+        drop(f);
+    }
+    for (service, why) in [
+        ("notify.mobile_app_tablet", "Home Assistant doesn't list it"),
+        ("notify.send_message", "needs an entity"),
+        ("light.turn_on", "not the notify domain"),
+        ("notify.mobile_app_pixel.x", "not a plain name"),
+    ] {
+        assert!(send(service).is_err(), "{why}");
+    }
+    assert_eq!(send("notify.mobile_app_pixel"), Ok(()));
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        while let Ok(f) = fake.frames.try_recv() {
+            seen.push(f);
+        }
+        if seen.iter().any(|f| f["type"] == "call_service") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let calls: Vec<&Value> = seen
+        .iter()
+        .filter(|f| f["type"] == "call_service")
+        .collect();
+    assert_eq!(calls.len(), 1, "{seen:?}");
+    let mut call = calls[0].clone();
+    call.as_object_mut().unwrap().remove("id");
+    assert_eq!(
+        call,
+        json!({ "type": "call_service", "domain": "notify", "service": "mobile_app_pixel",
+                "service_data": { "message": "Den Dash updated to v2 (from v1)", "title": "Den Dash" } })
+    );
+    // Each send, refused or not, is logged.
+    assert_eq!(store.events_of("update.notify").unwrap().len(), 5);
 }

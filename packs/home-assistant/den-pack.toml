@@ -15,7 +15,7 @@ name = "Home Assistant"
 provides = ["weather", "lights", "sensors", "presence", "tasks", "timers", "voice", "calendar"]
 source = "component"
 component = "home-assistant.wasm"
-component_sha256 = "b26f8e1bac0f6a44425735b2c94cc0f60862dc138cef00daeae8e95403000ac9"
+component_sha256 = "64e1c9c8403d49bcee29c6b7619bb1bd4a39fe19d09339329af0404b6913d959"
 
 # The connection the host holds. On events the component may send only these read-only requests;
 # service calls that change anything go out only through actions, behind intents (D44), and each
@@ -31,6 +31,11 @@ on_events = [
   { type = "config/entity_registry/list" },
   { type = "config/device_registry/list" },
   { type = "subscribe_events", event_type = "state_changed" },
+  # Home Assistant's notify services (D66), read and kept current: where Den Dash's one line to
+  # the operator can go. Reading only; sending is update.notify below.
+  { type = "get_services" },
+  { type = "subscribe_events", event_type = "service_registered" },
+  { type = "subscribe_events", event_type = "service_removed" },
   { type = "call_service", domain = "todo", service = "get_items" },
   { type = "call_service", domain = "weather", service = "get_forecasts" },
   { type = "call_service", domain = "calendar", service = "get_events" },
@@ -66,6 +71,12 @@ on_events = [
 "timers.pause" = [{ type = "call_service", domain = "timer", service = "pause", "target.entity_id" = "{params.timer}" }]
 "timers.resume" = [{ type = "call_service", domain = "timer", service = "start", "target.entity_id" = "{params.timer}" }]
 "timers.cancel" = [{ type = "call_service", domain = "timer", service = "cancel", "target.entity_id" = "{params.timer}" }]
+
+# update.notify (D66) is Den Dash's own: one line to the operator after an update, on the notify
+# service picked on Settings -> Updates. Only the notify domain, with Den Dash's title; the service
+# is the intent's own parameter, which Den Dash checks against the stored target and Home
+# Assistant's list before it asks.
+"update.notify" = [{ type = "call_service", domain = "notify", service = "{params.service}", "service_data.message" = "{params.message}", "service_data.title" = "Den Dash" }]
 
 [[integrations.settings]]
 key = "address"

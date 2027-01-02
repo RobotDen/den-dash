@@ -180,6 +180,10 @@ DynamicUser=yes
 StateDirectory=den-dash
 # Den Dash keeps its data directory 0700; systemd would put its default 0755 back on each start.
 StateDirectoryMode=0700
+# /run/den-dash, the service's own: it writes the busy file there (ADR 0009), which the root updater
+# reads before it restarts anything. Nothing secret, so readable by others (0755).
+RuntimeDirectory=den-dash
+RuntimeDirectoryMode=0755
 Restart=on-failure
 # Den Dash stops within a few seconds of SIGTERM (it waits at most 5 s for open requests); this
 # bounds a stop that somehow doesn't, instead of systemd's default 90 s.
