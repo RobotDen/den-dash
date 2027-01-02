@@ -119,6 +119,20 @@ enum UpdateCmd {
         #[arg(long)]
         version: String,
     },
+    /// The updater's unprivileged half (ADR 0009): check for a release, download and verify it into
+    /// the staging directory, and leave the outcome in its result.json for `update run`. Run by
+    /// den-dash-update-fetch@<channel>.service; needs no privilege, only the network.
+    Fetch {
+        /// Which releases count: prerelease or stable (the unit's instance).
+        #[arg(long, value_parser = ["prerelease", "stable"])]
+        channel: String,
+        /// The staging directory: the unit's state directory.
+        #[arg(long, default_value = den_dash::update::fetch::STAGING)]
+        staging: PathBuf,
+        /// The root half's state file, read only.
+        #[arg(long, default_value = "/var/lib/den-dash-update/state.json")]
+        state: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -240,6 +254,21 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     })) = &args.command
     {
         std::process::exit(verify_bundle_cmd(bundle, file, version));
+    }
+    if let Some(Cmd::Update(UpdateCmd::Fetch {
+        channel,
+        staging,
+        state,
+    })) = &args.command
+    {
+        // Its HTTP client blocks, so it runs on a thread of its own, outside the async runtime.
+        let (channel, staging, state) = (channel.clone(), staging.clone(), state.clone());
+        return std::thread::spawn(move || {
+            fetch_cmd(&channel, &staging, &state).map_err(|e| e.to_string())
+        })
+        .join()
+        .map_err(|_| "the fetch stopped unexpectedly")?
+        .map_err(Into::into);
     }
 
     // Export and restore handle the data directory themselves: restore needs it empty.
@@ -867,4 +896,37 @@ fn verify_bundle_cmd(bundle: &std::path::Path, file: &std::path::Path, version: 
             1
         }
     }
+}
+
+/// `den-dash update fetch`: one run of the unprivileged half; its outcome is in the staging
+/// directory's result.json (also printed).
+fn fetch_cmd(
+    channel: &str,
+    staging: &std::path::Path,
+    state: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use den_dash::update::{fetch, net, state::Channel, state::Version};
+    let running = Version::parse(env!("CARGO_PKG_VERSION"))
+        .ok_or("this build's version isn't a release version")?;
+    let source = net::Https::new()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs() as i64;
+    let free = |d: &std::path::Path| fetch::free_bytes(d);
+    let out = fetch::Fetcher {
+        staging: staging.to_path_buf(),
+        state: state.to_path_buf(),
+        source: &source,
+        running,
+        channel: if channel == "stable" {
+            Channel::Stable
+        } else {
+            Channel::Prerelease
+        },
+        now,
+        free: &free,
+    }
+    .run();
+    println!("{}", serde_json::to_string(&out)?);
+    Ok(())
 }

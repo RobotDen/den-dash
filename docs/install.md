@@ -111,7 +111,7 @@ To remove it: `sudo den-dash-admin updates off` (if the updater is on), then `su
 `den-dash-admin kiosk-key` made one), then delete `/etc/systemd/system/den-dash.service`,
 `/etc/systemd/system/den-dash-kiosk.socket`, `/etc/systemd/system/den-dash.service.d/kiosk.conf`,
 `/usr/local/bin/den-dash`, `/usr/local/sbin/den-dash-admin` and, if you no longer want the data,
-`/var/lib/private/den-dash` and `/var/lib/den-dash-update`. Then run `sudo systemctl daemon-reload`.
+`/var/lib/private/den-dash`, `/var/lib/den-dash-update` and `/var/lib/private/den-dash-update-fetch`. Then run `sudo systemctl daemon-reload`.
 
 ### Automatic updates
 
@@ -119,13 +119,17 @@ To remove it: `sudo den-dash-admin updates off` (if the updater is on), then `su
 checks for releases hourly and installs one at a quiet moment, with an export first and a way back.
 [kiosk-setup.sh](kiosk.md) turns it on for a kiosk. `sudo den-dash-admin updates on`, `off` and `status` do the
 same later, and `--no-auto-update` removes it.
-- **What is set up:** three units in `/etc/systemd/system`:
+- **What is set up:** four units in `/etc/systemd/system`:
   - `den-dash-update.service`, a oneshot that runs as root, hardened as far as an updater allows (its comments say
     what is left open);
   - `den-dash-update.timer`, hourly and two minutes after boot;
-  - `den-dash-update.path`, for **Check now** and **Install now** on **Settings → Updates**.
+  - `den-dash-update.path`, for **Check now** and **Install now** on **Settings → Updates**;
+  - `den-dash-update-fetch@.service`, the unprivileged half. The root updater starts it
+    (`den-dash-update-fetch@prerelease` or `@stable`) to fetch and verify a release, as a user of its own with no
+    capabilities, writing only to `/var/lib/den-dash-update-fetch`. Root then acts only on its result, and hashes the
+    tarball again itself.
 
-  The updater's state is kept in `/var/lib/den-dash-update`.
+  The updater's state is kept in `/var/lib/den-dash-update`, and what it fetched in `/var/lib/den-dash-update-fetch`.
 - **The settings file:** `/var/lib/den-dash/update-settings.json`, written once with pre-releases and **Automatic** if
   there is none. A choice made on **Settings → Updates** later stays.
 - **Until a release has the updater in it,** the units are there and the updater is skipped each hour (its
@@ -133,9 +137,9 @@ same later, and `--no-auto-update` removes it.
   running before it has no updater to install it.
 
 **On, off and status later:**
-- `sudo den-dash-admin updates on`: sets up the three units and the settings file (if there is none), as
+- `sudo den-dash-admin updates on`: sets up the four units and the settings file (if there is none), as
   `--auto-update` does, without downloading anything. Running it again rewrites the units and keeps the settings.
-- `sudo den-dash-admin updates off`: removes the three units. The updater's state stays in `/var/lib/den-dash-update`
+- `sudo den-dash-admin updates off`: removes the four units. The updater's state stays in `/var/lib/den-dash-update`
   (its exports among it), and the settings file stays too, so turning it on again keeps your choice.
 - `sudo den-dash-admin updates status`: `automatic updates: on` or `off`, then the updater's `state.json`, if there is
   one ([when something goes wrong](operations.md#automatic-updates)).

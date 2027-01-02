@@ -9,6 +9,12 @@ checks all three.
 
 ### Added
 
+- **The updater's unprivileged half** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)):
+  `den-dash-update-fetch@.service`, set up with the other updater units by `--auto-update` and `den-dash-admin updates
+  on` (and removed by `off`). The root updater starts it to fetch and verify a release, as a user of its own with
+  no capabilities. It may reach the network and write only its staging directory, `/var/lib/den-dash-update-fetch`,
+  and it sees only the root updater's `state.json`. Root acts only on its result, and hashes the tarball again
+  itself ([install](docs/install.md#automatic-updates)).
 - **Docs for automatic updates** (D66): how to turn the updater on and off and read its state
   ([install](docs/install.md#automatic-updates)), what it does, checks and keeps, and what to do when something goes
   wrong ([operations](docs/operations.md#automatic-updates)), and where **Settings → Updates** fits
@@ -47,6 +53,12 @@ checks all three.
   public-good root at the log's time and its SCT, the release workflow's identity at the version's tag, and the
   signature over the asset's digest. A small TUF client keeps the trust root current. Each release's own build now
   checks its fresh bundles before it is published, and the check's parsers are fuzzed. Nothing installs updates yet.
+- **Groundwork for automatic updates: the download** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)).
+  `den-dash update fetch`, for the unprivileged fetch unit, picks the newest release on the chosen channel that is
+  newer than the running one, has settled for 30 minutes and wasn't skipped. It downloads that release's
+  `release.json` and tarball, checked against `SHA256SUMS`, and checks their provenance. It reaches only GitHub and
+  Sigstore's TUF mirror over HTTPS, with no proxy and only public addresses, and writes one result file. A release it
+  can't check is never offered for install. Nothing installs updates yet.
 
 ## [0.1.0-beta.33] - 2027-01-02
 
