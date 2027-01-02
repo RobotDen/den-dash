@@ -87,7 +87,7 @@ pub struct Refreshed {
     pub trusted_root: Vec<u8>,
 }
 
-/// OLPC canonical JSON, as TUF signs it: keys sorted, no spaces, strings with only `"` and ``
+/// OLPC canonical JSON, as TUF signs it: keys sorted, no spaces, strings with only `"` and `\`
 /// escaped, integers only.
 pub fn canonical(v: &Value, out: &mut Vec<u8>) -> Result<(), TufError> {
     match v {

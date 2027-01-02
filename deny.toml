@@ -28,11 +28,15 @@ confidence-threshold = 0.9
 # Den Dash ships compile it, and Den Dash passes its own TLS configuration anyway.
 exceptions = [
     { name = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+    # libFuzzer's own licence, in the fuzz crate only (fuzz/, never in a build Den Dash ships).
+    { name = "libfuzzer-sys", allow = ["NCSA"] },
 ]
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# The fuzz crate (publish = false) depends on Den Dash by path.
+allow-wildcard-paths = true
 
 [sources]
 # Only crates.io; no git dependencies or other registries.

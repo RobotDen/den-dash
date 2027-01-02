@@ -17,6 +17,7 @@
 //! Neither web-written file names a URL, a version or a path, so a web app that was taken over can
 //! at most turn updates off, ask for a check, or install the newest release that passes every check.
 
+pub use super::version::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -76,11 +77,13 @@ impl Settings {
         if bytes.len() > MAX_WEB_FILE {
             return None;
         }
-        // An object only: serde would also take the two values as a list.
-        match serde_json::from_slice::<Value>(bytes).ok()? {
-            v @ Value::Object(_) => serde_json::from_value(v).ok(),
-            _ => None,
+        // An object only (serde would also take the two values as a list), deserialized from the
+        // bytes themselves, so a key given twice is refused rather than the last one winning.
+        let first = bytes.iter().find(|b| !b.is_ascii_whitespace())?;
+        if *first != b'{' {
+            return None;
         }
+        serde_json::from_slice(bytes).ok()
     }
 
     /// As the updater takes them: the settings, and whether they could be read. Unreadable (or
@@ -164,6 +167,12 @@ pub enum Reason {
     NoSpace,
     /// Failed: GitHub couldn't be reached.
     Unreachable,
+    /// Failed: a download didn't match its checksum once (tried again at the next check).
+    ChecksumOnce,
+    /// Failed: a release's files don't fit together (its sums, its release.json).
+    BadRelease,
+    /// Failed: the updater's own state couldn't be read; it tells only.
+    StateUnreadable,
     /// A code this build doesn't know (a newer updater's). Never written.
     #[serde(other)]
     Other,
@@ -186,8 +195,8 @@ pub struct Line {
     pub n: u64,
     pub at: i64,
     pub kind: LineKind,
-    pub from: Option<String>,
-    pub to: Option<String>,
+    pub from: Option<Version>,
+    pub to: Option<Version>,
     /// None for an install.
     pub reason: Option<Reason>,
     /// The fixed wording, at most [`MAX_LINE_TEXT`] characters, no control characters.
@@ -205,7 +214,7 @@ pub struct Check {
 /// The release found to install, or held.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Available {
-    pub version: String,
+    pub version: Version,
     /// The first line of its notes.
     pub notes: String,
     /// Its steps for the operator (`release.json`'s `steps`), or None.
@@ -218,14 +227,14 @@ pub struct Available {
 /// The version installed, and when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Installed {
-    pub version: String,
+    pub version: Version,
     pub at: i64,
 }
 
 /// A version the updater won't take, and why, until a newer release comes out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Skipped {
-    pub version: String,
+    pub version: Version,
     pub reason: Reason,
     pub text: String,
 }
@@ -239,6 +248,10 @@ pub enum Step {
     Swap,
     Confirm,
     Rollback,
+    /// A step a newer updater wrote: this build doesn't resume it, it tells only (and never
+    /// starts fresh over it).
+    #[serde(other)]
+    Other,
 }
 
 /// The install in progress.
@@ -246,9 +259,9 @@ pub enum Step {
 pub struct Phase {
     pub step: Step,
     /// The version being installed.
-    pub version: String,
+    pub version: Version,
     /// The version it is installed over.
-    pub from: String,
+    pub from: Version,
     pub since: i64,
     /// The export made before it (a file name in the updater's `exports/`), once made.
     #[serde(default)]
@@ -274,6 +287,9 @@ pub struct State {
     /// The last [`MAX_LINES`], oldest first.
     #[serde(default)]
     pub lines: Vec<Line>,
+    /// The number of the last line written: it only goes up, whatever is trimmed from `lines`.
+    #[serde(default)]
+    pub line_seq: u64,
 }
 
 impl Default for State {
@@ -290,6 +306,7 @@ impl Default for State {
             phase: None,
             last_result: None,
             lines: Vec::new(),
+            line_seq: 0,
         }
     }
 }
@@ -303,7 +320,30 @@ pub enum StateError {
     Format(u64),
 }
 
+/// What the updater found where its state should be (#281 review, n3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Loaded {
+    /// No file: a first run, which starts from [`State::default`].
+    Fresh,
+    Read(Box<State>),
+    /// A file it can't use (another format, or unreadable, as after a rollback to an older
+    /// updater): it must not start fresh over it, which would forget what it skipped. It tells
+    /// only, and leaves the file as it is.
+    Keep(StateError),
+}
+
 impl State {
+    /// `state.json` as the updater reads it: [`Loaded::Keep`] for anything it can't use.
+    pub fn load(bytes: Option<&[u8]>) -> Loaded {
+        match bytes {
+            None => Loaded::Fresh,
+            Some(b) => match Self::parse(b) {
+                Ok(s) => Loaded::Read(Box::new(s)),
+                Err(e) => Loaded::Keep(e),
+            },
+        }
+    }
+
     /// `state.json`, read leniently: unknown fields are ignored, and a line that can't be read is
     /// left out (the ones after it are still read). Its format must be [`FORMAT`].
     pub fn parse(bytes: &[u8]) -> Result<Self, StateError> {
@@ -330,10 +370,11 @@ impl State {
         serde_json::to_string_pretty(self).expect("a state serializes")
     }
 
-    /// The number the next line gets: one more than any kept. Lines are only ever trimmed from the
-    /// front, so the highest is always kept.
+    /// The number the next line gets: one more than the last written (`line_seq`), or than any kept,
+    /// whichever is higher, so numbers only ever go up.
     pub fn next_line(&self) -> u64 {
-        self.lines.iter().map(|l| l.n).max().unwrap_or(0) + 1
+        let kept = self.lines.iter().map(|l| l.n).max().unwrap_or(0);
+        self.line_seq.max(kept) + 1
     }
 
     /// Add a line, numbered after the last, keeping the last [`MAX_LINES`]. Its text is cleaned
@@ -342,7 +383,7 @@ impl State {
         &mut self,
         at: i64,
         kind: LineKind,
-        (from, to): (Option<&str>, Option<&str>),
+        (from, to): (Option<&Version>, Option<&Version>),
         reason: Option<Reason>,
         text: &str,
     ) -> u64 {
@@ -356,11 +397,12 @@ impl State {
             n,
             at,
             kind,
-            from: from.map(str::to_string),
-            to: to.map(str::to_string),
+            from: from.cloned(),
+            to: to.cloned(),
             reason,
             text,
         });
+        self.line_seq = n;
         let over = self.lines.len().saturating_sub(MAX_LINES);
         self.lines.drain(..over);
         n
@@ -393,7 +435,8 @@ mod tests {
             "lines": [
                 { "n": 7, "at": 1767312000, "kind": "installed", "from": "0.1.0-beta.33", "to": "0.1.0-beta.34",
                   "reason": null, "text": "Den Dash updated to v0.1.0-beta.34 (from v0.1.0-beta.33)" }
-            ]
+            ],
+            "line_seq": 7
         })
     }
 
@@ -422,6 +465,9 @@ mod tests {
             (Reason::ChecksumTwice, "checksum_twice"),
             (Reason::NoSpace, "no_space"),
             (Reason::Unreachable, "unreachable"),
+            (Reason::ChecksumOnce, "checksum_once"),
+            (Reason::BadRelease, "bad_release"),
+            (Reason::StateUnreadable, "state_unreadable"),
         ] {
             assert_eq!(serde_json::to_value(r).unwrap(), json!(word));
             assert_eq!(serde_json::from_value::<Reason>(json!(word)).unwrap(), r);
@@ -441,7 +487,7 @@ mod tests {
         v["lines"] = json!([
             { "n": 5, "at": 1, "kind": "held", "from": null, "to": "0.1.0-beta.34", "reason": "steps", "text": "held" },
             { "n": 6, "kind": "exploded" },
-            { "n": 7, "at": 2, "kind": "installed", "from": "a", "to": "b", "reason": null, "text": "ok", "extra": true },
+            { "n": 7, "at": 2, "kind": "installed", "from": "0.1.0-beta.33", "to": "0.1.0-beta.34", "reason": null, "text": "ok", "extra": true },
         ]);
         let s = State::parse(v.to_string().as_bytes()).unwrap();
         assert_eq!(s.skipped[0].reason, Reason::Other);
@@ -480,7 +526,7 @@ mod tests {
             let n = s.push_line(
                 i,
                 LineKind::Failed,
-                (Some("a"), None),
+                (Some(&Version::parse("0.1.0").unwrap()), None),
                 Some(Reason::Unreachable),
                 "couldn't reach GitHub",
             );
@@ -492,7 +538,7 @@ mod tests {
         let n = s.push_line(
             0,
             LineKind::Held,
-            (None, Some("b")),
+            (None, Some(&Version::parse("0.2.0").unwrap())),
             Some(Reason::Steps),
             &format!("a\u{7}b\n{}", "x".repeat(400)),
         );
@@ -568,5 +614,87 @@ mod tests {
             );
         }
         assert_eq!(Request::parse("check".repeat(300).as_bytes()), None);
+    }
+
+    #[test]
+    fn a_key_given_twice_is_refused() {
+        assert_eq!(
+            Settings::parse(br#"{"channel": "stable", "mode": "off", "mode": "automatic"}"#),
+            None
+        );
+        assert_eq!(
+            Settings::parse(br#"  {"channel": "stable", "mode": "notify"}"#).map(|s| s.mode),
+            Some(Mode::Notify)
+        );
+    }
+
+    #[test]
+    fn line_numbers_survive_the_lines_being_trimmed_or_lost() {
+        let mut s = State::default();
+        for i in 0..3 {
+            s.push_line(i, LineKind::Installed, (None, None), None, "x");
+        }
+        assert_eq!(s.line_seq, 3);
+        // Every line gone (a newer reader dropped them all, say): the next is still 4.
+        s.lines.clear();
+        assert_eq!(
+            s.push_line(9, LineKind::Held, (None, None), Some(Reason::Steps), "y"),
+            4
+        );
+        let back = State::parse(s.to_file().as_bytes()).unwrap();
+        assert_eq!((back.line_seq, back.next_line()), (4, 5));
+        // A state from before line_seq: from the lines kept.
+        let mut v: Value = serde_json::from_str(&s.to_file()).unwrap();
+        v.as_object_mut().unwrap().remove("line_seq");
+        assert_eq!(
+            State::parse(v.to_string().as_bytes()).unwrap().next_line(),
+            5
+        );
+    }
+
+    #[test]
+    fn a_state_it_can_t_use_is_kept_not_started_over() {
+        assert_eq!(State::load(None), Loaded::Fresh);
+        assert!(matches!(
+            State::load(Some(full().to_string().as_bytes())),
+            Loaded::Read(_)
+        ));
+        let mut newer = full();
+        newer["format"] = json!(2);
+        assert_eq!(
+            State::load(Some(newer.to_string().as_bytes())),
+            Loaded::Keep(StateError::Format(2))
+        );
+        assert_eq!(
+            State::load(Some(b"{")),
+            Loaded::Keep(StateError::Unreadable)
+        );
+        // A step a newer updater wrote reads as Other, not as a failure to read.
+        let mut v = full();
+        v["phase"]["step"] = json!("verify_twice");
+        let s = State::parse(v.to_string().as_bytes()).unwrap();
+        assert_eq!(s.phase.unwrap().step, Step::Other);
+    }
+
+    #[test]
+    fn versions_are_only_release_tags() {
+        for bad in ["v0.1.0", "0.1.0-beta.33/../x", "latest", ""] {
+            let mut v = full();
+            v["installed"]["version"] = json!(bad);
+            assert_eq!(
+                State::parse(v.to_string().as_bytes()),
+                Err(StateError::Unreadable),
+                "{bad}"
+            );
+        }
+        // In a line, the line is left out.
+        let mut v = full();
+        v["lines"][0]["to"] = json!("not a version");
+        assert!(
+            State::parse(v.to_string().as_bytes())
+                .unwrap()
+                .lines
+                .is_empty()
+        );
     }
 }

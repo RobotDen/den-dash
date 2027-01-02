@@ -8,6 +8,11 @@ description = "A self-hosted dashboard for the screens around a home or a home l
 repository = "https://github.com/RobotDen/den-dash"
 publish = false
 
+[features]
+# For the updater's CI harness only: a fake release server and test trust roots
+# (src/update/net.rs, test_hooks). Never in a release build; the release workflow checks.
+updater-test-hooks = []
+
 [dependencies]
 anyhow = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

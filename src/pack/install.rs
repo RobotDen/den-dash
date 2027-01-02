@@ -506,6 +506,10 @@ fn check_address_literal(url: &str) -> Result<(), String> {
 }
 
 /// An error with its causes, so a refusal deep in the transport (a private address) is visible.
+pub(crate) fn chain_error(e: &dyn std::error::Error) -> String {
+    chain(e)
+}
+
 fn chain(e: &dyn std::error::Error) -> String {
     let mut out = e.to_string();
     let mut source = e.source();
@@ -523,7 +527,7 @@ fn chain(e: &dyn std::error::Error) -> String {
 /// Resolves a pack host's name and refuses the whole answer if any address isn't public, so a
 /// pasted link can't reach this machine or the home network. The connection then goes to an
 /// address from this answer, not to a fresh lookup.
-struct PublicOnly;
+pub(crate) struct PublicOnly;
 
 impl reqwest::dns::Resolve for PublicOnly {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {

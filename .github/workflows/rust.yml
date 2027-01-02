@@ -190,7 +190,8 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable branch
         with:
-          toolchain: nightly
+          # A dated nightly, so a fuzz run changes only when this line does.
+          toolchain: nightly-2027-01-01
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
@@ -562,6 +563,11 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check advisories bans licenses sources
+      # The fuzz crate is outside the workspace: checked on its own.
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          manifest-path: fuzz/Cargo.toml
+          command: check advisories bans licenses sources
 
   cargo-audit:
     name: cargo audit
@@ -582,3 +588,4 @@ jobs:
         env:
           CARGO_AUDIT_VERSION: 0.23.0
       - run: cargo audit --deny warnings
+      - run: cargo audit --deny warnings --file fuzz/Cargo.lock
