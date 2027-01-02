@@ -327,36 +327,79 @@ async fn only_the_admin_from_this_install_s_own_pages_writes_them() {
     assert!(!h.paths.settings.exists() && !h.paths.request.exists());
 }
 
+/// ADR 0009 (amended): a version that failed here is not offered again. No Install now, and a request
+/// is refused, with or without the old "anyway" field; a newer release, or the installer by hand, is
+/// the way past it.
 #[tokio::test]
-async fn install_now_on_a_version_that_failed_here_asks_first() {
+async fn a_version_that_failed_here_is_not_offered_again() {
+    let h = home();
+    for reason in [
+        "no_answer",
+        "migration_failed",
+        "self_test_failed",
+        "wont_start",
+    ] {
+        let mut s = state(vec![]);
+        s["skipped"] =
+            json!([{ "version": "0.1.0-beta.34", "reason": reason, "text": "failed here" }]);
+        write_state(&h.paths.state, &s);
+        let p = get(&h.router, PAGE, &admin()).await;
+        assert!(
+            p.body.contains("isn&#39;t offered again"),
+            "{reason}: {}",
+            p.body
+        );
+        assert!(
+            p.body.contains("the installer by hand"),
+            "{reason}: {}",
+            p.body
+        );
+        assert!(
+            !p.body.contains("/settings/updates/install"),
+            "{reason}: {}",
+            p.body
+        );
+        assert!(!p.body.contains("anyway"), "{reason}: {}", p.body);
+        for body in ["", "anyway=0.1.0-beta.34"] {
+            let r = post(&h.router, "/settings/updates/install", &admin(), body).await;
+            assert_eq!(
+                r.status,
+                StatusCode::BAD_REQUEST,
+                "{reason} {body}: {}",
+                r.body
+            );
+            assert!(!h.paths.request.exists(), "{reason} {body}: nothing asked");
+        }
+    }
+}
+
+/// A release held because it needs a newer updater: root refuses it even when asked, so the page
+/// offers no Install now and refuses the request. A release held for its steps is still offered.
+#[tokio::test]
+async fn a_release_for_a_newer_updater_is_not_offered_and_one_with_steps_is() {
     let h = home();
     let mut s = state(vec![]);
-    s["skipped"] = json!([{ "version": "0.1.0-beta.34", "reason": "no_answer", "text": "didn't answer within 60 s" }]);
+    s["available"]["held"] = json!("updater_too_old");
     write_state(&h.paths.state, &s);
-    let r = post(&h.router, "/settings/updates/install", &admin(), "").await;
+    let p = get(&h.router, PAGE, &admin()).await;
     assert!(
-        r.body
-            .contains("failed on this machine (didn&#39;t answer within 60 s): install it anyway?"),
+        p.body
+            .contains("v0.1.0-beta.34 needs a newer updater: update by hand with the installer"),
         "{}",
-        r.body
+        p.body
     );
-    assert!(!h.paths.request.exists(), "not asked yet");
-    let r = post(
-        &h.router,
-        "/settings/updates/install",
-        &admin(),
-        "anyway=0.1.0-beta.33",
-    )
-    .await;
-    assert!(r.body.contains("install it anyway?"));
-    assert!(!h.paths.request.exists(), "only for the version named");
-    post(
-        &h.router,
-        "/settings/updates/install",
-        &admin(),
-        "anyway=0.1.0-beta.34",
-    )
-    .await;
+    assert!(!p.body.contains("/settings/updates/install"), "{}", p.body);
+    let r = post(&h.router, "/settings/updates/install", &admin(), "").await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert!(!h.paths.request.exists());
+    // Held for its steps: an adult pressing Install now has read them.
+    s["available"]["held"] = json!("steps");
+    s["available"]["steps"] = json!("Run kiosk-setup.sh again.");
+    write_state(&h.paths.state, &s);
+    let p = get(&h.router, PAGE, &admin()).await;
+    assert!(p.body.contains("Run kiosk-setup.sh again."), "{}", p.body);
+    assert!(p.body.contains("/settings/updates/install"), "{}", p.body);
+    post(&h.router, "/settings/updates/install", &admin(), "").await;
     assert_eq!(std::fs::read(&h.paths.request).unwrap(), b"install");
 }
 
@@ -396,7 +439,7 @@ async fn install_now_is_never_offered_nor_accepted_for_a_release_that_can_t_be_c
 }
 
 /// A version skipped as tampered (its provenance, or its checksum twice) or for a code this build
-/// doesn't know is never offered, not even "anyway"; only a failure on this machine is asked about.
+/// doesn't know is never offered, not even "anyway".
 #[tokio::test]
 async fn a_version_skipped_as_tampered_is_never_offered_even_anyway() {
     let h = home();
@@ -433,25 +476,6 @@ async fn a_version_skipped_as_tampered_is_never_offered_even_anyway() {
             assert!(!r.body.contains("install it anyway?"), "{reason}");
             assert!(!h.paths.request.exists(), "{reason} {body}: nothing asked");
         }
-    }
-    // A failure on this machine may still be asked about (the other test goes on to install it).
-    for reason in [
-        "no_answer",
-        "migration_failed",
-        "self_test_failed",
-        "wont_start",
-    ] {
-        let mut s = state(vec![]);
-        s["skipped"] =
-            json!([{ "version": "0.1.0-beta.34", "reason": reason, "text": "failed here" }]);
-        write_state(&h.paths.state, &s);
-        let r = post(&h.router, "/settings/updates/install", &admin(), "").await;
-        assert!(
-            r.body.contains("install it anyway?"),
-            "{reason}: {}",
-            r.body
-        );
-        assert!(!h.paths.request.exists());
     }
 }
 

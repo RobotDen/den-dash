@@ -93,11 +93,7 @@ pub fn banner(st: &AppState) -> Result<String, StoreError> {
     Ok(out)
 }
 
-fn render(
-    st: &AppState,
-    message: Option<(&str, &str)>,
-    confirm: Option<&str>,
-) -> Result<String, StoreError> {
+fn render(st: &AppState, message: Option<(&str, &str)>) -> Result<String, StoreError> {
     let reg = st.registry()?;
     let paths = st.updates.paths();
     let tz = crate::zone::household(&st.store)?.tz;
@@ -132,7 +128,7 @@ fn render(
                  it is shown once Den Dash is updated too.</p>"
             );
         }
-        StateRead::Read(s) => state_section(&mut body, s, &tz, confirm),
+        StateRead::Read(s) => state_section(&mut body, s, &tz),
     }
     if matches!(read, StateRead::Read(_)) {
         let chosen = read_settings(&paths.settings).unwrap_or(match &read {
@@ -236,12 +232,7 @@ fn render(
 }
 
 /// What the updater says: its state, and Check now and Install now.
-fn state_section(
-    body: &mut String,
-    s: &state::State,
-    tz: &jiff::tz::TimeZone,
-    confirm: Option<&str>,
-) {
+fn state_section(body: &mut String, s: &state::State, tz: &jiff::tz::TimeZone) {
     body.push_str("<h2>Now</h2><ul>");
     match &s.installed {
         Some(state::Installed { version, at }) => {
@@ -318,33 +309,18 @@ fn state_section(
                 esc(steps)
             );
         }
-        // What can't be checked never unlocks an install (ADR 0009, as #283 tightened it), and a
-        // version skipped for its provenance or its checksum is never offered again.
+        // Install now only for what the updater will install (ADR 0009): a checked release, not
+        // held for a newer updater, and not skipped, whatever it was skipped for.
         if let Err(why) = installable(s, a) {
             let _ = write!(body, "<p class=\"muted\">{}</p>", esc(&why));
             return;
         }
-        let skipped = s.skipped.iter().find(|k| k.version == a.version);
-        match (skipped, confirm) {
-            (Some(k), Some(v)) if v == a.version => {
-                let _ = write!(
-                    body,
-                    "<form method=\"post\" action=\"/settings/updates/install\">\
-                     <p class=\"error\">v{} failed on this machine ({}): install it anyway?</p>\
-                     <input type=\"hidden\" name=\"anyway\" value=\"{}\">\
-                     <button type=\"submit\">Install it anyway</button></form>",
-                    esc(&a.version),
-                    esc(&k.text),
-                    esc(&a.version)
-                );
-            }
-            _ => body.push_str(
-                "<form method=\"post\" action=\"/settings/updates/install\">\
-                 <button type=\"submit\">Install now</button></form>\
-                 <p class=\"muted\">It still waits for a quiet moment. Den Dash restarts: this page \
-                 and the screens reconnect by themselves.</p>",
-            ),
-        }
+        body.push_str(
+            "<form method=\"post\" action=\"/settings/updates/install\">\
+             <button type=\"submit\">Install now</button></form>\
+             <p class=\"muted\">It still waits for a quiet moment. Den Dash restarts: this page \
+             and the screens reconnect by themselves.</p>",
+        );
     }
 }
 
@@ -355,13 +331,13 @@ async fn updates_page(
     if let Err(r) = admin(&st, &headers, false) {
         return Ok(r);
     }
-    Ok(Html(render(&st, None, None)?).into_response())
+    Ok(Html(render(&st, None)?).into_response())
 }
 
 fn bad(st: &AppState, m: &str) -> Result<Response, AppError> {
     Ok((
         StatusCode::BAD_REQUEST,
-        Html(render(st, Some(("error", m)), None)?),
+        Html(render(st, Some(("error", m)))?),
     )
         .into_response())
 }
@@ -460,7 +436,6 @@ fn ask(st: &AppState, r: state::Request) -> Result<Response, AppError> {
             "muted",
             "Asked; the updater runs within a few seconds. Reload this page to see what it says.",
         )),
-        None,
     )?)
     .into_response())
 }
@@ -475,11 +450,10 @@ async fn check(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Result<Re
     ask(&st, state::Request::Check)
 }
 
-/// Install now: what `available` names. A version that failed here is asked about first.
+/// Install now: what `available` names, when the updater will install it.
 async fn install(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
-    Form(f): Form<Fields>,
 ) -> Result<Response, AppError> {
     if let Err(r) = admin(&st, &headers, true) {
         return Ok(r);
@@ -493,18 +467,13 @@ async fn install(
     if let Err(why) = installable(&s, a) {
         return bad(&st, &why);
     }
-    if s.skipped.iter().any(|k| k.version == a.version)
-        && field(&f, "anyway") != Some(a.version.as_str())
-    {
-        return Ok(Html(render(&st, None, Some(&a.version))?).into_response());
-    }
     ask(&st, state::Request::Install)
 }
 
-/// Whether Install now may be offered for `a`, and why not: only a release whose provenance checked
-/// out, and, if it was skipped, only for a failure on this machine (it may be asked about again).
-/// A version skipped as tampered (its provenance, its checksum twice) or for a reason this build
-/// doesn't know is never offered.
+/// Whether Install now may be offered for `a`, and why not. Only what the updater will install
+/// when asked (ADR 0009): a release whose provenance checked out, not held for a newer updater
+/// (root refuses that even when asked), and not skipped, for any reason: a version that failed
+/// here is not offered again, and a newer release, or the installer by hand, is the way past it.
 fn installable(s: &state::State, a: &state::Available) -> Result<(), String> {
     if !a.verified {
         return Err(format!(
@@ -513,29 +482,20 @@ fn installable(s: &state::State, a: &state::Available) -> Result<(), String> {
             a.version
         ));
     }
-    match s
-        .skipped
-        .iter()
-        .find(|k| k.version == a.version)
-        .map(|k| k.reason)
-    {
-        None
-        | Some(
-            state::Reason::NoAnswer
-            | state::Reason::MigrationFailed
-            | state::Reason::SelfTestFailed
-            | state::Reason::WontStart,
-        ) => Ok(()),
-        Some(_) => Err(format!(
-            "v{} was skipped and isn't offered again: {}",
-            a.version,
-            s.skipped
-                .iter()
-                .find(|k| k.version == a.version)
-                .map(|k| k.text.as_str())
-                .unwrap_or("")
-        )),
+    if a.held == Some(state::Reason::UpdaterTooOld) {
+        return Err(format!(
+            "v{} needs a newer updater: update by hand with the installer.",
+            a.version
+        ));
     }
+    if let Some(k) = s.skipped.iter().find(|k| k.version == a.version) {
+        return Err(format!(
+            "v{} was skipped and isn't offered again ({}): a newer release, or the installer by \
+             hand, is the way past it.",
+            a.version, k.text
+        ));
+    }
+    Ok(())
 }
 
 async fn dismiss(
