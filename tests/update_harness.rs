@@ -77,17 +77,18 @@ fn it_is_the_test_trust_root_that_makes_it_pass() {
     let s = sigstore::Sigstore::new(NOW - 365 * 86_400);
     let b = bundle_of(&s, sigstore::Identity::Release);
     let (_, digest) = subjects()[0].clone();
-    // The real, pinned trust root: the test log isn't in it.
+    // The real, pinned trust root: the test log isn't in it, so the bundle can't be checked
+    // against it (Unknown, "can't check"), which is not the same as failing a check.
     let real = TrustedRoot::parse(den_dash::update::trust::PINNED).unwrap();
     assert!(matches!(
         verify::verify(&real, &b, &digest, VERSION),
-        Err(Fail::Set(_))
+        Err(Fail::Unknown(_))
     ));
-    // Another test Sigstore's root: its log key isn't this one's either.
+    // Another test Sigstore's root: its log isn't this one's either.
     let other = sigstore::Sigstore::new(NOW - 365 * 86_400);
     assert!(matches!(
         verify::verify(&trust(&other), &b, &digest, VERSION),
-        Err(Fail::Set(_))
+        Err(Fail::Unknown(_))
     ));
     // Another version's tag, and a digest the statement doesn't name.
     assert!(matches!(

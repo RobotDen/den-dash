@@ -18,7 +18,7 @@
 #
 # The fetch cases need `den-dash update fetch` and its unit (den-dash-update-fetch@.service): until
 # this tree has both, they are skipped with a notice, never passed. The `update run` cases are named
-# and skipped until `update run` exists.
+# and skipped, with a notice, until their harness cases are written (part 2).
 set -eu
 
 TARGET=${TARGET:-x86_64-unknown-linux-musl}
@@ -161,9 +161,10 @@ else
   sh "$scripts/updater_fetch_cases.sh" "$bin" "$h" "$rel" "$scenario" "$origin" "$next" "$log"
 fi
 
-# The `update run` cases (install, rollback and the rest): named, and skipped until it exists.
+# The `update run` cases (install, rollback and the rest): named, and skipped, with a notice, until
+# their harness cases are written (part 2).
 for c in install-vN+1 last-three-exports release-that-doesnt-start failed-self-test busy-timer \
   busy-stale steps-held steps-install-now power-loss-each-phase tell-me-only off-no-requests \
   trust-root-down-pinned trust-root-expired migrate-then-no-answer one-line-out; do
-  notice "skipped, not passed: update run case $c (no \`den-dash update run\` yet)"
+  notice "skipped, not passed: update run case $c (its harness case isn't written yet: part 2 of the CI updater step)"
 done
