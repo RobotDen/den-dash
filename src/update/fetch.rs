@@ -139,14 +139,25 @@ impl Outcome {
 /// steps, and anything else makes the release unreadable, never "no steps" (which would install it
 /// automatically). `schema` is required, `min_updater` absent, null or a version. Fields it doesn't
 /// know are ignored, for a newer release's.
-#[derive(Debug, Deserialize)]
-struct ReleaseJson {
-    version: Version,
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReleaseJson {
+    pub version: Version,
     #[serde(default)]
-    steps: Option<String>,
-    schema: u32,
+    pub steps: Option<String>,
+    pub schema: u32,
     #[serde(default)]
-    min_updater: Option<Version>,
+    pub min_updater: Option<Version>,
+}
+
+impl ReleaseJson {
+    /// `release.json`'s bytes, as the updater reads them: None for anything it can't read. An object
+    /// only: a derived struct would also read a list, field by field (#290 review, n5).
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+            return None;
+        }
+        serde_json::from_slice(bytes).ok()
+    }
 }
 
 /// Remove `dl/<version>/` for each version not newer than `running`, or skipped.
@@ -490,9 +501,7 @@ impl Fetcher<'_> {
                 );
             }
         };
-        // An object only: a derived struct would also read a list, field by field (#290 review, n5).
-        let object = rj.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{');
-        let rj: ReleaseJson = match serde_json::from_slice(&rj).ok().filter(|_| object) {
+        let rj = match ReleaseJson::parse(&rj) {
             Some(v) => v,
             None => {
                 return self.failed(

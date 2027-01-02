@@ -122,6 +122,10 @@ enum UpdateCmd {
     /// The updater's unprivileged half (ADR 0009): check for a release, download and verify it into
     /// the staging directory, and leave the outcome in its result.json for `update run`. Run by
     /// den-dash-update-fetch@<channel>.service; needs no privilege, only the network.
+    /// Check that this binary can work as the updater (ADR 0009): verify an embedded bundle, read an
+    /// embedded release, and read the updater's state and settings, offline and writing nothing. The
+    /// updater runs it on a new version before keeping it. Exit 0 when it passes.
+    SelfTest,
     /// The updater itself (ADR 0009), as root: read the settings and any request, start the fetch
     /// unit, and install what it found and verified. Run by den-dash-update.service.
     Run,
@@ -257,6 +261,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     })) = &args.command
     {
         std::process::exit(verify_bundle_cmd(bundle, file, version));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(Cmd::Update(UpdateCmd::SelfTest)) = &args.command {
+        use den_dash::update::{run, selftest};
+        return match selftest::run(
+            std::path::Path::new(den_dash::update::state::STATE_DIR),
+            std::path::Path::new(run::WEB_DIR),
+        ) {
+            Ok(()) => {
+                println!("self-test: ok");
+                Ok(())
+            }
+            Err(e) => Err(format!("self-test failed: {e}").into()),
+        };
     }
     #[cfg(target_os = "linux")]
     if let Some(Cmd::Update(UpdateCmd::Run)) = &args.command {

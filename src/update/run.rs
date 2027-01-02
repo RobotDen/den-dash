@@ -705,7 +705,7 @@ fn prune_exports(dir: &Path, keep: usize) {
 // --- files ------------------------------------------------------------------------------------
 
 /// A directory, not through a symbolic link at its last part.
-fn open_dir(p: &Path) -> Result<OwnedFd, String> {
+pub(crate) fn open_dir(p: &Path) -> Result<OwnedFd, String> {
     rustix::fs::open(
         p,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
@@ -728,7 +728,7 @@ fn open_beneath(dir: &OwnedFd, rel: &str) -> rustix::io::Result<OwnedFd> {
 
 /// A regular file beneath `dir`, at most `cap` bytes: None when there is none; an error for a link,
 /// anything but a regular file, or more than `cap`.
-fn read_beneath(dir: &OwnedFd, rel: &str, cap: u64) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_beneath(dir: &OwnedFd, rel: &str, cap: u64) -> Result<Option<Vec<u8>>, String> {
     let fd = match open_beneath(dir, rel) {
         Ok(fd) => fd,
         Err(rustix::io::Errno::NOENT) => return Ok(None),
