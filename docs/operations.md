@@ -129,7 +129,7 @@ than the one running, isn't skipped, and was published at least 30 minutes ago (
 taken). It never downgrades.
 
 **What it checks.** <!-- d66-planned --> *(planned)* It downloads over HTTPS only, from GitHub and Sigstore's TUF
-host and nowhere else, with size caps, and needs room for three times the download plus the last export first.
+host and nowhere else, with size caps, and needs room for three times the download, the last export and a margin first.
 - **The checksum:** the tarball against the release's `SHA256SUMS`, as the installer checks it.
 - **Where it came from:** the release's build provenance, checked by Den Dash's own verifier against Sigstore's public
   root (`den-dash update verify-bundle` is that check, and is in the binary now). It must have been built by this
@@ -159,9 +159,9 @@ special: a restart takes a second or two, and screens reconnect by themselves.
    Den Dash started and confirmed again, and the new version skipped with its reason. If the old version doesn't come
    back either, the updater stops there and says so; a person is needed.
 
-A power cut at any step is picked up at the next boot from where it was, and ends installed or rolled back.
+<!-- d66-planned --> *(planned)* A power cut at any step is picked up at the next boot from where it was, and ends installed or rolled back.
 
-**Skipped versions** stay skipped until a newer release comes out. One that failed on this machine can be installed
+**Skipped versions.** <!-- d66-planned --> *(planned)* They stay skipped until a newer release comes out. One that failed on this machine can be installed
 anyway from **Settings → Updates**, after a question; one whose provenance or checksum didn't check out never can.
 
 **One line each time.** <!-- d66-planned --> *(planned: the updater's side)* After each install, rollback, hold or failure the updater writes one line, in fixed words
@@ -173,13 +173,13 @@ is built) then passes it on once: to the event log, to the top of **Settings**, 
 - `sudo den-dash-admin updates status` says whether the updater is on and prints `state.json`: the channel and mode it
   read, the last check and its result, what is available, an install under way (`phase`), the skipped versions and
   the last lines.
-- `journalctl -u den-dash-update` has each run; the lines for you are at `notice`. `systemctl status
-  den-dash-update.timer` shows the next run.
+- `journalctl -u den-dash-update` has each run, and `systemctl status den-dash-update.timer` shows the next one.
+  <!-- d66-planned --> *(planned)* The updater's lines for you are in the journal at `notice`.
 - **"off (couldn't read the settings)":** the settings file was unreadable; save **Settings → Updates** again.
-- **Stuck on an old version:** the last result says why (GitHub out of reach, "can't check where vX came from", a
+- **Stuck on an old version:** <!-- d66-planned --> *(planned)* the last result says why (GitHub out of reach, "can't check where vX came from", a
   skipped version, not enough disk space, the house busy). "Can't check" clears with a version that can check it, or
   by installing by hand.
-- **After a failed rollback:** the last result names the export. Install the version you want by hand, then
+- **After a failed rollback:** <!-- d66-planned --> *(planned)* the last result names the export. Install the version you want by hand, then
   `sudo den-dash-admin restore` that export if the data needs to go back.
 - **To stop it:** **Off** on **Settings → Updates**, or `sudo den-dash-admin updates off` to remove the updater's units
   (its state stays in `/var/lib/den-dash-update`).
