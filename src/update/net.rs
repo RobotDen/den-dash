@@ -17,8 +17,15 @@ pub const HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
     "tuf-repo-cdn.sigstore.dev",
 ];
-/// How long one request may take, all of it.
+/// How long one request may take, all of it: small files.
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// A large download's whole time (the tarball): about 20 MB at 200 kbit/s, and inside the fetch
+/// unit's 30 minutes.
+const LARGE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+/// Above this cap a request is a large download.
+const LARGE: usize = 4 * 1024 * 1024;
+/// How long connecting may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// The most redirects followed for one request.
 const MAX_REDIRECTS: usize = 5;
 
@@ -99,6 +106,7 @@ impl Https {
             .no_proxy()
             .redirect(policy)
             .timeout(TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
             .user_agent(concat!("den-dash-updater/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| e.to_string())?;
@@ -131,6 +139,9 @@ impl Source for Https {
                 return Err(NetError::NotAllowed(at.to_string()));
             }
             let mut req = self.request(&at);
+            if max > LARGE {
+                req = req.timeout(LARGE_TIMEOUT);
+            }
             if let Some(e) = etag.filter(|_| hops == 0) {
                 req = req.header(reqwest::header::IF_NONE_MATCH, e);
             }

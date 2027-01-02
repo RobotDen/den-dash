@@ -59,8 +59,10 @@ parts:
     or `failed`) and, for a release found: its version, the tarball's file name under
     `dl/<version>/` and its SHA-256, `release.json`'s `steps`, `schema` and `min_updater`, whether its
     provenance checked out (and if not, why not), and any version found tampered with. Root reads it strictly:
-    unknown fields, another format, or more than 64 KiB, and it isn't used. It uses one only when the unit ended
-    in success, the result names the channel root asked for, and it was written after root started the unit.
+    unknown fields, another format, or more than 64 KiB, and it isn't used. It uses one only when `systemctl start
+    --wait` exited 0, the result names the channel root asked for, and its `at` is no earlier than when root started
+    the unit (a unit that was skipped leaves the last run's file, and systemd's `Result` of an unloaded instance
+    says nothing).
 - **Install, as root:** root acts only on that verified result. It re-reads the staged tarball itself and hashes it,
   and goes on only if the hash is the verified digest. Then it runs export, stage, swap, confirm and roll back, as
   below. Root parses no JSON from the network, no bundle and no TUF metadata. The result file it reads is written by

@@ -63,6 +63,7 @@ pub enum Unchecked {
 
 /// The release this run found to install, checked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Found {
     pub version: Version,
     /// The first line of its notes.
@@ -86,6 +87,7 @@ pub struct Found {
 
 /// A version this run found tampered with, which root adds to `skipped`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Tampered {
     pub version: Version,
     /// `provenance_failed` or `checksum_twice`.
@@ -131,6 +133,20 @@ impl Outcome {
         let o: Self = serde_json::from_slice(bytes).ok()?;
         (o.format == RESULT_FORMAT).then_some(o)
     }
+}
+
+/// `release.json`, read strictly (#290 review, C1): `steps` absent or null is none, a string is the
+/// steps, and anything else makes the release unreadable, never "no steps" (which would install it
+/// automatically). `schema` is required, `min_updater` absent, null or a version. Fields it doesn't
+/// know are ignored, for a newer release's.
+#[derive(Debug, Deserialize)]
+struct ReleaseJson {
+    version: Version,
+    #[serde(default)]
+    steps: Option<String>,
+    schema: u32,
+    #[serde(default)]
+    min_updater: Option<Version>,
 }
 
 /// One release as GitHub lists it: only what is read.
@@ -191,7 +207,8 @@ pub fn choose(
             .is_some_and(|t| now - t >= SETTLE_SECS);
         if r.draft
             || !settled
-            || (channel == Channel::Stable && r.prerelease)
+            // Stable: neither marked a pre-release nor versioned as one (the flag isn't attested).
+            || (channel == Channel::Stable && (r.prerelease || v.contains('-')))
             || v <= *running
             || skipped.contains(&v)
             || best.as_ref().is_some_and(|b| v <= b.version)
@@ -453,16 +470,16 @@ impl Fetcher<'_> {
                 );
             }
         };
-        let rj: Value = match serde_json::from_slice(&rj) {
+        let rj: ReleaseJson = match serde_json::from_slice(&rj) {
             Ok(v) => v,
             Err(_) => {
                 return self.failed(
                     Reason::BadRelease,
-                    format!("v{version}'s release.json isn't JSON"),
+                    format!("v{version}'s release.json isn't one this updater can read"),
                 );
             }
         };
-        if rj["version"].as_str() != Some(version.as_str()) {
+        if rj.version != version {
             return self.failed(
                 Reason::BadRelease,
                 format!("v{version}'s release.json names another version"),
@@ -505,19 +522,21 @@ impl Fetcher<'_> {
                 }
             }
         }
+        // It matches now: an earlier mismatch doesn't count towards a later one.
+        let _ = std::fs::remove_file(dir.join("mismatches"));
         let mut found = Found {
             version: version.clone(),
             notes,
             tarball,
             sha256: want_tar.clone(),
-            steps: rj["steps"].as_str().map(|s| {
+            steps: rj.steps.map(|s| {
                 s.chars()
                     .filter(|c| *c == '\n' || !c.is_control())
                     .take(2000)
                     .collect()
             }),
-            schema: rj["schema"].as_u64().and_then(|s| u32::try_from(s).ok()),
-            min_updater: rj["min_updater"].as_str().and_then(Version::parse),
+            schema: Some(rj.schema),
+            min_updater: rj.min_updater,
             verified: false,
             unchecked: None,
         };

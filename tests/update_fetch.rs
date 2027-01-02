@@ -387,4 +387,135 @@ fn root_reads_the_outcome_strictly() {
     let mut j: Value = serde_json::to_value(&out).unwrap();
     j["available"]["version"] = json!("../x");
     assert_eq!(Outcome::parse(j.to_string().as_bytes()), None);
+    // Nested too (#290 review, n2).
+    let mut j: Value = serde_json::to_value(&out).unwrap();
+    j["available"]["extra"] = json!(1);
+    assert_eq!(Outcome::parse(j.to_string().as_bytes()), None);
+}
+
+/// `NEW`'s release.json replaced by `rj`, summed as such.
+fn set_release_json(f: &Files, tar: &[u8], rj: &str) {
+    let base = format!("https://github.com/RobotDen/den-dash/releases/download/v{NEW}/");
+    let sums = format!(
+        "{}  {}\n{}  release.json\n",
+        hex(tar),
+        fetch::tarball_name(),
+        hex(rj.as_bytes())
+    );
+    let mut m = f.files.borrow_mut();
+    m.insert(format!("{base}release.json"), rj.as_bytes().to_vec());
+    m.insert(format!("{base}SHA256SUMS"), sums.into_bytes());
+}
+
+#[test]
+fn release_json_is_read_strictly_and_never_read_as_no_steps() {
+    let tar = b"a tarball";
+    // Steps a string: held for the operator. Fields it doesn't know: ignored.
+    let d = tempfile::tempdir().unwrap();
+    with_state(d.path(), Mode::Automatic, &[]);
+    let f = repo(tar, None);
+    set_release_json(
+        &f,
+        tar,
+        &json!({ "version": NEW, "schema": 34, "steps": "run kiosk-setup.sh again", "later": 1 })
+            .to_string(),
+    );
+    let out = run(d.path(), &f, NOW, GB);
+    let found = out.available.expect("found");
+    assert_eq!(found.steps.as_deref(), Some("run kiosk-setup.sh again"));
+    assert_eq!(found.schema, Some(34));
+    // Steps absent or null: none.
+    for rj in [
+        json!({ "version": NEW, "schema": 34 }),
+        json!({ "version": NEW, "schema": 34, "steps": null, "min_updater": null }),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        with_state(d.path(), Mode::Automatic, &[]);
+        let f = repo(tar, None);
+        set_release_json(&f, tar, &rj.to_string());
+        let out = run(d.path(), &f, NOW, GB);
+        assert_eq!(out.available.expect("found").steps, None, "{rj}");
+    }
+    // Anything else is a release it can't read: never `available` with no steps.
+    for rj in [
+        json!({ "version": NEW, "schema": 34, "steps": ["x"] }),
+        json!({ "version": NEW, "schema": 34, "steps": 1 }),
+        json!({ "version": NEW, "schema": 34, "steps": true }),
+        json!({ "version": NEW, "schema": 34, "steps": { "a": "b" } }),
+        json!({ "version": NEW, "schema": "34", "steps": null }),
+        json!({ "version": NEW, "schema": 4_294_967_296_u64, "steps": null }),
+        json!({ "version": NEW, "steps": null }),
+        json!({ "version": NEW, "schema": 34, "steps": null, "min_updater": "latest" }),
+        json!({ "version": NEW, "schema": 34, "steps": null, "min_updater": 1 }),
+        json!([NEW, 34, null]),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        with_state(d.path(), Mode::Automatic, &[]);
+        let f = repo(tar, None);
+        set_release_json(&f, tar, &rj.to_string());
+        let out = run(d.path(), &f, NOW, GB);
+        assert_eq!(
+            (out.outcome, out.reason, out.available.is_some()),
+            (Kind::Failed, Some(Reason::BadRelease), false),
+            "{rj}"
+        );
+    }
+    // A key given twice is refused too.
+    let d = tempfile::tempdir().unwrap();
+    with_state(d.path(), Mode::Automatic, &[]);
+    let f = repo(tar, None);
+    set_release_json(
+        &f,
+        tar,
+        &format!(r#"{{"version":"{NEW}","schema":34,"steps":"x","steps":null}}"#),
+    );
+    assert_eq!(run(d.path(), &f, NOW, GB).reason, Some(Reason::BadRelease));
+}
+
+#[test]
+fn stable_never_takes_a_pre_release_version_even_unmarked() {
+    let list = json!([release("v0.4.0-rc.1", false, "2027-01-01T00:00:00Z", 5)]).to_string();
+    let running = v("0.1.0");
+    assert_eq!(
+        fetch::choose(list.as_bytes(), Channel::Stable, &running, &[], NOW).unwrap(),
+        None
+    );
+    assert!(
+        fetch::choose(list.as_bytes(), Channel::Prerelease, &running, &[], NOW)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn a_download_that_matched_resets_the_mismatch_count() {
+    let d = tempfile::tempdir().unwrap();
+    with_state(d.path(), Mode::Automatic, &[]);
+    let url = format!(
+        "https://github.com/RobotDen/den-dash/releases/download/v{NEW}/{}",
+        fetch::tarball_name()
+    );
+    let tarball = d
+        .path()
+        .join("staging/dl")
+        .join(NEW)
+        .join(fetch::tarball_name());
+    let f = repo(b"a tarball", None);
+    f.files
+        .borrow_mut()
+        .insert(url.clone(), b"something else".to_vec());
+    assert_eq!(
+        run(d.path(), &f, NOW, GB).reason,
+        Some(Reason::ChecksumOnce)
+    );
+    // A good download, then (the tarball gone) one more mismatch: once again, not twice.
+    f.files
+        .borrow_mut()
+        .insert(url.clone(), b"a tarball".to_vec());
+    assert!(run(d.path(), &f, NOW, GB).reason != Some(Reason::ChecksumOnce));
+    std::fs::remove_file(&tarball).unwrap();
+    f.files.borrow_mut().insert(url, b"something else".to_vec());
+    let out = run(d.path(), &f, NOW, GB);
+    assert_eq!(out.reason, Some(Reason::ChecksumOnce));
+    assert!(out.tampered.is_none());
 }
