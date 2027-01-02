@@ -7,80 +7,99 @@ checks all three.
 
 ## [Unreleased]
 
+## [0.1.0-beta.34] - 2027-01-02
+
+Automatic updates: a one-line install can now keep itself current. It checks each release's build provenance before
+it installs anything, and rolls back a release that doesn't come up.
+
+**Steps for whoever runs Den Dash:**
+
+- **Upgrade by hand one last time:** make an export
+  (`sudo den-dash-admin export /root/den-dash-before-beta.34.dd`), then run the installer again with
+  `--version v0.1.0-beta.34` and the same `--listen`. The version running now has no updater to install this one.
+- **Then turn automatic updates on:** run the installer again with `--auto-update`, or
+  `sudo den-dash-admin updates on`.
+- **On a kiosk Pi with Den Dash on it: run `kiosk-setup.sh` again.** It turns them on.
+
+**Upgrading:** as in the steps, or move to the `0.1.0-beta.34` image or chart (a container or a Helm install has no
+updater: it updates by a new image or chart). The database schema stays at version 33.
+
+**Check after upgrading:** `sudo den-dash-admin updates status` says `automatic updates: on`, and **Settings → Updates**
+shows a last check. After that, later releases install themselves
+([operations](docs/operations.md#automatic-updates)).
+
 ### Added
 
-- **Automatic updates, documented as built** (D66): [operations](docs/operations.md#automatic-updates) now says what
-  `den-dash update run` does, checked against it: the free space it needs, what happens to a release that needs a newer
-  updater or whose binary can't say its version, when a skipped version is cleared, and the last results to look for
-  ("asked again too soon: dropped" among them). The first run after updates are turned on, or after **Settings →
-  Updates** goes from Off to Automatic or Tell me only, checks with the new setting at once.
-- **The updater's unprivileged half** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)):
-  `den-dash-update-fetch@.service`, set up with the other updater units by `--auto-update` and `den-dash-admin updates
-  on` (and removed by `off`). The root updater starts it to fetch and verify a release, as a user of its own with
-  no capabilities. It may reach the network and write only its staging directory, `/var/lib/den-dash-update-fetch`,
-  and it sees only the root updater's `state.json`. Root acts only on its result, and hashes the tarball again
-  itself ([install](docs/install.md#automatic-updates)).
-- **Docs for automatic updates** (D66): how to turn the updater on and off and read its state
-  ([install](docs/install.md#automatic-updates)), what it does, checks and keeps, and what to do when something goes
-  wrong ([operations](docs/operations.md#automatic-updates)), and where **Settings → Updates** fits
-  ([getting started](docs/getting-started.md#10-upgrading)). What the updater's core will do once it is in a release
-  is marked as planned.
-- **`/run/den-dash` for the one-line install's service** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the
-  service's own runtime directory, where Den Dash writes the busy file the updater reads before it restarts anything.
-  Installing again adds it. The container and the Helm chart don't run the updater and need nothing.
-- **The updater's units, from the installer** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)). `--auto-update`
-  sets up `den-dash-update`: a root oneshot service, an hourly timer (two minutes after boot too), and a path unit for
-  Settings' **Check now** and **Install now**. If there is no settings file yet, it writes one with pre-releases and
-  **Automatic**. `--no-auto-update` removes them, and `sudo den-dash-admin updates on|off|status` does the same at any
-  time. `kiosk-setup.sh` turns them on where Den Dash runs on the same machine (`--no-auto-update` leaves them as
-  they are). Until a release has the updater itself, it is skipped each hour, not failed
-  ([install](docs/install.md#automatic-updates), [kiosk](docs/kiosk.md#automatic-updates)). Installing again also
-  starts a service systemd had stopped trying to start (a crash loop, or too many quick restarts).
-- **Groundwork for automatic updates** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the files the updater and
-  the web app will share, `state.json`, the settings file and the request file, as one set of types with strict
-  readers. Nothing uses them yet, and nothing changes on an install.
-- **Settings → Updates** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)), for the automatic updater that
-  comes with a later release: the channel and the mode, **Check now** and **Install now**, what the updater says, and a
-  phone to tell through a Home Assistant notify service. Without the updater it says so, and how to set it up. Den Dash
-  also writes `/run/den-dash/busy` (a clean-up sprint, a running timer, a voice turn) so the updater restarts it only at
-  a quiet moment, and shows each of the updater's lines once: as an event, at the top of Settings, and on that phone
-  ([operations](docs/operations.md#settings--updates), [Home Assistant](docs/home-assistant.md#what-it-does)).
-  Home Assistant's notify services are read for this only: agents, cards and displays never see them. **Install now** is
-  offered only for a release whose origin was checked.
-- **`release.json` with every release** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the version, the
-  database version it leaves, and the steps for whoever runs Den Dash (`null` only when the notes' Steps line is exactly "none required." or one of a
-  few such fixed phrasings; anything else counts as steps, so the updater holds that release),
-  for the updater to come. It is written before `SHA256SUMS`, so it is summed and attested with the other assets. A
-  tag whose notes have no Steps line now fails the release, and so does a pull request preparing one.
-- **Groundwork for automatic updates: the provenance check** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)).
-  `den-dash update verify-bundle` checks a release asset's Sigstore bundle offline, with Den Dash's own verifier:
-  the transparency log's signed entry timestamp, inclusion proof and checkpoint, the certificate chain to Sigstore's
-  public-good root at the log's time and its SCT, the release workflow's identity at the version's tag, and the
-  signature over the asset's digest. A small TUF client keeps the trust root current. Each release's own build now
-  checks its fresh bundles before it is published, and the check's parsers are fuzzed. Nothing installs updates yet.
-- **Rekor v2 in the provenance check** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)). A release attested in
-  Sigstore's Rekor v2 log is checked instead of being "can't check". Its time comes from an RFC 3161 timestamp by a
-  timestamp authority of the trust root, over the bundle's signature. Its checkpoint is signed by the log's Ed25519
-  key, and its entry is `hashedrekord` or `dsse` 0.0.2. The Rekor v1 path is unchanged. Tested against
-  sigstore-conformance's Rekor v2 vectors, with the new timestamp parser fuzzed.
-- **`den-dash update self-test`** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): what the updater runs on a
-  new version before keeping it. It verifies a known-good attestation bundle built into the binary against the pinned
-  trust root, reads a built-in releases list and `release.json` with the same code a check uses, and reads the
-  updater's state and settings as `update run` does: offline, writing nothing. A version that fails it is rolled back.
-  Each release's own build runs it on the built binary before the release is published.
-- **The updater itself: `den-dash update run`** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)), run as root by
-  `den-dash-update.service`. It reads the settings and any **Check now** or **Install now** (at most one every 5
-  minutes), starts the unprivileged fetch unit, and acts only on its result: it installs a release whose provenance
-  checked out, at a quiet moment, by export, stage, swap and confirm, and rolls back (restoring the export when the
-  release changed the schema) and skips a version that doesn't answer, doesn't start or fails its self-test. A release
-  with steps for the operator, one it can't check, or one that needs a newer updater is held, with one line. An
-  install cut off (a power cut) goes on from its step.
-- **Groundwork for automatic updates: the download** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)).
-  `den-dash update fetch`, for the unprivileged fetch unit, picks the newest release on the chosen channel that is
-  newer than the running one, has settled for 30 minutes and wasn't skipped. It downloads that release's
-  `release.json` and tarball, checked against `SHA256SUMS`, and checks their provenance. It reaches only GitHub and
-  Sigstore's TUF mirror over HTTPS, with no proxy and only public addresses, and writes one result file. A release it
-  can't check is never offered for install. Nothing installs updates yet.
+- **Automatic updates** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): built and tested end to end. The
+  updater runs as root in its own unit, hourly, two minutes after boot, and on **Check now** or **Install now**. It
+  fetches and checks releases in an unprivileged unit of their own, and installs only a release whose provenance
+  checked out, at a quiet moment, with an export first and a way back
+  ([install](docs/install.md#automatic-updates), [operations](docs/operations.md#automatic-updates),
+  [kiosk](docs/kiosk.md#automatic-updates)).
+  - **The updater itself: `den-dash update run`**, run as root by `den-dash-update.service`. It reads the settings
+    and any **Check now** or **Install now** (at most one of each every 5 minutes), starts the unprivileged fetch unit,
+    and acts only on its result. It installs by export, stage, swap and confirm. It rolls back (restoring the export
+    when the release changes the database version) and skips a version that doesn't answer, doesn't start or fails its
+    self-test. A release with steps for the operator, one it can't check, or one that needs a newer updater is held,
+    with one line. An install cut off (a power cut) goes on from its step. Before it copies or exports anything, it
+    checks for free space on the updater's directory and the prefix: three times the tarball, plus the size of the
+    newest export (or of the data directory, before there is one), plus 64 MiB ("not enough disk space: need N MB"
+    otherwise). Root checks the release again itself from its own copies, in a sandbox with no network and only the
+    trust root built in, and only a definite rejection skips a version. The first run after updates are turned on,
+    or after **Settings → Updates** goes from Off to Automatic or Tell me only, checks with the new setting at once.
+  - **The download, unprivileged: `den-dash update fetch`** in `den-dash-update-fetch@.service`, a user of its own
+    with no capabilities. It picks the newest release on the chosen channel that is newer than the running one, has
+    settled for 30 minutes and wasn't skipped. It downloads that release's `release.json` and tarball, checked
+    against `SHA256SUMS`, and checks their provenance. It reaches only GitHub and Sigstore's TUF mirror over HTTPS,
+    with no proxy and only public addresses. It writes only its staging directory, `/var/lib/den-dash-update-fetch`,
+    sees only the root updater's `state.json`, and writes one result file. A release it can't check is never
+    offered for install.
+  - **The provenance check: `den-dash update verify-bundle`** checks a release asset's Sigstore bundle offline, with
+    Den Dash's own verifier: the transparency log's signed entry timestamp, inclusion proof and checkpoint, the
+    certificate chain to Sigstore's public-good root at the log's time and its SCT, the release workflow's identity
+    at the version's tag, and the signature over the asset's digest. A small TUF client keeps the trust root
+    current. **Rekor v2:** a release attested in Sigstore's Rekor v2 log is checked instead of being "can't check".
+    Its time comes from an RFC 3161 timestamp by a timestamp authority of the trust root, over the bundle's
+    signature; its checkpoint is signed by the log's Ed25519 key, and its entry is `hashedrekord` or `dsse` 0.0.2.
+    The Rekor v1 path is unchanged. It's tested against sigstore-conformance's Rekor v2 vectors, and the check's
+    parsers, the new timestamp parser among them, are fuzzed. Each release's own build checks its fresh bundles
+    before it is published.
+  - **`den-dash update self-test`:** what the updater runs on a new version before keeping it. It verifies a
+    known-good attestation bundle built into the binary against the pinned trust root, reads a built-in releases list
+    and `release.json` with the same code a check uses, and reads the updater's state and settings as `update run`
+    does: offline, writing nothing. An updater directory that exists but can't be opened fails it. A version that
+    fails it is rolled back. Each release's own build runs it on the built binary before the release is published.
+  - **The units, from the installer.** `--auto-update` sets up `den-dash-update`: a root oneshot service, an hourly
+    timer (two minutes after boot too), a path unit for Settings' **Check now** and **Install now**, and the fetch
+    unit. If there is no settings file yet, it writes one with pre-releases and **Automatic**. `--no-auto-update`
+    removes them, and `sudo den-dash-admin updates on|off|status` does the same at any time. `kiosk-setup.sh` turns
+    them on where Den Dash runs on the same machine (`--no-auto-update` leaves them as they are). Installing again
+    also starts a service systemd had stopped trying to start (a crash loop, or too many quick restarts).
+  - **Settings → Updates:** the channel and the mode, **Check now** and **Install now**, what the updater says, and a
+    phone to tell through a Home Assistant notify service. Without the updater it says so, and how to set it up. Den
+    Dash shows each of the updater's lines once: as an event, at the top of Settings, and on that phone
+    ([operations](docs/operations.md#settings--updates), [Home Assistant](docs/home-assistant.md#what-it-does)).
+    Home Assistant's notify services are read for this only: agents, cards and displays never see them. **Install
+    now** is offered only for what the updater will install: a release whose origin was checked, and not one that
+    needs a newer updater ("vX needs a newer updater: update by hand with the installer"). A release held for its
+    steps is offered with its steps. A skipped version is not offered again, whatever it was skipped for: a newer
+    release, or the installer by hand, is the way past it.
+  - **A quiet moment:** Den Dash writes `/run/den-dash/busy` (a clean-up sprint, a running timer, a voice turn), in
+    the one-line install's service's own runtime directory, `/run/den-dash` (installing again adds it), so the
+    updater restarts it only at a quiet moment. The container and the Helm chart don't run the updater and need
+    nothing.
+  - **`release.json` with every release:** the version, the database version it leaves, and the steps for whoever
+    runs Den Dash (`null` only when the notes' Steps line is exactly "none required." or one of a few such fixed
+    phrasings; anything else counts as steps, so the updater holds that release). It is written before
+    `SHA256SUMS`, so it is summed and attested with the other assets. A tag whose notes have no Steps line fails the
+    release, and so does a pull request preparing one.
+  - **The files the updater and the web app share,** `state.json`, the settings file and the request file, as one
+    set of types with strict readers.
+  - **The docs:** how to turn the updater on and off and read its state
+    ([install](docs/install.md#automatic-updates)), what it does, checks and keeps, the last results to look for
+    ("asked again too soon: dropped" among them), and what to do when something goes wrong
+    ([operations](docs/operations.md#automatic-updates)), checked against the code, and where **Settings → Updates**
+    fits ([getting started](docs/getting-started.md#10-upgrading)).
 
 ## [0.1.0-beta.33] - 2027-01-02
 
