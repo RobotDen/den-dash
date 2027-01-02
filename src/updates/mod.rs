@@ -178,13 +178,20 @@ pub fn kind_name(k: state::LineKind) -> &'static str {
 
 /// A file's bytes, at most `cap` of them (more is an error), and never through a symbolic link.
 pub(crate) fn read_capped(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    // O_NOFOLLOW: a symbolic link is refused by the open itself (ELOOP), with no check-then-open.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
+    }
+    #[cfg(not(target_os = "linux"))]
     if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
         return Err(std::io::Error::other("a symbolic link"));
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(cap + 1)
-        .read_to_end(&mut bytes)?;
+    open.open(path)?.take(cap + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > cap {
         return Err(std::io::Error::other("too large"));
     }

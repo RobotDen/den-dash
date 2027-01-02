@@ -1132,13 +1132,30 @@ async fn a_line_to_the_operator_goes_to_the_stored_notify_service_and_nowhere_el
     b.id = "house-voice".into();
     b.capability = Capability::Voice;
     ints.hold_connections(&reg, std::slice::from_ref(&b));
-    until(&ints, &b, "the notify services", |v| {
-        v.to_string().contains("mobile_app_pixel")
-    })
-    .await;
+    for _ in 0..200 {
+        if !ints.notify_services(&b).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(
+        ints.notify_services(&b),
+        ["mobile_app_pixel"],
+        "send_message is left out"
+    );
+    // The names are usually people's phones: what agents and cards read (the host's read, and its
+    // JSON) never carries them.
     match ints.read(&b).and_then(|r| r.data) {
-        Some(den_dash::capability::Data::Voice(v)) => {
-            assert_eq!(v.notify, ["mobile_app_pixel"], "send_message is left out")
+        Some(d @ den_dash::capability::Data::Voice(_)) => {
+            let den_dash::capability::Data::Voice(v) = &d else {
+                unreachable!()
+            };
+            assert!(v.notify.is_empty(), "{:?}", v.notify);
+            let json = serde_json::to_string(&d).unwrap();
+            assert!(
+                !json.contains("mobile_app") && !json.contains("notify"),
+                "{json}"
+            );
         }
         other => panic!("{other:?}"),
     }

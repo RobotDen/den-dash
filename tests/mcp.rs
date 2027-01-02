@@ -1833,3 +1833,40 @@ async fn a_sentence_trigger_actor_may_add_an_event_set_a_timer_and_add_an_item_a
         "nothing was proposed either"
     );
 }
+
+/// D66: Home Assistant's notify service names (usually people's phones) are Den Dash's own, for
+/// update.notify and Settings -> Updates: an agent's read of voice, and its state summary, never
+/// carry them.
+#[tokio::test]
+async fn an_agent_never_reads_home_assistant_s_notify_services() {
+    use den_dash::capability::{Capability, Data};
+    let (app, st, _) = app();
+    let b = Binding {
+        id: "ha-voice".into(),
+        capability: Capability::Voice,
+        provider: "home-assistant/hub".into(),
+        label: "Home Assistant".into(),
+        settings: Map::new(),
+        is_default: true,
+        secret_keys: Vec::new(),
+    };
+    st.store.save_binding(&b, "test").unwrap();
+    let data = json!({
+        "satellites": [{ "id": "hall", "name": "Hall", "state": "idle" }],
+        "notify": ["mobile_app_someones_phone"],
+    });
+    st.integrations
+        .accept_push(&b, Data::parse(Capability::Voice, data).unwrap());
+    assert_eq!(
+        st.integrations.notify_services(&b),
+        ["mobile_app_someones_phone"]
+    );
+    let cookie = sign_in(&app, &st).await;
+    let token = issue(&app, &cookie, "person=house-helper&label=x").await;
+    let read = call(&app, &token, "read", json!({ "capability": "voice" })).await;
+    let text = read.to_string();
+    assert!(text.contains("Hall"), "the satellites are read: {text}");
+    assert!(!text.contains("mobile_app"), "{text}");
+    let summary = call(&app, &token, "discover", json!({})).await;
+    assert!(!summary.to_string().contains("mobile_app"), "{summary}");
+}

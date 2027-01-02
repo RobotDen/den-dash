@@ -152,10 +152,7 @@ pub fn update_notify(
         let Some(name) = notify_service(&t.service) else {
             return Ok(Err(format!("{} isn't a notify service", t.service)));
         };
-        let listed = match ints.read(&b).and_then(|r| r.data) {
-            Some(crate::capability::Data::Voice(v)) => v.notify.iter().any(|n| n == name),
-            _ => false,
-        };
+        let listed = ints.notify_services(&b).iter().any(|n| n == name);
         if !listed {
             return Ok(Err(format!(
                 "Home Assistant doesn't list {} now",

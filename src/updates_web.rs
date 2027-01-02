@@ -3,7 +3,7 @@
 //! goes to. The updater is root's; this page only writes the two small files it reads and shows
 //! the one it writes. Every change is a same-origin form `POST` behind the admin session.
 
-use crate::capability::{Capability, Data};
+use crate::capability::Capability;
 use crate::settings::admin;
 use crate::store::StoreError;
 use crate::store::updates::NotifyTarget;
@@ -55,12 +55,10 @@ fn notify_offered(st: &AppState) -> Result<Vec<(String, String, String)>, StoreE
         if b.capability != Capability::Voice || b.provider != crate::intent::NOTIFY_PROVIDER {
             continue;
         }
-        if let Some(Data::Voice(v)) = st.integrations.read(&b).and_then(|r| r.data) {
-            for n in v.notify {
-                let target = format!("notify.{n}");
-                if crate::intent::notify_service(&target).is_some() {
-                    out.push((b.id.clone(), b.label.clone(), target));
-                }
+        for n in st.integrations.notify_services(&b) {
+            let target = format!("notify.{n}");
+            if crate::intent::notify_service(&target).is_some() {
+                out.push((b.id.clone(), b.label.clone(), target));
             }
         }
     }
@@ -320,13 +318,11 @@ fn state_section(
                 esc(steps)
             );
         }
-        if !a.verified {
-            let _ = write!(
-                body,
-                "<p class=\"muted\">Where v{} came from can't be checked here, so it isn't installed \
-                 automatically.</p>",
-                esc(&a.version)
-            );
+        // What can't be checked never unlocks an install (ADR 0009, as #283 tightened it), and a
+        // version skipped for its provenance or its checksum is never offered again.
+        if let Err(why) = installable(s, a) {
+            let _ = write!(body, "<p class=\"muted\">{}</p>", esc(&why));
+            return;
         }
         let skipped = s.skipped.iter().find(|k| k.version == a.version);
         match (skipped, confirm) {
@@ -494,12 +490,52 @@ async fn install(
     let Some(a) = &s.available else {
         return bad(&st, "Nothing is available to install.");
     };
+    if let Err(why) = installable(&s, a) {
+        return bad(&st, &why);
+    }
     if s.skipped.iter().any(|k| k.version == a.version)
         && field(&f, "anyway") != Some(a.version.as_str())
     {
         return Ok(Html(render(&st, None, Some(&a.version))?).into_response());
     }
     ask(&st, state::Request::Install)
+}
+
+/// Whether Install now may be offered for `a`, and why not: only a release whose provenance checked
+/// out, and, if it was skipped, only for a failure on this machine (it may be asked about again).
+/// A version skipped as tampered (its provenance, its checksum twice) or for a reason this build
+/// doesn't know is never offered.
+fn installable(s: &state::State, a: &state::Available) -> Result<(), String> {
+    if !a.verified {
+        return Err(format!(
+            "Where v{} came from can't be checked here, so it can't be installed from this page: \
+             update by hand with the installer, or wait until this device's version can check it.",
+            a.version
+        ));
+    }
+    match s
+        .skipped
+        .iter()
+        .find(|k| k.version == a.version)
+        .map(|k| k.reason)
+    {
+        None
+        | Some(
+            state::Reason::NoAnswer
+            | state::Reason::MigrationFailed
+            | state::Reason::SelfTestFailed
+            | state::Reason::WontStart,
+        ) => Ok(()),
+        Some(_) => Err(format!(
+            "v{} was skipped and isn't offered again: {}",
+            a.version,
+            s.skipped
+                .iter()
+                .find(|k| k.version == a.version)
+                .map(|k| k.text.as_str())
+                .unwrap_or("")
+        )),
+    }
 }
 
 async fn dismiss(

@@ -674,8 +674,22 @@ impl Integrations {
     /// A polling or connected binding with nothing at all to show for [`STILL_WAITING_AFTER`]
     /// reads [`STILL_WAITING`] and where it is stuck, and the log says so once.
     pub fn read(&self, b: &Binding) -> Option<Read> {
-        let read = self.cached(b);
+        let mut read = self.cached(b);
+        // Home Assistant's notify service names (usually people's phones) are for Den Dash's own
+        // update.notify and its Settings picker only (D66): never in what agents and cards read.
+        if let Some(Data::Voice(v)) = read.as_mut().and_then(|r| r.data.as_mut()) {
+            v.notify.clear();
+        }
         self.unless_still_waiting(b, read)
+    }
+
+    /// The notify services binding `b`'s provider lists now, by name (D66): for `update.notify`
+    /// and Settings -> Updates only. Nothing else reads them ([`Self::read`] leaves them out).
+    pub fn notify_services(&self, b: &Binding) -> Vec<String> {
+        match self.cached(b).and_then(|r| r.data) {
+            Some(Data::Voice(v)) => v.notify,
+            _ => Vec::new(),
+        }
     }
 
     fn cached(&self, b: &Binding) -> Option<Read> {

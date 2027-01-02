@@ -49,7 +49,7 @@ wasmtime-wasi = { version = "36.0.23", default-features = false }
 # The thread's CPU clock, which a card's conditions share as their time budget (crate::expr). Already
 # in the tree (through wasmtime and others); safe bindings, no libc.
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "time"] }
+rustix = { version = "1", default-features = false, features = ["std", "time", "fs"] }
 
 [dev-dependencies]
 # A self-signed certificate made at test time, for the "certificate not trusted" cases (no key in the repository).

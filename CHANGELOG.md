@@ -18,7 +18,8 @@ checks all three.
   also writes `/run/den-dash/busy` (a clean-up sprint, a running timer, a voice turn) so the updater restarts it only at
   a quiet moment, and shows each of the updater's lines once: as an event, at the top of Settings, and on that phone
   ([operations](docs/operations.md#settings--updates), [Home Assistant](docs/home-assistant.md#what-it-does)).
-  Home Assistant's notify services show in its Voice satellites data.
+  Home Assistant's notify services are read for this only: agents, cards and displays never see them. **Install now** is
+  offered only for a release whose origin was checked.
 - **`release.json` with every release** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the version, the
   database version it leaves, and the steps for whoever runs Den Dash (`null` only when the notes' Steps line is exactly "none required." or one of a
   few such fixed phrasings; anything else counts as steps, so the updater holds that release),

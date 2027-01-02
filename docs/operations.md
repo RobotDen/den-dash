@@ -125,7 +125,8 @@ runs in its own unit, and the web app never gets root. **Settings → Updates** 
   Without that file: "The updater isn't set up on this machine", and the command that sets it up. A container or a
   Helm install updates by a new image or chart instead.
 - **Tell a phone:** nobody, or one of Home Assistant's notify services (`notify.mobile_app_…`), listed from the Home
-  Assistant binding for Voice satellites.
+  Assistant binding for Voice satellites. The names (often a person's phone) are kept for this page and the send only:
+  agents, cards and displays never read them.
 
 **A quiet moment.** Den Dash writes `/run/den-dash/busy` every 30 seconds, and within a second when it changes:
 `{"written": <unix time>, "busy": [...]}`, listing `sprint` (a clean-up sprint running), `timer` (a timer Den Dash keeps,
@@ -145,6 +146,11 @@ an export never sends old lines again. Without it (a first start), or when the u
 `update.notify` is Den Dash's own intent: no agent, display or grant can name it. It sends only to the stored notify
 service, only if Home Assistant lists it at that moment, and only in the notify domain (the Home Assistant pack's manifest
 pins that too); each send is logged.
+
+**Install now** is offered only for a release whose origin was checked (its build provenance). One that can't be
+checked on this device is never installed from this page: update by hand with the installer, or wait until this
+device's version can check it. A version skipped after failing here can be installed anyway, after a question; one
+skipped because its provenance or its checksum didn't check out is never offered again.
 
 Before upgrading, take an export; it is the way back. Downgrading is not supported: restore the export into the older
 version's data directory instead.

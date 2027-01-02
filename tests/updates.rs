@@ -332,15 +332,7 @@ async fn install_now_on_a_version_that_failed_here_asks_first() {
     let h = home();
     let mut s = state(vec![]);
     s["skipped"] = json!([{ "version": "0.1.0-beta.34", "reason": "no_answer", "text": "didn't answer within 60 s" }]);
-    s["available"]["verified"] = false.into();
     write_state(&h.paths.state, &s);
-    let p = get(&h.router, PAGE, &admin()).await;
-    assert!(
-        p.body
-            .contains("can't be checked here, so it isn't installed automatically"),
-        "{}",
-        p.body
-    );
     let r = post(&h.router, "/settings/updates/install", &admin(), "").await;
     assert!(
         r.body
@@ -366,6 +358,101 @@ async fn install_now_on_a_version_that_failed_here_asks_first() {
     )
     .await;
     assert_eq!(std::fs::read(&h.paths.request).unwrap(), b"install");
+}
+
+/// ADR 0009 (as #283 tightened it): a release whose provenance can't be checked is never installed
+/// from this page, with no form and a refusal if asked anyway.
+#[tokio::test]
+async fn install_now_is_never_offered_nor_accepted_for_a_release_that_can_t_be_checked() {
+    let h = home();
+    let mut s = state(vec![]);
+    s["available"]["verified"] = false.into();
+    write_state(&h.paths.state, &s);
+    let p = get(&h.router, PAGE, &admin()).await;
+    assert!(p.body.contains("can&#39;t be checked here"), "{}", p.body);
+    assert!(
+        p.body.contains("update by hand with the installer"),
+        "{}",
+        p.body
+    );
+    assert!(!p.body.contains("/settings/updates/install"), "{}", p.body);
+    for body in ["", "anyway=0.1.0-beta.34"] {
+        let r = post(&h.router, "/settings/updates/install", &admin(), body).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+        assert!(!h.paths.request.exists(), "{body}: nothing asked");
+    }
+    // Skipped for a failure here, but unverified: still never.
+    s["skipped"] = json!([{ "version": "0.1.0-beta.34", "reason": "no_answer", "text": "didn't answer within 60 s" }]);
+    write_state(&h.paths.state, &s);
+    let r = post(
+        &h.router,
+        "/settings/updates/install",
+        &admin(),
+        "anyway=0.1.0-beta.34",
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert!(!h.paths.request.exists());
+}
+
+/// A version skipped as tampered (its provenance, or its checksum twice) or for a code this build
+/// doesn't know is never offered, not even "anyway"; only a failure on this machine is asked about.
+#[tokio::test]
+async fn a_version_skipped_as_tampered_is_never_offered_even_anyway() {
+    let h = home();
+    for (reason, text) in [
+        ("provenance_failed", "its provenance didn't check out"),
+        (
+            "checksum_twice",
+            "its download didn't match its checksum twice",
+        ),
+        ("from_a_newer_updater", "something new"),
+    ] {
+        let mut s = state(vec![]);
+        s["skipped"] = json!([{ "version": "0.1.0-beta.34", "reason": reason, "text": text }]);
+        write_state(&h.paths.state, &s);
+        let p = get(&h.router, PAGE, &admin()).await;
+        assert!(
+            p.body.contains("isn&#39;t offered again"),
+            "{reason}: {}",
+            p.body
+        );
+        assert!(
+            !p.body.contains("/settings/updates/install"),
+            "{reason}: {}",
+            p.body
+        );
+        for body in ["", "anyway=0.1.0-beta.34"] {
+            let r = post(&h.router, "/settings/updates/install", &admin(), body).await;
+            assert_eq!(
+                r.status,
+                StatusCode::BAD_REQUEST,
+                "{reason} {body}: {}",
+                r.body
+            );
+            assert!(!r.body.contains("install it anyway?"), "{reason}");
+            assert!(!h.paths.request.exists(), "{reason} {body}: nothing asked");
+        }
+    }
+    // A failure on this machine may still be asked about (the other test goes on to install it).
+    for reason in [
+        "no_answer",
+        "migration_failed",
+        "self_test_failed",
+        "wont_start",
+    ] {
+        let mut s = state(vec![]);
+        s["skipped"] =
+            json!([{ "version": "0.1.0-beta.34", "reason": reason, "text": "failed here" }]);
+        write_state(&h.paths.state, &s);
+        let r = post(&h.router, "/settings/updates/install", &admin(), "").await;
+        assert!(
+            r.body.contains("install it anyway?"),
+            "{reason}: {}",
+            r.body
+        );
+        assert!(!h.paths.request.exists());
+    }
 }
 
 #[tokio::test]
