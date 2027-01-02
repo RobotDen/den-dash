@@ -67,6 +67,10 @@ def args() -> argparse.Namespace:
 
 
 A = args()
+# The release's times are fixed when the server starts: a list made from the clock at each request
+# would change every second, and so would its ETag, so an If-None-Match asked a moment later would
+# get a 200 instead of a 304.
+STARTED = time.time()
 LOG_LOCK = threading.Lock()
 
 
@@ -82,7 +86,7 @@ def assets() -> list[Path]:
 
 def releases_list(s: set[str]) -> bytes:
     ago = 0 if "young" in s else A.published_ago
-    published = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
+    published = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(STARTED - ago))
     tag = f"v{A.version}"
     rel = {
         "id": 1,

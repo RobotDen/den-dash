@@ -86,6 +86,9 @@ tarball="den-dash-${TARGET%%-*}-unknown-linux-musl.tar.gz"
 digest=$(sed -n "s/^\([0-9a-f]\{64\}\)  $tarball\$/\1/p" "$rel/SHA256SUMS")
 [ -n "$digest" ] || fail "no $tarball in SHA256SUMS"
 scen() { echo "$*" > "$scenario"; }
+# want WHAT EXPECTED GOT: a check that says what it saw when it fails (set -e alone would exit
+# without a word).
+want() { [ "$3" = "$2" ] || fail "$1: expected $2, got '$3'"; }
 
 list=$(ask api.github.com "/repos/RobotDen/den-dash/releases?per_page=20")
 echo "$list" | python3 -c '
@@ -99,16 +102,16 @@ names = {a["name"] for a in r["assets"]}
 assert {"SHA256SUMS", "release.json", sys.argv[2]} <= names, names
 ' "$next" "$tarball"
 etag=$(ask api.github.com "/repos/RobotDen/den-dash/releases?per_page=20" -D - -o /dev/null | sed -n 's/^[Ee][Tt]ag: *\(.*\)\r$/\1/p')
-[ "$(ask api.github.com "/repos/RobotDen/den-dash/releases?per_page=20" -H "If-None-Match: $etag" -o /dev/null -w '%{http_code}')" = 304 ]
+want "the releases list with its ETag ($etag)" 304 "$(ask api.github.com "/repos/RobotDen/den-dash/releases?per_page=20" -H "If-None-Match: $etag" -o /dev/null -w '%{http_code}')"
 loc=$(ask github.com "/RobotDen/den-dash/releases/download/v$next/$tarball" -o /dev/null -w '%{redirect_url}')
 case "$loc" in https://objects.githubusercontent.com/*) ;; *) fail "the asset link redirects to $loc" ;; esac
 ask objects.githubusercontent.com "/github-production-release-asset/$tarball" -o "$WORK/got.tar.gz"
 cmp "$WORK/got.tar.gz" "$rel/$tarball"
 ask api.github.com "/repos/RobotDen/den-dash/attestations/sha256:$digest" | python3 -c '
 import json, sys; a = json.load(sys.stdin)["attestations"]; assert len(a) == 1 and a[0]["bundle"]["mediaType"].startswith("application/vnd.dev.sigstore.bundle")'
-[ "$(ask api.github.com "/repos/RobotDen/den-dash/attestations/sha256:$(printf '0%.0s' $(seq 1 64))" -o /dev/null -w '%{http_code}')" = 404 ]
+want "an attestation for an unknown digest" 404 "$(ask api.github.com "/repos/RobotDen/den-dash/attestations/sha256:$(printf '0%.0s' $(seq 1 64))" -o /dev/null -w '%{http_code}')"
 ask tuf-repo-cdn.sigstore.dev /timestamp.json | python3 -c 'import json, sys; assert json.load(sys.stdin)["signed"]["_type"] == "timestamp"'
-[ "$(ask tuf-repo-cdn.sigstore.dev /3.root.json -o /dev/null -w '%{http_code}')" = 404 ]
+want "a TUF root past the last" 404 "$(ask tuf-repo-cdn.sigstore.dev /3.root.json -o /dev/null -w '%{http_code}')"
 # The scenarios.
 scen wrong-identity
 ask api.github.com "/repos/RobotDen/den-dash/attestations/sha256:$digest" -o "$WORK/wrong.json"
@@ -130,7 +133,7 @@ scen attest-unreachable
 loc=$(ask api.github.com "/repos/RobotDen/den-dash/attestations/sha256:$digest" -o /dev/null -w '%{redirect_url}')
 case "$loc" in https://not-allowed.example/*) ;; *) fail "attest-unreachable sent $loc" ;; esac
 scen tuf-down
-[ "$(ask tuf-repo-cdn.sigstore.dev /timestamp.json -o /dev/null -w '%{http_code}')" = 503 ]
+want "tuf-down's timestamp.json" 503 "$(ask tuf-repo-cdn.sigstore.dev /timestamp.json -o /dev/null -w '%{http_code}')"
 scen draft
 ask api.github.com "/repos/RobotDen/den-dash/releases" | python3 -c 'import json, sys; assert json.load(sys.stdin)[0]["draft"] is True'
 scen prerelease young
@@ -140,7 +143,7 @@ r = json.load(sys.stdin)[0]
 assert r["prerelease"] is True
 assert time.time() - calendar.timegm(time.strptime(r["published_at"], "%Y-%m-%dT%H:%M:%SZ")) < 1800'
 scen good
-[ "$(ask nowhere.example / -o /dev/null -w '%{http_code}')" = 421 ]
+want "a host the server doesn't serve" 421 "$(ask nowhere.example / -o /dev/null -w '%{http_code}')"
 # Not the test CA: refused, so only a client told to trust it gets through.
 if curl -sS -o /dev/null -H "X-Den-Dash-Host: api.github.com" "${origin%/}/repos/RobotDen/den-dash/releases" 2>/dev/null; then
   fail "the server's certificate was trusted without the test CA"
