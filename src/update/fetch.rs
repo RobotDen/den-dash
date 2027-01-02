@@ -490,9 +490,11 @@ impl Fetcher<'_> {
                 );
             }
         };
-        let rj: ReleaseJson = match serde_json::from_slice(&rj) {
-            Ok(v) => v,
-            Err(_) => {
+        // An object only: a derived struct would also read a list, field by field (#290 review, n5).
+        let object = rj.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{');
+        let rj: ReleaseJson = match serde_json::from_slice(&rj).ok().filter(|_| object) {
+            Some(v) => v,
+            None => {
                 return self.failed(
                     Reason::BadRelease,
                     format!("v{version}'s release.json isn't one this updater can read"),

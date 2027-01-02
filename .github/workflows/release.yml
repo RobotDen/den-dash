@@ -510,7 +510,7 @@ jobs:
       - name: Automatic updates, the units (ADR 0009)
         run: |
           set -eux
-          units="/etc/systemd/system/den-dash-update.service /etc/systemd/system/den-dash-update.timer /etc/systemd/system/den-dash-update.path"
+          units="/etc/systemd/system/den-dash-update.service /etc/systemd/system/den-dash-update.timer /etc/systemd/system/den-dash-update.path /etc/systemd/system/den-dash-update-fetch@.service"
           settings=/var/lib/private/den-dash/update-settings.json
           # Refused before anything is written: there's no service to update without one.
           if sh packaging/install.sh --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/nosvc" --no-service --auto-update 2> err.txt; then
@@ -527,16 +527,48 @@ jobs:
           systemctl is-enabled den-dash-update.timer den-dash-update.path
           systemctl is-active den-dash-update.timer den-dash-update.path
           # shellcheck disable=SC2086 # the unit files, one word each
-          sudo systemd-analyze verify $units
+          sudo systemd-analyze verify /etc/systemd/system/den-dash-update.service /etc/systemd/system/den-dash-update.timer /etc/systemd/system/den-dash-update.path
+          # The fetch unit is a template: verified as an instance, by name.
+          sudo systemd-analyze verify den-dash-update-fetch@prerelease.service
+          # It is not enabled, and can't be: it has no [Install], so it is static, and only the root updater
+          # starts it. (is-enabled exits 0 for static too, so the state is compared, not the status.)
+          [ "$(systemctl is-enabled den-dash-update-fetch@prerelease.service 2>/dev/null || true)" = static ]
+          grep -qx 'ExecStart=/usr/local/bin/den-dash update fetch --channel %i' /etc/systemd/system/den-dash-update-fetch@.service
+          grep -qx 'DynamicUser=yes' /etc/systemd/system/den-dash-update-fetch@.service
+          grep -qx 'CapabilityBoundingSet=' /etc/systemd/system/den-dash-update-fetch@.service
           grep -qx 'ExecStart=/usr/local/bin/den-dash update run' /etc/systemd/system/den-dash-update.service
           # The settings file: the defaults, the service's own user's, only that user may read it.
           [ "$(sudo cat "$settings")" = '{"channel":"prerelease","mode":"automatic"}' ]
           [ "$(sudo stat -c %u "$settings")" = "$(sudo stat -c %u /var/lib/private/den-dash)" ]
           [ "$(sudo stat -c %a "$settings")" = 600 ]
-          # No updater in this binary yet: skipped by its condition, not failed.
-          sudo systemctl start den-dash-update.service
-          [ "$(systemctl show -p Result --value den-dash-update.service)" = exec-condition ]
-          if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
+          # No updater in this binary yet: skipped by its condition, not failed. The timer and the path unit
+          # are stopped first: OnBootSec has long passed on a runner, so the timer starts a run of its own at
+          # once, and a run that overlaps ours reads Result "success" while it is activating. Then ours is
+          # the only run, checked five times over to show it's stable; they start again after.
+          sudo systemctl stop den-dash-update.timer den-dash-update.path
+          for _ in 1 2 3 4 5; do
+            sudo systemctl start den-dash-update.service
+            [ "$(systemctl show -p Result --value den-dash-update.service)" = exec-condition ]
+            if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
+          done
+          # The fetch unit as root starts it (start --wait), with the real `update fetch` in it: its sandbox
+          # must let it start (the seccomp filter, MemoryDenyWriteExecute, no netlink), read root's
+          # state.json through the bind mount, and write its own directory. Root's state says off, so it
+          # asks nothing of the network and writes result.json saying so. start --wait exits 0 only if
+          # it ran and succeeded (its Result can't be read after: a stopped instance of a static
+          # template is unloaded, and a fresh one reads "success").
+          sudo install -d -m 0755 /var/lib/den-dash-update
+          printf '%s' '{"format":1,"channel":"prerelease","mode":"off","settings_ok":true}' | sudo tee /var/lib/den-dash-update/state.json > /dev/null
+          t0=$(date +%s)
+          sudo systemctl start --wait den-dash-update-fetch@prerelease.service
+          result=/var/lib/private/den-dash-update-fetch/result.json
+          sudo test -f "$result"
+          [ "$(sudo jq -r '.outcome + " " + .channel' "$result")" = "off prerelease" ]
+          [ "$(sudo jq -r '.at' "$result")" -ge "$t0" ]
+          if systemctl is-failed --quiet den-dash-update-fetch@prerelease.service; then echo "the fetch unit failed" >&2; exit 1; fi
+          sudo rm -f /var/lib/den-dash-update/state.json
+          sudo systemctl start den-dash-update.timer den-dash-update.path
+          systemctl is-active den-dash-update.timer den-dash-update.path
           # A choice made on Settings stays: on again, or installing again with no flag, leaves the file.
           sudo sh -c "printf '%s' '{\"channel\":\"prerelease\",\"mode\":\"notify\"}' > $settings"
           sudo den-dash-admin updates on > /dev/null
@@ -564,8 +596,8 @@ jobs:
       - name: The service's state, after a failure
         if: failure()
         run: |
-          sudo systemctl status den-dash den-dash-kiosk.socket den-dash-update.timer den-dash-update.path den-dash-update.service --no-pager || true
-          sudo journalctl -u den-dash -u den-dash-kiosk.socket -u den-dash-update --no-pager -n 80 || true
+          sudo systemctl status den-dash den-dash-kiosk.socket den-dash-update.timer den-dash-update.path den-dash-update.service den-dash-update-fetch@prerelease.service --no-pager || true
+          sudo journalctl -u den-dash -u den-dash-kiosk.socket -u den-dash-update -u den-dash-update-fetch@prerelease --no-pager -n 80 || true
 
   # A component integration on the one-line install, under the systemd unit exactly as the installer
   # writes it, on amd64 and arm64: bound on the settings page to a fake feed on the runner, and its

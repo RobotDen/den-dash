@@ -139,6 +139,11 @@ new version and the same `--listen` you used, if any: it restarts the service on
 Each release's notes in the [changelog](../CHANGELOG.md) say what else to do. Export, restore and upgrading are in
 [operations](operations.md).
 
+**Automatic updates.** A one-line install can keep itself up to date: install with `--auto-update`, or run
+`sudo den-dash-admin updates on` (a kiosk has it on already). **Settings → Updates** then picks pre-releases or full
+releases, **Automatic**, **Tell me only** or **Off**, and a phone to tell through Home Assistant, and shows what the
+updater last did ([install](install.md#automatic-updates), [operations](operations.md#automatic-updates)).
+
 ## Getting help
 
 - Every guide is in [docs/](.), from the [install guide](install.md) to [operations](operations.md).
