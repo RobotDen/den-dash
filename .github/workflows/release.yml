@@ -536,7 +536,10 @@ jobs:
           [ "$(sudo cat "$settings")" = '{"channel":"prerelease","mode":"automatic"}' ]
           [ "$(sudo stat -c %u "$settings")" = "$(sudo stat -c %u /var/lib/private/den-dash)" ]
           [ "$(sudo stat -c %a "$settings")" = 600 ]
-          # No updater in this binary yet: skipped by its condition, not failed.
+          # No updater in this binary yet: skipped by its condition, not failed. The timer and the path unit
+          # are stopped first, so a run of theirs can't start while Result is read (it reads "success"
+          # while one is activating); they start again after.
+          sudo systemctl stop den-dash-update.timer den-dash-update.path
           sudo systemctl start den-dash-update.service
           [ "$(systemctl show -p Result --value den-dash-update.service)" = exec-condition ]
           if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
@@ -545,6 +548,7 @@ jobs:
           sudo systemctl start --wait den-dash-update-fetch@prerelease.service
           [ "$(systemctl show -p Result --value den-dash-update-fetch@prerelease.service)" = exec-condition ]
           if systemctl is-failed --quiet den-dash-update-fetch@prerelease.service; then echo "the fetch unit failed" >&2; exit 1; fi
+          sudo systemctl start den-dash-update.timer den-dash-update.path
           # A choice made on Settings stays: on again, or installing again with no flag, leaves the file.
           sudo sh -c "printf '%s' '{\"channel\":\"prerelease\",\"mode\":\"notify\"}' > $settings"
           sudo den-dash-admin updates on > /dev/null
