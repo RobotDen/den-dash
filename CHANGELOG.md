@@ -53,6 +53,13 @@ checks all three.
   public-good root at the log's time and its SCT, the release workflow's identity at the version's tag, and the
   signature over the asset's digest. A small TUF client keeps the trust root current. Each release's own build now
   checks its fresh bundles before it is published, and the check's parsers are fuzzed. Nothing installs updates yet.
+- **The updater itself: `den-dash update run`** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)), run as root by
+  `den-dash-update.service`. It reads the settings and any **Check now** or **Install now** (at most one every 5
+  minutes), starts the unprivileged fetch unit, and acts only on its result: it installs a release whose provenance
+  checked out, at a quiet moment, by export, stage, swap and confirm, and rolls back (restoring the export when the
+  release changed the schema) and skips a version that doesn't answer, doesn't start or fails its self-test. A release
+  with steps for the operator, one it can't check, or one that needs a newer updater is held, with one line. An
+  install cut off (a power cut) goes on from its step.
 - **Groundwork for automatic updates: the download** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)).
   `den-dash update fetch`, for the unprivileged fetch unit, picks the newest release on the chosen channel that is
   newer than the running one, has settled for 30 minutes and wasn't skipped. It downloads that release's

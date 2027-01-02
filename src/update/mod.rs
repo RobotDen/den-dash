@@ -3,6 +3,8 @@
 
 pub mod fetch;
 pub mod net;
+#[cfg(target_os = "linux")]
+pub mod run;
 pub mod state;
 pub mod trust;
 pub mod tuf;

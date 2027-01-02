@@ -173,6 +173,8 @@ pub enum Reason {
     BadRelease,
     /// Failed: the updater's own state couldn't be read; it tells only.
     StateUnreadable,
+    /// Held: the release needs a newer updater than this one (its `min_updater`).
+    UpdaterTooOld,
     /// A code this build doesn't know (a newer updater's). Never written.
     #[serde(other)]
     Other,
@@ -222,6 +224,10 @@ pub struct Available {
     /// Whether its provenance checked out. False: it can't be checked, so it is only offered.
     #[serde(default)]
     pub verified: bool,
+    /// Why the updater holds it, when it does: `steps` (Install now installs it), or
+    /// `updater_too_old` (it never will: update by hand). None: it isn't held.
+    #[serde(default)]
+    pub held: Option<Reason>,
 }
 
 /// The version installed, and when.
@@ -266,6 +272,13 @@ pub struct Phase {
     /// The export made before it (a file name in the updater's `exports/`), once made.
     #[serde(default)]
     pub export: Option<String>,
+    /// The schema version the new release leaves (its `release.json`): a rollback restores the
+    /// export when it isn't the old version's.
+    #[serde(default)]
+    pub schema: Option<u32>,
+    /// The schema version of the version it is installed over: the one a rollback must get back to.
+    #[serde(default)]
+    pub from_schema: Option<u32>,
 }
 
 /// `state.json`.
@@ -290,6 +303,12 @@ pub struct State {
     /// The number of the last line written: it only goes up, whatever is trimmed from `lines`.
     #[serde(default)]
     pub line_seq: u64,
+    /// When a Check now was last acted on: at most one every few minutes is.
+    #[serde(default)]
+    pub last_check_request: Option<i64>,
+    /// When an Install now was last acted on: the same, on its own.
+    #[serde(default)]
+    pub last_install_request: Option<i64>,
 }
 
 impl Default for State {
@@ -307,6 +326,8 @@ impl Default for State {
             last_result: None,
             lines: Vec::new(),
             line_seq: 0,
+            last_check_request: None,
+            last_install_request: None,
         }
     }
 }
@@ -427,16 +448,18 @@ mod tests {
             "mode": "automatic",
             "settings_ok": true,
             "last_check": { "at": 1767312000, "ok": true, "result": "up to date" },
-            "available": { "version": "0.1.0-beta.34", "notes": "First line.", "steps": null, "verified": true },
+            "available": { "version": "0.1.0-beta.34", "notes": "First line.", "steps": null, "verified": true, "held": null },
             "installed": { "version": "0.1.0-beta.33", "at": 1767312000 },
             "skipped": [ { "version": "0.1.0-beta.35", "reason": "self_test_failed", "text": "its updater failed its self-test" } ],
-            "phase": { "step": "confirm", "version": "0.1.0-beta.34", "from": "0.1.0-beta.33", "since": 1767312000, "export": "1767312000-0.1.0-beta.33.dd" },
+            "phase": { "step": "confirm", "version": "0.1.0-beta.34", "from": "0.1.0-beta.33", "since": 1767312000, "export": "1767312000-0.1.0-beta.33.dd", "schema": 34, "from_schema": 33 },
             "last_result": "Den Dash updated to v0.1.0-beta.34 (from v0.1.0-beta.33)",
             "lines": [
                 { "n": 7, "at": 1767312000, "kind": "installed", "from": "0.1.0-beta.33", "to": "0.1.0-beta.34",
                   "reason": null, "text": "Den Dash updated to v0.1.0-beta.34 (from v0.1.0-beta.33)" }
             ],
-            "line_seq": 7
+            "line_seq": 7,
+            "last_check_request": 1767311000,
+            "last_install_request": null
         })
     }
 
@@ -468,6 +491,7 @@ mod tests {
             (Reason::ChecksumOnce, "checksum_once"),
             (Reason::BadRelease, "bad_release"),
             (Reason::StateUnreadable, "state_unreadable"),
+            (Reason::UpdaterTooOld, "updater_too_old"),
         ] {
             assert_eq!(serde_json::to_value(r).unwrap(), json!(word));
             assert_eq!(serde_json::from_value::<Reason>(json!(word)).unwrap(), r);

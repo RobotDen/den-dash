@@ -512,6 +512,11 @@ jobs:
           set -eux
           units="/etc/systemd/system/den-dash-update.service /etc/systemd/system/den-dash-update.timer /etc/systemd/system/den-dash-update.path /etc/systemd/system/den-dash-update-fetch@.service"
           settings=/var/lib/private/den-dash/update-settings.json
+          # No run of the updater in CI reaches the real GitHub: a drop-in (which the installer leaves
+          # alone) lets den-dash-update.service run only while this step opens the gate, with the
+          # settings at off. The networked cases are the CI harness's, behind its fake server.
+          sudo mkdir -p /etc/systemd/system/den-dash-update.service.d
+          printf '%s\n' '[Service]' "ExecCondition=/bin/sh -c 'test -e /run/den-dash-ci-update'" | sudo tee /etc/systemd/system/den-dash-update.service.d/ci-no-network.conf > /dev/null
           # Refused before anything is written: there's no service to update without one.
           if sh packaging/install.sh --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/nosvc" --no-service --auto-update 2> err.txt; then
             echo "--auto-update was taken with --no-service" >&2; exit 1
@@ -541,16 +546,19 @@ jobs:
           [ "$(sudo cat "$settings")" = '{"channel":"prerelease","mode":"automatic"}' ]
           [ "$(sudo stat -c %u "$settings")" = "$(sudo stat -c %u /var/lib/private/den-dash)" ]
           [ "$(sudo stat -c %a "$settings")" = 600 ]
-          # No updater in this binary yet: skipped by its condition, not failed. The timer and the path unit
-          # are stopped first: OnBootSec has long passed on a runner, so the timer starts a run of its own at
-          # once, and a run that overlaps ours reads Result "success" while it is activating. Then ours is
-          # the only run, checked five times over to show it's stable; they start again after.
+          # The updater runs (its condition passes: this binary has `update run`). The timer and the path unit
+          # are stopped first, so ours is the only run through the gate. With the settings at off it asks
+          # nothing of the network: it must succeed, and leave state.json (readable by all) saying off. The
+          # settings go back, and the units start again after.
           sudo systemctl stop den-dash-update.timer den-dash-update.path
-          for _ in 1 2 3 4 5; do
-            sudo systemctl start den-dash-update.service
-            [ "$(systemctl show -p Result --value den-dash-update.service)" = exec-condition ]
-            if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
-          done
+          sudo sh -c "printf '%s' '{\"channel\":\"prerelease\",\"mode\":\"off\"}' > $settings"
+          sudo touch /run/den-dash-ci-update
+          sudo systemctl start den-dash-update.service
+          sudo rm -f /run/den-dash-ci-update
+          if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
+          [ "$(jq -r '.mode + " " + .last_result' /var/lib/den-dash-update/state.json)" = "off off" ]
+          [ "$(stat -c %a /var/lib/den-dash-update/state.json)" = 644 ]
+          sudo sh -c "printf '%s' '{\"channel\":\"prerelease\",\"mode\":\"automatic\"}' > $settings"
           # The fetch unit as root starts it (start --wait), with the real `update fetch` in it: its sandbox
           # must let it start (the seccomp filter, MemoryDenyWriteExecute, no netlink), read root's
           # state.json through the bind mount, and write its own directory. Root's state says off, so it
@@ -558,6 +566,7 @@ jobs:
           # it ran and succeeded (its Result can't be read after: a stopped instance of a static
           # template is unloaded, and a fresh one reads "success").
           sudo install -d -m 0755 /var/lib/den-dash-update
+          sudo cp -p /var/lib/den-dash-update/state.json "$RUNNER_TEMP/state.json.kept"
           printf '%s' '{"format":1,"channel":"prerelease","mode":"off","settings_ok":true}' | sudo tee /var/lib/den-dash-update/state.json > /dev/null
           t0=$(date +%s)
           sudo systemctl start --wait den-dash-update-fetch@prerelease.service
@@ -566,7 +575,7 @@ jobs:
           [ "$(sudo jq -r '.outcome + " " + .channel' "$result")" = "off prerelease" ]
           [ "$(sudo jq -r '.at' "$result")" -ge "$t0" ]
           if systemctl is-failed --quiet den-dash-update-fetch@prerelease.service; then echo "the fetch unit failed" >&2; exit 1; fi
-          sudo rm -f /var/lib/den-dash-update/state.json
+          sudo cp -p "$RUNNER_TEMP/state.json.kept" /var/lib/den-dash-update/state.json
           sudo systemctl start den-dash-update.timer den-dash-update.path
           systemctl is-active den-dash-update.timer den-dash-update.path
           # A choice made on Settings stays: on again, or installing again with no flag, leaves the file.
