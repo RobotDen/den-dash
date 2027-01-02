@@ -282,6 +282,7 @@ fn steps_hold_it_once_until_install_now() {
             .count(),
         1
     );
+    assert_eq!(st.available.as_ref().unwrap().held, Some(Reason::Steps));
     assert_eq!(says(&f.bin()).as_deref(), Some(OLD));
     // Install now: installed, steps and all.
     f.clock.set(f.now() + 3600);
@@ -626,4 +627,20 @@ fn a_state_it_can_t_read_is_left_alone() {
         br#"{"format": 9}"#
     );
     assert_eq!(f.fetched.get(), 0);
+}
+
+#[test]
+fn a_release_for_a_newer_updater_is_held_and_never_installed() {
+    let (_d, f) = machine("automatic");
+    offer(&f, &binary(NEW, ""), true, None, SCHEMA);
+    if let Fetch::Result(r) = &mut *f.fetch.borrow_mut() {
+        r["available"]["min_updater"] = json!("9.0.0");
+    }
+    request(&f, "install");
+    let said = run(&f);
+    assert!(said.contains("needs a newer updater"), "{said}");
+    let st = state(&f);
+    assert_eq!(st.available.unwrap().held, Some(Reason::UpdaterTooOld));
+    assert_eq!(st.lines.last().unwrap().reason, Some(Reason::UpdaterTooOld));
+    assert_eq!(says(&f.bin()).as_deref(), Some(OLD));
 }

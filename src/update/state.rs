@@ -224,6 +224,10 @@ pub struct Available {
     /// Whether its provenance checked out. False: it can't be checked, so it is only offered.
     #[serde(default)]
     pub verified: bool,
+    /// Why the updater holds it, when it does: `steps` (Install now installs it), or
+    /// `updater_too_old` (it never will: update by hand). None: it isn't held.
+    #[serde(default)]
+    pub held: Option<Reason>,
 }
 
 /// The version installed, and when.
@@ -437,7 +441,7 @@ mod tests {
             "mode": "automatic",
             "settings_ok": true,
             "last_check": { "at": 1767312000, "ok": true, "result": "up to date" },
-            "available": { "version": "0.1.0-beta.34", "notes": "First line.", "steps": null, "verified": true },
+            "available": { "version": "0.1.0-beta.34", "notes": "First line.", "steps": null, "verified": true, "held": null },
             "installed": { "version": "0.1.0-beta.33", "at": 1767312000 },
             "skipped": [ { "version": "0.1.0-beta.35", "reason": "self_test_failed", "text": "its updater failed its self-test" } ],
             "phase": { "step": "confirm", "version": "0.1.0-beta.34", "from": "0.1.0-beta.33", "since": 1767312000, "export": "1767312000-0.1.0-beta.33.dd", "schema": 34 },

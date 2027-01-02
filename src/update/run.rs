@@ -295,6 +295,7 @@ impl Updater<'_> {
                     notes: f.notes.clone(),
                     steps: f.steps.clone(),
                     verified: f.verified,
+                    held: None,
                 });
                 self.decide(st, &f, request)
             }
@@ -321,6 +322,7 @@ impl Updater<'_> {
         }
         if f.min_updater.as_ref().is_some_and(|m| *m > self.running) {
             let text = format!("v{v} needs a newer updater: update by hand with the installer");
+            held(st, Reason::UpdaterTooOld);
             self.line_once(st, LineKind::Held, v, Reason::UpdaterTooOld, &text);
             return self.done(st, text);
         }
@@ -328,6 +330,7 @@ impl Updater<'_> {
         if f.steps.is_some() && !asked {
             let text =
                 format!("v{v} is held: it has steps for you. See Settings \u{2192} Updates.");
+            held(st, Reason::Steps);
             self.line_once(st, LineKind::Held, v, Reason::Steps, &text);
             return self.done(st, text);
         }
@@ -647,6 +650,13 @@ impl Updater<'_> {
             let _ = File::open(d).and_then(|d| d.sync_all());
         }
         Ok(())
+    }
+}
+
+/// Mark the available release held, and why.
+fn held(st: &mut State, why: Reason) {
+    if let Some(a) = st.available.as_mut() {
+        a.held = Some(why);
     }
 }
 
