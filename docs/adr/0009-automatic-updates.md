@@ -1,6 +1,7 @@
 # ADR 0009: Automatic updates
 
-- Status: proposed
+- Status: accepted, 2027-01-02, with the operator's three changes folded in: the new version's self-test
+  before it is kept, every host named (Sigstore's TUF host among them), and the one line forwarded to a phone
 - Date: 2027-01-02
 - Builds on: D24 (health probes), the one-line installer and `den-dash-admin`, export and restore, ADR 0003 (a kiosk
   that re-attaches by itself) and ADR 0007 (the clean-up sprint)
@@ -68,7 +69,8 @@ Neither file names a URL, a version or a path, so a web app that was taken over 
   - `installed` (the version and when);
   - `skipped` (versions with the reason);
   - `phase` (for resuming; below);
-  - `last_result` (one line).
+  - `last_result` (one line);
+  - `lines`: the last 20 lines for the operator, numbered (see "Telling the operator").
 
   The web app reads it (`ProtectSystem=strict` leaves `/var/lib` readable).
 - **`dl/<version>/`** (0700): the downloads, which are deleted once a version is installed or skipped.
@@ -119,8 +121,14 @@ For the signed-in admin:
 
   Downgrades never happen.
 - **Downloads:** `release.json` (below), `SHA256SUMS` and the one tarball for this machine's architecture.
-  - **Over HTTPS only,** to `github.com` and the host its release assets redirect to. Any other host, or a redirect to
-    plain HTTP, is refused, as the installer refuses one.
+  - **Over HTTPS only, to these hosts and no others:**
+    - `api.github.com`: the releases list and the attestation bundles;
+    - `github.com`: the release assets' download links;
+    - `objects.githubusercontent.com` and `release-assets.githubusercontent.com`: where GitHub redirects those links;
+    - `tuf-repo-cdn.sigstore.dev`: Sigstore's TUF repository, for refreshing the trust root (see "Verifying").
+
+    A redirect is followed only to another host in this list, and only over HTTPS. Anything else, a redirect to plain
+    HTTP included, is refused, as the installer refuses one. The list is compiled into the binary; no setting changes it.
   - **Size caps:** 16 KiB for `release.json`, 64 KiB for the sums, 64 MiB for a tarball.
   - **Written as `.part`,** renamed only once complete.
 - **Free space first:** at least three times the tarball's size, plus the size of the last export, plus 64 MiB, on
@@ -136,8 +144,12 @@ For the signed-in admin:
    - **The bundle:** it fetches the Sigstore bundle for the tarball's digest from GitHub's public attestations API
      (`/repos/RobotDen/den-dash/attestations/sha256:<digest>`, no token needed).
    - **The verifier:** the updater's own code (the `sigstore` crate's bundle verification; static, in the binary) checks:
-     - the certificate chain to the **Sigstore public-good root**, pinned in the binary and refreshed through
-       Sigstore's TUF repository;
+     - the certificate chain to the **Sigstore public-good root**. It is pinned in the binary and refreshed from
+       Sigstore's TUF repository (`tuf-repo-cdn.sigstore.dev`), with the TUF client's own checks: signed metadata,
+       versions that only go up, and expiry. The refreshed root is kept in `/var/lib/den-dash-update/trust/`.
+       **If a refresh fails,** the updater keeps using the root it has (the pinned one, or the last refreshed one)
+       until that root's metadata expires. After that it can't check provenance, so it falls back to "tell only"
+       (below). It never installs unverified;
      - the signature over the in-toto statement, and that its subject digest is the tarball's;
      - the transparency-log inclusion proof;
      - the certificate's identity. It must be issuer `https://token.actions.githubusercontent.com`, repository
@@ -218,9 +230,20 @@ Each step is written to `state.json`'s `phase` before it starts, so a power cut 
 4. **confirm, within 60 seconds:**
    - `systemctl is-active den-dash`;
    - `GET /readyz` on the unit's own `DEN_DASH_LISTEN` answers 200, with `x-den-dash-version` the new version;
-   - `den-dash --version` says the new version.
+   - `den-dash --version` says the new version;
+   - `den-dash update self-test`, run from the new binary as root, passes. The new version is the updater from then
+     on, so it must be able to update again. The self-test:
+     - reads `state.json` and the settings file as the updater will;
+     - verifies a known-good attestation bundle, embedded in the binary at build time, against the pinned root,
+       offline;
+     - checks that it would parse a releases list and a `release.json` (embedded samples).
 
-   All three hold: `installed`, then the one line "Den Dash updated to v… (from v…)". Then `dl/<version>` is deleted.
+     A release whose updater can't verify or can't read its own state would otherwise leave the device stuck on it,
+     with nobody logged in.
+
+   All four hold: `installed`, then the one line "Den Dash updated to v… (from v…)". Then `dl/<version>` is deleted.
+   **Any of them fails:** a rollback, exactly as below, and that version is skipped. A failed self-test's reason is
+   "its updater failed its self-test".
 5. **roll back,** when confirm fails:
    - stop the service, and `rename()` `den-dash.prev` back;
    - **the schema:** if the database's `user_version` is now newer than the old version's (`release.json`'s
@@ -240,20 +263,34 @@ this machine: install it anyway?").
 
 ### Telling the operator, in one line
 
-Den Dash has no way yet to reach the operator outside its own pages. So the one line goes to three places:
-- the journal, at `notice`, for a person who reads logs;
-- the event log (`update.installed`, `update.rolled_back`, `update.held` and `update.failed`, with the versions
-  and a fixed reason code, never free text);
-- a banner at the top of **Settings**, until an admin dismisses it.
-
-A later decision can add a way out (a phone notification, an assistant's message), with these same lines. Nothing in
-this design depends on it.
+Each install, rollback, hold or failure makes one line, in fixed wording: "Den Dash updated to v0.1.0-beta.34 (from
+v0.1.0-beta.33)", "v0.1.0-beta.34 is held: it has steps for you. See Settings → Updates.", and so on.
+- **The updater** writes the line to the journal at `notice`, and appends it to `state.json`'s `lines`: at most 20,
+  each with a number that only goes up, its time, a kind (`installed`, `rolled_back`, `held` or `failed`) and the
+  versions. The updater stays offline from everything but the hosts above, and it never talks to Home Assistant.
+- **The web app** forwards each line once:
+  - it reads `state.json` at start and every 30 seconds (a change of its modification time), and takes the lines
+    numbered above the last one it handled, which it keeps in its own database;
+  - it writes each as an event (`update.installed`, `update.rolled_back`, `update.held`, `update.failed`, with the
+    versions and a fixed reason code, never free text);
+  - it shows it as a banner at the top of **Settings**, until an admin dismisses it;
+  - it sends it to the **notify target** picked on **Settings → Updates**, with the same wording.
+- **The notify target:** none by default, or one of the Home Assistant notify services (`notify.mobile_app_…`, say).
+  They are listed from the Home Assistant binding Den Dash already has, through that connection, as the admin's
+  choice. Sending goes through one new core intent, `update.notify`, which is Den Dash's own: never granted to an
+  agent or a display, and logged. The Home Assistant integration carries it out as a call to that notify service,
+  with the line as the message and "Den Dash" as the title. A send that fails is logged and tried once more at the
+  next read; the banner and the event log have the line anyway.
+- **If the web app is down** (a rollback that failed, say), nothing is forwarded. The journal has the line, and the
+  banner and the notify target get it on the next start, since the web app catches up from `lines`.
 
 ### Failure modes
 
 | What happens | What the updater does |
 |---|---|
 | The network is down, or GitHub is | The check fails: "couldn't reach GitHub", tried again at the next hour. Nothing else changes. |
+| Sigstore's TUF host can't be reached, or its metadata doesn't check out | The updater keeps the root it has until that root expires, then tells only ("can't check where vX came from"), and keeps trying the refresh each hour. It never installs unverified. |
+| The new version's self-test fails | Rolled back like any failed confirm, and skipped: "its updater failed its self-test". |
 | A download stops halfway | A `.part` file that isn't renamed. The next run deletes it and starts that file again; nothing is unpacked from a `.part`. |
 | A checksum doesn't match | The download is deleted, and tried again at the next check. On a second mismatch the version is skipped ("its download didn't match its checksum twice"). |
 | The provenance can't be checked | Tell only (see "Verifying"). |
@@ -278,6 +315,12 @@ Each case is a run of `den-dash update run`, checked through `state.json`, the j
 - **Automatic:** vN becomes vN+1. The export is there, the last three are kept over four installs, and
   `den-dash.prev` is vN.
 - **A release that doesn't start** (a tarball whose binary exits at once): a rollback to vN, marked skipped.
+- **A release whose self-test fails** (built with a broken embedded bundle): a rollback to vN, marked skipped with
+  "its updater failed its self-test".
+- **The trust root:** the fake TUF host down (the pinned root is used), then the pinned root past its expiry (tell
+  only, nothing installed).
+- **The one line out:** each kind of line reaches the event log, the banner and a fake Home Assistant notify service
+  once; a web app started after a rollback catches up; a failing notify is tried again once.
 - **A release that migrates and then doesn't answer:** a rollback, with the export restored, and the household's data
   (the upgrade drill's checks) the same as before.
 - **`steps` in `release.json`:** held, with its one line, and **Install now** (the request file) installs it.
@@ -321,15 +364,26 @@ ordering.
 
 ## Plan
 
-1. **This ADR,** for the operator's review.
-2. **The release workflow:** `release.json` (with `steps` and `schema`) before `SHA256SUMS`, and the check that the
-   notes say their steps.
-3. **Den Dash:**
-   - `den-dash update run` (check, download, verify, install, confirm, roll back, resume);
-   - the provenance verifier;
+1. **This ADR:** accepted by the operator, with the three changes above.
+
+The build comes in five pull requests, in this order. Each one is reviewed as a security change.
+
+2. **The release workflow:** `release.json` (with `steps` and `schema`), written before `SHA256SUMS`, so it is summed
+   and attested; and the validate job's check that the notes say their steps.
+3. **The updater core:**
+   - `den-dash update run`: check, download, verify, install, confirm, roll back, resume;
+   - the host allow-list;
+   - the provenance verifier, with the pinned root and the TUF refresh;
+   - `den-dash update self-test`, with its embedded bundle and samples;
+   - `state.json`, including `lines`.
+
+   Unit tests: the verifier, version ordering, the state file, and the self-test.
+4. **The web app's side:**
    - the busy file;
-   - **Settings → Updates**, and the banner;
-   - the `update.*` events.
-4. **The installer:** `--auto-update` and `--no-auto-update`, the three units, and `den-dash-admin updates on`;
-   `kiosk-setup.sh` calling it.
-5. **CI:** the updater step above, then docs/operations.md (Upgrading in place) and docs/install.md.
+   - **Settings → Updates**: the settings file, the request file, the state shown, and the notify target;
+   - the banner;
+   - forwarding `lines`: the `update.*` events and `update.notify` through the Home Assistant integration.
+5. **The installer and the kiosk:** `--auto-update` and `--no-auto-update`, the three units, `den-dash-admin updates
+   on`, and `kiosk-setup.sh` calling it.
+6. **CI:** the updater step in "Testing it in CI", on the runner's systemd; then docs/operations.md (Upgrading in
+   place) and docs/install.md.
