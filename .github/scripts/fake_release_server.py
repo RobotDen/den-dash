@@ -27,6 +27,8 @@ more, separated by spaces or commas:
 - attest-unreachable: the attestations request redirects to a host not allowed;
 - tuf-down: the TUF host answers 503;
 - draft: the release is a draft; prerelease: it is a pre-release; young: published just now.
+- release=NAME: the release served is --release's sibling directory NAME (same version; the
+  `update run` cases' releases that misbehave, or have steps).
 
 Every request is logged, one JSON line each, to --log: the case "Off: no requests made" reads it.
 Standard library only.
@@ -80,8 +82,22 @@ def scenario() -> set[str]:
     return {w for w in A.scenario_file.read_text().replace(",", " ").split() if w}
 
 
-def assets() -> list[Path]:
-    return sorted(p for p in A.release.iterdir() if p.is_file())
+def release_dir(s: set[str]) -> Path:
+    """The release served: --release, or its sibling directory NAME for a scenario word release=NAME
+    (the `update run` cases serve several releases of one version, one at a time)."""
+    for w in s:
+        if w.startswith("release="):
+            name = w.split("=", 1)[1]
+            d = A.release.parent / name
+            if "/" in name or name in ("", ".", "..") or not d.is_dir():
+                raise SystemExit(f"fake_release_server: no release {name!r}")
+            return d
+    return A.release
+
+
+def assets(s: set[str]) -> list[Path]:
+    d = release_dir(s)
+    return sorted(p for p in d.iterdir() if p.is_file())
 
 
 def releases_list(s: set[str]) -> bytes:
@@ -104,7 +120,7 @@ def releases_list(s: set[str]) -> bytes:
                 "content_type": "application/octet-stream",
                 "browser_download_url": f"https://github.com/{REPO}/releases/download/{tag}/{a.name}",
             }
-            for a in assets()
+            for a in assets(s)
         ],
     }
     return json.dumps([rel]).encode()
@@ -179,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
         if host == ASSET_HOST:
             if not path.startswith(ASSET_PATH):
                 return self.send(host, 404)
-            f = A.release / path[len(ASSET_PATH) :]
+            f = release_dir(s) / path[len(ASSET_PATH) :]
             if "/" in path[len(ASSET_PATH) :] or not f.is_file():
                 return self.send(host, 404)
             body = f.read_bytes()
