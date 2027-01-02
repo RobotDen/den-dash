@@ -176,6 +176,14 @@ run_updater() {
   echo "   last_result: $(st last_result)"
 }
 request() { printf '%s' "$1" | sudo tee "$web/update-request" >/dev/null; }
+# updater_running: the run hasn't ended. A oneshot unit is "activating" while it runs, which
+# `systemctl is-active` counts as not active.
+updater_running() {
+  case "$(systemctl show -p ActiveState --value den-dash-update.service)" in
+    activating | active | deactivating) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
 # The household, so a restore has something to bring back: this install isn't set up yet, so it is set
 # up from the sample household fixture (invented people), by a drop-in for one start, then removed.
@@ -384,7 +392,7 @@ busy_release() { sudo umount "$busy" 2>/dev/null || true; }
 # waiting SECONDS: the run is still going, and nothing was restarted or swapped.
 waiting() {
   sleep "$1"
-  sudo systemctl is-active --quiet den-dash-update.service || fail "the run didn't wait: $(st last_result)"
+  updater_running || fail "the run didn't wait: $(st last_result)"
   want_st phase null
   want "the installed binary's --version while it waits" "$current" "$(says "$installed")"
   want "/readyz while it waits" "$current" "$(ready)"
@@ -392,7 +400,7 @@ waiting() {
     "$(systemctl show -p ActiveEnterTimestampMonotonic --value den-dash.service)"
 }
 finished() { # within SECONDS
-  for _ in $(seq 1 "$1"); do sudo systemctl is-active --quiet den-dash-update.service || return 0; sleep 1; done
+  for _ in $(seq 1 "$1"); do updater_running || return 0; sleep 1; done
   fail "the run didn't go ahead within $1 s of the house going quiet"
 }
 
@@ -443,8 +451,10 @@ while time.time() < end:
     if p == step:
         subprocess.run(["systemctl", "kill", "--signal=KILL", "den-dash-update.service"], check=True)
         sys.exit(0)
-    active = subprocess.run(["systemctl", "is-active", "--quiet", "den-dash-update.service"]).returncode == 0
-    if not active:
+    # A oneshot unit is "activating" while it runs.
+    state = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", "den-dash-update.service"],
+                           capture_output=True, text=True).stdout.strip()
+    if state not in ("activating", "active", "deactivating"):
         sys.exit(3)
     time.sleep(0.01)
 sys.exit(4)
@@ -454,7 +464,7 @@ EOF
     notice "power-loss-$step: attempt $attempt ended before it reached $step; trying again"
   done
   [ "$caught" = 1 ] || fail "power-loss-$step: the run never stopped in $step in three attempts"
-  for _ in $(seq 1 30); do sudo systemctl is-active --quiet den-dash-update.service || break; sleep 1; done
+  for _ in $(seq 1 30); do updater_running || break; sleep 1; done
   echo "   killed in: $(st phase.step)"
   run_updater
   want_st phase null
