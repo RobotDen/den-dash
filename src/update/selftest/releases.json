@@ -1,0 +1,44 @@
+[
+ {
+  "tag_name": "v0.1.0-beta.33",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2027-01-01T12:00:00Z",
+  "body": "What changed.\n\nSteps for whoever runs Den Dash: none required.",
+  "assets": [
+   {
+    "name": "den-dash-x86_64-unknown-linux-musl.tar.gz",
+    "size": 21000000
+   },
+   {
+    "name": "den-dash-aarch64-unknown-linux-musl.tar.gz",
+    "size": 20000000
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 300
+   },
+   {
+    "name": "release.json",
+    "size": 60
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.1.0-beta.32",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-20T12:00:00Z",
+  "body": "Older.",
+  "assets": [
+   {
+    "name": "den-dash-x86_64-unknown-linux-musl.tar.gz",
+    "size": 21000000
+   },
+   {
+    "name": "den-dash-aarch64-unknown-linux-musl.tar.gz",
+    "size": 20000000
+   }
+  ]
+ }
+]
