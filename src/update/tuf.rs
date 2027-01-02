@@ -149,6 +149,21 @@ fn invalid(w: impl Into<String>) -> TufError {
     TufError::Invalid(w.into())
 }
 
+/// Hex as bytes: an even number of hex digits, and nothing else (no sign, no space, nothing
+/// outside ASCII). Decoded byte by byte, never by slicing the string, which panics inside a
+/// multi-byte character.
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    let (pairs, rest) = s.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    let digit = |c: u8| char::from(c).to_digit(16).map(|d| d as u8);
+    pairs
+        .iter()
+        .map(|&[hi, lo]| Some(digit(hi)? << 4 | digit(lo)?))
+        .collect()
+}
+
 fn meta(bytes: &[u8], kind: &str) -> Result<Meta, TufError> {
     let v: Value =
         serde_json::from_slice(bytes).map_err(|_| invalid(format!("{kind} isn't JSON")))?;
@@ -164,16 +179,8 @@ fn meta(bytes: &[u8], kind: &str) -> Result<Meta, TufError> {
         .iter()
         .filter_map(|s| {
             let keyid = s["keyid"].as_str()?.to_string();
-            let hex = s["sig"].as_str()?;
-            (hex.len() % 2 == 0)
-                .then(|| {
-                    (0..hex.len())
-                        .step_by(2)
-                        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
-                        .collect::<Option<Vec<u8>>>()
-                })
-                .flatten()
-                .map(|sig| (keyid, sig))
+            let sig = unhex(s["sig"].as_str()?)?;
+            Some((keyid, sig))
         })
         .collect();
     Ok(Meta {
@@ -204,13 +211,7 @@ fn root_key(root: &Value, keyid: &str) -> Option<Key> {
         ("ecdsa" | "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp256") => {
             Key::from_spki(&pem_der(public, "PUBLIC KEY")?).filter(|k| matches!(k, Key::P256(_)))
         }
-        ("ed25519", "ed25519") => {
-            let raw: Option<Vec<u8>> = (0..public.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(public.get(i..i + 2)?, 16).ok())
-                .collect();
-            raw.filter(|r| r.len() == 32).map(Key::Ed25519)
-        }
+        ("ed25519", "ed25519") => unhex(public).filter(|r| r.len() == 32).map(Key::Ed25519),
         _ => None,
     }
 }
@@ -464,4 +465,18 @@ pub fn refresh(
         },
         trusted_root: bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unhex;
+
+    #[test]
+    fn hex_is_even_ascii_hex_digits_only() {
+        assert_eq!(unhex("00ff7A"), Some(vec![0x00, 0xff, 0x7a]));
+        assert_eq!(unhex(""), Some(vec![]));
+        for bad in ["0", "0g", "+f", "-1", " f", "f ", "aНb", "Н0", "ÿÿ"] {
+            assert_eq!(unhex(bad), None, "{bad:?}");
+        }
+    }
 }

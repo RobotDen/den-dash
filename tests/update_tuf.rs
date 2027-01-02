@@ -388,3 +388,37 @@ fn a_root_chain_too_long_to_follow_is_an_error() {
         Err(TufError::Invalid(_))
     ));
 }
+
+#[test]
+fn a_signature_that_isn_t_hex_is_refused_not_a_panic() {
+    // Found by fuzzing: a non-ASCII "sig" of even length once panicked the hex decoder. Each
+    // role's file, and a root's keys, with such signatures: the refresh fails, it doesn't panic.
+    for path in [
+        "16.root.json",
+        "timestamp.json",
+        "166.snapshot.json",
+        "14.targets.json",
+    ] {
+        for bad in ["a\u{41d}", "+f", "0g"] {
+            let r = repo();
+            edit(&r, path, |v| {
+                for s in v["signatures"].as_array_mut().unwrap() {
+                    let sig = s["sig"].as_str().unwrap().to_string();
+                    s["sig"] = format!("{bad}{}", &sig[bad.len()..]).into();
+                }
+            });
+            assert!(
+                tuf::refresh(&root14(), Seen::default(), &r, NOW).is_err(),
+                "{path} {bad:?}"
+            );
+        }
+    }
+    let seed = std::fs::read(format!(
+        "{}/fuzz/corpus/tuf/regress-non-ascii-sig",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut r = repo();
+    r.files.get_mut().insert("timestamp.json".into(), seed);
+    assert!(tuf::refresh(tuf::PINNED_ROOT, Seen::default(), &r, NOW).is_err());
+}
