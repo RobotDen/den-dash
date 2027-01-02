@@ -830,7 +830,7 @@ fn prune_exports(dir: &Path, keep: usize) {
 // --- files ------------------------------------------------------------------------------------
 
 /// A directory, not through a symbolic link at its last part.
-fn open_dir(p: &Path) -> Result<OwnedFd, String> {
+pub(crate) fn open_dir(p: &Path) -> Result<OwnedFd, String> {
     rustix::fs::open(
         p,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
@@ -874,7 +874,7 @@ fn open_beneath(dir: &OwnedFd, rel: &str) -> rustix::io::Result<OwnedFd> {
 
 /// A regular file beneath `dir`, at most `cap` bytes: None when there is none; an error for a link,
 /// anything but a regular file, or more than `cap`.
-fn read_beneath(dir: &OwnedFd, rel: &str, cap: u64) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_beneath(dir: &OwnedFd, rel: &str, cap: u64) -> Result<Option<Vec<u8>>, String> {
     let fd = match open_beneath(dir, rel) {
         Ok(fd) => fd,
         Err(rustix::io::Errno::NOENT) => return Ok(None),
@@ -1043,14 +1043,21 @@ pub fn verify_command(
         "RuntimeMaxSec=30",
         "-p",
         "InaccessiblePaths=-/var/lib/private",
-    ])
-    .arg(bin)
-    .args(["update", "verify-bundle", "--bundle"])
-    .arg(bundles)
-    .arg("--file")
-    .arg(file)
-    .arg("--version")
-    .arg(version.as_str());
+    ]);
+    // Only in a build for the CI harness: its test trust root, the same file the fetch half uses.
+    #[cfg(feature = "updater-test-hooks")]
+    if let Some(t) = std::env::var_os("DEN_DASH_UPDATE_TEST_TRUST") {
+        let mut p = std::ffi::OsString::from("Environment=DEN_DASH_UPDATE_TEST_TRUST=");
+        p.push(t);
+        cmd.arg("-p").arg(p);
+    }
+    cmd.arg(bin)
+        .args(["update", "verify-bundle", "--bundle"])
+        .arg(bundles)
+        .arg("--file")
+        .arg(file)
+        .arg("--version")
+        .arg(version.as_str());
     cmd
 }
 

@@ -5,6 +5,8 @@ pub mod fetch;
 pub mod net;
 #[cfg(target_os = "linux")]
 pub mod run;
+#[cfg(target_os = "linux")]
+pub mod selftest;
 pub mod state;
 pub mod trust;
 pub mod tuf;
