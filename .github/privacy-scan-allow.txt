@@ -30,3 +30,18 @@ scripts.sil.org
 www.w3.org
 # Sigstore's TUF repository, which the updater refreshes its trust root from (docs/adr/0009-automatic-updates.md).
 tuf-repo-cdn.sigstore.dev
+# Sigstore's public-good services, named in its trust root and in each release's bundle, which the updater's
+# verifier pins and checks (src/update/pinned/, tests/fixtures/update/): Fulcio, Rekor, the CT log, the timestamp
+# authority, and the CA's own name.
+sigstore.dev
+.sigstore.dev
+# The in-toto statement and SLSA provenance type URIs a release's attestation carries (identifiers, not fetched).
+in-toto.io
+slsa.dev
+# GitHub Actions' SLSA build type URI, inside that provenance (an identifier, not fetched).
+actions.github.io
+# Inside Sigstore's signed targets.json in the test fixtures, which must stay byte for byte as published: npm's
+# delegated TUF key, which Den Dash never uses.
+npm-tuf-delegate.vault.azure.net
+# Not a host: the "application/vnd.dev.sigstore..." media types of Sigstore's bundle and trust root.
+vnd.dev

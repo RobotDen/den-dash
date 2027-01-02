@@ -9,6 +9,14 @@ checks all three.
 
 ### Added
 
+- **The updater's units, from the installer** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)). `--auto-update`
+  sets up `den-dash-update`: a root oneshot service, an hourly timer (two minutes after boot too), and a path unit for
+  Settings' **Check now** and **Install now**. If there is no settings file yet, it writes one with pre-releases and
+  **Automatic**. `--no-auto-update` removes them, and `sudo den-dash-admin updates on|off|status` does the same at any
+  time. `kiosk-setup.sh` turns them on where Den Dash runs on the same machine (`--no-auto-update` leaves them as
+  they are). Until a release has the updater itself, it is skipped each hour, not failed
+  ([install](docs/install.md#automatic-updates), [kiosk](docs/kiosk.md#automatic-updates)). Installing again also
+  starts a service systemd had stopped trying to start (a crash loop, or too many quick restarts).
 - **Groundwork for automatic updates** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the files the updater and
   the web app will share, `state.json`, the settings file and the request file, as one set of types with strict
   readers. Nothing uses them yet, and nothing changes on an install.
@@ -25,6 +33,12 @@ checks all three.
   few such fixed phrasings; anything else counts as steps, so the updater holds that release),
   for the updater to come. It is written before `SHA256SUMS`, so it is summed and attested with the other assets. A
   tag whose notes have no Steps line now fails the release, and so does a pull request preparing one.
+- **Groundwork for automatic updates: the provenance check** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)).
+  `den-dash update verify-bundle` checks a release asset's Sigstore bundle offline, with Den Dash's own verifier:
+  the transparency log's signed entry timestamp, inclusion proof and checkpoint, the certificate chain to Sigstore's
+  public-good root at the log's time and its SCT, the release workflow's identity at the version's tag, and the
+  signature over the asset's digest. A small TUF client keeps the trust root current. Each release's own build now
+  checks its fresh bundles before it is published, and the check's parsers are fuzzed. Nothing installs updates yet.
 
 ## [0.1.0-beta.33] - 2027-01-02
 

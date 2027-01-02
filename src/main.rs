@@ -97,6 +97,28 @@ enum Cmd {
         /// The export file; `-` reads it from standard input.
         file: PathBuf,
     },
+    /// Automatic updates (ADR 0009).
+    #[command(subcommand)]
+    Update(UpdateCmd),
+}
+
+#[derive(Subcommand, Debug)]
+enum UpdateCmd {
+    /// Check a release asset's provenance, offline, against the trust root built in: the check
+    /// the updater makes before installing. Exit 0 when every check holds, 1 when one fails, 2 when
+    /// this version can't check the bundle. The release workflow runs it on each new release.
+    VerifyBundle {
+        /// The Sigstore bundle, or a file of them one per line (as `gh attestation download`
+        /// writes): one that verifies is enough.
+        #[arg(long)]
+        bundle: PathBuf,
+        /// The asset whose SHA-256 the bundle must cover.
+        #[arg(long)]
+        file: PathBuf,
+        /// The release's version, without the v (its tag is v<version>).
+        #[arg(long)]
+        version: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -210,6 +232,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .init();
     let args = Args::parse();
 
+    // Checking a bundle touches no data directory.
+    if let Some(Cmd::Update(UpdateCmd::VerifyBundle {
+        bundle,
+        file,
+        version,
+    })) = &args.command
+    {
+        std::process::exit(verify_bundle_cmd(bundle, file, version));
+    }
+
     // Export and restore handle the data directory themselves: restore needs it empty.
     match &args.command {
         Some(Cmd::Export {
@@ -250,7 +282,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(Cmd::Admin(AdminCmd::Household(HouseholdCmd::Replace { file, dry_run }))) => {
             return household_replace(&store, &file, dry_run);
         }
-        Some(Cmd::Export { .. } | Cmd::Restore { .. }) => unreachable!("handled above"),
+        Some(Cmd::Export { .. } | Cmd::Restore { .. } | Cmd::Update(_)) => {
+            unreachable!("handled above")
+        }
         None => {}
     }
 
@@ -782,4 +816,55 @@ fn household_replace(
     store.replace_household(&f, "admin-cli")?;
     println!("Replaced the household with {} ({}).", f.name, f.id);
     Ok(())
+}
+
+/// `den-dash update verify-bundle`: 0 verified, 1 rejected (or unreadable input), 2 can't check.
+fn verify_bundle_cmd(bundle: &std::path::Path, file: &std::path::Path, version: &str) -> i32 {
+    use den_dash::update::{trust::TrustedRoot, verify};
+    use sha2::{Digest, Sha256};
+    let read = |p: &std::path::Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let (bundles, asset) = match (read(bundle), read(file)) {
+        (Ok(b), Ok(a)) => (b, a),
+        (Err(e), _) | (_, Err(e)) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+    let digest: [u8; 32] = Sha256::digest(&asset).into();
+    let trust = match TrustedRoot::parse(den_dash::update::trust::PINNED) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("error: the trust root built in: {e}");
+            return 1;
+        }
+    };
+    let mut rejected = None;
+    let mut unsupported = None;
+    for line in bundles
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.iter().all(u8::is_ascii_whitespace))
+    {
+        match verify::verify(&trust, line, &digest, version) {
+            Ok(at) => {
+                println!("verified: signed at {at} by the v{version} release workflow");
+                return 0;
+            }
+            Err(f @ verify::Fail::Unsupported(_)) => unsupported = unsupported.or(Some(f)),
+            Err(f) => rejected = rejected.or(Some(f)),
+        }
+    }
+    match (rejected, unsupported) {
+        (Some(f), _) => {
+            println!("rejected: {f}");
+            1
+        }
+        (None, Some(f)) => {
+            println!("can't check: {f}");
+            2
+        }
+        (None, None) => {
+            println!("rejected: no bundle in {}", bundle.display());
+            1
+        }
+    }
 }

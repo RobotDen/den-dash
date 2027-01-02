@@ -1,0 +1,55 @@
+# Fuzzing the updater's provenance check (D66, ADR 0009): cargo-fuzz targets, built on nightly
+# with `cargo fuzz run <target>`. A crate of its own, outside the workspace.
+[package]
+name = "den-dash-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+den-dash = { path = ".." }
+serde_json = "1"
+base64 = "0.22"
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "bundle"
+path = "fuzz_targets/bundle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dsse"
+path = "fuzz_targets/dsse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "checkpoint"
+path = "fuzz_targets/checkpoint.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tuf"
+path = "fuzz_targets/tuf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fulcio"
+path = "fuzz_targets/fulcio.rs"
+test = false
+doc = false
+bench = false

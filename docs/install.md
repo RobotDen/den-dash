@@ -53,6 +53,7 @@ sh install.sh
 | `--prefix DIR` | `DEN_DASH_PREFIX` | `/usr/local`; with the service, only letters, digits and `/ _ . -` |
 | `--no-service` | `DEN_DASH_NO_SERVICE=1` | install the binary only |
 | `--base-url URL` | `DEN_DASH_BASE_URL` | the GitHub release; for a mirror |
+| `--auto-update` / `--no-auto-update` | `DEN_DASH_AUTO_UPDATE=1` / `0` | neither: an updater already set up stays, and a first install has none ([automatic updates](#automatic-updates)) |
 
 On first start Den Dash makes a one-time setup code. Get it with:
 
@@ -106,11 +107,29 @@ Assistant, step by step](integrations/README.md).
 
 To make a Pi with a screen show a display full screen from start-up, see [kiosk.md](kiosk.md).
 
-To remove it: `sudo systemctl disable --now den-dash den-dash-kiosk.socket` (the kiosk socket is there if
+To remove it: `sudo den-dash-admin updates off` (if the updater is on), then `sudo systemctl disable --now den-dash den-dash-kiosk.socket` (the kiosk socket is there if
 `den-dash-admin kiosk-key` made one), then delete `/etc/systemd/system/den-dash.service`,
 `/etc/systemd/system/den-dash-kiosk.socket`, `/etc/systemd/system/den-dash.service.d/kiosk.conf`,
 `/usr/local/bin/den-dash`, `/usr/local/sbin/den-dash-admin` and, if you no longer want the data,
-`/var/lib/private/den-dash`. Then run `sudo systemctl daemon-reload`.
+`/var/lib/private/den-dash` and `/var/lib/den-dash-update`. Then run `sudo systemctl daemon-reload`.
+
+### Automatic updates
+
+`--auto-update` sets up Den Dash's updater ([ADR 0009](adr/0009-automatic-updates.md)): it
+checks for releases hourly and installs one at a quiet moment, with an export first and a way back.
+[kiosk-setup.sh](kiosk.md) turns it on for a kiosk. `sudo den-dash-admin updates on`, `off` and `status` do the
+same later, and `--no-auto-update` removes it.
+- **What is set up:** three units in `/etc/systemd/system`:
+  - `den-dash-update.service`, a oneshot that runs as root, hardened as far as an updater allows (its comments say
+    what is left open);
+  - `den-dash-update.timer`, hourly and two minutes after boot;
+  - `den-dash-update.path`, for **Check now** and **Install now** on **Settings → Updates**.
+
+  The updater's state is kept in `/var/lib/den-dash-update`.
+- **The settings file:** `/var/lib/den-dash/update-settings.json`, written once with pre-releases and **Automatic** if
+  there is none. A choice made on **Settings → Updates** later stays.
+- **Until a release has the updater in it,** the units are there and the updater is skipped each hour (its
+  `ExecCondition`), never failed.
 
 ## 2. Container image (amd64 and arm64)
 
