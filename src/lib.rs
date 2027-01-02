@@ -49,6 +49,7 @@ pub mod this_day;
 pub mod timers;
 pub mod today;
 pub mod ui;
+pub mod update;
 pub mod voice;
 pub mod web;
 pub mod zone;
