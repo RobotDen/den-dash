@@ -1,0 +1,4 @@
+//! Automatic updates (D66, ADR 0009): the updater, a root-owned subcommand of the installed
+//! binary, and the files it shares with the web app.
+
+pub mod state;

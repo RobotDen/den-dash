@@ -7,6 +7,12 @@ checks all three.
 
 ## [Unreleased]
 
+### Added
+
+- **Groundwork for automatic updates** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): the files the updater and
+  the web app will share, `state.json`, the settings file and the request file, as one set of types with strict
+  readers. Nothing uses them yet, and nothing changes on an install.
+
 ## [0.1.0-beta.33] - 2027-01-02
 
 Music Assistant's library kept current, and the clean-up sprint's Search working with it.
