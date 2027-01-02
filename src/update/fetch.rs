@@ -149,6 +149,23 @@ struct ReleaseJson {
     min_updater: Option<Version>,
 }
 
+/// Remove `dl/<version>/` for each version not newer than `running`, or skipped.
+fn prune_downloads(dl: &Path, running: &Version, skipped: &[Version]) {
+    let Ok(rd) = std::fs::read_dir(dl) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let done = e
+            .file_name()
+            .to_str()
+            .and_then(Version::parse)
+            .is_some_and(|v| v <= *running || skipped.contains(&v));
+        if done && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// One release as GitHub lists it: only what is read.
 #[derive(Debug, Clone, Deserialize)]
 struct Release {
@@ -392,6 +409,9 @@ impl Fetcher<'_> {
             return self.outcome(Kind::Off);
         }
         let skipped: Vec<Version> = st.skipped.iter().map(|k| k.version.clone()).collect();
+
+        // Downloads of versions installed or skipped are done with: root only reads this directory.
+        prune_downloads(&self.staging.join("dl"), &self.running, &skipped);
 
         // The releases list, asked with the last ETag.
         let cache = self.staging.join("releases.json");

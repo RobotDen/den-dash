@@ -1,0 +1,1025 @@
+//! `den-dash update run` (ADR 0009): the updater's root half, run by `den-dash-update.service` (hourly,
+//! after boot, and when the web app writes its request file). It reads the web app's two files as
+//! untrusted input, starts the unprivileged fetch unit, acts only on that unit's strict
+//! `result.json`, and installs only a release whose provenance checked out:
+//!
+//! 1. **export**: `den-dash-admin export` into `exports/`, the newest [`KEEP_EXPORTS`] kept;
+//! 2. **stage**: the staged tarball, opened once beneath the fetch unit's directory (no symbolic link
+//!    on the way), hashed from that open file against the verified digest, and unpacked from the same
+//!    file into `stage/<version>/`; the binary must say its version;
+//! 3. **swap**: the running binary copied to `den-dash.prev`, the new one renamed over it, and the
+//!    service restarted;
+//! 4. **confirm**, within [`CONFIRM_SECS`]: active, `/readyz` answering with the new version, the
+//!    binary saying it, and its `update self-test` passing;
+//! 5. **roll back** when confirm fails: the old binary back, the export restored when the release
+//!    changed the schema, and the version skipped.
+//!
+//! Each step is written to `state.json`'s `phase` before it starts, so a run cut off (a power cut)
+//! goes on from it. Root parses nothing that came from the network but the tarball it has verified.
+//! Everything it does to the system goes through [`Sys`], so the logic is tested without one.
+
+use super::fetch::{self, Found, Kind, Outcome};
+use super::state::{
+    self, Available, Channel, Check, Installed, LineKind, Loaded, Mode, Phase, Reason, Request,
+    Settings, Skipped, State, Step, Version,
+};
+use rustix::fs::{AtFlags, FileType, FlockOperation, Mode as FileMode, OFlags, ResolveFlags};
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io::{Read as _, Seek as _, Write as _};
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
+
+/// The web app's data directory, as it really is (`/var/lib/den-dash` links to it).
+pub const WEB_DIR: &str = "/var/lib/private/den-dash";
+/// The fetch unit's staging directory, as it really is (`/var/lib/den-dash-update-fetch` links to it).
+pub const STAGING_DIR: &str = "/var/lib/private/den-dash-update-fetch";
+/// What the web app says is going on (ADR 0009, "A quiet moment").
+pub const BUSY_FILE: &str = "/run/den-dash/busy";
+/// A request (Check now, Install now) is acted on at most once in this long; more are dropped.
+pub const MIN_REQUEST_SECS: i64 = 5 * 60;
+/// How long the new version has to answer.
+pub const CONFIRM_SECS: i64 = 60;
+/// How long the updater waits for a quiet moment.
+pub const BUSY_WAIT_SECS: i64 = 6 * 3600;
+/// How often it looks again meanwhile.
+pub const BUSY_EVERY_SECS: u64 = 60;
+/// A busy file older than this is stale.
+pub const BUSY_FRESH_SECS: i64 = 90;
+/// The exports kept.
+pub const KEEP_EXPORTS: usize = 3;
+const MAX_RESULT: u64 = 64 * 1024;
+const MAX_BUSY: u64 = 4 * 1024;
+const MAX_STATE: u64 = 1024 * 1024;
+const MAX_TARBALL: u64 = 64 * 1024 * 1024;
+
+/// Where everything is.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    /// The updater's own directory: `state.json`, `exports/`, `stage/`.
+    pub state_dir: PathBuf,
+    pub web_dir: PathBuf,
+    pub staging: PathBuf,
+    /// The installed binary, `<prefix>/bin/den-dash`.
+    pub bin: PathBuf,
+    pub busy: PathBuf,
+}
+
+impl Paths {
+    /// The one-line install's, for the binary at `bin`.
+    pub fn system(bin: PathBuf) -> Self {
+        Self {
+            state_dir: PathBuf::from(state::STATE_DIR),
+            web_dir: PathBuf::from(WEB_DIR),
+            staging: PathBuf::from(STAGING_DIR),
+            bin,
+            busy: PathBuf::from(BUSY_FILE),
+        }
+    }
+
+    fn prev(&self) -> PathBuf {
+        self.bin.with_file_name("den-dash.prev")
+    }
+}
+
+/// What the updater does to the system, and asks of it.
+pub trait Sys {
+    fn now(&self) -> i64;
+    fn sleep(&self, secs: u64);
+    /// `systemctl start --wait den-dash-update-fetch@<channel>.service`: Ok when it exited 0. (Its
+    /// `Result` says nothing: an unloaded instance reads "success" even when it was skipped.)
+    fn fetch(&self, channel: Channel) -> Result<(), String>;
+    /// Whether `den-dash.service` is active.
+    fn active(&self) -> bool;
+    /// `systemctl <verb> den-dash`: restart, stop or start.
+    fn service(&self, verb: &str) -> Result<(), String>;
+    /// The version `/readyz` answers with (`x-den-dash-version`), when it answers 200.
+    fn ready_version(&self) -> Option<String>;
+    /// What `<bin> --version` says, run as an unprivileged user with nothing opened.
+    fn version_of(&self, bin: &Path) -> Option<String>;
+    /// `<bin> update self-test`, as root, within its own 10 seconds.
+    fn self_test(&self, bin: &Path) -> bool;
+    /// `den-dash-admin export <to>`.
+    fn export(&self, to: &Path) -> Result<(), String>;
+    /// `den-dash-admin restore <from>`, the service stopped.
+    fn restore(&self, from: &Path) -> Result<(), String>;
+    /// Unpack the binary from the open tarball into `into`.
+    fn unpack(&self, tarball: File, into: &Path) -> Result<(), String>;
+    /// One line for the journal, at notice.
+    fn notice(&self, text: &str);
+}
+
+/// One run of the updater.
+pub struct Updater<'a> {
+    pub paths: Paths,
+    pub sys: &'a dyn Sys,
+    /// This binary's version: the one installed.
+    pub running: Version,
+    /// This binary's schema version.
+    pub schema: u32,
+}
+
+/// Why a confirm failed: the reason a version is skipped for, and its words.
+type Failed = (Reason, &'static str);
+
+impl Updater<'_> {
+    /// One run: what it did, in one line.
+    pub fn run(&self) -> Result<String, String> {
+        let dir = open_dir(&self.paths.state_dir)
+            .map_err(|e| format!("{}: {e}", self.paths.state_dir.display()))?;
+        rustix::fs::flock(&dir, FlockOperation::NonBlockingLockExclusive)
+            .map_err(|_| "another run of the updater is going".to_string())?;
+        let mut st = match State::load(read_beneath(&dir, state::STATE_FILE, MAX_STATE)?.as_deref())
+        {
+            Loaded::Fresh => State::default(),
+            Loaded::Read(s) => *s,
+            Loaded::Keep(e) => {
+                // Never started fresh over, which would forget what it skipped (#281 review, n3).
+                let text = format!("the updater's state.json can't be read ({e:?}): nothing done");
+                self.sys.notice(&text);
+                return Ok(text);
+            }
+        };
+        if st.installed.as_ref().map(|i| &i.version) != Some(&self.running) {
+            st.installed = Some(Installed {
+                version: self.running.clone(),
+                at: self.sys.now(),
+            });
+        }
+        if let Some(p) = st.phase.clone()
+            && let Some(done) = self.resume(&mut st, p)?
+        {
+            return Ok(done);
+        }
+        let web = open_dir(&self.paths.web_dir).ok();
+        let settings_bytes = web
+            .as_ref()
+            .and_then(|d| read_beneath(d, state::SETTINGS_FILE, state::MAX_WEB_FILE as u64).ok())
+            .flatten();
+        let (settings, ok) = Settings::read_or_off(settings_bytes.as_deref());
+        let request = web.as_ref().and_then(take_request);
+        st.channel = settings.channel;
+        st.mode = settings.mode;
+        st.settings_ok = ok;
+        let now = self.sys.now();
+        if st.mode == Mode::Off {
+            return self.done(&mut st, "off".into());
+        }
+        if request.is_some() {
+            if st
+                .last_request
+                .is_some_and(|t| (0..MIN_REQUEST_SECS).contains(&(now - t)))
+            {
+                return self.done(&mut st, "asked again too soon: dropped".into());
+            }
+            st.last_request = Some(now);
+        }
+        let outcome = self.fetch(settings.channel, now);
+        self.apply(&mut st, outcome, request)
+    }
+
+    fn done(&self, st: &mut State, text: String) -> Result<String, String> {
+        st.last_result = Some(text.clone());
+        self.save(st)?;
+        Ok(text)
+    }
+
+    fn save(&self, st: &State) -> Result<(), String> {
+        let path = self.paths.state_dir.join(state::STATE_FILE);
+        write_file(&path, st.to_file().as_bytes(), 0o644)
+            .map_err(|e| format!("writing {}: {e}", path.display()))
+    }
+
+    fn line(
+        &self,
+        st: &mut State,
+        kind: LineKind,
+        to: &Version,
+        reason: Option<Reason>,
+        text: &str,
+    ) {
+        self.sys.notice(text);
+        st.push_line(
+            self.sys.now(),
+            kind,
+            (Some(&self.running), Some(to)),
+            reason,
+            text,
+        );
+    }
+
+    /// A line once per version and reason (a hold is said once, not every hour).
+    fn line_once(&self, st: &mut State, kind: LineKind, to: &Version, reason: Reason, text: &str) {
+        let said = st
+            .lines
+            .iter()
+            .any(|l| l.to.as_ref() == Some(to) && l.reason == Some(reason));
+        if !said {
+            self.line(st, kind, to, Some(reason), text);
+        }
+    }
+
+    fn skip(&self, st: &mut State, version: &Version, reason: Reason, text: &str) {
+        st.skipped.retain(|s| &s.version != version);
+        st.skipped.push(Skipped {
+            version: version.clone(),
+            reason,
+            text: text.into(),
+        });
+        if st.available.as_ref().is_some_and(|a| &a.version == version) {
+            st.available = None;
+        }
+    }
+
+    /// Start the fetch unit and read what it found: only this run's result, for this channel.
+    fn fetch(&self, channel: Channel, started: i64) -> Result<Outcome, String> {
+        self.sys
+            .fetch(channel)
+            .map_err(|e| format!("the check didn't run: {e}"))?;
+        let dir =
+            open_dir(&self.paths.staging).map_err(|e| format!("the check's directory: {e}"))?;
+        let bytes = read_beneath(&dir, fetch::RESULT_FILE, MAX_RESULT)?
+            .ok_or("the check left no result")?;
+        let out = Outcome::parse(&bytes).ok_or("the check's result can't be read")?;
+        let Outcome {
+            channel: ran_for,
+            at: ran,
+            ..
+        } = &out;
+        if *ran_for != channel || *ran < started {
+            return Err("the check's result isn't this run's".into());
+        }
+        Ok(out)
+    }
+
+    fn apply(
+        &self,
+        st: &mut State,
+        outcome: Result<Outcome, String>,
+        request: Option<Request>,
+    ) -> Result<String, String> {
+        let now = self.sys.now();
+        let out = match outcome {
+            Ok(o) => o,
+            Err(e) => {
+                st.last_check = Some(Check {
+                    at: now,
+                    ok: false,
+                    result: e.clone(),
+                });
+                return self.done(st, e);
+            }
+        };
+        if let Some(t) = &out.tampered {
+            self.skip(st, &t.version, t.reason, &t.text);
+            let text = format!("v{} is skipped: {}", t.version, t.text);
+            self.line_once(st, LineKind::Failed, &t.version, t.reason, &text);
+        }
+        let check = |ok: bool, result: &str| Check {
+            at: now,
+            ok,
+            result: result.into(),
+        };
+        match (out.outcome, out.available) {
+            (Kind::Off, _) => self.done(st, "off".into()),
+            (Kind::None, _) => {
+                st.last_check = Some(check(true, "up to date"));
+                st.available = None;
+                self.done(st, "up to date".into())
+            }
+            (Kind::Available, Some(f)) => {
+                let text = format!("v{} is available", f.version);
+                st.last_check = Some(check(true, &text));
+                st.available = Some(Available {
+                    version: f.version.clone(),
+                    notes: f.notes.clone(),
+                    steps: f.steps.clone(),
+                    verified: f.verified,
+                });
+                self.decide(st, &f, request)
+            }
+            (_, _) => {
+                let text = out.text.unwrap_or_else(|| "the check failed".into());
+                st.last_check = Some(check(false, &text));
+                self.done(st, text)
+            }
+        }
+    }
+
+    fn decide(
+        &self,
+        st: &mut State,
+        f: &Found,
+        request: Option<Request>,
+    ) -> Result<String, String> {
+        let v = &f.version;
+        if !f.verified {
+            // "Can't check" never unlocks an install, asked for or not (ADR 0009, "The policy").
+            let text = format!("can't check where v{v} came from: not installed automatically");
+            self.line_once(st, LineKind::Held, v, Reason::Unverified, &text);
+            return self.done(st, text);
+        }
+        if f.min_updater.as_ref().is_some_and(|m| *m > self.running) {
+            let text = format!("v{v} needs a newer updater: update by hand with the installer");
+            self.line_once(st, LineKind::Held, v, Reason::UpdaterTooOld, &text);
+            return self.done(st, text);
+        }
+        let asked = request == Some(Request::Install);
+        if f.steps.is_some() && !asked {
+            let text =
+                format!("v{v} is held: it has steps for you. See Settings \u{2192} Updates.");
+            self.line_once(st, LineKind::Held, v, Reason::Steps, &text);
+            return self.done(st, text);
+        }
+        if asked || st.mode == Mode::Automatic {
+            return self.install(st, f);
+        }
+        self.done(st, format!("v{v} is available"))
+    }
+
+    fn set_phase(&self, st: &mut State, p: &mut Phase, step: Step) -> Result<(), String> {
+        p.step = step;
+        p.since = self.sys.now();
+        st.phase = Some(p.clone());
+        self.save(st)
+    }
+
+    fn install(&self, st: &mut State, f: &Found) -> Result<String, String> {
+        let v = &f.version;
+        if let Err(what) = self.quiet() {
+            let text = format!("v{v} waits: the house has been busy ({what}) for 6 hours");
+            self.line(st, LineKind::Failed, v, Some(Reason::BusyTimeout), &text);
+            return self.done(st, text);
+        }
+        let mut p = Phase {
+            step: Step::Export,
+            version: v.clone(),
+            from: self.running.clone(),
+            since: self.sys.now(),
+            export: None,
+            schema: f.schema,
+        };
+        self.set_phase(st, &mut p, Step::Export)?;
+        let name = format!("{}-{}.dd", self.sys.now(), self.running);
+        let exports = self.paths.state_dir.join("exports");
+        let made = std::fs::create_dir_all(&exports)
+            .map_err(|e| e.to_string())
+            .and_then(|_| set_mode(&exports, 0o700))
+            .and_then(|_| self.sys.export(&exports.join(&name)));
+        if let Err(e) = made {
+            let _ = std::fs::remove_file(exports.join(&name));
+            st.phase = None;
+            return self.done(st, format!("v{v} isn't installed: the export failed ({e})"));
+        }
+        prune_exports(&exports, KEEP_EXPORTS);
+        p.export = Some(name);
+        self.set_phase(st, &mut p, Step::Stage)?;
+        let staged = match self.stage(f) {
+            Ok(b) => b,
+            Err(e) => {
+                st.phase = None;
+                return self.done(st, format!("v{v} isn't installed: {e}"));
+            }
+        };
+        if self.sys.version_of(&staged).as_deref() != Some(v.as_str()) {
+            st.phase = None;
+            let text = format!("Den Dash v{v} didn't start; still on v{}", self.running);
+            self.skip(st, v, Reason::WontStart, "it didn't start");
+            self.line(st, LineKind::RolledBack, v, Some(Reason::WontStart), &text);
+            return self.done(st, text);
+        }
+        self.set_phase(st, &mut p, Step::Swap)?;
+        if let Err(e) = self.swap(&staged) {
+            // The binary is whole, the old one or the new one: confirm says which.
+            tracing::warn!("swapping in v{v}: {e}");
+        }
+        let _ = self.sys.service("restart");
+        self.set_phase(st, &mut p, Step::Confirm)?;
+        self.confirmed(st, p)
+    }
+
+    /// Confirm the new version, then finish or roll back.
+    fn confirmed(&self, st: &mut State, p: Phase) -> Result<String, String> {
+        match self.confirm(&p.version) {
+            Ok(()) => {
+                let v = &p.version;
+                st.phase = None;
+                st.installed = Some(Installed {
+                    version: v.clone(),
+                    at: self.sys.now(),
+                });
+                st.available = None;
+                st.skipped.retain(|s| s.version > *v);
+                let text = format!("Den Dash updated to v{v} (from v{})", p.from);
+                self.sys.notice(&text);
+                st.push_line(
+                    self.sys.now(),
+                    LineKind::Installed,
+                    (Some(&p.from), Some(v)),
+                    None,
+                    &text,
+                );
+                let _ =
+                    std::fs::remove_dir_all(self.paths.state_dir.join("stage").join(v.as_str()));
+                self.done(st, text)
+            }
+            Err(why) => self.rollback(st, p, why),
+        }
+    }
+
+    fn confirm(&self, v: &Version) -> Result<(), Failed> {
+        let deadline = self.sys.now() + CONFIRM_SECS;
+        loop {
+            if self.sys.active() && self.sys.ready_version().as_deref() == Some(v.as_str()) {
+                break;
+            }
+            if self.sys.now() >= deadline {
+                return Err((Reason::NoAnswer, "didn't answer within 60 s"));
+            }
+            self.sys.sleep(2);
+        }
+        if self.sys.version_of(&self.paths.bin).as_deref() != Some(v.as_str()) {
+            return Err((Reason::WontStart, "it didn't start"));
+        }
+        if !self.sys.self_test(&self.paths.bin) {
+            return Err((Reason::SelfTestFailed, "its updater failed its self-test"));
+        }
+        Ok(())
+    }
+
+    fn rollback(
+        &self,
+        st: &mut State,
+        mut p: Phase,
+        (reason, why): Failed,
+    ) -> Result<String, String> {
+        let (v, old) = (p.version.clone(), p.from.clone());
+        self.set_phase(st, &mut p, Step::Rollback)?;
+        let _ = self.sys.service("stop");
+        let prev = self.paths.prev();
+        if self.sys.version_of(&self.paths.bin).as_deref() != Some(old.as_str()) {
+            if let Err(e) = std::fs::rename(&prev, &self.paths.bin) {
+                tracing::warn!("putting v{old} back: {e}");
+            } else {
+                // Kept as .prev too, so a rollback cut off and run again still has it.
+                let _ = copy_synced(&self.paths.bin, &prev);
+            }
+        }
+        // The release changed the schema: the old version can't open what it left.
+        let mut restored = None;
+        if p.schema.is_some_and(|s| s != self.schema)
+            && let Some(name) = &p.export
+            && self
+                .sys
+                .restore(&self.paths.state_dir.join("exports").join(name))
+                .is_ok()
+        {
+            restored = Some(name.split('-').next().unwrap_or(name).to_string());
+        }
+        let _ = self.sys.service("start");
+        let back = self.confirm_old(&old);
+        st.phase = None;
+        self.skip(st, &v, reason, why);
+        if back {
+            let mut text = format!("Den Dash v{v} didn't start; back on v{old}");
+            if let Some(t) = restored {
+                text.push_str(&format!(" (restored the export from {t})"));
+            }
+            self.sys.notice(&text);
+            st.push_line(
+                self.sys.now(),
+                LineKind::RolledBack,
+                (Some(&old), Some(&v)),
+                Some(reason),
+                &text,
+            );
+            self.done(st, text)
+        } else {
+            // It doesn't try again: a person is needed (ADR 0009).
+            let export = p.export.as_deref().unwrap_or("none");
+            let text = format!(
+                "Den Dash v{v} didn't start, and v{old} didn't come back either: a person is needed (the export: {export})"
+            );
+            self.sys.notice(&text);
+            st.push_line(
+                self.sys.now(),
+                LineKind::Failed,
+                (Some(&old), Some(&v)),
+                Some(Reason::RollbackFailed),
+                &text,
+            );
+            self.done(st, text)
+        }
+    }
+
+    fn confirm_old(&self, old: &Version) -> bool {
+        let deadline = self.sys.now() + CONFIRM_SECS;
+        loop {
+            if self.sys.active() && self.sys.ready_version().as_deref() == Some(old.as_str()) {
+                return true;
+            }
+            if self.sys.now() >= deadline {
+                return false;
+            }
+            self.sys.sleep(2);
+        }
+    }
+
+    /// An install cut off: go on from its step. None: nothing had changed, so the run goes on.
+    fn resume(&self, st: &mut State, p: Phase) -> Result<Option<String>, String> {
+        match p.step {
+            Step::Export | Step::Stage => {
+                st.phase = None;
+                Ok(None)
+            }
+            Step::Swap => {
+                if self.sys.version_of(&self.paths.bin).as_deref() == Some(p.from.as_str()) {
+                    // Cut off before the rename: the old binary is still the one.
+                    st.phase = None;
+                    let _ = self.sys.service("start");
+                    return Ok(None);
+                }
+                let _ = self.sys.service("restart");
+                let mut p = p;
+                self.set_phase(st, &mut p, Step::Confirm)?;
+                self.confirmed(st, p).map(Some)
+            }
+            Step::Confirm => self.confirmed(st, p).map(Some),
+            Step::Rollback => {
+                let why = st
+                    .skipped
+                    .iter()
+                    .find(|s| s.version == p.version)
+                    .map(|s| s.reason)
+                    .unwrap_or(Reason::NoAnswer);
+                let words = match why {
+                    Reason::SelfTestFailed => "its updater failed its self-test",
+                    Reason::WontStart => "it didn't start",
+                    _ => "didn't answer within 60 s",
+                };
+                self.rollback(st, p, (why, words)).map(Some)
+            }
+            Step::Other => {
+                let text = "an install by a newer updater was cut off: nothing done".to_string();
+                self.sys.notice(&text);
+                Ok(Some(text))
+            }
+        }
+    }
+
+    /// Wait for a quiet moment: Err(what was busy) after [`BUSY_WAIT_SECS`].
+    fn quiet(&self) -> Result<(), String> {
+        let deadline = self.sys.now() + BUSY_WAIT_SECS;
+        loop {
+            let what = match self.busy_now() {
+                None => return Ok(()),
+                Some(w) => w,
+            };
+            if self.sys.now() >= deadline {
+                return Err(what);
+            }
+            self.sys.sleep(BUSY_EVERY_SECS);
+        }
+    }
+
+    /// What is busy now, if anything.
+    fn busy_now(&self) -> Option<String> {
+        let now = self.sys.now();
+        let read = read_nofollow(&self.paths.busy, MAX_BUSY).and_then(|b| parse_busy(&b));
+        match read {
+            Some((written, list)) if (now - written).abs() <= BUSY_FRESH_SECS => {
+                (!list.is_empty()).then(|| list.join(", "))
+            }
+            // Stale or missing: busy while the service is active (it may be stuck), else nothing
+            // can be interrupted.
+            _ => self
+                .sys
+                .active()
+                .then(|| "no recent word from Den Dash".to_string()),
+        }
+    }
+
+    /// The staged tarball, opened once, hashed and unpacked from that one open file.
+    fn stage(&self, f: &Found) -> Result<PathBuf, String> {
+        let dir =
+            open_dir(&self.paths.staging).map_err(|e| format!("the download's directory: {e}"))?;
+        // Its path is built here, from the version and this machine's file name: not the result's.
+        let rel = format!("dl/{}/{}", f.version, fetch::tarball_name());
+        let fd = open_beneath(&dir, &rel).map_err(|e| format!("the download: {e}"))?;
+        let meta = rustix::fs::fstat(&fd).map_err(|e| e.to_string())?;
+        if FileType::from_raw_mode(meta.st_mode) != FileType::RegularFile
+            || meta.st_size as u64 > MAX_TARBALL
+        {
+            return Err("the download isn't a file it can use".into());
+        }
+        let mut file = File::from(fd);
+        let mut h = Sha256::new();
+        std::io::copy(&mut (&mut file).take(MAX_TARBALL + 1), &mut h)
+            .map_err(|e| format!("reading the download: {e}"))?;
+        let got: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if got != f.sha256.to_ascii_lowercase() {
+            return Err("the download isn't the one that was checked".into());
+        }
+        file.rewind().map_err(|e| e.to_string())?;
+        let stage = self.paths.state_dir.join("stage").join(f.version.as_str());
+        let _ = std::fs::remove_dir_all(&stage);
+        std::fs::create_dir_all(&stage).map_err(|e| format!("making {}: {e}", stage.display()))?;
+        set_mode(&stage, 0o755)?;
+        self.sys.unpack(file, &stage)?;
+        let bin = stage.join("den-dash");
+        let m = std::fs::symlink_metadata(&bin).map_err(|_| "the release has no den-dash in it")?;
+        if !m.file_type().is_file() {
+            return Err("the release's den-dash isn't a file".into());
+        }
+        set_mode(&bin, 0o755)?;
+        Ok(bin)
+    }
+
+    /// The running binary to `den-dash.prev`, the new one renamed over it (always whole).
+    fn swap(&self, staged: &Path) -> Result<(), String> {
+        let bin = &self.paths.bin;
+        copy_synced(bin, &self.paths.prev())?;
+        let new = bin.with_file_name("den-dash.new");
+        copy_synced(staged, &new)?;
+        set_mode(&new, 0o755)?;
+        std::fs::rename(&new, bin).map_err(|e| e.to_string())?;
+        if let Some(d) = bin.parent() {
+            let _ = File::open(d).and_then(|d| d.sync_all());
+        }
+        Ok(())
+    }
+}
+
+/// The busy file: `{"written": <unix seconds>, "busy": [...]}`.
+fn parse_busy(b: &[u8]) -> Option<(i64, Vec<String>)> {
+    #[derive(serde::Deserialize)]
+    struct Busy {
+        written: i64,
+        busy: Vec<String>,
+    }
+    let b: Busy = serde_json::from_slice(b).ok()?;
+    let list = b
+        .busy
+        .into_iter()
+        .filter(|s| s.len() <= 32 && s.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+        .collect();
+    Some((b.written, list))
+}
+
+/// The request, read and then removed (`unlinkat`: a link is removed itself, never followed)
+/// before it is acted on. Anything but a request is nothing.
+fn take_request(dir: &OwnedFd) -> Option<Request> {
+    let bytes = read_beneath(dir, state::REQUEST_FILE, state::MAX_WEB_FILE as u64);
+    let _ = rustix::fs::unlinkat(dir, state::REQUEST_FILE, AtFlags::empty());
+    bytes.ok().flatten().and_then(|b| Request::parse(&b))
+}
+
+/// Keep the newest `keep` exports (their names start with the time).
+fn prune_exports(dir: &Path, keep: usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut names: Vec<String> = rd
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".dd"))
+        .collect();
+    names.sort();
+    let over = names.len().saturating_sub(keep);
+    for n in &names[..over] {
+        let _ = std::fs::remove_file(dir.join(n));
+    }
+}
+
+// --- files ------------------------------------------------------------------------------------
+
+/// A directory, not through a symbolic link at its last part.
+fn open_dir(p: &Path) -> Result<OwnedFd, String> {
+    rustix::fs::open(
+        p,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        FileMode::empty(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// `rel` beneath `dir`, with no symbolic link anywhere on the way (`openat2`), and never blocking on
+/// a FIFO.
+fn open_beneath(dir: &OwnedFd, rel: &str) -> rustix::io::Result<OwnedFd> {
+    rustix::fs::openat2(
+        dir,
+        rel,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NOCTTY | OFlags::NONBLOCK,
+        FileMode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )
+}
+
+/// A regular file beneath `dir`, at most `cap` bytes: None when there is none; an error for a link,
+/// anything but a regular file, or more than `cap`.
+fn read_beneath(dir: &OwnedFd, rel: &str, cap: u64) -> Result<Option<Vec<u8>>, String> {
+    let fd = match open_beneath(dir, rel) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        Err(e) => return Err(format!("{rel}: {e}")),
+    };
+    read_fd(fd, cap)
+        .map(Some)
+        .map_err(|e| format!("{rel}: {e}"))
+}
+
+fn read_fd(fd: OwnedFd, cap: u64) -> Result<Vec<u8>, String> {
+    let meta = rustix::fs::fstat(&fd).map_err(|e| e.to_string())?;
+    if FileType::from_raw_mode(meta.st_mode) != FileType::RegularFile {
+        return Err("not a regular file".into());
+    }
+    if meta.st_size as u64 > cap {
+        return Err("too large".into());
+    }
+    let mut bytes = Vec::new();
+    File::from(fd)
+        .take(cap + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > cap {
+        return Err("too large".into());
+    }
+    Ok(bytes)
+}
+
+/// A file by path, not through a link at its last part.
+fn read_nofollow(p: &Path, cap: u64) -> Option<Vec<u8>> {
+    let fd = rustix::fs::open(
+        p,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        FileMode::empty(),
+    )
+    .ok()?;
+    read_fd(fd, cap).ok()
+}
+
+fn set_mode(p: &Path, mode: u32) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode))
+        .map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// `to` written whole (`.tmp`, synced, renamed).
+fn write_file(to: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let tmp = to.with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, to)
+}
+
+/// A copy of `from` at `to`, synced, put there by rename.
+fn copy_synced(from: &Path, to: &Path) -> Result<(), String> {
+    let tmp = to.with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::copy(from, &tmp).map_err(|e| format!("copying {}: {e}", from.display()))?;
+    File::open(&tmp)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, to).map_err(|e| e.to_string())
+}
+
+// --- the system -------------------------------------------------------------------------------
+
+/// The real system: systemd, the service's `/readyz`, `den-dash-admin` and `tar`.
+pub struct System {
+    /// `<prefix>/sbin/den-dash-admin`.
+    pub admin: PathBuf,
+}
+
+impl System {
+    /// For the binary at `bin` (`<prefix>/bin/den-dash`).
+    pub fn for_bin(bin: &Path) -> Self {
+        let prefix = bin
+            .parent()
+            .and_then(Path::parent)
+            .unwrap_or(Path::new("/usr/local"));
+        Self {
+            admin: prefix.join("sbin/den-dash-admin"),
+        }
+    }
+}
+
+/// Run `cmd` to its end within `secs` (killed after), with what it prints.
+fn run_for(mut cmd: std::process::Command, secs: u64) -> Option<(bool, String)> {
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut out = String::new();
+                if let Some(mut o) = child.stdout.take() {
+                    let _ = (&mut o).take(64 * 1024).read_to_string(&mut out);
+                }
+                return Some((status.success(), out));
+            }
+            Ok(None) if start.elapsed().as_secs() < secs => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+fn systemctl(args: &[&str]) -> Result<(), String> {
+    let s = std::process::Command::new("systemctl")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("systemctl: {e}"))?;
+    if s.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "systemctl {} exited {}",
+            args.join(" "),
+            s.code().unwrap_or(-1)
+        ))
+    }
+}
+
+/// The address the service listens on, from its unit's `DEN_DASH_LISTEN`, as one to connect to.
+fn listen_addr() -> Option<std::net::SocketAddr> {
+    let out = std::process::Command::new("systemctl")
+        .args(["show", "-p", "Environment", "--value", "den-dash.service"])
+        .output()
+        .ok()?;
+    let env = String::from_utf8_lossy(&out.stdout);
+    let listen = env
+        .split_whitespace()
+        .find_map(|kv| kv.strip_prefix("DEN_DASH_LISTEN="))
+        .unwrap_or("127.0.0.1:8080");
+    let mut addr: std::net::SocketAddr = listen.parse().ok()?;
+    if addr.ip().is_unspecified() {
+        addr.set_ip(if addr.is_ipv4() {
+            std::net::Ipv4Addr::LOCALHOST.into()
+        } else {
+            std::net::Ipv6Addr::LOCALHOST.into()
+        });
+    }
+    Some(addr)
+}
+
+/// `GET /readyz`: the version header of a 200.
+fn readyz(addr: std::net::SocketAddr) -> Option<String> {
+    use std::time::Duration;
+    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    s.write_all(b"GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n")
+        .ok()?;
+    let mut head = Vec::new();
+    let _ = (&mut s).take(8 * 1024).read_to_end(&mut head);
+    let head = String::from_utf8_lossy(&head);
+    let mut lines = head.split("\r\n");
+    let status = lines.next()?;
+    if status.split_whitespace().nth(1) != Some("200") {
+        return None;
+    }
+    lines.take_while(|l| !l.is_empty()).find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim()
+            .eq_ignore_ascii_case("x-den-dash-version")
+            .then(|| v.trim().to_string())
+    })
+}
+
+impl Sys for System {
+    fn now(&self) -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+
+    fn sleep(&self, secs: u64) {
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+    }
+
+    fn fetch(&self, channel: Channel) -> Result<(), String> {
+        let ch = match channel {
+            Channel::Prerelease => "prerelease",
+            Channel::Stable => "stable",
+        };
+        systemctl(&[
+            "start",
+            "--wait",
+            &format!("den-dash-update-fetch@{ch}.service"),
+        ])
+    }
+
+    fn active(&self) -> bool {
+        systemctl(&["is-active", "--quiet", "den-dash.service"]).is_ok()
+    }
+
+    fn service(&self, verb: &str) -> Result<(), String> {
+        systemctl(&[verb, "den-dash.service"])
+    }
+
+    fn ready_version(&self) -> Option<String> {
+        readyz(listen_addr()?)
+    }
+
+    fn version_of(&self, bin: &Path) -> Option<String> {
+        // As a throwaway unprivileged user, with no network and nothing of the household's.
+        let mut cmd = std::process::Command::new("systemd-run");
+        cmd.args([
+            "--quiet",
+            "--pipe",
+            "--wait",
+            "--collect",
+            "--service-type=exec",
+            "-p",
+            "DynamicUser=yes",
+            "-p",
+            "PrivateNetwork=yes",
+            "-p",
+            "ProtectHome=yes",
+            "-p",
+            "RuntimeMaxSec=10",
+            "-p",
+            "InaccessiblePaths=-/var/lib/private",
+        ])
+        .arg(bin)
+        .arg("--version");
+        let (ok, out) = run_for(cmd, 15)?;
+        // "den-dash 0.1.0-beta.34"
+        ok.then(|| out.split_whitespace().last().map(str::to_string))
+            .flatten()
+    }
+
+    fn self_test(&self, bin: &Path) -> bool {
+        let mut cmd = std::process::Command::new(bin);
+        cmd.args(["update", "self-test"]);
+        matches!(run_for(cmd, 10), Some((true, _)))
+    }
+
+    fn export(&self, to: &Path) -> Result<(), String> {
+        let mut cmd = std::process::Command::new(&self.admin);
+        cmd.arg("export").arg(to);
+        match run_for(cmd, 30 * 60) {
+            Some((true, _)) => Ok(()),
+            _ => Err("den-dash-admin export failed".into()),
+        }
+    }
+
+    fn restore(&self, from: &Path) -> Result<(), String> {
+        let mut cmd = std::process::Command::new(&self.admin);
+        cmd.arg("restore").arg(from);
+        match run_for(cmd, 30 * 60) {
+            Some((true, _)) => Ok(()),
+            _ => Err("den-dash-admin restore failed".into()),
+        }
+    }
+
+    fn unpack(&self, tarball: File, into: &Path) -> Result<(), String> {
+        // From the open file itself, as standard input: the file that was hashed is the one
+        // unpacked. Only the binary is taken, owned by root, with no modes from the archive.
+        let s = std::process::Command::new("tar")
+            .args([
+                "-xz",
+                "--no-same-owner",
+                "--no-same-permissions",
+                "-f",
+                "-",
+                "-C",
+            ])
+            .arg(into)
+            .arg("den-dash")
+            .stdin(tarball)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("tar: {e}"))?;
+        if s.success() {
+            Ok(())
+        } else {
+            Err("the release's tarball couldn't be unpacked".into())
+        }
+    }
+
+    fn notice(&self, text: &str) {
+        // The journal reads the priority prefix: 5 is notice.
+        eprintln!("<5>{text}");
+    }
+}

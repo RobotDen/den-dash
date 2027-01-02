@@ -122,6 +122,9 @@ enum UpdateCmd {
     /// The updater's unprivileged half (ADR 0009): check for a release, download and verify it into
     /// the staging directory, and leave the outcome in its result.json for `update run`. Run by
     /// den-dash-update-fetch@<channel>.service; needs no privilege, only the network.
+    /// The updater itself (ADR 0009), as root: read the settings and any request, start the fetch
+    /// unit, and install what it found and verified. Run by den-dash-update.service.
+    Run,
     Fetch {
         /// Which releases count: prerelease or stable (the unit's instance).
         #[arg(long, value_parser = ["prerelease", "stable"])]
@@ -254,6 +257,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     })) = &args.command
     {
         std::process::exit(verify_bundle_cmd(bundle, file, version));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(Cmd::Update(UpdateCmd::Run)) = &args.command {
+        // Blocking throughout, on no async runtime: it waits for systemd and for the service.
+        return run_cmd().map_err(Into::into);
     }
     if let Some(Cmd::Update(UpdateCmd::Fetch {
         channel,
@@ -896,6 +904,24 @@ fn verify_bundle_cmd(bundle: &std::path::Path, file: &std::path::Path, version: 
             1
         }
     }
+}
+
+/// `den-dash update run`: one run of the updater, as root (ADR 0009).
+#[cfg(target_os = "linux")]
+fn run_cmd() -> Result<(), String> {
+    use den_dash::update::{run, state::Version};
+    let running = Version::parse(env!("CARGO_PKG_VERSION")).ok_or("this build's version")?;
+    let bin = std::env::current_exe().map_err(|e| format!("where this binary is: {e}"))?;
+    let sys = run::System::for_bin(&bin);
+    let updater = run::Updater {
+        paths: run::Paths::system(bin),
+        sys: &sys,
+        running,
+        schema: u32::try_from(den_dash::store::schema_version()).unwrap_or(u32::MAX),
+    };
+    let done = updater.run()?;
+    println!("{done}");
+    Ok(())
 }
 
 /// `den-dash update fetch`: one run of the unprivileged half; its outcome is in the staging
