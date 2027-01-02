@@ -214,9 +214,14 @@ For the signed-in admin:
      certificate is checked at isn't authenticated either. Each check is its own function
      (`src/update/verify.rs`):
      - **the log's Signed Entry Timestamp**, by a log key of the trust root. It authenticates the entry's time,
-       which every other check is made at;
+       which every other check is made at. **A Rekor v2 entry** (`hashedrekord` or `dsse` 0.0.2) has none: its time
+       is an **RFC 3161 timestamp** over the bundle's signature (`src/update/tsa.rs`). It is checked as CMS signed
+       data over a TSTInfo whose message imprint is the signature's hash, with one signer whose signed attributes
+       carry the TSTInfo's digest and bind its certificate (ESS `signingCertificateV2`). That certificate must
+       chain to a timestamp authority of the trust root whose window covers the time, be valid then for time
+       stamping, and its key must have signed the attributes. The log's key must then also be valid at that time;
      - **the transparency-log inclusion proof** (RFC 6962), and **the checkpoint** it ends at, signed by the same
-       log;
+       log (a Rekor v2 log by its Ed25519 key, named by its C2SP key id; its witnesses' cosignatures are left aside);
      - **the log entry** is this bundle's: its payload hash, signature and certificate;
      - **the certificate chain** to a Fulcio CA of the **Sigstore public-good root**, valid for code signing at the
        log time, and **its embedded SCT**, signed by a CT log of that root;
@@ -239,13 +244,11 @@ For the signed-in admin:
      can't be refreshed, or the keys no longer cover the time, it can't check provenance, so it falls back to "tell
      only" (below). It never installs unverified.
 
-     **A bundle this version can't read** (a newer bundle format, or an entry in a log it doesn't read, such as Rekor
-     v2's), **or one that depends on something its trust root doesn't know** (a log, a CA or a CT log it has no key
+     **A bundle this version can't read** (a newer bundle format, or a log entry of a kind it doesn't read), **or one that depends on something its trust root doesn't know** (a log, a CA or a CT log it has no key
      for, or none valid at that time: what a rotation past the trust root looks like), is one it can't check, not
      one that failed: tell only, with no **Install now** (see the policy below). So that this is found at release time rather than
      on a panel, the release workflow runs the new release's own `den-dash update verify-bundle` on its fresh
-     bundles before it publishes, and a bundle it can't check, or rejects, stops the release. Rekor v2 entries (their
-     time from an RFC 3161 timestamp) come in a later change.
+     bundles before it publishes, and a bundle it can't check, or rejects, stops the release.
 3. **The policy:**
    - **Automatic** needs both the checksum and the provenance.
    - **Where provenance can't be checked,** for any reason, the updater only tells: an older running version with

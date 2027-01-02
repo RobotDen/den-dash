@@ -45,3 +45,14 @@ actions.github.io
 npm-tuf-delegate.vault.azure.net
 # Not a host: the "application/vnd.dev.sigstore..." media types of Sigstore's bundle and trust root.
 vnd.dev
+# sigstore-conformance's Rekor v2 test vectors (tests/fixtures/update/conformance), copied unchanged: the
+# public Sigstore staging instance, the transparency-log witnesses that cosign its checkpoints, and
+# the OIDC issuers and accounts named in their signing certificates.
+.sigstage.dev
+witness.stagemole.eu
+witness.navigli.sunlight.geomys.org
+staging.witness.transparency.goog
+krabbel.ct.ipng.ch
+log2025-alpha1.rekor.github.dev
+accounts.google.com
+sigstore-conformance.iam.gserviceaccount.com

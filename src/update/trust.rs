@@ -82,6 +82,14 @@ pub struct Ca {
     pub valid_for: ValidFor,
 }
 
+/// A timestamp authority (RFC 3161), for Rekor v2 entries: its chain, the signing certificate first
+/// and the root last (DER), and its window.
+#[derive(Debug, Clone)]
+pub struct Tsa {
+    pub chain: Vec<Vec<u8>>,
+    pub valid_for: ValidFor,
+}
+
 #[derive(Debug, Clone)]
 pub struct TrustedRoot {
     pub cas: Vec<Ca>,
@@ -89,6 +97,7 @@ pub struct TrustedRoot {
     pub ctlogs: Vec<Log>,
     /// The ids of the transparency logs it lists that this build doesn't read.
     pub other_tlogs: Vec<Vec<u8>>,
+    pub tsas: Vec<Tsa>,
 }
 
 /// An RFC 3339 time in unix seconds (a fraction is dropped).
@@ -109,8 +118,8 @@ fn valid_for(v: &Value) -> Option<ValidFor> {
 }
 
 /// The logs this build reads, and the ids of those it doesn't (a key type it doesn't use, or an id
-/// that isn't its key's SHA-256, as Rekor v2's C2SP key ids aren't): an entry from one of those is
-/// one it can't check, not one that failed.
+/// that is neither its key's SHA-256 nor its C2SP key id): an entry from one of those is one it
+/// can't check, not one that failed.
 fn logs(v: &Value) -> Result<(Vec<Log>, Vec<Vec<u8>>), String> {
     let mut out = Vec::new();
     let mut other = Vec::new();
@@ -124,18 +133,28 @@ fn logs(v: &Value) -> Result<(Vec<Log>, Vec<Vec<u8>>), String> {
             .as_str()
             .and_then(|s| B64.decode(s).ok())
             .ok_or("a log id isn't base64")?;
-        // A log's id is its key's SHA-256 (RFC 6962): one that isn't, or a key type this build
-        // doesn't use, is left out, not trusted.
-        let key = Key::from_spki(&der).filter(|_| Sha256::digest(&der).as_slice() == id.as_slice());
+        let origin = l["baseUrl"]
+            .as_str()
+            .and_then(|u| {
+                u.strip_prefix("https://")
+                    .or_else(|| u.strip_prefix("http://"))
+            })
+            .map(|h| h.split('/').next().unwrap_or(h).to_string());
+        // A log's id is its key's SHA-256 (RFC 6962), or, for a Rekor v2 log's Ed25519 key, its C2SP
+        // signed-note key id (SHA-256 of the origin, a newline, 0x01 and the key), which its
+        // checkpoints' signatures start with. One that is neither, or a key type this build doesn't
+        // use, is left out, not trusted.
+        let key = Key::from_spki(&der).filter(|k| {
+            Sha256::digest(&der).as_slice() == id.as_slice()
+                || origin
+                    .as_deref()
+                    .is_some_and(|o| matches!(k, Key::Ed25519(_)) && c2sp_key_id(o, k) == id)
+        });
         let Some(key) = key else {
             other.push(id);
             continue;
         };
         let valid_for = valid_for(&pk["validFor"]).ok_or("a log key has no window")?;
-        let origin = l["baseUrl"]
-            .as_str()
-            .and_then(|u| u.strip_prefix("https://"))
-            .map(|h| h.split('/').next().unwrap_or(h).to_string());
         out.push(Log {
             id,
             key,
@@ -144,6 +163,29 @@ fn logs(v: &Value) -> Result<(Vec<Log>, Vec<Vec<u8>>), String> {
         });
     }
     Ok((out, other))
+}
+
+/// A C2SP signed-note key id for an Ed25519 key: SHA-256(name, "\n", 0x01, key).
+pub fn c2sp_key_id(name: &str, key: &Key) -> Vec<u8> {
+    let mut h = Sha256::new();
+    h.update(name.as_bytes());
+    h.update(b"\n\x01");
+    h.update(key.raw());
+    h.finalize().to_vec()
+}
+
+fn chain(v: &Value, what: &str) -> Result<Vec<Vec<u8>>, String> {
+    let chain = v["certChain"]["certificates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| x["rawBytes"].as_str().and_then(|s| B64.decode(s).ok()))
+        .collect::<Option<Vec<_>>>()
+        .ok_or(format!("a {what} certificate isn't base64"))?;
+    if chain.is_empty() {
+        return Err(format!("a {what} has no certificates"));
+    }
+    Ok(chain)
 }
 
 impl TrustedRoot {
@@ -155,18 +197,23 @@ impl TrustedRoot {
         }
         let mut cas = Vec::new();
         for c in v["certificateAuthorities"].as_array().into_iter().flatten() {
-            let chain = c["certChain"]["certificates"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|x| x["rawBytes"].as_str().and_then(|s| B64.decode(s).ok()))
-                .collect::<Option<Vec<_>>>()
-                .ok_or("a CA certificate isn't base64")?;
-            if chain.is_empty() {
-                return Err("a CA has no certificates".into());
-            }
+            let chain = chain(c, "CA")?;
             let valid_for = valid_for(&c["validFor"]).ok_or("a CA has no window")?;
             cas.push(Ca { chain, valid_for });
+        }
+        let mut tsas = Vec::new();
+        for t in v["timestampAuthorities"].as_array().into_iter().flatten() {
+            // One with no certificates can vouch for nothing: left out, not lent its window.
+            if t["certChain"]["certificates"]
+                .as_array()
+                .is_none_or(|c| c.is_empty())
+            {
+                continue;
+            }
+            let chain = chain(t, "timestamp authority")?;
+            let valid_for =
+                valid_for(&t["validFor"]).ok_or("a timestamp authority has no window")?;
+            tsas.push(Tsa { chain, valid_for });
         }
         let (tlogs, other_tlogs) = logs(&v["tlogs"])?;
         let root = Self {
@@ -174,6 +221,7 @@ impl TrustedRoot {
             tlogs,
             ctlogs: logs(&v["ctlogs"])?.0,
             other_tlogs,
+            tsas,
         };
         if root.cas.is_empty() || root.tlogs.is_empty() || root.ctlogs.is_empty() {
             return Err("the trust root has no CA, log or CT log".into());
