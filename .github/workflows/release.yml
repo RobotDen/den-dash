@@ -531,10 +531,18 @@ jobs:
           [ "$(sudo cat "$settings")" = '{"channel":"prerelease","mode":"automatic"}' ]
           [ "$(sudo stat -c %u "$settings")" = "$(sudo stat -c %u /var/lib/private/den-dash)" ]
           [ "$(sudo stat -c %a "$settings")" = 600 ]
-          # No updater in this binary yet: skipped by its condition, not failed.
-          sudo systemctl start den-dash-update.service
-          [ "$(systemctl show -p Result --value den-dash-update.service)" = exec-condition ]
-          if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
+          # No updater in this binary yet: skipped by its condition, not failed. The timer and the path unit
+          # are stopped first: OnBootSec has long passed on a runner, so the timer starts a run of its own at
+          # once, and a run that overlaps ours reads Result "success" while it is activating. Then ours is
+          # the only run, checked five times over to show it's stable; they start again after.
+          sudo systemctl stop den-dash-update.timer den-dash-update.path
+          for _ in 1 2 3 4 5; do
+            sudo systemctl start den-dash-update.service
+            [ "$(systemctl show -p Result --value den-dash-update.service)" = exec-condition ]
+            if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
+          done
+          sudo systemctl start den-dash-update.timer den-dash-update.path
+          systemctl is-active den-dash-update.timer den-dash-update.path
           # A choice made on Settings stays: on again, or installing again with no flag, leaves the file.
           sudo sh -c "printf '%s' '{\"channel\":\"prerelease\",\"mode\":\"notify\"}' > $settings"
           sudo den-dash-admin updates on > /dev/null
