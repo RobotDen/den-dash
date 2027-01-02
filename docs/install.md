@@ -111,7 +111,7 @@ To remove it: `sudo den-dash-admin updates off` (if the updater is on), then `su
 `den-dash-admin kiosk-key` made one), then delete `/etc/systemd/system/den-dash.service`,
 `/etc/systemd/system/den-dash-kiosk.socket`, `/etc/systemd/system/den-dash.service.d/kiosk.conf`,
 `/usr/local/bin/den-dash`, `/usr/local/sbin/den-dash-admin` and, if you no longer want the data,
-`/var/lib/private/den-dash` and `/var/lib/den-dash-update`. Then run `sudo systemctl daemon-reload`.
+`/var/lib/private/den-dash`, `/var/lib/den-dash-update` and `/var/lib/private/den-dash-update-fetch`. Then run `sudo systemctl daemon-reload`.
 
 ### Automatic updates
 
@@ -123,9 +123,13 @@ same later, and `--no-auto-update` removes it.
   - `den-dash-update.service`, a oneshot that runs as root, hardened as far as an updater allows (its comments say
     what is left open);
   - `den-dash-update.timer`, hourly and two minutes after boot;
-  - `den-dash-update.path`, for **Check now** and **Install now** on **Settings → Updates**.
+  - `den-dash-update.path`, for **Check now** and **Install now** on **Settings → Updates**;
+  - `den-dash-update-fetch@.service`, the unprivileged half. The root updater starts it
+    (`den-dash-update-fetch@prerelease` or `@stable`) to fetch and verify a release, as a user of its own with no
+    capabilities, writing only to `/var/lib/den-dash-update-fetch`. Root then acts only on its result, and hashes the
+    tarball again itself.
 
-  The updater's state is kept in `/var/lib/den-dash-update`.
+  The updater's state is kept in `/var/lib/den-dash-update`, and what it fetched in `/var/lib/den-dash-update-fetch`.
 - **The settings file:** `/var/lib/den-dash/update-settings.json`, written once with pre-releases and **Automatic** if
   there is none. A choice made on **Settings → Updates** later stays.
 - **Until a release has the updater in it,** the units are there and the updater is skipped each hour (its

@@ -224,8 +224,9 @@ as_root tee "$ADMIN" >/dev/null <<EOF
 #                                  the kiosk socket for that user (docs/adr/0003-kiosk-reattaches-by-itself.md)
 #   den-dash-admin updates on|off|status
 #                                  the updater (docs/adr/0009-automatic-updates.md): on sets up its
-#                                  units and, if there is none, the settings file (pre-releases,
-#                                  automatic); off removes the units; status says which, and the state
+#                                  units (with the unprivileged fetch unit, den-dash-update-fetch@)
+#                                  and, if there is none, the settings file (pre-releases, automatic);
+#                                  off removes the units; status says which, and the state
 set -eu
 BIN="$PREFIX/bin/den-dash"
 STATE=/var/lib/private/den-dash
@@ -441,8 +442,9 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-# Root's power to read and remove in the web app's directory (0700, the service's own user), and
-# nothing else of root's capabilities.
+# Root's power to read and remove in the web app's directory (0700, the service's own user), and to
+# read the fetch unit's staging directory (its own dynamic user's, 0700); nothing else of root's
+# capabilities.
 CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
 # Left open, as an updater needs them: the network, to any address (the hosts it may reach are
 # checked in the binary, ADR 0009); systemctl, to restart den-dash and to run den-dash-admin's
@@ -476,10 +478,77 @@ Unit=den-dash-update.service
 [Install]
 WantedBy=paths.target
 UNIT
+        cat > "\$UNITS/den-dash-update-fetch@.service.tmp" <<'UNIT'
+# Den Dash's updater, its unprivileged half (docs/adr/0009-automatic-updates.md), written by
+# den-dash-admin updates on. Everything that touches the network (the releases list, release.json,
+# SHA256SUMS, the tarball, the attestation bundle, the TUF refresh) is read and checked here, as a
+# user of its own with no capabilities; the root updater starts it (systemctl start --wait
+# den-dash-update-fetch@<channel>.service) and acts only on its result, re-hashing the tarball
+# itself. The instance is the channel: prerelease or stable.
+[Unit]
+Description=Den Dash updater, fetch and verify (%i), unprivileged
+Documentation=${REPO_URL}/blob/main/docs/adr/0009-automatic-updates.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Skipped, not failed, while the installed Den Dash has no fetch step in it yet.
+ExecCondition=$PREFIX/bin/den-dash update fetch --help
+ExecStart=$PREFIX/bin/den-dash update fetch --channel %i
+DynamicUser=yes
+# The staging directory, its only writable place: result.json, the releases cache, trust/ and
+# dl/<version>/. Root reads it.
+StateDirectory=den-dash-update-fetch
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=512M
+TasksMax=64
+# Of root's updater, only state.json (the channel, the mode, the skipped versions); of the web
+# app's data, nothing.
+TemporaryFileSystem=/var/lib/den-dash-update:ro
+BindReadOnlyPaths=-/var/lib/den-dash-update/state.json
+InaccessiblePaths=-/var/lib/private/den-dash
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+RemoveIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+# Left open, as fetching needs it: the network, to any address (the hosts it may reach are checked
+# in the binary, ADR 0009), and reading what the rest of the system lets anyone read. What it
+# writes is trusted only as far as root's own checks: the result's fixed shape, and the tarball's
+# hash, taken again by root from one file descriptor.
+UNIT
         for u in service timer path; do
           chmod 0644 "\$UNITS/den-dash-update.\$u.tmp"
           mv -f "\$UNITS/den-dash-update.\$u.tmp" "\$UNITS/den-dash-update.\$u"
         done
+        chmod 0644 "\$UNITS/den-dash-update-fetch@.service.tmp"
+        mv -f "\$UNITS/den-dash-update-fetch@.service.tmp" "\$UNITS/den-dash-update-fetch@.service"
         # The settings file, as the service's own user so the web app can change it: only if there is
         # none, so a choice made on Settings stays. Made new (noclobber), never through a link.
         # shellcheck disable=SC2016 # its \$f is the service user's shell's
@@ -487,14 +556,18 @@ UNIT
           -p DynamicUser=yes -p User=den-dash -p StateDirectory=den-dash -p StateDirectoryMode=0700 \\
           /bin/sh -c 'f=/var/lib/den-dash/update-settings.json; [ -e "\$f" ] || [ -L "\$f" ] || { umask 077; set -C; printf "%s" "{\"channel\":\"prerelease\",\"mode\":\"automatic\"}" > "\$f"; }' ||
           die "couldn't write the updater's settings file"
+        # The root updater's state directory, made now (its StateDirectory would, at its first run) so
+        # the fetch unit's view of it can be mounted before then.
+        install -d -m 0755 /var/lib/den-dash-update
         systemctl daemon-reload
         systemctl enable --now den-dash-update.timer den-dash-update.path >/dev/null 2>&1 ||
           die "couldn't start the updater's timer: systemctl status den-dash-update.timer"
         printf 'den-dash-admin: automatic updates are on (hourly; Settings -> Updates says what they do)\n' ;;
       off)
         systemctl disable --now den-dash-update.timer den-dash-update.path >/dev/null 2>&1 || true
-        systemctl stop den-dash-update.service 2>/dev/null || true
-        rm -f "\$UNITS/den-dash-update.service" "\$UNITS/den-dash-update.timer" "\$UNITS/den-dash-update.path"
+        systemctl stop den-dash-update.service 'den-dash-update-fetch@*.service' 2>/dev/null || true
+        rm -f "\$UNITS/den-dash-update.service" "\$UNITS/den-dash-update.timer" "\$UNITS/den-dash-update.path" \\
+          "\$UNITS/den-dash-update-fetch@.service"
         systemctl daemon-reload
         printf 'den-dash-admin: automatic updates are off (the updater is removed; its state stays in /var/lib/den-dash-update)\n' ;;
       status)
