@@ -47,7 +47,7 @@ fn list_commands() -> Vec<Value> {
         ("artist", "music/artists/library_items"),
         ("radio", "music/radios/library_items"),
     ] {
-        out.push(json!({ "message_id": format!("library-{kind}"), "command": command, "args": { "limit": 200 } }));
+        out.push(json!({ "message_id": format!("library-{kind}"), "command": command, "args": { "limit": 200, "order_by": "timestamp_added_desc" } }));
     }
     out
 }
@@ -694,4 +694,193 @@ fn a_mixed_case_provider_instance_is_searched_and_played() {
             "{item}: {out}"
         );
     }
+}
+
+/// The host's time, as it gives `now`.
+const T0: &str = "2027-01-02T00:00:00Z";
+
+fn at(state: &Value, now: &str, f: Value) -> Value {
+    call(json!({ "op": "message", "text": f.to_string(), "state": state, "now": now }))
+}
+
+/// Signed in at `now`: the state, and what was sent.
+fn signed_in(now: &str) -> (Value, Vec<Value>) {
+    let open = call(json!({ "op": "open", "now": now }));
+    let out = at(
+        &open["state"],
+        now,
+        json!({ "message_id": "auth", "result": { "authenticated": true } }),
+    );
+    (out["state"].clone(), sent(&out))
+}
+
+fn library_answer(kind: &str, uris: &[&str]) -> Value {
+    let items: Vec<Value> = uris
+        .iter()
+        .map(|u| json!({ "item_id": "1", "provider": "library", "uri": u, "name": format!("Item {u}") }))
+        .collect();
+    json!({ "message_id": format!("library-{kind}"), "result": items })
+}
+
+/// Every kind answered, with nothing in it but what `playlists` lists.
+fn all_answered(mut state: Value, now: &str, playlists: &[&str]) -> Value {
+    for kind in ["playlist", "album", "artist", "radio"] {
+        let uris: &[&str] = if kind == "playlist" { playlists } else { &[] };
+        state = at(&state, now, library_answer(kind, uris))["state"].clone();
+    }
+    state
+}
+
+fn ask(kind: &str, newest_first: bool) -> Value {
+    let command = format!("music/{kind}s/library_items");
+    let mut args = json!({ "limit": 200 });
+    if newest_first {
+        args["order_by"] = json!("timestamp_added_desc");
+    }
+    json!({ "message_id": format!("library-{kind}"), "command": command, "args": args })
+}
+
+fn shown_ids(out: &Value) -> Vec<String> {
+    out["data"]["media_player"]["library"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|i| i["id"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A field report: a playlist added before a restart was missing after it. The component's state
+/// isn't what keeps it out: a new connection (`open`) with any state left from before asks for the
+/// whole library again, newest first.
+#[test]
+fn a_new_connection_asks_for_the_library_again_whatever_state_is_left() {
+    let (state, first) = signed_in(T0);
+    assert_eq!(first, list_commands());
+    let state = all_answered(state, T0, &["library://playlist/731"]);
+    // The host opens a new connection with the old state (as if it had been kept).
+    let open = call(json!({ "op": "open", "state": state, "now": T0 }));
+    let out = at(
+        &open["state"],
+        T0,
+        json!({ "message_id": "auth", "result": { "authenticated": true } }),
+    );
+    assert_eq!(sent(&out), list_commands());
+}
+
+/// The server says when something in its library is added, changed or removed: that kind is asked
+/// for again, one request at a time, and once more if it changed meanwhile. Tracks, which the
+/// library doesn't list, are ignored.
+#[test]
+fn a_library_event_asks_for_that_kind_again() {
+    let (state, _) = signed_in(T0);
+    let state = all_answered(state, T0, &["library://playlist/731"]);
+    let added = json!({ "event": "media_item_added", "object_id": "library://playlist/747",
+                        "data": { "media_type": "playlist", "uri": "library://playlist/747" } });
+    let out = at(&state, T0, added.clone());
+    assert_eq!(sent(&out), [ask("playlist", true)]);
+    // Another change before the answer: nothing more now, one more ask after it.
+    let state = out["state"].clone();
+    let out = at(&state, T0, added.clone());
+    assert!(sent(&out).is_empty(), "{out}");
+    let out = at(
+        &out["state"],
+        T0,
+        library_answer(
+            "playlist",
+            &["library://playlist/747", "library://playlist/731"],
+        ),
+    );
+    assert_eq!(
+        shown_ids(&out),
+        ["library://playlist/747", "library://playlist/731"]
+    );
+    assert_eq!(sent(&out), [ask("playlist", true)]);
+    let out = at(
+        &out["state"],
+        T0,
+        library_answer("playlist", &["library://playlist/747"]),
+    );
+    assert!(sent(&out).is_empty(), "{out}");
+    // A removed album asks for the albums; its kind from the item when the object isn't a URI.
+    let state = out["state"].clone();
+    let removed = json!({ "event": "media_item_deleted", "object_id": "7", "data": { "media_type": "album" } });
+    assert_eq!(sent(&at(&state, T0, removed)), [ask("album", true)]);
+    // A track, or a kind it doesn't list: nothing.
+    for ignored in [
+        json!({ "event": "media_item_added", "object_id": "library://track/5", "data": { "media_type": "track" } }),
+        json!({ "event": "media_item_updated", "object_id": "x", "data": {} }),
+    ] {
+        assert!(
+            sent(&at(&state, T0, ignored.clone())).is_empty(),
+            "{ignored}"
+        );
+    }
+    // Before the sign-in, an event asks for nothing.
+    let open = call(json!({ "op": "open", "now": T0 }));
+    assert!(sent(&at(&open["state"], T0, added)).is_empty());
+}
+
+/// In case an event was missed: the whole library again an hour after it was last asked for, on
+/// the next frame from the server.
+#[test]
+fn the_library_is_asked_for_again_every_hour() {
+    let (state, _) = signed_in(T0);
+    let state = all_answered(state, T0, &[]);
+    let frame = json!({ "event": "player_updated", "object_id": "den",
+                        "data": { "player_id": "den", "name": "Den", "state": "idle" } });
+    let out = at(&state, "2027-01-02T00:59:59Z", frame.clone());
+    assert!(sent(&out).is_empty(), "{out}");
+    let out = at(&out["state"], "2027-01-02T01:00:00.123Z", frame.clone());
+    let all: Vec<Value> = list_commands().into_iter().skip(1).collect();
+    assert_eq!(sent(&out), all);
+    // Asked: not again until another hour has passed.
+    let state = all_answered(out["state"].clone(), "2027-01-02T01:00:01Z", &[]);
+    assert!(sent(&at(&state, "2027-01-02T01:30:00Z", frame.clone())).is_empty());
+    assert_eq!(
+        sent(&at(&state, "2027-01-02T02:00:00Z", frame.clone())).len(),
+        4
+    );
+    // No time from the host: never asked on a clock it doesn't have.
+    let out = call(json!({ "op": "message", "text": frame.to_string(), "state": state }));
+    assert!(sent(&out).is_empty());
+}
+
+/// Newest first, so a new item is among the ones listed when a kind has more than the list holds.
+/// A server that refuses that order is asked once more in its own, and in its own from then on;
+/// a second refusal leaves the kind as it was.
+#[test]
+fn a_server_that_refuses_newest_first_is_asked_in_its_own_order() {
+    let (state, first) = signed_in(T0);
+    assert!(
+        first
+            .iter()
+            .skip(1)
+            .all(|f| f["args"]["order_by"] == "timestamp_added_desc")
+    );
+    let mut state = state;
+    for kind in ["playlist", "artist", "radio"] {
+        state = at(&state, T0, library_answer(kind, &[]))["state"].clone();
+    }
+    let refused =
+        json!({ "message_id": "library-album", "error_code": 1, "details": "invalid order_by" });
+    let out = at(&state, T0, refused.clone());
+    assert_eq!(sent(&out), [ask("album", false)]);
+    let out = at(
+        &out["state"],
+        T0,
+        library_answer("album", &["library://album/9"]),
+    );
+    assert_eq!(shown_ids(&out), ["library://album/9"]);
+    // Asked again later (an event), still in the server's order; the other kinds newest first.
+    let state = out["state"].clone();
+    let ev = |kind: &str| json!({ "event": "media_item_added", "object_id": format!("library://{kind}/1") });
+    let out = at(&state, T0, ev("album"));
+    assert_eq!(sent(&out), [ask("album", false)]);
+    // Refused in its own order too: left as it was, and not asked again and again.
+    let out = at(&out["state"], T0, refused);
+    assert!(sent(&out).is_empty(), "{out}");
+    let last = at(&out["state"], T0, ev("playlist"));
+    assert_eq!(sent(&last), [ask("playlist", true)]);
 }
