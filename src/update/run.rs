@@ -26,7 +26,7 @@ use super::state::{
 use rustix::fs::{AtFlags, FileType, FlockOperation, Mode as FileMode, OFlags, ResolveFlags};
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::{Read as _, Seek as _, Write as _};
+use std::io::{Read as _, Write as _};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
@@ -52,6 +52,9 @@ const MAX_RESULT: u64 = 64 * 1024;
 const MAX_BUSY: u64 = 4 * 1024;
 const MAX_STATE: u64 = 1024 * 1024;
 const MAX_TARBALL: u64 = 64 * 1024 * 1024;
+const MAX_SUMS: u64 = 64 * 1024;
+const MAX_RELEASE_JSON: u64 = 16 * 1024;
+const MAX_ATTESTATIONS: u64 = 4 * 1024 * 1024;
 
 /// Where everything is.
 #[derive(Debug, Clone)]
@@ -105,6 +108,9 @@ pub trait Sys {
     fn restore(&self, from: &Path) -> Result<(), String>;
     /// Unpack the binary from the open tarball into `into`.
     fn unpack(&self, tarball: File, into: &Path) -> Result<(), String>;
+    /// `den-dash update verify-bundle` of this binary on root's copies, in a sandbox with no network
+    /// and only the trust root compiled in.
+    fn verify_bundle(&self, bundles: &Path, file: &Path, version: &Version) -> Verdict;
     /// One line for the journal, at notice.
     fn notice(&self, text: &str);
 }
@@ -121,6 +127,24 @@ pub struct Updater<'a> {
 
 /// Why a confirm failed: the reason a version is skipped for, and its words.
 type Failed = (Reason, &'static str);
+
+/// What `verify-bundle` said: its exit code 0, 1 or 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Verified,
+    Rejected,
+    CantCheck,
+}
+
+/// Why root didn't go on with a release it checked again.
+enum Refused {
+    /// Something here (the disk, a file it couldn't copy): tried again at the next check.
+    Failed(String),
+    /// Its files don't fit together or aren't what was attested: skipped.
+    Tampered(String),
+    /// Its provenance can't be checked here: held.
+    Unchecked,
+}
 
 impl Updater<'_> {
     /// One run: what it did, in one line.
@@ -140,16 +164,18 @@ impl Updater<'_> {
                 return Ok(text);
             }
         };
+        // An install cut off goes on first. Until it ends, what is installed is its business: the
+        // binary running this may be the one being confirmed, or rolled back (#292 review, C1).
+        if let Some(p) = st.phase.clone()
+            && let Some(done) = self.resume(&mut st, p)?
+        {
+            return Ok(done);
+        }
         if st.installed.as_ref().map(|i| &i.version) != Some(&self.running) {
             st.installed = Some(Installed {
                 version: self.running.clone(),
                 at: self.sys.now(),
             });
-        }
-        if let Some(p) = st.phase.clone()
-            && let Some(done) = self.resume(&mut st, p)?
-        {
-            return Ok(done);
         }
         let web = open_dir(&self.paths.web_dir).ok();
         let settings_bytes = web
@@ -165,14 +191,17 @@ impl Updater<'_> {
         if st.mode == Mode::Off {
             return self.done(&mut st, "off".into());
         }
-        if request.is_some() {
-            if st
-                .last_request
-                .is_some_and(|t| (0..MIN_REQUEST_SECS).contains(&(now - t)))
-            {
+        // Each kind on its own (#292 review, C2): Install now just after Check now (read the steps,
+        // then install) is the flow; the same one again within the limit is dropped.
+        if let Some(r) = request {
+            let last = match r {
+                Request::Check => &mut st.last_check_request,
+                Request::Install => &mut st.last_install_request,
+            };
+            if last.is_some_and(|t| (0..MIN_REQUEST_SECS).contains(&(now - t))) {
                 return self.done(&mut st, "asked again too soon: dropped".into());
             }
-            st.last_request = Some(now);
+            *last = Some(now);
         }
         let outcome = self.fetch(settings.channel, now);
         self.apply(&mut st, outcome, request)
@@ -349,6 +378,33 @@ impl Updater<'_> {
 
     fn install(&self, st: &mut State, f: &Found) -> Result<String, String> {
         let v = &f.version;
+        // Checked again by root first, from its own copies (below): the fetch unit's word is only a
+        // claim.
+        let staged = match self.check_and_stage(f) {
+            Ok(b) => b,
+            Err(Refused::Failed(e)) => return self.done(st, format!("v{v} isn't installed: {e}")),
+            Err(Refused::Tampered(why)) => {
+                let _ = std::fs::remove_dir_all(self.stage_dir(v));
+                let text = format!("v{v} is skipped: its provenance didn't check out");
+                self.skip(
+                    st,
+                    v,
+                    Reason::ProvenanceFailed,
+                    &format!("its provenance didn't check out ({why})"),
+                );
+                self.line_once(st, LineKind::Failed, v, Reason::ProvenanceFailed, &text);
+                return self.done(st, text);
+            }
+            Err(Refused::Unchecked) => {
+                let _ = std::fs::remove_dir_all(self.stage_dir(v));
+                if let Some(a) = st.available.as_mut() {
+                    a.verified = false;
+                }
+                let text = format!("can't check where v{v} came from: not installed automatically");
+                self.line_once(st, LineKind::Held, v, Reason::Unverified, &text);
+                return self.done(st, text);
+            }
+        };
         if let Err(what) = self.quiet() {
             let text = format!("v{v} waits: the house has been busy ({what}) for 6 hours");
             self.line(st, LineKind::Failed, v, Some(Reason::BusyTimeout), &text);
@@ -361,6 +417,7 @@ impl Updater<'_> {
             since: self.sys.now(),
             export: None,
             schema: f.schema,
+            from_schema: Some(self.schema),
         };
         self.set_phase(st, &mut p, Step::Export)?;
         let name = format!("{}-{}.dd", self.sys.now(), self.running);
@@ -377,13 +434,6 @@ impl Updater<'_> {
         prune_exports(&exports, KEEP_EXPORTS);
         p.export = Some(name);
         self.set_phase(st, &mut p, Step::Stage)?;
-        let staged = match self.stage(f) {
-            Ok(b) => b,
-            Err(e) => {
-                st.phase = None;
-                return self.done(st, format!("v{v} isn't installed: {e}"));
-            }
-        };
         if self.sys.version_of(&staged).as_deref() != Some(v.as_str()) {
             st.phase = None;
             let text = format!("Den Dash v{v} didn't start; still on v{}", self.running);
@@ -393,8 +443,13 @@ impl Updater<'_> {
         }
         self.set_phase(st, &mut p, Step::Swap)?;
         if let Err(e) = self.swap(&staged) {
-            // The binary is whole, the old one or the new one: confirm says which.
-            tracing::warn!("swapping in v{v}: {e}");
+            // Before the rename, or the rename itself: the old binary is still the one, and the
+            // service was never restarted (#292 second review, n3).
+            st.phase = None;
+            return self.done(
+                st,
+                format!("v{v} isn't installed: putting it in place failed ({e})"),
+            );
         }
         let _ = self.sys.service("restart");
         self.set_phase(st, &mut p, Step::Confirm)?;
@@ -468,9 +523,19 @@ impl Updater<'_> {
                 let _ = copy_synced(&self.paths.bin, &prev);
             }
         }
-        // The release changed the schema: the old version can't open what it left.
+        // The release changed the schema: the old version can't open what it left. The old schema is
+        // the phase's: the binary rolling back may be the new one, after a power cut (#292 review,
+        // C1). A phase without it, from a run that wasn't the old binary: restored to be safe.
+        let old_schema = p
+            .from_schema
+            .or((self.running == p.from).then_some(self.schema));
+        let changed = match (p.schema, old_schema) {
+            (Some(new), Some(old)) => new != old,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
         let mut restored = None;
-        if p.schema.is_some_and(|s| s != self.schema)
+        if changed
             && let Some(name) = &p.export
             && self
                 .sys
@@ -484,6 +549,10 @@ impl Updater<'_> {
         st.phase = None;
         self.skip(st, &v, reason, why);
         if back {
+            st.installed = Some(Installed {
+                version: old.clone(),
+                at: self.sys.now(),
+            });
             let mut text = format!("Den Dash v{v} didn't start; back on v{old}");
             if let Some(t) = restored {
                 text.push_str(&format!(" (restored the export from {t})"));
@@ -602,39 +671,95 @@ impl Updater<'_> {
         }
     }
 
-    /// The staged tarball, opened once, hashed and unpacked from that one open file.
-    fn stage(&self, f: &Found) -> Result<PathBuf, String> {
-        let dir =
-            open_dir(&self.paths.staging).map_err(|e| format!("the download's directory: {e}"))?;
-        // Its path is built here, from the version and this machine's file name: not the result's.
-        let rel = format!("dl/{}/{}", f.version, fetch::tarball_name());
-        let fd = open_beneath(&dir, &rel).map_err(|e| format!("the download: {e}"))?;
-        let meta = rustix::fs::fstat(&fd).map_err(|e| e.to_string())?;
-        if FileType::from_raw_mode(meta.st_mode) != FileType::RegularFile
-            || meta.st_size as u64 > MAX_TARBALL
-        {
-            return Err("the download isn't a file it can use".into());
-        }
-        let mut file = File::from(fd);
-        let mut h = Sha256::new();
-        std::io::copy(&mut (&mut file).take(MAX_TARBALL + 1), &mut h)
-            .map_err(|e| format!("reading the download: {e}"))?;
-        let got: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        if got != f.sha256.to_ascii_lowercase() {
-            return Err("the download isn't the one that was checked".into());
-        }
-        file.rewind().map_err(|e| e.to_string())?;
-        let stage = self.paths.state_dir.join("stage").join(f.version.as_str());
+    fn stage_dir(&self, v: &Version) -> PathBuf {
+        self.paths.state_dir.join("stage").join(v.as_str())
+    }
+
+    /// The release checked again, by root, and unpacked (ADR 0009, "No network input is parsed as
+    /// root"; #292 reviews, n1):
+    /// 1. the tarball, `SHA256SUMS`, `release.json` and the attestation bundles are copied out of
+    ///    the fetch unit's directory into root's own `stage/<version>/check/` (each opened once,
+    ///    beneath that directory, at a path root builds, and hashed as it is copied); nothing is read
+    ///    from the fetch unit's directory after that;
+    /// 2. root's own digests must be the ones `SHA256SUMS` lists, and the one the result names;
+    /// 3. `den-dash update verify-bundle` of this binary, in a sandbox with no network, with only the
+    ///    trust root compiled into it, must verify the copies of the tarball and `release.json`;
+    /// 4. `release.json`'s copy must say what the result says;
+    /// 5. the tarball's copy is unpacked.
+    fn check_and_stage(&self, f: &Found) -> Result<PathBuf, Refused> {
+        let failed = |e: String| Refused::Failed(e);
+        let v = &f.version;
+        let dir = open_dir(&self.paths.staging)
+            .map_err(|e| failed(format!("the download's directory: {e}")))?;
+        let stage = self.stage_dir(v);
+        let check = stage.join("check");
         let _ = std::fs::remove_dir_all(&stage);
-        std::fs::create_dir_all(&stage).map_err(|e| format!("making {}: {e}", stage.display()))?;
-        set_mode(&stage, 0o755)?;
-        self.sys.unpack(file, &stage)?;
-        let bin = stage.join("den-dash");
-        let m = std::fs::symlink_metadata(&bin).map_err(|_| "the release has no den-dash in it")?;
-        if !m.file_type().is_file() {
-            return Err("the release's den-dash isn't a file".into());
+        std::fs::create_dir_all(&check)
+            .map_err(|e| failed(format!("making {}: {e}", check.display())))?;
+        set_mode(&stage, 0o755).map_err(failed)?;
+        set_mode(&check, 0o755).map_err(failed)?;
+        let tarball = fetch::tarball_name();
+        let mut digests = Vec::new();
+        for (name, cap) in [
+            (tarball.as_str(), MAX_TARBALL),
+            ("SHA256SUMS", MAX_SUMS),
+            ("release.json", MAX_RELEASE_JSON),
+            (fetch::ATTESTATIONS_FILE, MAX_ATTESTATIONS),
+        ] {
+            let rel = format!("dl/{v}/{name}");
+            let fd = open_beneath(&dir, &rel)
+                .map_err(|e| failed(format!("the download: {name}: {e}")))?;
+            let d = copy_hashed(fd, cap, &check.join(name))
+                .map_err(|e| failed(format!("the download: {name}: {e}")))?;
+            digests.push(d);
         }
-        set_mode(&bin, 0o755)?;
+        drop(dir);
+        let (tar_sha, sums_path, rj_sha) = (&digests[0], check.join("SHA256SUMS"), &digests[2]);
+        let sums = std::fs::read_to_string(&sums_path)
+            .map_err(|_| Refused::Tampered("SHA256SUMS isn't text".into()))?;
+        if sums_line(&sums, &tarball).as_deref() != Some(tar_sha.as_str())
+            || sums_line(&sums, "release.json").as_deref() != Some(rj_sha.as_str())
+        {
+            return Err(Refused::Tampered(
+                "the download isn't what SHA256SUMS lists".into(),
+            ));
+        }
+        if f.sha256.to_ascii_lowercase() != *tar_sha {
+            return Err(failed("the download isn't the one that was checked".into()));
+        }
+        let bundles = check.join(fetch::ATTESTATIONS_FILE);
+        for file in [check.join(&tarball), check.join("release.json")] {
+            match self.sys.verify_bundle(&bundles, &file, v) {
+                Verdict::Verified => {}
+                Verdict::Rejected => {
+                    return Err(Refused::Tampered("the attestation doesn't cover it".into()));
+                }
+                Verdict::CantCheck => return Err(Refused::Unchecked),
+            }
+        }
+        let rj = std::fs::read(check.join("release.json"))
+            .ok()
+            .and_then(|b| fetch::ReleaseJson::parse(&b))
+            .ok_or_else(|| failed("its release.json can't be read".into()))?;
+        if rj.version != *v
+            || rj.steps.as_deref().map(fetch::clean_steps) != f.steps
+            || Some(rj.schema) != f.schema
+            || rj.min_updater != f.min_updater
+        {
+            return Err(failed(
+                "the check's result doesn't say what release.json says".into(),
+            ));
+        }
+        let copy = File::open(check.join(&tarball)).map_err(|e| failed(e.to_string()))?;
+        self.sys.unpack(copy, &stage).map_err(failed)?;
+        let _ = std::fs::remove_dir_all(&check);
+        let bin = stage.join("den-dash");
+        let m = std::fs::symlink_metadata(&bin)
+            .map_err(|_| failed("the release has no den-dash in it".into()))?;
+        if !m.file_type().is_file() {
+            return Err(failed("the release's den-dash isn't a file".into()));
+        }
+        set_mode(&bin, 0o755).map_err(failed)?;
         Ok(bin)
     }
 
@@ -790,6 +915,66 @@ fn write_file(to: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     std::fs::rename(&tmp, to)
 }
 
+/// The open file, at most `cap` bytes (a regular file), copied to a new root-owned `to` (0644) and
+/// hashed as it is copied: what root uses after is its copy, whose SHA-256 this is.
+fn copy_hashed(fd: OwnedFd, cap: u64, to: &Path) -> Result<String, String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let meta = rustix::fs::fstat(&fd).map_err(|e| e.to_string())?;
+    if FileType::from_raw_mode(meta.st_mode) != FileType::RegularFile || meta.st_size as u64 > cap {
+        return Err("not a file it can use".into());
+    }
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .open(to)
+        .map_err(|e| e.to_string())?;
+    let mut from = File::from(fd).take(cap + 1);
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut n_all = 0u64;
+    loop {
+        let n = from.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        n_all += n as u64;
+        if n_all > cap {
+            return Err("too large".into());
+        }
+        h.update(&buf[..n]);
+        out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+    }
+    out.sync_all().map_err(|e| e.to_string())?;
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// `name`'s SHA-256 in `SHA256SUMS`, read strictly: lines of 64 lowercase hex digits, two spaces (or
+/// a space and `*`) and a file name; exactly one line for `name`, and no line that isn't one.
+pub fn sums_line(sums: &str, name: &str) -> Option<String> {
+    let mut found = None;
+    for l in sums.lines() {
+        let (hash, rest) = l.split_at_checked(64)?;
+        let file = rest
+            .strip_prefix("  ")
+            .or_else(|| rest.strip_prefix(" *"))?;
+        if !hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || file.is_empty()
+        {
+            return None;
+        }
+        if file == name {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(hash.to_string());
+        }
+    }
+    found
+}
+
 /// A copy of `from` at `to`, synced, put there by rename.
 fn copy_synced(from: &Path, to: &Path) -> Result<(), String> {
     let tmp = to.with_extension("tmp");
@@ -805,8 +990,66 @@ fn copy_synced(from: &Path, to: &Path) -> Result<(), String> {
 
 /// The real system: systemd, the service's `/readyz`, `den-dash-admin` and `tar`.
 pub struct System {
+    /// This binary: the one whose `verify-bundle` checks a release again.
+    pub bin: PathBuf,
     /// `<prefix>/sbin/den-dash-admin`.
     pub admin: PathBuf,
+}
+
+/// `den-dash update verify-bundle` of `bin` on root's copies, as a throwaway unprivileged unit with no
+/// network, nothing of the household's and nothing of the fetch unit's: it reads only the two files
+/// it is given, and the trust root compiled into `bin`.
+pub fn verify_command(
+    bin: &Path,
+    bundles: &Path,
+    file: &Path,
+    version: &Version,
+) -> std::process::Command {
+    let mut cmd = std::process::Command::new("systemd-run");
+    cmd.args([
+        "--quiet",
+        "--pipe",
+        "--wait",
+        "--collect",
+        "--service-type=exec",
+        "-p",
+        "DynamicUser=yes",
+        "-p",
+        "PrivateNetwork=yes",
+        "-p",
+        "ProtectHome=yes",
+        "-p",
+        "RuntimeMaxSec=30",
+        "-p",
+        "InaccessiblePaths=-/var/lib/private",
+    ])
+    .arg(bin)
+    .args(["update", "verify-bundle", "--bundle"])
+    .arg(bundles)
+    .arg("--file")
+    .arg(file)
+    .arg("--version")
+    .arg(version.as_str());
+    cmd
+}
+
+/// `den-dash-admin <args>` as a transient unit of its own: outside the updater's sandbox, whose
+/// read-only `/var/lib/private` a restore can't move the data directory aside in (#292 second
+/// review, C1).
+fn admin_command(admin: &Path, args: &[&std::ffi::OsStr]) -> std::process::Command {
+    let mut cmd = std::process::Command::new("systemd-run");
+    cmd.args([
+        "--quiet",
+        "--pipe",
+        "--wait",
+        "--collect",
+        "--service-type=exec",
+        "-p",
+        "RuntimeMaxSec=1800",
+    ])
+    .arg(admin)
+    .args(args);
+    cmd
 }
 
 impl System {
@@ -817,6 +1060,7 @@ impl System {
             .and_then(Path::parent)
             .unwrap_or(Path::new("/usr/local"));
         Self {
+            bin: bin.to_path_buf(),
             admin: prefix.join("sbin/den-dash-admin"),
         }
     }
@@ -831,14 +1075,20 @@ fn run_for(mut cmd: std::process::Command, secs: u64) -> Option<(bool, String)> 
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    // Read as it runs, so a child that prints more than a pipe holds never blocks (#292 review, n3).
+    let reader = child.stdout.take().map(|mut o| {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let _ = (&mut o).take(64 * 1024).read_to_end(&mut out);
+            let _ = std::io::copy(&mut o, &mut std::io::sink());
+            String::from_utf8_lossy(&out).into_owned()
+        })
+    });
     let start = std::time::Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let mut out = String::new();
-                if let Some(mut o) = child.stdout.take() {
-                    let _ = (&mut o).take(64 * 1024).read_to_string(&mut out);
-                }
+                let out = reader.and_then(|r| r.join().ok()).unwrap_or_default();
                 return Some((status.success(), out));
             }
             Ok(None) if start.elapsed().as_secs() < secs => {
@@ -986,18 +1236,16 @@ impl Sys for System {
     }
 
     fn export(&self, to: &Path) -> Result<(), String> {
-        let mut cmd = std::process::Command::new(&self.admin);
-        cmd.arg("export").arg(to);
-        match run_for(cmd, 30 * 60) {
+        let cmd = admin_command(&self.admin, &["export".as_ref(), to.as_os_str()]);
+        match run_for(cmd, 31 * 60) {
             Some((true, _)) => Ok(()),
             _ => Err("den-dash-admin export failed".into()),
         }
     }
 
     fn restore(&self, from: &Path) -> Result<(), String> {
-        let mut cmd = std::process::Command::new(&self.admin);
-        cmd.arg("restore").arg(from);
-        match run_for(cmd, 30 * 60) {
+        let cmd = admin_command(&self.admin, &["restore".as_ref(), from.as_os_str()]);
+        match run_for(cmd, 31 * 60) {
             Some((true, _)) => Ok(()),
             _ => Err("den-dash-admin restore failed".into()),
         }
@@ -1025,6 +1273,24 @@ impl Sys for System {
             Ok(())
         } else {
             Err("the release's tarball couldn't be unpacked".into())
+        }
+    }
+
+    fn verify_bundle(&self, bundles: &Path, file: &Path, version: &Version) -> Verdict {
+        let mut cmd = verify_command(&self.bin, bundles, file, version);
+        let Ok(mut child) = cmd
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        else {
+            return Verdict::CantCheck;
+        };
+        // systemd-run --wait passes the command's exit status on.
+        match child.wait().ok().and_then(|s| s.code()) {
+            Some(0) => Verdict::Verified,
+            Some(1) => Verdict::Rejected,
+            _ => Verdict::CantCheck,
         }
     }
 

@@ -43,6 +43,8 @@ const MAX_RELEASE_JSON: usize = 16 * 1024;
 const MAX_SUMS: usize = 64 * 1024;
 const MAX_TARBALL: usize = 64 * 1024 * 1024;
 const MAX_ATTESTATIONS: usize = 4 * 1024 * 1024;
+/// The attestation bundles for a download, one per line, in `dl/<version>/`, for root to verify again.
+pub const ATTESTATIONS_FILE: &str = "attestations.jsonl";
 /// Besides three times the tarball, what the staging directory needs free.
 const SPARE: u64 = 64 * 1024 * 1024;
 
@@ -139,14 +141,34 @@ impl Outcome {
 /// steps, and anything else makes the release unreadable, never "no steps" (which would install it
 /// automatically). `schema` is required, `min_updater` absent, null or a version. Fields it doesn't
 /// know are ignored, for a newer release's.
-#[derive(Debug, Deserialize)]
-struct ReleaseJson {
-    version: Version,
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReleaseJson {
+    pub version: Version,
     #[serde(default)]
-    steps: Option<String>,
-    schema: u32,
+    pub steps: Option<String>,
+    pub schema: u32,
     #[serde(default)]
-    min_updater: Option<Version>,
+    pub min_updater: Option<Version>,
+}
+
+impl ReleaseJson {
+    /// `release.json`'s bytes, as the updater reads them: None for anything it can't read. An object
+    /// only: a derived struct would also read a list, field by field (#290 review, n5).
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+            return None;
+        }
+        serde_json::from_slice(bytes).ok()
+    }
+}
+
+/// `release.json`'s steps as the result carries them: no control characters but newlines, at most
+/// 2000 characters.
+pub fn clean_steps(s: &str) -> String {
+    s.chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .take(2000)
+        .collect()
 }
 
 /// Remove `dl/<version>/` for each version not newer than `running`, or skipped.
@@ -464,7 +486,10 @@ impl Fetcher<'_> {
         let base = format!("{DOWNLOADS}v{version}/");
         let tarball = tarball_name();
         let sums = match self.get(&format!("{base}SHA256SUMS"), MAX_SUMS) {
-            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+            Ok(b) => {
+                let _ = write_whole(&dir.join("SHA256SUMS"), &b);
+                String::from_utf8_lossy(&b).into_owned()
+            }
             Err(e) => {
                 return self.failed(
                     Reason::Unreachable,
@@ -481,7 +506,10 @@ impl Fetcher<'_> {
             );
         };
         let rj = match self.get(&format!("{base}release.json"), MAX_RELEASE_JSON) {
-            Ok(b) if hex(&Sha256::digest(&b)) == want_rj => b,
+            Ok(b) if hex(&Sha256::digest(&b)) == want_rj => {
+                let _ = write_whole(&dir.join("release.json"), &b);
+                b
+            }
             Ok(_) => return self.mismatch(&dir, &version, "release.json"),
             Err(e) => {
                 return self.failed(
@@ -490,9 +518,7 @@ impl Fetcher<'_> {
                 );
             }
         };
-        // An object only: a derived struct would also read a list, field by field (#290 review, n5).
-        let object = rj.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{');
-        let rj: ReleaseJson = match serde_json::from_slice(&rj).ok().filter(|_| object) {
+        let rj = match ReleaseJson::parse(&rj) {
             Some(v) => v,
             None => {
                 return self.failed(
@@ -551,12 +577,7 @@ impl Fetcher<'_> {
             notes,
             tarball,
             sha256: want_tar.clone(),
-            steps: rj.steps.map(|s| {
-                s.chars()
-                    .filter(|c| *c == '\n' || !c.is_control())
-                    .take(2000)
-                    .collect()
-            }),
+            steps: rj.steps.as_deref().map(clean_steps),
             schema: Some(rj.schema),
             min_updater: rj.min_updater,
             verified: false,
@@ -688,6 +709,14 @@ impl Fetcher<'_> {
         if bundles.is_empty() {
             return Err(Check::Unchecked(Unchecked::NoAttestation));
         }
+        // Kept beside the download, one per line, for root to verify again itself (ADR 0009).
+        let mut lines = Vec::new();
+        for b in &bundles {
+            lines.extend_from_slice(b);
+            lines.push(b'\n');
+        }
+        let dir = self.staging.join("dl").join(version.as_str());
+        let _ = write_whole(&dir.join(ATTESTATIONS_FILE), &lines);
         let (Some(tar), Some(rj)) = (unhex(tar_sha), unhex(rj_sha)) else {
             return Err(Check::Tampered("a checksum that isn't SHA-256".into()));
         };

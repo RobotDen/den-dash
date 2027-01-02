@@ -276,6 +276,9 @@ pub struct Phase {
     /// export when it isn't the old version's.
     #[serde(default)]
     pub schema: Option<u32>,
+    /// The schema version of the version it is installed over: the one a rollback must get back to.
+    #[serde(default)]
+    pub from_schema: Option<u32>,
 }
 
 /// `state.json`.
@@ -300,9 +303,12 @@ pub struct State {
     /// The number of the last line written: it only goes up, whatever is trimmed from `lines`.
     #[serde(default)]
     pub line_seq: u64,
-    /// When a request (Check now, Install now) was last acted on: they are rate-limited.
+    /// When a Check now was last acted on: at most one every few minutes is.
     #[serde(default)]
-    pub last_request: Option<i64>,
+    pub last_check_request: Option<i64>,
+    /// When an Install now was last acted on: the same, on its own.
+    #[serde(default)]
+    pub last_install_request: Option<i64>,
 }
 
 impl Default for State {
@@ -320,7 +326,8 @@ impl Default for State {
             last_result: None,
             lines: Vec::new(),
             line_seq: 0,
-            last_request: None,
+            last_check_request: None,
+            last_install_request: None,
         }
     }
 }
@@ -444,14 +451,15 @@ mod tests {
             "available": { "version": "0.1.0-beta.34", "notes": "First line.", "steps": null, "verified": true, "held": null },
             "installed": { "version": "0.1.0-beta.33", "at": 1767312000 },
             "skipped": [ { "version": "0.1.0-beta.35", "reason": "self_test_failed", "text": "its updater failed its self-test" } ],
-            "phase": { "step": "confirm", "version": "0.1.0-beta.34", "from": "0.1.0-beta.33", "since": 1767312000, "export": "1767312000-0.1.0-beta.33.dd", "schema": 34 },
+            "phase": { "step": "confirm", "version": "0.1.0-beta.34", "from": "0.1.0-beta.33", "since": 1767312000, "export": "1767312000-0.1.0-beta.33.dd", "schema": 34, "from_schema": 33 },
             "last_result": "Den Dash updated to v0.1.0-beta.34 (from v0.1.0-beta.33)",
             "lines": [
                 { "n": 7, "at": 1767312000, "kind": "installed", "from": "0.1.0-beta.33", "to": "0.1.0-beta.34",
                   "reason": null, "text": "Den Dash updated to v0.1.0-beta.34 (from v0.1.0-beta.33)" }
             ],
             "line_seq": 7,
-            "last_request": 1767311000
+            "last_check_request": 1767311000,
+            "last_install_request": null
         })
     }
 
