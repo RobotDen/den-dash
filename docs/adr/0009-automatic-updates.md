@@ -363,7 +363,8 @@ Each step is written to `state.json`'s `phase` before it starts, so a power cut 
 
 **Skipped** is kept until a newer version is installed (amended 2027-01-02: what the updater does, and the same in
 effect, since downgrades never happen, so a skipped version is never offered again once a newer one is in).
-**Install now** on a skipped version asks first ("it failed on this machine: install it anyway?").
+A version that failed here is not offered again (amended 2027-01-02, replacing "Install now on a skipped version asks
+first"): a newer release, or the installer by hand, is the way past it.
 
 ### Telling the operator, in one line
 

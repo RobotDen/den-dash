@@ -399,6 +399,20 @@ waiting() {
   want "den-dash.service's start time while it waits" "$svc_started" \
     "$(systemctl show -p ActiveEnterTimestampMonotonic --value den-dash.service)"
 }
+# fetched SECONDS: this run's fetch is over and found the good release, so what follows is the wait
+# for a quiet moment, not a fetch still going (staging is fresh for each case).
+fetched() {
+  for _ in $(seq 1 "$1"); do
+    if sudo test -s "$staging/result.json" &&
+      [ "$(systemctl show -p ActiveState --value 'den-dash-update-fetch@prerelease.service')" = inactive ] &&
+      sudo python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["outcome"] != "available")' \
+        "$staging/result.json"; then
+      return 0
+    fi
+    sleep 1
+  done
+  fail "this run's fetch didn't finish with the release available within $1 s"
+}
 finished() { # within SECONDS
   for _ in $(seq 1 "$1"); do updater_running || return 0; sleep 1; done
   fail "the run didn't go ahead within $1 s of the house going quiet"
@@ -417,7 +431,8 @@ for how in timer stale; do
   sudo touch "$gate"
   sudo systemctl reset-failed den-dash-update.service 2>/dev/null || true
   sudo systemctl start --no-block den-dash-update.service
-  # It looks again every 60 s: after 75 s it has looked twice and still waits.
+  fetched 60
+  # It looks again every 60 s: after 75 s more it has looked twice and still waits.
   waiting 75
   [ -z "$keeper" ] || kill "$keeper"
   busy_write "$(date +%s)" '[]'
@@ -429,7 +444,10 @@ for how in timer stale; do
 done
 
 # --- Power loss: the updater killed in each phase, then run again -------------------------------------
-# It ends installed or rolled back, never between: the binary, /readyz and state.json agree.
+# The run is killed while state.json says it is in that phase, and that is checked after the kill (a
+# kill that lands after the step moved on tests another resume, so it counts as a missed attempt).
+# Run again, the good release ends installed from each of the four phases: export and stage start
+# again, swap and confirm confirm. A rollback would be a resume that undid a good release: a failure.
 for step in export stage swap confirm; do
   caught=0
   for attempt in 1 2 3; do
@@ -459,21 +477,22 @@ while time.time() < end:
     time.sleep(0.01)
 sys.exit(4)
 EOF
-    then caught=1; else caught=0; fi
-    if [ "$caught" = 1 ]; then break; fi
-    notice "power-loss-$step: attempt $attempt ended before it reached $step; trying again"
+    then
+      for _ in $(seq 1 30); do updater_running || break; sleep 1; done
+      # Where it really stopped: the phase state.json kept.
+      killed=$(st phase.step)
+      if [ "$killed" = "\"$step\"" ]; then caught=1; break; fi
+      notice "power-loss-$step: attempt $attempt was killed in $killed, not $step; trying again"
+    else
+      notice "power-loss-$step: attempt $attempt ended before it reached $step; trying again"
+    fi
   done
-  [ "$caught" = 1 ] || fail "power-loss-$step: the run never stopped in $step in three attempts"
-  for _ in $(seq 1 30); do updater_running || break; sleep 1; done
-  echo "   killed in: $(st phase.step)"
+  [ "$caught" = 1 ] || fail "power-loss-$step: no attempt of three was killed in $step"
+  echo "   killed in: $step"
   run_updater
   want_st phase null
-  v=$(says "$installed")
-  case "$v" in
-    "$next") on "$next" ;;
-    "$current") on "$current"; want_st skipped.-1.version "\"$next\"" ;;
-    *) fail "after power loss in $step, the installed binary says '$v'" ;;
-  esac
+  # The good release, installed: never rolled back, never between.
+  on "$next"
 done
 
 # Put vN back, as a clean end.

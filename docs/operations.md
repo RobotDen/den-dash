@@ -167,8 +167,8 @@ special: a restart takes a second or two, and screens reconnect by themselves.
 A power cut at any step is picked up at the next boot from where it was, and ends installed or rolled back.
 
 **Skipped versions.** A skipped version is never installed automatically again; a newer version installed clears
-it. One that failed on this machine can be installed anyway from **Settings → Updates**, after a question; one whose
-provenance or checksum didn't check out never can.
+it. A version that failed here is not offered again: a newer release, or the installer by hand, is the way past it.
+One whose provenance or checksum didn't check out is never offered either.
 
 **One line each time.** After each install, rollback, hold or failure the updater writes one line, in fixed words
 ("Den Dash updated to v0.1.0-beta.34 (from v0.1.0-beta.33)"), to the journal and to `state.json`. Den Dash then
@@ -232,8 +232,8 @@ pins that too); each send is logged.
 
 **Install now** is offered only for a release whose origin was checked (its build provenance). One that can't be
 checked on this device is never installed from this page: update by hand with the installer, or wait until this
-device's version can check it. A version skipped after failing here can be installed anyway, after a question; one
-skipped because its provenance or its checksum didn't check out is never offered again.
+device's version can check it. A skipped version is never offered again, whether it failed here or its provenance
+or checksum didn't check out: a newer release, or the installer by hand, is the way past it.
 
 Before upgrading, take an export; it is the way back. Downgrading is not supported: restore the export into the older
 version's data directory instead.
