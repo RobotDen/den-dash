@@ -26,10 +26,30 @@ class Steps(unittest.TestCase):
             "**Steps for whoever runs Den Dash:** none.",
             "**Steps for whoever runs Den Dash:** none required.",
             "**Steps for whoever runs Den Dash:** None required. Nothing to do on a kiosk, and nothing in Home Assistant.",
-            "**Steps for whoever runs Den Dash:** none required, on a kiosk or in Home Assistant.",
+            "**Steps for whoever runs Den Dash:** None required.",
             "**Steps for whoever runs Den Dash:** none",
+            # The same words over two lines.
+            "**Steps for whoever runs Den Dash:** none required. Nothing to do on a kiosk,\nand nothing in Home Assistant.",
         ]:
             self.assertIsNone(self.steps(line), line)
+
+    def test_anything_but_the_exact_none_is_steps(self):
+        # Fails closed: each of these carries a step, or might, so the release is held.
+        for line in [
+            "**Steps for whoever runs Den Dash:** none required, but on a kiosk Pi run kiosk-setup.sh again.",
+            "**Steps for whoever runs Den Dash:** None. On a kiosk, run kiosk-setup.sh again first.",
+            "**Steps for whoever runs Den Dash:** none required.\nOn a kiosk Pi, run kiosk-setup.sh again, then restart.",
+            "**Steps for whoever runs Den Dash:** None: except on a kiosk, where kiosk-setup.sh must run again.",
+            "**Steps for whoever runs Den Dash:** none; re-pair every screen after the upgrade.",
+            "**Steps for whoever runs Den Dash:** None required for Docker. On the one-line install, run den-dash-admin migrate first.",
+            "**Steps for whoever runs Den Dash:** none required, on a kiosk or in Home Assistant.",
+            "**Steps for whoever runs Den Dash:** NONE REQUIRED.",
+        ]:
+            got = self.steps(line)
+            self.assertIsNotNone(got, line)
+            self.assertEqual(
+                " ".join(got.split()), " ".join(line.split("**", 2)[2].split()).strip()
+            )
 
     def test_a_paragraph_is_kept(self):
         got = self.steps(

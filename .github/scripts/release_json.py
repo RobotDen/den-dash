@@ -26,7 +26,18 @@ from pathlib import Path
 LABEL = "**Steps for whoever runs Den Dash:**"
 SECTION = re.compile(r"^## \[([^\]]+)\]", re.M)
 MIGRATIONS = re.compile(r"^const MIGRATIONS: \[&str; (\d+)\] = \[", re.M)
-NONE = re.compile(r"none(?:\s+required)?\s*(?:[.,;:]|$)", re.I)
+# The only ways to say "no steps", as the whole Steps paragraph (its lines joined, spaces collapsed, the first
+# letter in either case). Anything else is steps, so the release is held: an updater that can't tell must not
+# install with nobody there (ADR 0009).
+NONE = frozenset(
+    {
+        "none",
+        "none.",
+        "none required",
+        "none required.",
+        "none required. Nothing to do on a kiosk, and nothing in Home Assistant.",
+    }
+)
 
 
 class ReleaseError(Exception):
@@ -44,7 +55,8 @@ def section(changelog: str, version: str) -> str:
 
 
 def steps(text: str) -> str | None:
-    """None when the Steps line says none; else its paragraph (or the list under it), as Markdown."""
+    """None when the Steps paragraph is exactly one of NONE; else that paragraph (or the list under an empty
+    label), as Markdown."""
     lines = text.splitlines()
     for i, line in enumerate(lines):
         if line.startswith(LABEL):
@@ -52,8 +64,6 @@ def steps(text: str) -> str | None:
     else:
         raise ReleaseError(f'the notes have no "{LABEL}" line')
     rest = lines[i][len(LABEL) :].strip()
-    if NONE.match(rest):
-        return None
     block = [rest] if rest else []
     j = i + 1
     if not rest:
@@ -73,6 +83,9 @@ def steps(text: str) -> str | None:
         raise ReleaseError(
             'the Steps line says nothing: write "none required." or the steps'
         )
+    said = " ".join(out.split())
+    if said[:1].lower() + said[1:] in NONE:
+        return None
     return out
 
 
