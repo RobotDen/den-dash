@@ -608,6 +608,44 @@ jobs:
           sudo systemctl status den-dash den-dash-kiosk.socket den-dash-update.timer den-dash-update.path den-dash-update.service den-dash-update-fetch@prerelease.service --no-pager || true
           sudo journalctl -u den-dash -u den-dash-kiosk.socket -u den-dash-update -u den-dash-update-fetch@prerelease --no-pager -n 80 || true
 
+  # The updater's CI harness (ADR 0009, "Testing it in CI"), on the runner's systemd with no GitHub and no
+  # real Sigstore in the loop: a fake release server (HTTPS with a test CA), a test Sigstore and TUF
+  # repository (examples/update-harness), and a fake "vN+1" release built here and signed by them. A
+  # test build (feature updater-test-hooks, never a release's) is sent there, and each fetch case is a
+  # run of den-dash-update-fetch@<channel>.service checked through its result.json
+  # (.github/scripts/updater_harness.sh). Until this tree has `den-dash update fetch` the fetch cases
+  # are skipped with a notice, not passed; the `update run` cases are named and skipped until it exists.
+  updater-harness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable branch
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: updater-harness
+          cache-bin: true
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Install cargo-zigbuild (pinned)
+        run: cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"
+      - name: The updater harness and its fetch cases
+        env:
+          TARGET: x86_64-unknown-linux-musl
+          BUILD: cargo zigbuild --release --locked
+        run: WORK="$RUNNER_TEMP/updater-harness" sh .github/scripts/updater_harness.sh
+      - name: The fetch unit's journal and the server's requests, after a failure
+        if: failure()
+        run: |
+          sudo journalctl -u 'den-dash-update-fetch@*' --no-pager -n 120 || true
+          tail -n 60 "$RUNNER_TEMP/updater-harness/requests.jsonl" 2>/dev/null || true
+
   # A component integration on the one-line install, under the systemd unit exactly as the installer
   # writes it, on amd64 and arm64: bound on the settings page to a fake feed on the runner, and its
   # data must reach a display's card. Also prints which of the unit's directives, if any, stops an
