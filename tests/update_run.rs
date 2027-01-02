@@ -3,7 +3,7 @@
 //! text file naming its version.
 #![cfg(target_os = "linux")]
 
-use den_dash::update::run::{Paths, Sys, Updater};
+use den_dash::update::run::{self, Paths, Sys, Updater, Verdict};
 use den_dash::update::state::{Channel, LineKind, Phase, Reason, State, Step, Version};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -147,6 +147,19 @@ impl Sys for Fake {
         tarball.read_to_end(&mut b).map_err(|e| e.to_string())?;
         std::fs::write(into.join("den-dash"), b).map_err(|e| e.to_string())
     }
+    fn verify_bundle(&self, bundles: &Path, file: &Path, _version: &Version) -> Verdict {
+        // The fake bundle file: the digests it vouches for, or "cantcheck".
+        let b = std::fs::read_to_string(bundles).unwrap();
+        if b.contains("cantcheck") {
+            return Verdict::CantCheck;
+        }
+        let sha = hex(&std::fs::read(file).unwrap());
+        if b.lines().any(|l| l == sha) {
+            Verdict::Verified
+        } else {
+            Verdict::Rejected
+        }
+    }
     fn notice(&self, text: &str) {
         self.notices.borrow_mut().push(text.to_string());
     }
@@ -188,17 +201,59 @@ fn quiet(f: &Fake) {
 
 /// `NEW` found and downloaded: its "tarball" is `bin`.
 fn offer(f: &Fake, bin: &[u8], verified: bool, steps: Option<&str>, schema: u32) {
-    let dl = f.dir.join("staging/dl").join(NEW);
+    offer_version(f, NEW, bin, verified, steps, schema);
+}
+
+/// `version` found and downloaded, as the fetch unit leaves it: the tarball, `SHA256SUMS`,
+/// `release.json` and the bundles (here, the digests they vouch for), and its result.
+fn offer_version(
+    f: &Fake,
+    version: &str,
+    bin: &[u8],
+    verified: bool,
+    steps: Option<&str>,
+    schema: u32,
+) {
+    let dl = f.dir.join("staging/dl").join(version);
     std::fs::create_dir_all(&dl).unwrap();
     let name = den_dash::update::fetch::tarball_name();
+    let rj = json!({ "version": version, "schema": schema, "steps": steps }).to_string();
     std::fs::write(dl.join(&name), bin).unwrap();
+    std::fs::write(dl.join("release.json"), &rj).unwrap();
+    std::fs::write(
+        dl.join("SHA256SUMS"),
+        format!(
+            "{}  {name}\n{}  release.json\n",
+            hex(bin),
+            hex(rj.as_bytes())
+        ),
+    )
+    .unwrap();
+    let vouched = if verified {
+        format!("{}\n{}\n", hex(bin), hex(rj.as_bytes()))
+    } else {
+        "cantcheck\n".into()
+    };
+    std::fs::write(dl.join("attestations.jsonl"), vouched).unwrap();
     *f.fetch.borrow_mut() = Fetch::Result(json!({
         "format": 1, "running": OLD, "outcome": "available",
-        "available": { "version": NEW, "notes": "what changed", "tarball": name, "sha256": hex(bin),
+        "available": { "version": version, "notes": "what changed", "tarball": name, "sha256": hex(bin),
                        "steps": steps, "schema": schema, "min_updater": null, "verified": verified,
                        "unchecked": if verified { Value::Null } else { json!("no_attestation") } },
         "tampered": null, "reason": null, "text": null,
     }));
+}
+
+/// A run by the binary of `version`, at `schema`.
+fn run_as(f: &Fake, version: &str, schema: u32) -> String {
+    Updater {
+        paths: f.paths(),
+        sys: f,
+        running: v(version),
+        schema,
+    }
+    .run()
+    .unwrap()
 }
 
 fn run(f: &Fake) -> String {
@@ -484,7 +539,7 @@ fn the_web_app_s_files_are_read_as_untrusted() {
     assert_eq!(run(&f), format!("v{NEW} is available"));
     assert!(std::fs::symlink_metadata(d.path().join("web/update-request")).is_err());
     assert_eq!(std::fs::read(&target).unwrap(), b"install");
-    assert_eq!(state(&f).last_request, None);
+    assert_eq!(state(&f).last_install_request, None);
 }
 
 #[test]
@@ -530,7 +585,8 @@ fn the_download_is_opened_beneath_the_staging_directory_and_checked() {
         .join(den_dash::update::fetch::tarball_name());
     std::fs::write(&dl, binary(NEW, "something else")).unwrap();
     let said = run(&f);
-    assert!(said.contains("isn't the one that was checked"), "{said}");
+    assert!(said.contains("its provenance didn't check out"), "{said}");
+    assert_eq!(state(&f).skipped[0].reason, Reason::ProvenanceFailed);
     assert_eq!(says(&f.bin()).as_deref(), Some(OLD));
     // The result's own file name is never used as a path.
     let (_d, f) = machine("automatic");
@@ -546,15 +602,7 @@ fn the_last_three_exports_are_kept() {
     let (_d, f) = machine("automatic");
     for i in 0..4 {
         let newer = format!("0.1.0-beta.{}", 41 + i);
-        let dl = f.dir.join("staging/dl").join(&newer);
-        std::fs::create_dir_all(&dl).unwrap();
-        let bin = binary(&newer, "");
-        std::fs::write(dl.join(den_dash::update::fetch::tarball_name()), &bin).unwrap();
-        *f.fetch.borrow_mut() = Fetch::Result(json!({
-            "format": 1, "running": OLD, "outcome": "available",
-            "available": { "version": newer, "notes": "", "tarball": "x", "sha256": hex(&bin),
-                           "steps": null, "schema": SCHEMA, "min_updater": null, "verified": true, "unchecked": null },
-            "tampered": null, "reason": null, "text": null }));
+        offer_version(&f, &newer, &binary(&newer, ""), true, None, SCHEMA);
         f.clock.set(f.now() + 3600);
         quiet(&f);
         assert!(run(&f).starts_with("Den Dash updated"));
@@ -580,6 +628,7 @@ fn an_install_cut_off_goes_on_from_its_step() {
             since: T0,
             export: None,
             schema: Some(SCHEMA),
+            from_schema: Some(SCHEMA),
         }),
         ..State::default()
     };
@@ -596,6 +645,7 @@ fn an_install_cut_off_goes_on_from_its_step() {
             since: T0,
             export: None,
             schema: Some(SCHEMA),
+            from_schema: Some(SCHEMA),
         }),
         ..State::default()
     };
@@ -643,4 +693,172 @@ fn a_release_for_a_newer_updater_is_held_and_never_installed() {
     assert_eq!(st.available.unwrap().held, Some(Reason::UpdaterTooOld));
     assert_eq!(st.lines.last().unwrap().reason, Some(Reason::UpdaterTooOld));
     assert_eq!(says(&f.bin()).as_deref(), Some(OLD));
+}
+
+#[test]
+fn root_checks_the_release_again_from_its_own_copies() {
+    // The bundles don't vouch for the tarball: skipped, whatever the result says.
+    let (_d, f) = machine("automatic");
+    offer(&f, &binary(NEW, ""), true, None, SCHEMA);
+    std::fs::write(
+        f.dir
+            .join("staging/dl")
+            .join(NEW)
+            .join("attestations.jsonl"),
+        "deadbeef\n",
+    )
+    .unwrap();
+    let said = run(&f);
+    assert!(said.contains("its provenance didn't check out"), "{said}");
+    assert_eq!(state(&f).skipped[0].reason, Reason::ProvenanceFailed);
+    assert_eq!(says(&f.bin()).as_deref(), Some(OLD));
+    // They can't be checked here (say, keys this binary's trust root doesn't have): held, never
+    // installed, whatever the result's "verified".
+    let (_d, f) = machine("automatic");
+    offer(&f, &binary(NEW, ""), true, None, SCHEMA);
+    std::fs::write(
+        f.dir
+            .join("staging/dl")
+            .join(NEW)
+            .join("attestations.jsonl"),
+        "cantcheck\n",
+    )
+    .unwrap();
+    let said = run(&f);
+    assert!(said.starts_with("can't check where"), "{said}");
+    assert!(!state(&f).available.unwrap().verified);
+    assert!(f.exports.borrow().is_empty());
+    // The result names another digest than the download's: refused.
+    let (_d, f) = machine("automatic");
+    offer(&f, &binary(NEW, ""), true, None, SCHEMA);
+    if let Fetch::Result(r) = &mut *f.fetch.borrow_mut() {
+        r["available"]["sha256"] = json!(hex(b"another tarball"));
+    }
+    let said = run(&f);
+    assert!(said.contains("isn't the one that was checked"), "{said}");
+    assert_eq!(says(&f.bin()).as_deref(), Some(OLD));
+    // SHA256SUMS lists another tarball: skipped.
+    let (_d, f) = machine("automatic");
+    offer(&f, &binary(NEW, ""), true, None, SCHEMA);
+    let sums = f.dir.join("staging/dl").join(NEW).join("SHA256SUMS");
+    let s = std::fs::read_to_string(&sums).unwrap();
+    std::fs::write(&sums, s.replacen(&hex(&binary(NEW, "")), &hex(b"x"), 1)).unwrap();
+    assert!(run(&f).contains("its provenance didn't check out"));
+    // The result says "no steps" where release.json has some: refused.
+    let (_d, f) = machine("automatic");
+    offer(&f, &binary(NEW, ""), true, Some("do this first"), SCHEMA);
+    if let Fetch::Result(r) = &mut *f.fetch.borrow_mut() {
+        r["available"]["steps"] = Value::Null;
+    }
+    let said = run(&f);
+    assert!(
+        said.contains("doesn't say what release.json says"),
+        "{said}"
+    );
+    assert_eq!(says(&f.bin()).as_deref(), Some(OLD));
+}
+
+#[test]
+fn the_check_again_runs_without_the_network_or_the_fetch_unit_s_files() {
+    let cmd = run::verify_command(
+        Path::new("/usr/local/bin/den-dash"),
+        Path::new("/var/lib/den-dash-update/stage/0.1.0-beta.41/check/attestations.jsonl"),
+        Path::new("/var/lib/den-dash-update/stage/0.1.0-beta.41/check/release.json"),
+        &v(NEW),
+    );
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    for want in [
+        "DynamicUser=yes",
+        "PrivateNetwork=yes",
+        "InaccessiblePaths=-/var/lib/private",
+    ] {
+        assert!(args.iter().any(|a| a == want), "{want} in {args:?}");
+    }
+    // Only root's copies, and no trust root but the one compiled in.
+    assert!(
+        !args
+            .iter()
+            .any(|a| a.contains("den-dash-update-fetch") || a.contains("trusted"))
+    );
+}
+
+#[test]
+fn sums_are_read_strictly() {
+    let h = "a".repeat(64);
+    assert_eq!(
+        run::sums_line(&format!("{h}  den-dash.tar.gz\n"), "den-dash.tar.gz"),
+        Some(h.clone())
+    );
+    assert_eq!(
+        run::sums_line(&format!("{h} *den-dash.tar.gz\n"), "den-dash.tar.gz"),
+        Some(h.clone())
+    );
+    for bad in [
+        format!("{h}  den-dash.tar.gz\n{h}  den-dash.tar.gz\n"),
+        format!("{}  den-dash.tar.gz\n", "A".repeat(64)),
+        format!("{}  den-dash.tar.gz\n", "a".repeat(63)),
+        format!("{h} den-dash.tar.gz\n"),
+        format!("{h}  den-dash.tar.gz\nnot a line\n"),
+        format!("{h}  other.tar.gz\n"),
+    ] {
+        assert_eq!(run::sums_line(&bad, "den-dash.tar.gz"), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn install_now_right_after_check_now_is_acted_on() {
+    let (_d, f) = machine("notify");
+    offer(&f, &binary(NEW, ""), true, Some("read me"), SCHEMA);
+    request(&f, "check");
+    assert!(run(&f).contains("is held"));
+    f.clock.set(f.now() + 60);
+    quiet(&f);
+    request(&f, "install");
+    assert!(run(&f).starts_with("Den Dash updated"));
+    // A second Install now within the limit: dropped.
+    f.clock.set(f.now() + 60);
+    request(&f, "install");
+    assert_eq!(run_as(&f, NEW, SCHEMA), "asked again too soon: dropped");
+}
+
+#[test]
+fn a_rollback_resumed_by_the_new_binary_still_restores_the_export() {
+    // Cut off in confirm after a migrating release was swapped in: the new binary runs the resume.
+    let (_d, f) = machine("automatic");
+    std::fs::write(f.dir.join("bin/den-dash"), binary(NEW, "no-answer")).unwrap();
+    std::fs::write(f.dir.join("bin/den-dash.prev"), binary(OLD, "")).unwrap();
+    std::fs::create_dir_all(f.dir.join("state/exports")).unwrap();
+    std::fs::write(f.dir.join("state/exports/1800000000-x.dd"), "an export").unwrap();
+    f.service("restart").unwrap();
+    for step in [Step::Confirm, Step::Rollback] {
+        let st = State {
+            phase: Some(Phase {
+                step,
+                version: v(NEW),
+                from: v(OLD),
+                since: T0,
+                export: Some("1800000000-x.dd".into()),
+                schema: Some(SCHEMA + 1),
+                from_schema: Some(SCHEMA),
+            }),
+            installed: None,
+            ..State::default()
+        };
+        std::fs::write(f.dir.join("state/state.json"), st.to_file()).unwrap();
+        std::fs::write(f.dir.join("bin/den-dash"), binary(NEW, "no-answer")).unwrap();
+        f.restores.borrow_mut().clear();
+        let said = run_as(&f, NEW, SCHEMA + 1);
+        assert!(
+            said.contains(&format!("back on v{OLD} (restored the export")),
+            "{step:?}: {said}"
+        );
+        assert_eq!(f.restores.borrow().len(), 1, "{step:?}");
+        let st = state(&f);
+        assert_eq!(st.installed.unwrap().version, v(OLD), "{step:?}");
+        let l = st.lines.last().unwrap();
+        assert_eq!((l.from.clone(), l.to.clone()), (Some(v(OLD)), Some(v(NEW))));
+    }
 }

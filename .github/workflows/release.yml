@@ -512,6 +512,11 @@ jobs:
           set -eux
           units="/etc/systemd/system/den-dash-update.service /etc/systemd/system/den-dash-update.timer /etc/systemd/system/den-dash-update.path /etc/systemd/system/den-dash-update-fetch@.service"
           settings=/var/lib/private/den-dash/update-settings.json
+          # No run of the updater in CI reaches the real GitHub: a drop-in (which the installer leaves
+          # alone) lets den-dash-update.service run only while this step opens the gate, with the
+          # settings at off. The networked cases are the CI harness's, behind its fake server.
+          sudo mkdir -p /etc/systemd/system/den-dash-update.service.d
+          printf '%s\n' '[Service]' "ExecCondition=/bin/sh -c 'test -e /run/den-dash-ci-update'" | sudo tee /etc/systemd/system/den-dash-update.service.d/ci-no-network.conf > /dev/null
           # Refused before anything is written: there's no service to update without one.
           if sh packaging/install.sh --base-url "file://$PWD/rel" --prefix "$RUNNER_TEMP/nosvc" --no-service --auto-update 2> err.txt; then
             echo "--auto-update was taken with --no-service" >&2; exit 1
@@ -542,15 +547,14 @@ jobs:
           [ "$(sudo stat -c %u "$settings")" = "$(sudo stat -c %u /var/lib/private/den-dash)" ]
           [ "$(sudo stat -c %a "$settings")" = 600 ]
           # The updater runs (its condition passes: this binary has `update run`). The timer and the path unit
-          # are stopped first: OnBootSec has long passed on a runner, so the timer starts a run of its own at
-          # once. Then, with the settings at off, a run of ours asks nothing of the network: it must succeed,
-          # and leave state.json (readable by all) saying off. The settings go back, and the units start
-          # again after.
+          # are stopped first, so ours is the only run through the gate. With the settings at off it asks
+          # nothing of the network: it must succeed, and leave state.json (readable by all) saying off. The
+          # settings go back, and the units start again after.
           sudo systemctl stop den-dash-update.timer den-dash-update.path
-          # A run the timer started may still be going: this start waits for it to end.
-          sudo systemctl start den-dash-update.service || true
           sudo sh -c "printf '%s' '{\"channel\":\"prerelease\",\"mode\":\"off\"}' > $settings"
+          sudo touch /run/den-dash-ci-update
           sudo systemctl start den-dash-update.service
+          sudo rm -f /run/den-dash-ci-update
           if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
           [ "$(jq -r '.mode + " " + .last_result' /var/lib/den-dash-update/state.json)" = "off off" ]
           [ "$(stat -c %a /var/lib/den-dash-update/state.json)" = 644 ]

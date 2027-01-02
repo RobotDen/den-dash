@@ -119,9 +119,6 @@ enum UpdateCmd {
         #[arg(long)]
         version: String,
     },
-    /// The updater's unprivileged half (ADR 0009): check for a release, download and verify it into
-    /// the staging directory, and leave the outcome in its result.json for `update run`. Run by
-    /// den-dash-update-fetch@<channel>.service; needs no privilege, only the network.
     /// Check that this binary can work as the updater (ADR 0009): verify an embedded bundle, read an
     /// embedded release, and read the updater's state and settings, offline and writing nothing. The
     /// updater runs it on a new version before keeping it. Exit 0 when it passes.
@@ -129,6 +126,9 @@ enum UpdateCmd {
     /// The updater itself (ADR 0009), as root: read the settings and any request, start the fetch
     /// unit, and install what it found and verified. Run by den-dash-update.service.
     Run,
+    /// The updater's unprivileged half (ADR 0009): check for a release, download and verify it into
+    /// the staging directory, and leave the outcome in its result.json for `update run`. Run by
+    /// den-dash-update-fetch@<channel>.service; needs no privilege, only the network.
     Fetch {
         /// Which releases count: prerelease or stable (the unit's instance).
         #[arg(long, value_parser = ["prerelease", "stable"])]

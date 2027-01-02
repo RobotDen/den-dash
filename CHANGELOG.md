@@ -53,6 +53,10 @@ checks all three.
   public-good root at the log's time and its SCT, the release workflow's identity at the version's tag, and the
   signature over the asset's digest. A small TUF client keeps the trust root current. Each release's own build now
   checks its fresh bundles before it is published, and the check's parsers are fuzzed. Nothing installs updates yet.
+- **`den-dash update self-test`** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)): what the updater runs on a
+  new version before keeping it. It verifies a known-good attestation bundle built into the binary against the pinned
+  trust root, reads a built-in releases list and `release.json` with the same code a check uses, and reads the
+  updater's state and settings as `update run` does: offline, writing nothing. A version that fails it is rolled back.
 - **The updater itself: `den-dash update run`** (D66, [ADR 0009](docs/adr/0009-automatic-updates.md)), run as root by
   `den-dash-update.service`. It reads the settings and any **Check now** or **Install now** (at most one every 5
   minutes), starts the unprivileged fetch unit, and acts only on its result: it installs a release whose provenance
