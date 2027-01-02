@@ -448,6 +448,7 @@ fn release_json_is_read_strictly_and_never_read_as_no_steps() {
         json!({ "version": NEW, "schema": 34, "steps": null, "min_updater": "latest" }),
         json!({ "version": NEW, "schema": 34, "steps": null, "min_updater": 1 }),
         json!([NEW, 34, null]),
+        json!([NEW, null, 34]),
     ] {
         let d = tempfile::tempdir().unwrap();
         with_state(d.path(), Mode::Automatic, &[]);

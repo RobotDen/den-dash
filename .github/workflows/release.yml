@@ -551,20 +551,22 @@ jobs:
             [ "$(systemctl show -p Result --value den-dash-update.service)" = exec-condition ]
             if systemctl is-failed --quiet den-dash-update.service; then echo "the updater failed" >&2; exit 1; fi
           done
-          # The fetch unit as root starts it (start --wait): its sandbox sets up, and this binary, with
-          # no fetch step yet, is skipped by its condition, not failed. start --wait exits 0 on a skip and
-          # non-zero on a failure. Its Result can't be read after: nothing holds a stopped instance of a
-          # static template, so systemd unloads it and a fresh one reads "success". The journal says why
-          # it stopped (a second or two to reach it).
+          # The fetch unit as root starts it (start --wait), with the real `update fetch` in it: its sandbox
+          # must let it start (the seccomp filter, MemoryDenyWriteExecute, no netlink), read root's
+          # state.json through the bind mount, and write its own directory. Root's state says off, so it
+          # asks nothing of the network and writes result.json saying so. start --wait exits 0 only if
+          # it ran and succeeded (its Result can't be read after: a stopped instance of a static
+          # template is unloaded, and a fresh one reads "success").
+          sudo install -d -m 0755 /var/lib/den-dash-update
+          printf '%s' '{"format":1,"channel":"prerelease","mode":"off","settings_ok":true}' | sudo tee /var/lib/den-dash-update/state.json > /dev/null
           t0=$(date +%s)
           sudo systemctl start --wait den-dash-update-fetch@prerelease.service
-          skipped=
-          for _ in 1 2 3 4 5; do
-            if sudo journalctl -u den-dash-update-fetch@prerelease.service -o cat --since "@$t0" | grep -qF "Skipped due to 'exec-condition'"; then skipped=1; break; fi
-            sleep 1
-          done
-          [ -n "$skipped" ]
+          result=/var/lib/private/den-dash-update-fetch/result.json
+          sudo test -f "$result"
+          [ "$(sudo jq -r '.outcome + " " + .channel' "$result")" = "off prerelease" ]
+          [ "$(sudo jq -r '.at' "$result")" -ge "$t0" ]
           if systemctl is-failed --quiet den-dash-update-fetch@prerelease.service; then echo "the fetch unit failed" >&2; exit 1; fi
+          sudo rm -f /var/lib/den-dash-update/state.json
           sudo systemctl start den-dash-update.timer den-dash-update.path
           systemctl is-active den-dash-update.timer den-dash-update.path
           # A choice made on Settings stays: on again, or installing again with no flag, leaves the file.
