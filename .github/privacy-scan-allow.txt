@@ -28,3 +28,5 @@ tidelift.com
 scripts.sil.org
 # XML namespace names (not network addresses) inside the bundled Preact runtime in ui/dist/app.js.
 www.w3.org
+# Sigstore's TUF repository, which the updater refreshes its trust root from (docs/adr/0009-automatic-updates.md).
+tuf-repo-cdn.sigstore.dev
