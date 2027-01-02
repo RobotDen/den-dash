@@ -2,3 +2,6 @@
 //! binary, and the files it shares with the web app.
 
 pub mod state;
+pub mod trust;
+pub mod tuf;
+pub mod verify;

@@ -143,18 +143,42 @@ For the signed-in admin:
    `SHA256SUMS`). The updater checks that attestation itself, with no `gh`, and the same code works on a Pi:
    - **The bundle:** it fetches the Sigstore bundle for the tarball's digest from GitHub's public attestations API
      (`/repos/RobotDen/den-dash/attestations/sha256:<digest>`, no token needed).
-   - **The verifier:** the updater's own code (the `sigstore` crate's bundle verification; static, in the binary) checks:
-     - the certificate chain to the **Sigstore public-good root**. It is pinned in the binary and refreshed from
-       Sigstore's TUF repository (`tuf-repo-cdn.sigstore.dev`), with the TUF client's own checks: signed metadata,
-       versions that only go up, and expiry. The refreshed root is kept in `/var/lib/den-dash-update/trust/`.
-       **If a refresh fails,** the updater keeps using the root it has (the pinned one, or the last refreshed one)
-       until that root's metadata expires. After that it can't check provenance, so it falls back to "tell only"
-       (below). It never installs unverified;
-     - the signature over the in-toto statement, and that its subject digest is the tarball's;
-     - the transparency-log inclusion proof;
-     - the certificate's identity. It must be issuer `https://token.actions.githubusercontent.com`, repository
-       `RobotDen/den-dash`, workflow `.github/workflows/release.yml`, and ref `refs/tags/v<version>` (the
-       version being installed).
+   - **The verifier:** the updater's own code, static in the binary, on crates Den Dash already has or small ones
+     (`ring`, `rustls-webpki`, `x509-cert`). It isn't the `sigstore` crate: its bundle verification (0.16) leaves
+     out the transparency log's inclusion proof and Signed Entry Timestamp (sigstore-rs#285), so the log time the
+     certificate is checked at isn't authenticated either. Each check is its own function
+     (`src/update/verify.rs`):
+     - **the log's Signed Entry Timestamp**, by a log key of the trust root. It authenticates the entry's time,
+       which every other check is made at;
+     - **the transparency-log inclusion proof** (RFC 6962), and **the checkpoint** it ends at, signed by the same
+       log;
+     - **the log entry** is this bundle's: its payload hash, signature and certificate;
+     - **the certificate chain** to a Fulcio CA of the **Sigstore public-good root**, valid for code signing at the
+       log time, and **its embedded SCT**, signed by a CT log of that root;
+     - **the certificate's identity.** It must be issuer `https://token.actions.githubusercontent.com`,
+       repository `RobotDen/den-dash`, workflow `.github/workflows/release.yml`, and ref `refs/tags/v<version>`
+       (the version being installed);
+     - **the signature over the in-toto statement,** and that its subject digest is the tarball's.
+
+     **Each key and CA counts only within its own validity window** in the trust root, at the time it is checked
+     at.
+
+     **The trust root:** Sigstore's `trusted_root.json` is pinned in the binary, with the TUF `root.json` it came
+     from. It is refreshed from Sigstore's TUF repository (`tuf-repo-cdn.sigstore.dev`) by the updater's own TUF
+     client (`src/update/tuf.rs`): signed metadata with each role's threshold, versions that only go up, and
+     expiry. The refreshed root is kept in `/var/lib/den-dash-update/trust/`.
+
+     **Which expiry ends "keep the root it has":** the updater keeps verifying with its cached trust root while its
+     `root.json` hasn't expired and the windows above cover the bundle's signing time. `timestamp.json` or
+     `snapshot.json` expiring alone (a TUF outage of days) doesn't stop updates. Once `root.json` has expired and
+     can't be refreshed, or the keys no longer cover the time, it can't check provenance, so it falls back to "tell
+     only" (below). It never installs unverified.
+
+     **A bundle this version can't read** (a newer bundle format, or an entry in a log it doesn't read, such as Rekor
+     v2's) is one it can't check, not one that failed: tell only. So that this is found at release time rather than
+     on a panel, the release workflow runs the new release's own `den-dash update verify-bundle` on its fresh
+     bundles before it publishes, and a bundle it can't check, or rejects, stops the release. Rekor v2 entries (their
+     time from an RFC 3161 timestamp) come in a later change.
 3. **The policy:**
    - **Automatic** needs both the checksum and the provenance.
    - **Where provenance can't be checked,** the updater only tells: this is an older running version with no
@@ -333,7 +357,9 @@ Each case is a run of `den-dash update run`, checked through `state.json`, the j
   symlink's target is never opened.
 
 The verifier and the version comparison also get unit tests: real bundles from a published release, and pre-release
-ordering.
+ordering. Each verifier check has a test that changes one thing and fails only that check. A CI job (`provenance check
+against gh`) runs `gh attestation verify` and `den-dash update verify-bundle` on the last three releases' bundles
+as published and with one thing changed in each, and fails if they disagree.
 
 ## Out of scope, and room left for it
 
@@ -353,6 +379,9 @@ ordering.
 - **A shell updater beside the installer:** the checks a POSIX script can do are checksums only. Verifying a Sigstore
   bundle in shell needs `cosign` or `gh`, neither of which is on a Pi. The binary already has TLS and JSON, and
   gains a verifier.
+- **The `sigstore` crate's verifier:** refused, for the reason under "Verifying": it doesn't check the log's
+  inclusion proof or Signed Entry Timestamp (sigstore-rs#285). With its TUF client it also brings in about 86 crates,
+  `aws-lc-sys` among them, for a C build on the musl targets.
 - **`cosign` as a static download for verification:** one more binary to fetch, pin and update, on every device.
   Refused, for the verifier in the binary.
 - **Parsing "Steps for whoever runs Den Dash" from the notes on the device:** refused. `release.json` is written once,

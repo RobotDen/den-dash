@@ -151,6 +151,29 @@ jobs:
           0.1.0-beta.2 c5a5061b45b9de1af83f7635ce249f71bcad6116187d64b5bc3dc40910618df8
           BASELINES
 
+  # The provenance check (ADR 0009): `gh attestation verify` and the updater's own verifier agree on
+  # real release bundles, accepting each as published and rejecting every copy with one thing changed.
+  provenance:
+    name: provenance check against gh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked
+      - name: The last three releases, and each with one thing changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .github/scripts/verify-differential.sh target/debug/den-dash 3
+
   # A proxy for the Pi's idle-memory number (D25): the server alone, release build, on an Arm
   # runner, with the sample household and the day board opened once. The Pi method itself is in
   # docs/operations.md.
